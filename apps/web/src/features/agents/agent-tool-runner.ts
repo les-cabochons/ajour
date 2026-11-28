@@ -8,7 +8,9 @@ import {
 } from "@ajour/shared/agent-tools";
 import {
   DECK_DRAFT_COMMENT_TOOL,
+  DECK_LIST_PULL_REQUESTS_TOOL,
   deckDraftCommentCallSchema,
+  deckListPullRequestsInputSchema,
 } from "@ajour/shared/deck";
 import {
   findEntriesForAgent,
@@ -24,7 +26,9 @@ import {
   weekNeedsPluginNames,
 } from "@/domain/agents/agent-read-model";
 import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
+import { listPullRequestsForAgent } from "@/domain/deck/agent-pull-requests";
 import { draftOnOtherHead } from "@/domain/deck/draft-review";
+import { selectVisiblePullRequests } from "@/domain/pull-requests/pull-request-lifecycle";
 import { getWeekDates } from "@/domain/time/local-date";
 import { LockedWeekError } from "@/domain/time/locked-weeks";
 import {
@@ -54,6 +58,7 @@ import {
 } from "@/features/backlog/backlog-source-writes";
 import { offerUndo } from "@/features/feedback/undo-toast";
 import { getUncheckedChangeIds } from "@/lib/commit-selection";
+import { getCachedPluginsOverview, getPluginsOverview } from "@/lib/app-api";
 import { localStore } from "@/lib/local-store";
 import { StaleWindowError } from "@/lib/stale-window-error";
 import { getIsoWeekDates, todayIsoDate } from "@/lib/utils";
@@ -297,6 +302,24 @@ function addDeckDraftComment(call: BridgeToolCall): BridgeToolResult {
   };
 }
 
+/** Deck's list, as the window shows it, for a client the user created (#981). */
+async function listDeckPullRequests(
+  call: BridgeToolCall,
+): Promise<BridgeToolResult> {
+  const input = deckListPullRequestsInputSchema.parse(call.input);
+  const now = Date.now();
+  const visible = selectVisiblePullRequests(
+    localStore.snapshot().pullRequests ?? [],
+    getCachedPluginsOverview() ?? (await getPluginsOverview()),
+    now,
+  );
+  return {
+    requestId: call.requestId,
+    ok: true,
+    output: { pullRequests: listPullRequestsForAgent(visible, now, input) },
+  };
+}
+
 /** The bridge's `agent_tool.call` job, which it hands the call it runs. */
 type AgentToolUnit = Unit<AjourCatalog, "agent_tool.call">;
 
@@ -350,6 +373,9 @@ export async function runAgentToolCall(
       return asAgent(() =>
         finishWrite(call, runAgentUndo(call.input, call.client.id), unit),
       );
+    }
+    if (tool === DECK_LIST_PULL_REQUESTS_TOOL) {
+      return await listDeckPullRequests(call);
     }
     if (tool === DECK_DRAFT_COMMENT_TOOL) {
       return asAgent(() => addDeckDraftComment(call));

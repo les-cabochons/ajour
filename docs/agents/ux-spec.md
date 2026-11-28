@@ -1383,6 +1383,16 @@ Decided in [Asks read the local clone](https://github.com/les-cabochons/ajour/is
 
 - The sidebar work list has a collapsible **Pull requests** section after the backlog items, shown only while pull requests need the user: the active, unsnoozed ones, longest waiting first. It starts open, and its state is saved per device. Settled pull requests are not listed there.
 
+### Reviewing from your tools
+
+Decided in [Deck: hand off a review](https://github.com/les-cabochons/ajour/issues/980), built in [#981](https://github.com/les-cabochons/ajour/issues/981).
+
+- A client the user created in Settings › MCP, such as Claude Code with Ajour's MCP, reads the pull requests Deck lists, so "review my open pull requests" works without opening Deck. An agent task's client and Deck's own conversation don't get these tools.
+- `list_pull_requests` lists Deck's pull requests as the window shows them: on the user's plate first, longest waiting first, then the snoozed, the settled and the recently closed ones. Each has the id the reads take, its repository and number, title, link, author, whether the user wrote it, its state and draft mark, the head the last sync saw, its branches, its group, and why it is on the user's plate. `needsMe` keeps the open, unsnoozed ones on the plate; `repository` keeps one repository's. The window answers it, so with Ajour quit nothing does.
+- `read_pull_request`, `read_hunks`, `read_file`, `read_threads` and `read_guide` take the pull request's id and a head. `read_pull_request` gives its changed files with their hunk ids, and the summary and concerns of the guide the page shows, or no guide while Deck builds it. The others answer as Deck's own agent's reads do.
+- A pull request Deck doesn't hold at that head is read into the content cache first, as a preload reads it, through its connection and with the user's access choices. When the code host's head is another, the read is refused with "Deck doesn't have this pull request at that head. Call list_pull_requests for its id and current head, then read it again."
+- The user created the client and gave it their data, so these reads ask for no consent per repository: the asks' consent is about Ajour sending code to an agent, and the client already runs on the user's computer, beside their clone.
+
 ### Removing a connection
 
 - Removing a code host connection asks first and states how many saved pull requests go with it. Confirming deletes them from the local list.

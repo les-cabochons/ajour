@@ -1084,3 +1084,125 @@ export const deckSubmitGuideOutputSchema = z.object({
   concernCount: z.number().int().positive(),
 });
 export type DeckSubmitGuideOutput = z.infer<typeof deckSubmitGuideOutputSchema>;
+
+/*
+ * Deck's tools for any client the user created (#981): a coding tool lists
+ * the pull requests Deck lists and reads one, outside Deck's own
+ * conversation. Each read names the pull request, by the id
+ * `list_pull_requests` gives, and the head it reads.
+ */
+
+/** A client's read names its pull request and head. */
+const deckClientTargetSchema = z.object({
+  /** The id `list_pull_requests` gives. */
+  pullRequest: z.string().min(1).max(2_000),
+  head: z.string().trim().min(1).max(120),
+});
+
+/** The list Deck shows, as the window answers it over the bridge. */
+export const DECK_LIST_PULL_REQUESTS_TOOL = "deck_list_pull_requests";
+
+export const deckListPullRequestsInputSchema = z.object({
+  /** Only the open, unsnoozed pull requests on the user's plate. */
+  needsMe: z.boolean().optional(),
+  /** Only this repository's, such as `acme/billing-api`. */
+  repository: z.string().trim().min(1).max(240).optional(),
+});
+export type DeckListPullRequestsInput = z.infer<
+  typeof deckListPullRequestsInputSchema
+>;
+
+export const deckListedPullRequestSchema = z.object({
+  /** What the read tools and `add_draft_comment` name it by. */
+  id: z.string(),
+  repository: z.string(),
+  number: z.number(),
+  title: z.string(),
+  url: z.string(),
+  author: z.string(),
+  authoredByYou: z.boolean(),
+  state: z.enum(["open", "merged", "closed"]),
+  isDraft: z.boolean(),
+  /** The head the last sync saw, for the read tools. */
+  head: z.string(),
+  baseBranch: z.string().optional(),
+  headBranch: z.string().optional(),
+  /** Deck's group: on the user's plate, snoozed, settled, or closed. */
+  group: z.enum(["active", "snoozed", "settled", "closed"]),
+  /** Why it is on the user's plate, as Deck says it. */
+  reason: z.string().optional(),
+});
+export type DeckListedPullRequest = z.infer<typeof deckListedPullRequestSchema>;
+
+export const deckListPullRequestsOutputSchema = z.object({
+  pullRequests: z.array(deckListedPullRequestSchema).max(1_000),
+});
+export type DeckListPullRequestsOutput = z.infer<
+  typeof deckListPullRequestsOutputSchema
+>;
+
+export const deckClientToolInputSchemas = {
+  read_pull_request: deckClientTargetSchema,
+  read_hunks: deckClientTargetSchema.extend(
+    deckToolInputSchemas.read_hunks.shape,
+  ),
+  read_file: deckClientTargetSchema.extend(
+    deckToolInputSchemas.read_file.shape,
+  ),
+  read_threads: deckClientTargetSchema,
+  read_guide: deckClientTargetSchema,
+} as const;
+export type DeckClientToolName = keyof typeof deckClientToolInputSchemas;
+export type DeckClientToolInput<Name extends DeckClientToolName> = z.infer<
+  (typeof deckClientToolInputSchemas)[Name]
+>;
+
+const summaryTextsSchema = z.array(z.string());
+
+export const deckReadPullRequestOutputSchema = z.object({
+  pullRequest: z.string(),
+  head: z.string(),
+  base: z.string(),
+  /** Its changed files in path order, each with its hunk ids. */
+  files: z.array(
+    z.object({
+      path: z.string(),
+      previousPath: z.string().optional(),
+      status: deckFileStatusSchema,
+      binary: z.boolean(),
+      hunkIds: z.array(z.string()),
+    }),
+  ),
+  /**
+   * The summary Deck's rules wrote, and the guide's concerns in reading
+   * order. Null while the guide isn't built, or for a pull request too
+   * large for one.
+   */
+  guide: z
+    .object({
+      summary: z.object({
+        problem: z.string().nullable(),
+        kinds: z.array(deckChangeKindSchema),
+        breaking: summaryTextsSchema,
+        risks: summaryTextsSchema,
+        untested: summaryTextsSchema,
+        leftovers: summaryTextsSchema,
+      }),
+      concerns: deckToolOutputSchemas.read_guide.shape.concerns,
+    })
+    .nullable(),
+});
+export type DeckReadPullRequestOutput = z.infer<
+  typeof deckReadPullRequestOutputSchema
+>;
+
+export const deckClientToolOutputSchemas = {
+  read_pull_request: deckReadPullRequestOutputSchema,
+  read_hunks: deckToolOutputSchemas.read_hunks,
+  read_file: deckToolOutputSchemas.read_file,
+  read_threads: deckToolOutputSchemas.read_threads,
+  read_guide: deckToolOutputSchemas.read_guide,
+} as const;
+export type DeckClientToolOutput<Name extends DeckClientToolName> = z.infer<
+  (typeof deckClientToolOutputSchemas)[Name]
+>;

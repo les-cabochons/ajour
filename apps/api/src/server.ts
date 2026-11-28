@@ -171,7 +171,11 @@ import {
   type DeckCacheStorage,
   type DeckPullRequestSource,
 } from "../../../packages/shared/deck.ts";
-import { createDeckAgentReads, DeckReadRefused } from "./deck-agent-reads.ts";
+import {
+  createDeckAgentReads,
+  DeckReadRefused,
+  type DeckReadBinding,
+} from "./deck-agent-reads.ts";
 import {
   createDeckChatWrites,
   DeckChatRefused,
@@ -2396,6 +2400,78 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     publish: (event) => mcpBridge.publish("agent-turn", event),
   });
 
+  /**
+   * The code host a Deck pull request reads through, outside a route (#981):
+   * its plugin and connection, with the user's access choices checked as
+   * an open's are. Refused with a sentence for the agent.
+   */
+  async function deckCodeHostFor(
+    source: DeckPullRequestSource,
+  ): Promise<DeckCodeHost> {
+    const generation = deckService.cache.generation(source);
+    const { plugin } = await findPlugin(pluginManager, source.pluginId);
+    if (!plugin || !pluginHasCodeHost(plugin)) {
+      throw new DeckReadRefused("The pull request's code host is off.");
+    }
+    const connection = await storage.connectionForOperation(
+      source.pluginId,
+      source.connectionId,
+      secretManifestOf(plugin),
+    );
+    if (!connection) {
+      throw new DeckReadRefused("The pull request's connection was removed.");
+    }
+    for (const operation of ["getPullRequestContent", "getFileContent"]) {
+      if (connectionAccessRefusal(plugin, connection, operation)) {
+        throw new DeckReadRefused(
+          "The user's access choices don't let Ajour read this pull request's code.",
+        );
+      }
+    }
+    const call = admittedCall(plugin, connection.secrets);
+    return {
+      run: (operation, operationRequest) =>
+        pluginManager.runCodeHostOperation(
+          source.pluginId,
+          operation,
+          pluginConnection(connection),
+          operationRequest,
+          call.admit,
+        ),
+      generation,
+    };
+  }
+
+  /**
+   * The pull request Deck holds at `head`, for a client's read (#981):
+   * from the screen or the content cache, else read into the cache first,
+   * as a preload reads it. Undefined when the code host's head is another.
+   */
+  async function deckHoldForClient(pullRequest: string, head: string) {
+    const held = await deckService.held(pullRequest, head);
+    if (held) return held;
+    const source = parseDeckPullRequestKey(pullRequest);
+    if (!source) return undefined;
+    const codeHost = await deckCodeHostFor(source);
+    await deckService.preloadPullRequests(
+      { pluginId: source.pluginId, connectionId: source.connectionId },
+      [{ repository: source.repository, number: source.number, headSha: head }],
+      codeHost,
+    );
+    return deckService.held(pullRequest, head);
+  }
+
+  /** Deck's reads for a client the user created, which trusts it with its data (#981). */
+  const deckClientReads = createDeckAgentReads<DeckReadBinding>({
+    deck: { held: deckHoldForClient },
+    // The user created the client, and gave it their data: no consent per
+    // repository, as Deck's own agent needs to send code out (#981).
+    allowed: async () => true,
+    notHeld:
+      "Deck doesn't have this pull request at that head. Call list_pull_requests for its id and current head, then read it again.",
+    conversation: deckConversation,
+  });
+
   const deckReads = createDeckAgentReads({
     deck: deckService,
     allowed: (binding) =>
@@ -2471,6 +2547,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     readBody: readJsonBody,
     localLogs: options.localLogs,
     deckReads,
+    deckClientReads,
     deckGuides: deckGuideRuns,
     deckChat,
   };

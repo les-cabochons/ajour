@@ -14,6 +14,7 @@ import type { DeckStackRow } from "@/domain/deck/stacks";
 import {
   isPullRequestReturned,
   isPullRequestSnoozed,
+  PULL_REQUEST_REASON_LABELS,
   type LocalPullRequest,
   type PullRequestReason,
 } from "@/domain/pull-requests/pull-request-lifecycle";
@@ -29,15 +30,7 @@ import {
 import { getShortcutPlatform } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 
-export const reasonLabels: Record<PullRequestReason, string> = {
-  "review-requested": "Review requested",
-  "changes-requested": "New commits after your change request",
-  "new-reply": "New reply",
-  mentioned: "You were mentioned",
-  "new-review": "New review",
-  "new-comment": "New comment",
-  manual: "On your plate",
-};
+export const reasonLabels = PULL_REQUEST_REASON_LABELS;
 
 /** The sidebar's one-line reasons. "On your plate" needs no label there. */
 const shortReasonLabels: Record<PullRequestReason, string | undefined> = {
