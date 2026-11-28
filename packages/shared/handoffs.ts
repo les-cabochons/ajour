@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { handoffTemplateSchema } from "./handoff-templates.ts";
+import {
+  handoffTemplateSchema,
+  reviewTemplateSchema,
+} from "./handoff-templates.ts";
 import {
   handoffStartInSchema,
   worktreeCleanUpResultSchema,
@@ -504,6 +507,8 @@ export function handoffCapabilitySchema<
   return z
     .object({
       promptTemplate: handoffTemplateSchema.optional(),
+      /** The plugin's Review prompt, for a pull request's review (#983). */
+      reviewPromptTemplate: reviewTemplateSchema.optional(),
       tools: z
         .array(
           z

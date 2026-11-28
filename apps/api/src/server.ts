@@ -1,6 +1,7 @@
 import {
   handoffTemplateDefaults,
   handoffTemplatesSchema,
+  withReviewPrompt,
 } from "../../../packages/shared/handoff-templates.ts";
 import {
   Handoffs,
@@ -2654,8 +2655,11 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       writeJson(
         response,
         200,
-        (await storage.getHandoffTemplates(params.pluginId)) ??
-          handoffTemplateDefaults(plugin.capabilities.handoff.promptTemplate),
+        withReviewPrompt(
+          (await storage.getHandoffTemplates(params.pluginId)) ??
+            handoffTemplateDefaults(plugin.capabilities.handoff.promptTemplate),
+          plugin.capabilities.handoff.reviewPromptTemplate,
+        ),
       );
     },
     handoffTemplatesSave: async ({ request, response, params }) => {

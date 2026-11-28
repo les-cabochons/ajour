@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
+import { DEFAULT_REVIEW_PROMPT } from "../../../packages/shared/handoff-templates.ts";
 import { createRecordingSink } from "../../../packages/wide-events/sinks.ts";
 import {
   createAppApiServer,
@@ -119,7 +120,11 @@ export function readHandoffStates(request) { if (request.handoffs.some(h => h.th
     expect(invalid.status).toBe(400);
     expect(JSON.stringify(invalid.body)).toContain("item.unknown");
     expect((await call("POST", templatesPath, templates)).status).toBe(200);
-    expect((await call("GET", templatesPath)).body).toEqual(templates);
+    // Templates saved before the Review prompt (#983) get the default one.
+    expect((await call("GET", templatesPath)).body).toEqual({
+      ...templates,
+      review: DEFAULT_REVIEW_PROMPT,
+    });
     expect(
       (
         await call("POST", "/api/handoffs", {

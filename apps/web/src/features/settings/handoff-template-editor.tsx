@@ -5,13 +5,18 @@ import {
 } from "@/domain/backlog/work-item-hierarchy";
 import {
   HANDOFF_SLOTS,
+  REVIEW_SLOTS,
   isValidHandoffBranch,
   handoffTitle,
   fillHandoffTemplates,
+  fillReviewPrompt,
   handoffTemplatesSchema,
+  withReviewPrompt,
   type HandoffTemplates,
   type HandoffTemplateContext,
+  type ReviewTemplateContext,
 } from "@ajour/shared/handoff-templates";
+import { deckPullRequestKey } from "@ajour/shared/deck";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -27,14 +32,32 @@ interface PreviewItem {
   label: string;
   context: HandoffTemplateContext;
 }
+/** A pull request of Deck's list, for the Review prompt's preview (#983). */
+interface PreviewPullRequest {
+  id: string;
+  label: string;
+  context: ReviewTemplateContext;
+}
+type TemplateKey = keyof Required<HandoffTemplates>;
+const TEMPLATE_KEYS: TemplateKey[] = ["prompt", "title", "branch", "review"];
+const LABELS: Record<TemplateKey, string> = {
+  prompt: "Prompt",
+  title: "Title",
+  branch: "Branch",
+  review: "Review prompt",
+};
 const PreviewItemPicker = memo(function PreviewItemPicker({
   items,
   selected,
   onChange,
+  ariaLabel = "Preview item",
+  placeholder = "Choose a preview item…",
 }: {
-  items: PreviewItem[];
+  items: { id: string; label: string }[];
   selected: string;
   onChange: (id: string) => void;
+  ariaLabel?: string;
+  placeholder?: string;
 }) {
   const options = useMemo(
     () => items.map((item) => ({ value: item.id, label: item.label })),
@@ -42,11 +65,11 @@ const PreviewItemPicker = memo(function PreviewItemPicker({
   );
   return (
     <SearchableSelect
-      ariaLabel="Preview item"
+      ariaLabel={ariaLabel}
       value={selected}
       options={options}
       onChange={onChange}
-      placeholder="Choose a preview item…"
+      placeholder={placeholder}
       emptyMessage="No matching items."
     />
   );
@@ -54,18 +77,21 @@ const PreviewItemPicker = memo(function PreviewItemPicker({
 export function HandoffTemplateEditor({
   initial,
   items,
+  pullRequests = [],
   onSave,
   onPreviewItemChange,
   repoName,
 }: {
   initial: HandoffTemplates;
   items: PreviewItem[];
+  pullRequests?: PreviewPullRequest[];
   onPreviewItemChange?: (id: string) => void;
   repoName?: string;
   onSave: (templates: HandoffTemplates) => Promise<unknown>;
 }) {
-  const [draft, setDraft] = useState(initial);
+  const [draft, setDraft] = useState(() => withReviewPrompt(initial));
   const [selected, setSelected] = useState("");
+  const [selectedPullRequest, setSelectedPullRequest] = useState("");
   const selectItem = useCallback(
     (id: string) => {
       setSelected(id);
@@ -76,11 +102,9 @@ export function HandoffTemplateEditor({
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
-  const active = useRef<keyof HandoffTemplates>("prompt");
+  const [active, setActive] = useState<TemplateKey>("prompt");
   const fields = useRef<
-    Partial<
-      Record<keyof HandoffTemplates, HTMLTextAreaElement | HTMLInputElement>
-    >
+    Partial<Record<TemplateKey, HTMLTextAreaElement | HTMLInputElement>>
   >({});
   const parsed = handoffTemplatesSchema.safeParse(draft);
   const item = items.find((item) => item.id === selected);
@@ -91,16 +115,24 @@ export function HandoffTemplateEditor({
           repoName: repoName ?? item.context.repoName,
         })
       : undefined;
+  const pullRequest = pullRequests.find(
+    (candidate) => candidate.id === selectedPullRequest,
+  );
+  const reviewPreview =
+    parsed.success && pullRequest
+      ? fillReviewPrompt(draft.review, pullRequest.context)
+      : undefined;
   const invalidBranch =
     preview?.branch &&
     (preview.branch.length > 500 || !isValidHandoffBranch(preview.branch));
-  const labels = { prompt: "Prompt", title: "Title", branch: "Branch" };
+  const slots = active === "review" ? REVIEW_SLOTS : HANDOFF_SLOTS;
   return (
     <section className="settings-section">
       <h2 className="settings-section-title">Handoff templates</h2>
       <p className="settings-section-desc">
         Saved on this computer for this plugin. Choose a field, then insert a
-        slot. Add |slug inside a slot for a branch segment.
+        slot. Add |slug inside a slot for a branch segment. The Review prompt
+        starts a review of a pull request from Deck, with its own slots.
       </p>
       <form
         className="flex flex-col gap-4"
@@ -124,22 +156,23 @@ export function HandoffTemplateEditor({
           }
         }}
       >
-        {(["prompt", "title", "branch"] as const).map((key) => {
-          const Field = key === "prompt" ? Textarea : Input;
+        {TEMPLATE_KEYS.map((key) => {
+          const multiline = key === "prompt" || key === "review";
+          const Field = multiline ? Textarea : Input;
           return (
             <label key={key} className="flex flex-col gap-1 text-sm">
-              {labels[key]} template
+              {LABELS[key]} template
               <Field
                 disabled={saving}
-                aria-label={`${labels[key]} template`}
+                aria-label={`${LABELS[key]} template`}
                 ref={(node: HTMLTextAreaElement | HTMLInputElement | null) => {
                   if (node) fields.current[key] = node;
                 }}
-                {...(key === "prompt" ? { rows: 7 } : {})}
+                {...(multiline ? { rows: 7 } : {})}
                 className="font-mono"
                 value={draft[key]}
                 onFocus={() => {
-                  active.current = key;
+                  setActive(key);
                 }}
                 onChange={(event) => {
                   setDraft({ ...draft, [key]: event.target.value });
@@ -149,8 +182,11 @@ export function HandoffTemplateEditor({
             </label>
           );
         })}
-        <div className="flex flex-wrap gap-1" aria-label="Template slots">
-          {HANDOFF_SLOTS.map((slot) => (
+        <div
+          className="flex flex-wrap gap-1"
+          aria-label={`${LABELS[active]} template slots`}
+        >
+          {slots.map((slot) => (
             <Button
               key={slot}
               type="button"
@@ -159,7 +195,7 @@ export function HandoffTemplateEditor({
               disabled={saving}
               aria-label={`Insert ${slot}`}
               onClick={() => {
-                const key = active.current;
+                const key = active;
                 const field = fields.current[key];
                 const start = field?.selectionStart ?? draft[key].length;
                 const end = field?.selectionEnd ?? start;
@@ -223,15 +259,41 @@ export function HandoffTemplateEditor({
         <div className="mt-4 flex flex-col gap-3">
           {(["prompt", "title", "branch"] as const).map((key) => (
             <div key={key}>
-              <h3 className="text-sm">{labels[key]} preview</h3>
+              <h3 className="text-sm">{LABELS[key]} preview</h3>
               <pre
-                aria-label={`${labels[key]} preview`}
+                aria-label={`${LABELS[key]} preview`}
                 className="text-sm break-words whitespace-pre-wrap"
               >
                 {key === "title" ? handoffTitle(preview.title) : preview[key]}
               </pre>
             </div>
           ))}
+        </div>
+      ) : null}
+      <div className="mt-4">
+        <p className="text-sm">Preview pull request</p>
+        <PreviewItemPicker
+          items={pullRequests}
+          selected={selectedPullRequest}
+          onChange={setSelectedPullRequest}
+          ariaLabel="Preview pull request"
+          placeholder="Choose a pull request…"
+        />
+      </div>
+      {!pullRequests.length ? (
+        <p className="text-muted-foreground">
+          Deck lists no open pull request to preview the Review prompt with.
+        </p>
+      ) : null}
+      {reviewPreview !== undefined ? (
+        <div className="mt-4">
+          <h3 className="text-sm">Review prompt preview</h3>
+          <pre
+            aria-label="Review prompt preview"
+            className="text-sm break-words whitespace-pre-wrap"
+          >
+            {reviewPreview}
+          </pre>
         </div>
       ) : null}
     </section>
@@ -311,15 +373,54 @@ export function PluginHandoffTemplates({ pluginId }: { pluginId: string }) {
       };
     });
   }, [state.workItems, state.projects]);
+  const pullRequests = useMemo(
+    () => (state.pullRequests ?? []).flatMap(reviewPreviewOf),
+    [state.pullRequests],
+  );
   if (error) return <p role="alert">{error}</p>;
   return initial ? (
     <HandoffTemplateEditor
       key={pluginId}
       initial={initial}
       items={items}
+      pullRequests={pullRequests}
       onPreviewItemChange={setSelected}
       repoName={folder?.projectId === projectId ? folder?.name : ""}
       onSave={(value) => saveHandoffTemplates(pluginId, value)}
     />
   ) : null;
+}
+
+/** An open pull request of Deck's list, as the Review prompt's preview fills it. */
+function reviewPreviewOf(
+  item: NonNullable<ReturnType<typeof useLocalState>["pullRequests"]>[number],
+): PreviewPullRequest[] {
+  const { facts } = item;
+  if (facts.state !== "open") return [];
+  const name = facts.repository.split("/").at(-1) ?? facts.repository;
+  return [
+    {
+      id: item._id,
+      label: `${name}#${facts.number} ${facts.title}`,
+      context: {
+        pullRequest: {
+          id: deckPullRequestKey({
+            pluginId: item.pluginId,
+            connectionId: item.connectionId,
+            repository: facts.repository,
+            number: facts.number,
+          }),
+          ref: `${name}#${facts.number}`,
+          number: facts.number,
+          title: facts.title,
+          url: facts.url,
+          author: facts.author.displayName ?? facts.author.login,
+          branch: facts.headRef,
+          base: facts.baseRef,
+          head: facts.headSha,
+        },
+        repoName: name,
+      },
+    },
+  ];
 }

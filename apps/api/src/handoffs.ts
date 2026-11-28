@@ -100,7 +100,11 @@ interface Options {
       Array<{
         id: string;
         capabilities: {
-          handoff?: { promptTemplate?: string; tools: HandoffTool[] };
+          handoff?: {
+            promptTemplate?: string;
+            reviewPromptTemplate?: string;
+            tools: HandoffTool[];
+          };
         };
       }>
     >;

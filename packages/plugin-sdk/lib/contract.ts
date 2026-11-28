@@ -55,6 +55,7 @@ export type PluginManifest = {
             closesThreads?: "archive" | "delete" | undefined;
           }[];
           promptTemplate?: string | undefined;
+          reviewPromptTemplate?: string | undefined;
         }
       | undefined;
     projectDataShape?:
