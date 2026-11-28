@@ -3,6 +3,7 @@ import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifec
 import {
   normalizeReviewBots,
   reviewBotRuns,
+  reviewBotSendPlan,
   type ReviewBotRecord,
   type ReviewBotRepository,
 } from "./review-bot";
@@ -184,5 +185,86 @@ describe("the review bot's runs (#987)", () => {
     expect(normalizeReviewBots([bot, { repository: "x" }, null])).toEqual([
       bot,
     ]);
+  });
+});
+
+describe("what the review bot sends once its thread ends (#988)", () => {
+  const allowed = (approve: boolean, requestChanges = true, send = true) => ({
+    matched: [],
+    allowed: { approve, requestChanges, send },
+    reasons: approve ? [] : ["Touches Migrations"],
+  });
+  const plan = (patch: Partial<Parameters<typeof reviewBotSendPlan>[0]> = {}) =>
+    reviewBotSendPlan({
+      then: "verdict",
+      reviewedHead: "head-1",
+      currentHead: "head-1",
+      proposal: { verdict: "approve", summary: "Fine.", at: 1 },
+      policy: allowed(true),
+      ownDrafts: false,
+      ...patch,
+    });
+
+  it("approves when the bot proposes it and the policy allows it", () => {
+    expect(plan()).toEqual({
+      kind: "send",
+      verdict: "approve",
+      body: "Fine.",
+      reasons: [],
+    });
+  });
+
+  it("sends a refused approval as a comment, with why", () => {
+    expect(plan({ policy: allowed(false) })).toEqual({
+      kind: "send",
+      verdict: "comment",
+      body: "Fine.",
+      reasons: ["Touches Migrations"],
+    });
+  });
+
+  it("sends a refused request for changes as a comment too", () => {
+    expect(
+      plan({
+        proposal: { verdict: "request_changes", at: 1 },
+        policy: allowed(false, false),
+      }),
+    ).toMatchObject({
+      kind: "send",
+      verdict: "comment",
+      reasons: ["The review policy doesn't allow requesting changes."],
+    });
+  });
+
+  it("sends a comment under 'Send as Comment', whatever the bot proposed", () => {
+    expect(plan({ then: "comment" })).toMatchObject({
+      kind: "send",
+      verdict: "comment",
+    });
+    expect(plan({ then: "verdict", proposal: undefined })).toMatchObject({
+      kind: "send",
+      verdict: "comment",
+      body: "The review bot found nothing more to say.",
+    });
+  });
+
+  it("keeps the drafts when Then says so, when MUST NOT send matches, when the user drafted too, or when the head moved", () => {
+    expect(plan({ then: "draft" })).toEqual({
+      kind: "keep",
+      outcome: "kept",
+      reasons: [],
+    });
+    expect(plan({ policy: allowed(true, true, false) })).toMatchObject({
+      kind: "keep",
+      outcome: "kept",
+    });
+    expect(plan({ ownDrafts: true })).toMatchObject({
+      kind: "keep",
+      outcome: "kept",
+    });
+    expect(plan({ currentHead: "head-2" })).toMatchObject({
+      kind: "keep",
+      outcome: "head_moved",
+    });
   });
 });

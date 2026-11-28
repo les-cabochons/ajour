@@ -665,6 +665,8 @@ export class Handoffs {
    * review at a head Ajour checked out, so it is refused.
    */
   async startReview(input: {
+    /** The handoff's id, when the prompt had to name it, as a bot's does. */
+    id?: string;
     pluginId: string;
     toolId: string;
     connectionId?: string;
@@ -696,7 +698,7 @@ export class Handoffs {
         "The Review prompt is empty for this pull request. Edit the Review prompt template.",
       );
     const connection = await this.startConnection(input, tool);
-    const id = randomUUID();
+    const id = input.id ?? randomUUID();
     const follows = tool.followsState !== false;
     const hook =
       this.options.hookUrl && follows ? createHookToken() : undefined;

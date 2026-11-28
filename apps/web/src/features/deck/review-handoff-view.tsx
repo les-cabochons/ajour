@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { repositoryName, type DeckCloneSource } from "@ajour/shared/deck";
 import { fillReviewPrompt } from "@ajour/shared/handoff-templates";
-import type { Handoff } from "@ajour/shared/handoffs";
+import type { Handoff, ReviewBotResult } from "@ajour/shared/handoffs";
 import { showActionToast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -20,6 +20,7 @@ import {
 } from "@/lib/handoff-tools";
 import { useHandoffs } from "@/lib/handoffs";
 import { useLocalState } from "@/lib/local-hooks";
+import { sendBotReview } from "./review-bot-send";
 import {
   reviewFactsOf,
   reviewKeyOf,
@@ -60,6 +61,25 @@ export function reviewMark(
 
 const shortHead = (head: string) => head.slice(0, 7);
 
+/** What the review bot did once its thread ended (#988), in a line. */
+export function resultLine(result: ReviewBotResult): string {
+  const why = result.reasons?.length ? ` ${result.reasons.join(" ")}` : "";
+  switch (result.outcome) {
+    case "approved":
+      return `Approved by the review bot${result.rule ? ` · rule ${result.rule}` : ""}.`;
+    case "commented":
+      return `Sent as Comment.${why}`;
+    case "changes_requested":
+      return "Requested changes.";
+    case "kept":
+      return `Kept as draft.${why}`;
+    case "head_moved":
+      return `Nothing sent.${why}`;
+    case "failed":
+      return `Couldn't send the review: ${result.error ?? "the code host refused it."}`;
+  }
+}
+
 function draftPlace(comment: DeckDraftComment) {
   return `${comment.path}:${comment.startLine ? `${comment.startLine}-` : ""}${comment.line}`;
 }
@@ -85,7 +105,7 @@ export function ReviewHandoffView({
 }) {
   const tools = useHandoffTools();
   const last = useLastHandoffTool();
-  const policy = useLocalState().deckReviewPolicy;
+  const { deckReviewPolicy: policy, deckReviewBots: bots } = useLocalState();
   const [starting, setStarting] = useState<string>();
   const [error, setError] = useState<string>();
   const [needsClone, setNeedsClone] = useState(false);
@@ -172,6 +192,16 @@ export function ReviewHandoffView({
     }
   };
 
+  const botFor = (record: Handoff) =>
+    bots?.find(
+      (bot) =>
+        bot.pluginId === pullRequest.pluginId &&
+        bot.connectionId === pullRequest.connectionId &&
+        bot.repository.toLowerCase() ===
+          pullRequest.facts.repository.toLowerCase() &&
+        record.pullRequest?.bot,
+    );
+
   const toolLabel = (record: Handoff) =>
     tools.find(
       (tool) =>
@@ -187,25 +217,49 @@ export function ReviewHandoffView({
               const chip = getHandoffChip(record, {
                 toolLabel: toolLabel(record),
               });
+              const result = record.pullRequest?.result;
+              const bot = record.pullRequest?.bot ? botFor(record) : undefined;
               return (
-                <li key={record.id} className="deck-view-row">
-                  <span className="deck-view-row-name">
-                    {toolLabel(record)}
+                <li key={record.id} className="flex flex-col">
+                  <span className="deck-view-row">
+                    <span className="deck-view-row-name">
+                      {toolLabel(record)}
+                      {record.pullRequest?.bot ? " · review bot" : ""}
+                    </span>
+                    <span className="deck-view-row-detail">
+                      {chip.label}
+                      {record.pullRequest
+                        ? ` · at ${shortHead(record.pullRequest.head)}`
+                        : ""}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      aria-label={`Open the review in ${toolLabel(record)}`}
+                      onClick={() => void openHandoffThread(record.id)}
+                    >
+                      Open
+                    </Button>
                   </span>
-                  <span className="deck-view-row-detail">
-                    {chip.label}
-                    {record.pullRequest
-                      ? ` · at ${shortHead(record.pullRequest.head)}`
-                      : ""}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    aria-label={`Open the review in ${toolLabel(record)}`}
-                    onClick={() => void openHandoffThread(record.id)}
-                  >
-                    Open
-                  </Button>
+                  {result ? (
+                    <span className="deck-view-note">
+                      {resultLine(result)}
+                      {result.outcome === "failed" && bot ? (
+                        <>
+                          {" "}
+                          <Button
+                            variant="link"
+                            size="xs"
+                            onClick={() =>
+                              void sendBotReview(record, pullRequest, bot)
+                            }
+                          >
+                            Retry
+                          </Button>
+                        </>
+                      ) : null}
+                    </span>
+                  ) : null}
                 </li>
               );
             })}

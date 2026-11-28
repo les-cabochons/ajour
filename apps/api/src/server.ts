@@ -13,6 +13,7 @@ import {
 import {
   DECK_REVIEW_PROJECT_ID,
   deckReviewHandoffStartSchema,
+  reviewBotResultRequestSchema,
   handoffStartRouteSchema,
   handoffToolConnectionsSchema,
   handoffToolSwitchSchema,
@@ -160,6 +161,7 @@ import {
   deckLineText,
   type DeckClientDraftCommentInput,
   type DeckClientDraftCommentOutput,
+  type DeckProposeVerdictInput,
   deckAskRequestSchema,
   deckChatRequestSchema,
   deckDraftCommentResultSchema,
@@ -2679,6 +2681,34 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     deckReads,
     deckClientReads,
     deckClientDrafts,
+    reviewBotProposals: {
+      async propose(input: DeckProposeVerdictInput) {
+        const record = await storage.updateReviewHandoff(
+          input.review,
+          (pullRequest, handoff) =>
+            pullRequest.bot &&
+            !pullRequest.result &&
+            handoff.state !== "done" &&
+            handoff.state !== "gone" &&
+            handoff.state !== "failed"
+              ? {
+                  ...pullRequest,
+                  proposal: {
+                    verdict: input.verdict,
+                    ...(input.summary ? { summary: input.summary } : {}),
+                    at: Date.now(),
+                  },
+                }
+              : undefined,
+        );
+        if (!record) {
+          throw new DeckReadRefused(
+            "Ajour has no review bot review of that id still running. Only the review bot's own review takes a verdict; leave your findings as draft comments.",
+          );
+        }
+        await handoffs.publish();
+      },
+    },
     deckGuides: deckGuideRuns,
     deckChat,
   };
@@ -2963,6 +2993,30 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         );
       }
     },
+    reviewBotResult: async ({ request, response, params, unit }) => {
+      const payload = await readRequest(request, reviewBotResultRequestSchema);
+      unit.set({
+        review_bot: {
+          outcome: payload.outcome,
+          handoff_id: params.handoffId,
+          ...(payload.rule ? { rule: payload.rule } : {}),
+        },
+      });
+      const record = await storage.updateReviewHandoff(
+        params.handoffId,
+        (pullRequest) =>
+          pullRequest.bot
+            ? { ...pullRequest, result: { ...payload, at: Date.now() } }
+            : undefined,
+      );
+      if (!record) {
+        unit.refuse("not_found");
+        writeJson(response, 404, { error: "No review bot run of that id." });
+        return;
+      }
+      await handoffs.publish();
+      writeJson(response, 200, record);
+    },
     deckReviewFacts: async ({ request, response, unit }) => {
       const payload = await readRequest(request, deckReviewFactsRequestSchema);
       const held = await deckHoldForClient(
@@ -3108,6 +3162,13 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         );
         return;
       }
+      // A bot's run names its review, so its tool can propose a verdict
+      // for it (#988); Ajour adds that ask to the prompt, which the user's
+      // template can't drop.
+      const handoffId = randomUUID();
+      if (payload.bot) {
+        prompt += `\n\nThe review bot started this review. When you are done, call Ajour's propose_verdict tool once, with review "${handoffId}", your verdict (approve, comment or request_changes) and a short summary. Ajour decides what to send under the user's review policy: never post or vote yourself.`;
+      }
       const folderId = `deck-review-${createHash("sha256")
         .update(`${payload.pullRequest}\n${payload.head}`)
         .digest("hex")
@@ -3115,6 +3176,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       startingReviewFolders.set(folderId, prepared.root);
       try {
         const record = await handoffs.startReview({
+          id: handoffId,
           pluginId: payload.pluginId,
           toolId: payload.toolId,
           ...(payload.connectionId

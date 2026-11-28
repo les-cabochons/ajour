@@ -16,6 +16,7 @@ import {
   handoffToolConnectionsSchema,
   handoffToolSwitchSchema,
   type DeckReviewHandoffStart,
+  type ReviewBotResult,
   type HandoffStartRoute,
   type HandoffToolConnections,
 } from "@ajour/shared/handoffs";
@@ -510,6 +511,23 @@ export function readDeckReviewFacts(request: DeckReviewFactsRequest) {
       body: JSON.stringify(request),
     },
     deckReviewFactsSchema,
+  );
+}
+
+/** What the review bot sent, or why it didn't, for its run (#988). */
+export function reportReviewBotResult(
+  handoffId: string,
+  result: Omit<ReviewBotResult, "at">,
+) {
+  return appApiRequest(
+    "reportReviewBotResult",
+    `/api/deck/review-handoffs/${encodeURIComponent(handoffId)}/result`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(result),
+    },
+    handoffRecordSchema,
   );
 }
 

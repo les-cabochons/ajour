@@ -1152,6 +1152,7 @@ channel to read the event each emits.
 | `deck.clone_choose`                  | command, request, ipc                   | route, IPC channel, client call                  |
 | `deck.clone_forget`                  | command, request                        | route, client call                               |
 | `deck.review_facts`                  | command, job, request                   | route, client call                               |
+| `review_bot.send`                    | command, job, request                   | route, client call                               |
 | `deck.clone_kept`                    | job                                     | local API                                        |
 | `deck.clone_suggestions`             | command, request                        | route, client call                               |
 | `deck.clones`                        | command, request                        | route, client call                               |

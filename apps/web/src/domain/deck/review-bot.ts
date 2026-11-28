@@ -129,3 +129,80 @@ export function normalizeReviewBots(value: unknown): ReviewBotRepository[] {
     return parsed.success ? [parsed.data] : [];
   });
 }
+
+export type ReviewBotVerdict = "approve" | "comment" | "request_changes";
+
+export type ReviewBotSendPlan =
+  | {
+      kind: "send";
+      verdict: ReviewBotVerdict;
+      body: string;
+      /** Why the proposed verdict went as a comment. */
+      reasons: string[];
+    }
+  | { kind: "keep"; outcome: "kept" | "head_moved"; reasons: string[] };
+
+/**
+ * What the review bot sends once its thread ended (#988, ADR 0026): the
+ * verdict the bot proposed, as far as the review policy allows it, else a
+ * comment; nothing when Then keeps the drafts, a MUST NOT send rule
+ * matches, the user wrote in the draft review too, or the head moved
+ * since the bot reviewed it.
+ */
+export function reviewBotSendPlan({
+  then,
+  reviewedHead,
+  currentHead,
+  proposal,
+  policy,
+  ownDrafts,
+}: {
+  then: ReviewBotRepository["then"];
+  reviewedHead: string;
+  currentHead: string;
+  proposal:
+    { verdict: ReviewBotVerdict; summary?: string; at?: number } | undefined;
+  /** The review policy at the reviewed head. */
+  policy: {
+    allowed: { approve: boolean; requestChanges: boolean; send: boolean };
+    reasons: string[];
+  };
+  /** The draft review holds a comment the user wrote. */
+  ownDrafts: boolean;
+}): ReviewBotSendPlan {
+  if (currentHead !== reviewedHead)
+    return {
+      kind: "keep",
+      outcome: "head_moved",
+      reasons: ["New commits came in after the bot's review."],
+    };
+  if (then === "draft") return { kind: "keep", outcome: "kept", reasons: [] };
+  if (ownDrafts)
+    return {
+      kind: "keep",
+      outcome: "kept",
+      reasons: [
+        "Your own draft comments are in the review: it's yours to send.",
+      ],
+    };
+  if (!policy.allowed.send)
+    return {
+      kind: "keep",
+      outcome: "kept",
+      reasons: ["The review policy says the bot must not send."],
+    };
+  const body =
+    proposal?.summary?.trim() || "The review bot found nothing more to say.";
+  const proposed =
+    then === "verdict" ? (proposal?.verdict ?? "comment") : "comment";
+  if (proposed === "approve" && !policy.allowed.approve)
+    return { kind: "send", verdict: "comment", body, reasons: policy.reasons };
+  if (proposed === "request_changes" && !policy.allowed.requestChanges)
+    return {
+      kind: "send",
+      verdict: "comment",
+      body,
+      reasons: ["The review policy doesn't allow requesting changes."],
+    };
+  return { kind: "send", verdict: proposed, body, reasons: [] };
+}

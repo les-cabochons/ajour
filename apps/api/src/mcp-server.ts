@@ -28,6 +28,8 @@ import {
   deckChatToolOutputSchema,
   deckClientDraftCommentInputSchema,
   deckClientDraftCommentOutputSchema,
+  deckProposeVerdictInputSchema,
+  deckProposeVerdictOutputSchema,
   deckClientToolInputSchemas,
   deckClientToolOutputSchemas,
   deckListPullRequestsInputSchema,
@@ -39,6 +41,7 @@ import {
   deckToolOutputSchemas,
   type DeckChatToolName,
   type DeckClientDraftCommentInput,
+  type DeckProposeVerdictInput,
   type DeckClientDraftCommentOutput,
   type DeckClientToolName,
   type DeckSubmitGuideInput,
@@ -103,6 +106,13 @@ export interface McpRequestContext {
    * pull request and head of each read. Without them it has no such tool.
    */
   deckClientReads?: DeckClientReads;
+  /**
+   * A review bot run's verdict, proposed by its tool (#988): recorded on
+   * the run, sent later by Ajour as the review policy allows.
+   */
+  reviewBotProposals?: {
+    propose(input: DeckProposeVerdictInput): Promise<void>;
+  };
   /** A client's draft comments (#982), which the window adds. */
   deckClientDrafts?: {
     add(
@@ -478,10 +488,13 @@ const TOOL_DESCRIPTIONS: Record<
   | "submit_guide"
   | DeckChatToolName
   | "list_pull_requests"
-  | "read_pull_request",
+  | "read_pull_request"
+  | "propose_verdict",
   string
 > = {
   // Deck's tools for a client the user created (#981).
+  propose_verdict:
+    "Proposes a review bot run's verdict, which Ajour sends as the user's review policy allows.",
   list_pull_requests:
     "The pull requests Deck lists, the user's review requests and their own: each one's `id`, repository, number, title, author, state, the `head` the last sync saw, and Deck's group. `needsMe` keeps the open ones on the user's plate. Pass `id` and `head` to the read tools.",
   read_pull_request:
@@ -932,7 +945,40 @@ function registerDeckClientTools(
   context: McpRequestContext,
   callOf: (extra: { requestId: unknown }) => ToolCall | undefined,
 ) {
-  const { deckClientReads, deckClientDrafts } = context;
+  const { deckClientReads, deckClientDrafts, reviewBotProposals } = context;
+  if (reviewBotProposals) {
+    server.registerTool(
+      "propose_verdict",
+      {
+        description:
+          "Only in a review the review bot started, whose prompt names its `review` id: proposes the review's verdict (approve, comment or request_changes) and a short summary, once you are done. Nothing is sent now: Ajour sends, after your thread ends, what the user's review policy allows.",
+        inputSchema: deckProposeVerdictInputSchema.shape,
+        outputSchema: deckProposeVerdictOutputSchema.shape,
+      },
+      async (input: unknown, extra: { requestId: unknown }) => {
+        const call = callOf(extra);
+        return withToolEvent(
+          "propose_verdict",
+          "write",
+          client,
+          context,
+          call,
+          async () => {
+            try {
+              await reviewBotProposals.propose(
+                input as DeckProposeVerdictInput,
+              );
+              return structuredResult({ recorded: true });
+            } catch (error) {
+              if (!(error instanceof DeckReadRefused)) throw error;
+              call?.unit.refuse("tool_refused");
+              return errorResult(error.message);
+            }
+          },
+        );
+      },
+    );
+  }
   if (deckClientDrafts) {
     server.registerTool(
       "add_draft_comment",

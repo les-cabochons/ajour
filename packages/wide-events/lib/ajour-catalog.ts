@@ -3565,6 +3565,29 @@ export const catalog = defineCatalog({
      * What the review policy reads of a pull request at a head (#986):
      * `not_held` when Deck can't read it at that head.
      */
+    /**
+     * The review bot's send (#988), as the window reports it: what went,
+     * and the rule of the review policy that decided it.
+     */
+    "review_bot.send": {
+      kinds: ["command", "job", "request"],
+      reasons: ["not_found", ...requestReasons],
+      fields: {
+        ...requestFields,
+        review_bot: {
+          outcome: operational<
+            | "approved"
+            | "commented"
+            | "changes_requested"
+            | "kept"
+            | "head_moved"
+            | "failed"
+          >(),
+          rule: operational<number>(),
+          handoff_id: operational(),
+        },
+      },
+    },
     "deck.review_facts": {
       kinds: ["command", "job", "request"],
       reasons: ["not_held", ...requestReasons],

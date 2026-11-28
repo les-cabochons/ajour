@@ -2,6 +2,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { deckPullRequestKey } from "../../../packages/shared/deck.ts";
 import { DECK_REVIEW_PROJECT_ID } from "../../../packages/shared/handoffs.ts";
@@ -306,6 +308,59 @@ describe("a review handoff", () => {
       expect(own.status).toBe(409);
       expect(own.body.error).toContain("makes its own worktree");
       expect(await api.starts()).toEqual([]);
+    },
+  );
+
+  it(
+    "asks a bot's tool for its verdict, records it for that run only, and keeps what Ajour sent (#988)",
+    { timeout: 60_000 },
+    async () => {
+      const api = await startReviewApi();
+      await api.chooseClone();
+      const started = await api.review({ bot: true });
+      expect(started.status).toBe(200);
+      const id = started.body.id as string;
+      const [start] = await api.starts();
+      expect(start!.prompt).toContain(
+        `propose_verdict tool once, with review "${id}"`,
+      );
+
+      await apiRequest(api.baseUrl, "/api/mcp/settings", { enabled: true });
+      const client = await apiRequest(api.baseUrl, "/api/mcp/clients", {
+        name: "Claude Code",
+      });
+      const agent = new Client({ name: "test-agent", version: "1.0.0" });
+      await agent.connect(
+        new StreamableHTTPClientTransport(new URL(`${api.baseUrl}/mcp/ajour`), {
+          requestInit: {
+            headers: { Authorization: `Bearer ${client.body.token as string}` },
+          },
+        }),
+      );
+      stops.push(() => agent.close());
+
+      const proposed = await agent.callTool({
+        name: "propose_verdict",
+        arguments: { review: id, verdict: "approve", summary: "Looks right." },
+      });
+      expect(proposed.isError).toBeFalsy();
+      const other = await agent.callTool({
+        name: "propose_verdict",
+        arguments: { review: "not-a-run", verdict: "approve" },
+      });
+      expect(other.isError).toBe(true);
+
+      const result = await apiRequest(
+        api.baseUrl,
+        `/api/deck/review-handoffs/${id}/result`,
+        { outcome: "commented", reasons: ["Touches Migrations"] },
+      );
+      expect(result.status).toBe(200);
+      expect(result.body.pullRequest).toMatchObject({
+        bot: true,
+        proposal: { verdict: "approve", summary: "Looks right." },
+        result: { outcome: "commented", reasons: ["Touches Migrations"] },
+      });
     },
   );
 });

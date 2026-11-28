@@ -1228,6 +1228,24 @@ export type DeckClientDraftCommentOutput = z.infer<
   typeof deckClientDraftCommentOutputSchema
 >;
 
+/**
+ * A review bot's tool proposes its verdict (#988): only for the bot's run
+ * it names, while it runs. Ajour sends what the user's review policy
+ * allows once the thread ends; nothing is sent now.
+ */
+export const deckProposeVerdictInputSchema = z.object({
+  /** The review's id, as the bot's prompt gives it. */
+  review: z.string().min(1).max(200),
+  verdict: z.enum(["approve", "comment", "request_changes"]),
+  summary: z.string().trim().max(65_536).optional(),
+});
+export type DeckProposeVerdictInput = z.infer<
+  typeof deckProposeVerdictInputSchema
+>;
+export const deckProposeVerdictOutputSchema = z.object({
+  recorded: z.literal(true),
+});
+
 /** A client's draft comment, as the local API hands it to the window. */
 export const DECK_CLIENT_DRAFT_COMMENT_TOOL = "deck_client_add_draft_comment";
 

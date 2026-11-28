@@ -216,6 +216,53 @@ export const handoffUpdateSchema = z
 export const readHandoffStatesResultSchema = z
   .array(handoffUpdateSchema)
   .max(1000);
+/** The verdicts a review can carry. */
+export const reviewVerdictSchema = z.enum([
+  "approve",
+  "comment",
+  "request_changes",
+]);
+export type ReviewVerdict = z.infer<typeof reviewVerdictSchema>;
+
+/** The verdict a review bot's tool proposed (#988): Ajour decides what goes. */
+export const reviewBotProposalSchema = z
+  .object({
+    verdict: reviewVerdictSchema,
+    summary: z.string().max(65_536).optional(),
+    at: z.number().finite(),
+  })
+  .strict();
+export type ReviewBotProposal = z.infer<typeof reviewBotProposalSchema>;
+
+/**
+ * What the review bot did once its thread ended (#988): the review it sent,
+ * that it kept the drafts, that the head moved, or why sending failed.
+ */
+export const reviewBotResultSchema = z
+  .object({
+    outcome: z.enum([
+      "approved",
+      "commented",
+      "changes_requested",
+      "kept",
+      "head_moved",
+      "failed",
+    ]),
+    /** Why an approval or request for changes went as a comment, or why it was kept. */
+    reasons: z.array(z.string().max(500)).max(20).optional(),
+    /** The rule that decided it, by its place in the policy, from 1. */
+    rule: z.number().int().positive().optional(),
+    error: z.string().max(2_000).optional(),
+    at: z.number().finite(),
+  })
+  .strict();
+export type ReviewBotResult = z.infer<typeof reviewBotResultSchema>;
+
+/** The window's word on a bot run's send (#988). */
+export const reviewBotResultRequestSchema = reviewBotResultSchema.omit({
+  at: true,
+});
+
 export const handoffRecordSchema = startHandoffResultSchema.extend({
   id,
   pluginId: id,
@@ -247,6 +294,10 @@ export const handoffRecordSchema = startHandoffResultSchema.extend({
       root: z.string().min(1).max(4_000),
       /** The review bot started it, not the user (#987). */
       bot: z.literal(true).optional(),
+      /** The verdict the bot's tool proposed with `propose_verdict` (#988). */
+      proposal: reviewBotProposalSchema.optional(),
+      /** What Ajour sent once the bot's thread ended (#988). */
+      result: reviewBotResultSchema.optional(),
     })
     .strict()
     .optional(),

@@ -23,8 +23,11 @@ export const THEN_LABELS: Record<ReviewBotRepository["then"], string> = {
   comment: "Send as Comment",
   verdict: "Send with the bot's verdict",
 };
-/** The choices of Then this Ajour offers. */
-const THEN_CHOICES: readonly ReviewBotRepository["then"][] = ["draft"];
+const THEN_CHOICES: readonly ReviewBotRepository["then"][] = [
+  "draft",
+  "comment",
+  "verdict",
+];
 
 const keyOf = (repository: {
   pluginId: string;
@@ -42,6 +45,8 @@ export function ReviewBotSetting() {
   const tools = useHandoffTools().filter((tool) => !tool.ownWorktree);
   const bots = state.deckReviewBots ?? [];
   const [adding, setAdding] = useState("");
+  /** The repository whose Then waits for the user to confirm the verdict. */
+  const [confirming, setConfirming] = useState<string>();
   const repositories = useMemo(() => {
     const seen = new Map<
       string,
@@ -132,11 +137,14 @@ export function ReviewBotSetting() {
                   <OptionSelect
                     label={`What the review bot does for ${name}`}
                     value={bot.then}
-                    onChange={(then) => update({ then })}
-                    options={(THEN_CHOICES.includes(bot.then)
-                      ? THEN_CHOICES
-                      : [...THEN_CHOICES, bot.then]
-                    ).map((value) => ({ value, label: THEN_LABELS[value] }))}
+                    onChange={(then) => {
+                      if (then === "verdict") setConfirming(keyOf(bot));
+                      else update({ then });
+                    }}
+                    options={THEN_CHOICES.map((value) => ({
+                      value,
+                      label: THEN_LABELS[value],
+                    }))}
                   />
                   <Button
                     variant="outline"
@@ -147,6 +155,37 @@ export function ReviewBotSetting() {
                     Remove
                   </Button>
                 </div>
+                {confirming === keyOf(bot) ? (
+                  <div
+                    role="alertdialog"
+                    aria-label={`Send with the bot's verdict for ${name}`}
+                    className="flex flex-col gap-2 pt-2"
+                  >
+                    <p className="text-sm">
+                      The bot will approve or request changes in your name when
+                      your review policy allows it. Without a MAY approve rule
+                      that matches, it sends comments only.
+                    </p>
+                    <div className="flex gap-2">
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          setConfirming(undefined);
+                          update({ then: "verdict" });
+                        }}
+                      >
+                        Send with the verdict
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setConfirming(undefined)}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
               </SettingRow>
             );
           })

@@ -10,6 +10,7 @@ import { selectVisiblePullRequests } from "@/domain/pull-requests/pull-request-l
 import { useCodeHostConnections } from "@/lib/code-host-connections";
 import { useHandoffs, useHandoffsReady } from "@/lib/handoffs";
 import { useLocalState } from "@/lib/local-hooks";
+import { sendBotReview } from "./review-bot-send";
 import { cloneSourceOf, startPullRequestReview } from "./review-start";
 
 /*
@@ -128,6 +129,40 @@ export function ReviewBotRunner() {
     botRecords,
     userDrafts,
   ]);
+
+  /** Bot runs whose review is being sent, by handoff id. */
+  const sending = useRef(new Set<string>());
+  // Once a bot's thread ended, Ajour sends its review as Then and the
+  // review policy say (#988). A failure waits for the user's Retry.
+  useEffect(() => {
+    if (!isDesktop() || !ready || !bots?.length) return;
+    for (const record of records) {
+      const run = record.pullRequest;
+      if (!run?.bot || run.result || sending.current.has(record.id)) continue;
+      if (record.state !== "done" && record.state !== "ready") continue;
+      const target = parseDeckPullRequestKey(run.key);
+      if (!target) continue;
+      const bot = bots.find(
+        (candidate) =>
+          candidate.pluginId === target.pluginId &&
+          candidate.connectionId === target.connectionId &&
+          candidate.repository.toLowerCase() ===
+            target.repository.toLowerCase(),
+      );
+      const pullRequest = (state.pullRequests ?? []).find(
+        (item) =>
+          item.pluginId === target.pluginId &&
+          item.connectionId === target.connectionId &&
+          item.facts.repository === target.repository &&
+          item.facts.number === target.number,
+      );
+      if (!bot || !pullRequest) continue;
+      sending.current.add(record.id);
+      void sendBotReview(record, pullRequest, bot)
+        .catch(() => undefined)
+        .finally(() => sending.current.delete(record.id));
+    }
+  }, [ready, bots, records, state.pullRequests]);
 
   return null;
 }

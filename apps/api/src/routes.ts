@@ -85,6 +85,11 @@ export const ROUTES = {
     path: "/api/deck/review-facts",
     name: "deck.review_facts",
   },
+  reviewBotResult: {
+    method: "POST",
+    path: "/api/deck/review-handoffs/:handoffId/result",
+    name: "review_bot.send",
+  },
   deckReviewHandoffStart: {
     method: "POST",
     path: "/api/deck/review-handoffs",
