@@ -105,6 +105,11 @@ export interface ReviewPolicyMatch {
   rule: ReviewPolicyRule;
   /** Its place in the list, from 1. */
   position: number;
+  /**
+   * A MUST NOT rule matched because Ajour couldn't read a fact one of its
+   * checks needs: missing data never allows what the rule forbids.
+   */
+  unread?: true;
 }
 
 export interface ReviewPolicyResult {
@@ -175,7 +180,12 @@ function holds(
 }
 
 /** A matching rule's checks as the Review view says them. */
-function describeMatch(rule: ReviewPolicyRule, facts: ReviewPolicyFacts) {
+function describeMatch(match: ReviewPolicyMatch, facts: ReviewPolicyFacts) {
+  const { rule } = match;
+  if (match.unread)
+    return [
+      `Ajour couldn't read what rule ${match.position} checks, so it holds.`,
+    ];
   return rule.when.map((check) => {
     if (check.kind === "risks" && !check.not) {
       const touched = (facts.risks ?? []).filter((risk) =>
@@ -189,27 +199,44 @@ function describeMatch(rule: ReviewPolicyRule, facts: ReviewPolicyFacts) {
       );
       return `Changes ${path}`;
     }
-    return `Rule ${rule.id}`;
+    return `Rule ${match.position}`;
   });
 }
 
 /**
- * Which rules match, in order, and the verdicts they allow. A rule
- * matches when every one of its checks holds; a check whose fact Ajour
- * couldn't read never holds, whether it says "is" or "is not".
+ * Whether a rule matches: every check holds. A check whose fact Ajour
+ * couldn't read holds for a MUST NOT rule and for none other, whether it
+ * says "is" or "is not", so missing data never allows a vote.
+ */
+function matchOf(
+  rule: ReviewPolicyRule,
+  position: number,
+  facts: ReviewPolicyFacts,
+): ReviewPolicyMatch | undefined {
+  const forbids = rule.outcome?.startsWith("must_not") ?? false;
+  let unread = false;
+  for (const check of rule.when) {
+    const result = holds(check, facts);
+    if (result === undefined) {
+      if (!forbids) return undefined;
+      unread = true;
+    } else if (check.not ? result : !result) return undefined;
+  }
+  return { rule, position, ...(unread ? { unread: true as const } : {}) };
+}
+
+/**
+ * Which rules match, in order, and the verdicts they allow (`matchOf`).
+ * MUST NOT beats MAY, and an approval needs a matching MAY approve.
  */
 export function evaluateReviewPolicy(
   rules: readonly ReviewPolicyRule[],
   facts: ReviewPolicyFacts,
 ): ReviewPolicyResult {
-  const matched = rules.flatMap((rule, index): ReviewPolicyMatch[] =>
-    rule.when.every((check) => {
-      const result = holds(check, facts);
-      return result !== undefined && (check.not ? !result : result);
-    })
-      ? [{ rule, position: index + 1 }]
-      : [],
-  );
+  const matched = rules.flatMap((rule, index): ReviewPolicyMatch[] => {
+    const match = matchOf(rule, index + 1, facts);
+    return match ? [match] : [];
+  });
   const first = (outcome: ReviewPolicyOutcome) =>
     matched.find((match) => match.rule.outcome === outcome);
   const blockApprove = first("must_not_approve");
@@ -231,7 +258,7 @@ export function evaluateReviewPolicy(
     },
     ...(Object.keys(decidedBy).length ? { decidedBy } : {}),
     reasons: blockApprove
-      ? describeMatch(blockApprove.rule, facts)
+      ? describeMatch(blockApprove, facts)
       : approve
         ? []
         : ["No rule allows the bot to approve this pull request."],

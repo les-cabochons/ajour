@@ -178,6 +178,8 @@ export function ReviewHandoffView({
             number: facts.number,
             ...reviewFactsOf(pullRequest),
             head,
+            // The API reads the description and fills it as the review starts.
+            description: "{{pr.description}}",
           },
           repoName: name,
           ...(await policyFor(head).then((reviewPolicy) =>
@@ -400,6 +402,13 @@ export function ReviewHandoffView({
           className="deck-view-group"
           aria-label={`Review prompt for ${prompt.tool.label}`}
         >
+          {hasSeenHandoffNotice(`review:${prompt.tool.key}`) ? null : (
+            <p className="deck-view-note">
+              {prompt.tool.label} receives this pull request's code at its head,
+              its description and its threads, and sends them to its model
+              provider. Ajour itself sends them nowhere else.
+            </p>
+          )}
           <Textarea
             rows={8}
             aria-label="Review prompt"

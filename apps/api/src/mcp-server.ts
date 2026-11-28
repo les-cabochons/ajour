@@ -494,7 +494,7 @@ const TOOL_DESCRIPTIONS: Record<
 > = {
   // Deck's tools for a client the user created (#981).
   propose_verdict:
-    "Proposes a review bot run's verdict, which Ajour sends as the user's review policy allows.",
+    "Only in a review the review bot started, whose prompt names its `review` id: proposes the review's verdict (approve, comment or request_changes) and a short summary, once you are done. Nothing is sent now: Ajour sends, after your thread ends, what the user's review policy allows.",
   list_pull_requests:
     "The pull requests Deck lists, the user's review requests and their own: each one's `id`, repository, number, title, author, state, the `head` the last sync saw, and Deck's group. `needsMe` keeps the open ones on the user's plate. Pass `id` and `head` to the read tools.",
   read_pull_request:
@@ -950,8 +950,7 @@ function registerDeckClientTools(
     server.registerTool(
       "propose_verdict",
       {
-        description:
-          "Only in a review the review bot started, whose prompt names its `review` id: proposes the review's verdict (approve, comment or request_changes) and a short summary, once you are done. Nothing is sent now: Ajour sends, after your thread ends, what the user's review policy allows.",
+        description: TOOL_DESCRIPTIONS.propose_verdict,
         inputSchema: deckProposeVerdictInputSchema.shape,
         outputSchema: deckProposeVerdictOutputSchema.shape,
       },

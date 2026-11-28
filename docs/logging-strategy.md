@@ -1151,8 +1151,6 @@ channel to read the event each emits.
 | `deck.chat`                          | command, request                        | route, client call                               |
 | `deck.clone_choose`                  | command, request, ipc                   | route, IPC channel, client call                  |
 | `deck.clone_forget`                  | command, request                        | route, client call                               |
-| `deck.review_facts`                  | command, job, request                   | route, client call                               |
-| `review_bot.send`                    | command, job, request                   | route, client call                               |
 | `deck.clone_kept`                    | job                                     | local API                                        |
 | `deck.clone_suggestions`             | command, request                        | route, client call                               |
 | `deck.clones`                        | command, request                        | route, client call                               |
@@ -1165,8 +1163,6 @@ channel to read the event each emits.
 | `deck.draft_comment_remove`          | command                                 | store command                                    |
 | `deck.draft_review_complete`         | command                                 | store command                                    |
 | `deck.draft_review_discard`          | command                                 | store command                                    |
-| `deck.review_policy_update`          | command                                 | store command                                    |
-| `deck.review_bots_update`            | command                                 | store command                                    |
 | `deck.draft_review_refresh`          | command                                 | store command                                    |
 | `deck.guide_build`                   | job                                     | local API                                        |
 | `deck.guide_read`                    | command, request                        | route, client call                               |
@@ -1174,6 +1170,9 @@ channel to read the event each emits.
 | `deck.open`                          | command, request                        | route, client call                               |
 | `deck.preload`                       | request, job                            | route, client call, renderer                     |
 | `deck.regroup`                       | command, request                        | route, client call                               |
+| `deck.review_bots_update`            | command                                 | store command                                    |
+| `deck.review_facts`                  | command, job, request                   | route, client call                               |
+| `deck.review_policy_update`          | command                                 | store command                                    |
 | `deck.review_submission_complete`    | command                                 | store command                                    |
 | `deck.review_submission_prepare`     | command                                 | store command                                    |
 | `deck.since_review`                  | command, request                        | route, client call                               |
@@ -1299,6 +1298,7 @@ channel to read the event each emits.
 | `repository_folder.list`             | request, command                        | route, client call                               |
 | `repository_folder.remove`           | request, command                        | route, client call                               |
 | `repository_folder.use`              | request, command                        | route, client call                               |
+| `review_bot.send`                    | command, job, request                   | route, client call                               |
 | `route.change`                       | navigation                              | renderer                                         |
 | `schema.list`                        | command, request                        | route, client call                               |
 | `settle_comment.send`                | job                                     | renderer                                         |

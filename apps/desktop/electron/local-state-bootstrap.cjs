@@ -39,6 +39,8 @@ const RECORD_COLLECTIONS = Object.freeze([
   "workItems",
   "pullRequests",
   "deckDraftReviews",
+  "deckReviewPolicy",
+  "deckReviewBots",
   "deckViewedMarks",
   "calendarDecisions",
   "calendarEventRules",

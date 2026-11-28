@@ -3,13 +3,14 @@ import { parseDeckPullRequestKey, repositoryName } from "@ajour/shared/deck";
 import { showErrorToast } from "@/components/ui/toast";
 import {
   reviewBotRuns,
+  reviewBotSends,
   type ReviewBotRecord,
   type ReviewBotTarget,
 } from "@/domain/deck/review-bot";
 import { selectVisiblePullRequests } from "@/domain/pull-requests/pull-request-lifecycle";
 import { useCodeHostConnections } from "@/lib/code-host-connections";
 import { useHandoffs, useHandoffsReady } from "@/lib/handoffs";
-import { useLocalState } from "@/lib/local-hooks";
+import { useReviewBotState } from "@/lib/local-hooks";
 import { sendBotReview } from "./review-bot-send";
 import { cloneSourceOf, startPullRequestReview } from "./review-start";
 
@@ -26,7 +27,8 @@ const isDesktop = () =>
   typeof window !== "undefined" && Boolean(window.ajourDesktop);
 
 export function ReviewBotRunner() {
-  const state = useLocalState();
+  // Only the four fields it reads: the shell re-renders it on nothing else.
+  const state = useReviewBotState();
   const records = useHandoffs();
   const ready = useHandoffsReady();
   const { overview } = useCodeHostConnections();
@@ -136,28 +138,16 @@ export function ReviewBotRunner() {
   // review policy say (#988). A failure waits for the user's Retry.
   useEffect(() => {
     if (!isDesktop() || !ready || !bots?.length) return;
-    for (const record of records) {
-      const run = record.pullRequest;
-      if (!run?.bot || run.result || sending.current.has(record.id)) continue;
-      if (record.state !== "done" && record.state !== "ready") continue;
-      const target = parseDeckPullRequestKey(run.key);
-      if (!target) continue;
-      const bot = bots.find(
-        (candidate) =>
-          candidate.pluginId === target.pluginId &&
-          candidate.connectionId === target.connectionId &&
-          candidate.repository.toLowerCase() ===
-            target.repository.toLowerCase(),
-      );
-      const pullRequest = (state.pullRequests ?? []).find(
-        (item) =>
-          item.pluginId === target.pluginId &&
-          item.connectionId === target.connectionId &&
-          item.facts.repository === target.repository &&
-          item.facts.number === target.number,
-      );
-      if (!bot || !pullRequest) continue;
+    const sends = reviewBotSends({
+      records,
+      bots,
+      pullRequests: state.pullRequests ?? [],
+    });
+    for (const { record, bot, pullRequest } of sends) {
+      if (sending.current.has(record.id)) continue;
       sending.current.add(record.id);
+      // sendBotReview reports its own failure on the run, which the
+      // Review view shows with Retry.
       void sendBotReview(record, pullRequest, bot)
         .catch(() => undefined)
         .finally(() => sending.current.delete(record.id));

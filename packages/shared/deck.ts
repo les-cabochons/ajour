@@ -1107,6 +1107,8 @@ export const deckListPullRequestsInputSchema = z.object({
   needsMe: z.boolean().optional(),
   /** Only this repository's, such as `acme/billing-api`. */
   repository: z.string().trim().min(1).max(240).optional(),
+  /** Only this code host connection's, by its name as Settings shows it. */
+  connection: z.string().trim().min(1).max(200).optional(),
 });
 export type DeckListPullRequestsInput = z.infer<
   typeof deckListPullRequestsInputSchema

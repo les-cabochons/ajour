@@ -40,13 +40,17 @@ export function listPullRequestsForAgent(
   input: DeckListPullRequestsInput,
 ): DeckListedPullRequest[] {
   const repository = input.repository?.toLowerCase();
+  const connection = input.connection?.toLowerCase();
   return items
     .map((item) => ({ item, group: groupOf(item, now) }))
     .filter(
       ({ item, group }) =>
         (!input.needsMe || group === "active") &&
         (repository === undefined ||
-          item.facts.repository.toLowerCase() === repository),
+          item.facts.repository.toLowerCase() === repository) &&
+        (connection === undefined ||
+          item.connectionLabel.toLowerCase() === connection ||
+          item.connectionId === input.connection),
     )
     .sort(
       (a, b) =>

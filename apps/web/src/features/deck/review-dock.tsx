@@ -6,6 +6,7 @@ import {
   RiDiscussLine as ThreadsIcon,
   RiPulseLine as StatusIcon,
   RiPushpinLine as Pin,
+  RiErrorWarningFill as NeedsYouIcon,
   RiRobot2Line as ReviewIcon,
 } from "@remixicon/react";
 import { SidePanel } from "@/components/side-panel";
@@ -287,12 +288,13 @@ export function ReviewDock({
         >
           <ReviewIcon aria-hidden="true" />
           <span className="deck-dock-launcher-name">Review</span>
-          {review.mark ? (
-            <span
-              className="deck-dock-review-mark"
-              data-mark={review.mark}
+          {review.mark === "needs-you" ? (
+            <NeedsYouIcon
+              className="deck-dock-review-needs-you"
               aria-hidden="true"
             />
+          ) : review.mark === "working" ? (
+            <span className="deck-dock-review-mark" aria-hidden="true" />
           ) : null}
         </Launcher>
       ) : null}

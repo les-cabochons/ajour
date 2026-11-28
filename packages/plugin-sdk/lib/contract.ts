@@ -776,12 +776,12 @@ export type WriteDescriptionRequest = {
 };
 
 export type WriteDescriptionResult = {
+  outcome: "written" | "conflict";
   description: {
     text: string;
     lost?: string[] | undefined;
     cut?: boolean | undefined;
   };
-  outcome: "written" | "conflict";
 };
 
 /** Needs `connector.itemTypes`. A request type without `sourceId` has no synced item yet. */
@@ -817,6 +817,7 @@ export type CodeHostOperations = {
           displayName?: string | undefined;
           avatarUrl?: string | undefined;
         };
+        repository: string;
         comments: {
           id: string;
           createdAt: number;
@@ -829,7 +830,6 @@ export type CodeHostOperations = {
           mentionsViewer: boolean;
           threadId?: string | undefined;
         }[];
-        repository: string;
         draft: boolean;
         viewerIsAuthor: boolean;
         headSha: string;
@@ -841,28 +841,28 @@ export type CodeHostOperations = {
         }[];
         reviews: {
           id: string;
+          verdict: "approved" | "commented" | "changes_requested" | "dismissed";
           author: {
             login: string;
             isBot: boolean;
             displayName?: string | undefined;
             avatarUrl?: string | undefined;
           };
-          verdict: "approved" | "changes_requested" | "commented" | "dismissed";
           submittedAt: number;
           mentionsViewer?: boolean | undefined;
         }[];
         checks: "none" | "pending" | "success" | "failure";
         mergeability: "unknown" | "mergeable" | "conflicting";
-        closedAt?: number | undefined;
-        baseRef?: string | undefined;
-        headRef?: string | undefined;
-        baseSha?: string | undefined;
         repositoryIdentity?:
           | {
               cloneUrls: string[];
-              source?: { repository: string; cloneUrls: string[] } | undefined;
+              source?: { cloneUrls: string[]; repository: string } | undefined;
             }
           | undefined;
+        headRef?: string | undefined;
+        closedAt?: number | undefined;
+        baseRef?: string | undefined;
+        baseSha?: string | undefined;
         lastPushActor?:
           | {
               login: string;
@@ -892,7 +892,7 @@ export type CodeHostOperations = {
                 displayName?: string | undefined;
                 avatarUrl?: string | undefined;
               };
-              vote: "none" | "rejected" | "approved" | "changes_requested";
+              vote: "approved" | "changes_requested" | "none" | "rejected";
               required?: boolean | undefined;
             }[]
           | undefined;
@@ -947,7 +947,7 @@ export type CodeHostOperations = {
           body: string;
           updatedAt?: number | undefined;
         }[];
-        side: "base" | "head";
+        side: "head" | "base";
         resolved: boolean;
         outdated: boolean;
         line?: number | undefined;
@@ -971,6 +971,8 @@ export type CodeHostOperations = {
             id: string;
             createdAt: number;
             kind: "review";
+            verdict:
+              "approved" | "commented" | "changes_requested" | "dismissed";
             author: {
               login: string;
               isBot: boolean;
@@ -978,8 +980,6 @@ export type CodeHostOperations = {
               avatarUrl?: string | undefined;
             };
             body: string;
-            verdict:
-              "approved" | "changes_requested" | "commented" | "dismissed";
           }
         | {
             createdAt: number;
@@ -1052,10 +1052,10 @@ export type CodeHostOperations = {
   readonly browsePullRequests: {
     request: {
       state: "closed" | "all" | "merged" | "open";
-      cursor?: string | undefined;
       author?: string | undefined;
-      text?: string | undefined;
       repository?: string | undefined;
+      cursor?: string | undefined;
+      text?: string | undefined;
     };
     result: {
       items: {
@@ -1082,15 +1082,15 @@ export type CodeHostOperations = {
   readonly submitReview: {
     request: {
       number: number;
+      verdict: "approve" | "comment" | "request_changes";
+      repository: string;
       comments: {
         path: string;
         body: string;
-        side: "base" | "head";
+        side: "head" | "base";
         line: number;
         startLine?: number | undefined;
       }[];
-      verdict: "comment" | "approve" | "request_changes";
-      repository: string;
       headSha: string;
       body?: string | undefined;
       submissionId?: string | undefined;
@@ -1107,13 +1107,13 @@ export type CodeHostOperations = {
   readonly postComment: {
     request: {
       number: number;
-      body: string;
       repository: string;
+      body: string;
       anchor?:
         | {
             path: string;
             headSha: string;
-            side: "base" | "head";
+            side: "head" | "base";
             line: number;
             startLine?: number | undefined;
           }
@@ -1128,8 +1128,8 @@ export type CodeHostOperations = {
     request: {
       number: number;
       threadId: string;
-      body: string;
       repository: string;
+      body: string;
       submissionId?: string | undefined;
       firstTriedAt?: number | undefined;
     };
@@ -1137,7 +1137,7 @@ export type CodeHostOperations = {
       { uncertain: true } | { commentId: string; url?: string | undefined };
   };
   readonly deleteComment: {
-    request: { number: number; commentId: string; repository: string };
+    request: { number: number; repository: string; commentId: string };
     result: { deleted: true };
   };
   readonly setThreadResolved: {
@@ -1171,8 +1171,8 @@ export type CodeHostOperations = {
   readonly mergePullRequest: {
     request: {
       number: number;
-      method: "merge" | "squash" | "rebase";
       repository: string;
+      method: "merge" | "squash" | "rebase";
       headSha: string;
       commitTitle?: string | undefined;
       commitMessage?: string | undefined;

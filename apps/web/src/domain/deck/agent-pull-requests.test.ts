@@ -117,5 +117,12 @@ describe("the pull requests an agent lists (#981)", () => {
         (item) => item.number,
       ),
     ).toEqual([5]);
+    expect(
+      listPullRequestsForAgent(
+        [...items, pullRequest(6, { connectionLabel: "Home" })],
+        NOW,
+        { connection: "home" },
+      ).map((item) => item.number),
+    ).toEqual([6]);
   });
 });

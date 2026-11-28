@@ -70,7 +70,12 @@ export async function sendBotReview(
     currentHead: pullRequest.facts.headSha,
     proposal: run.proposal,
     policy,
-    ownDrafts: draft?.comments.some((comment) => !comment.source) ?? false,
+    // Only what this run's thread added is the bot's: anything the user
+    // wrote, or a tool added before the run started, keeps it a draft.
+    ownDrafts:
+      draft?.comments.some(
+        (comment) => !comment.source || comment.createdAt < record.startedAt,
+      ) ?? false,
   });
   if (plan.kind === "keep") {
     await report(record, {

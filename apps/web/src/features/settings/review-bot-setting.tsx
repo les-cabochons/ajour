@@ -42,7 +42,9 @@ const keyOf = (repository: {
 
 export function ReviewBotSetting() {
   const state = useLocalState();
-  const tools = useHandoffTools();
+  // The bot sends once its thread ends, which only a tool that reports its
+  // state ever says.
+  const tools = useHandoffTools().filter((tool) => tool.followsState);
   const bots = state.deckReviewBots ?? [];
   const [adding, setAdding] = useState("");
   /** The repository whose Then waits for the user to confirm the verdict. */

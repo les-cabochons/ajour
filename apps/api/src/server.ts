@@ -181,6 +181,7 @@ import {
   deckPreloadRequestSchema,
   deckSinceReviewRequestSchema,
   parseDeckPullRequestKey,
+  repositoryName,
   type DeckCacheStorage,
   type DeckPullRequestSource,
 } from "../../../packages/shared/deck.ts";
@@ -2031,12 +2032,19 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     storage,
     worktreesFolder: deckWorktreesFolder,
     // A review thread still at work keeps its worktree (#984).
-    inUse: async (root) =>
-      (await storage.listHandoffs()).some(
+    inUse: async (root) => {
+      const same = (left: string, right: string) =>
+        process.platform === "win32"
+          ? path.resolve(left).toLowerCase() ===
+            path.resolve(right).toLowerCase()
+          : path.resolve(left) === path.resolve(right);
+      return (await storage.listHandoffs()).some(
         (handoff) =>
-          handoff.pullRequest?.root === root &&
+          handoff.pullRequest !== undefined &&
+          same(handoff.pullRequest.root, root) &&
           (handoff.state === "working" || handoff.state === "needs-you"),
-      ),
+      );
+    },
     // An earlier run's worktrees of entries the cache still holds stay.
     liveEntries: async () =>
       (await deckService.cache.keys()).map((key) => ({
@@ -3009,6 +3017,8 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             ? { ...pullRequest, result: { ...payload, at: Date.now() } }
             : undefined,
       );
+      const proposed = record?.pullRequest?.proposal?.verdict;
+      if (proposed) unit.set({ review_bot: { proposed } });
       if (!record) {
         unit.refuse("not_found");
         writeJson(response, 404, { error: "No review bot run of that id." });
@@ -3078,8 +3088,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         );
         return;
       }
-      const repositoryName =
-        source.repository.split("/").at(-1) ?? source.repository;
+      const shortName = repositoryName(source.repository);
       const prepared = await deckClones.prepare({
         pluginId: source.pluginId,
         connectionId: source.connectionId,
@@ -3092,7 +3101,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       if (prepared.state === "not_chosen") {
         refuse(
           409,
-          `Choose your clone of ${repositoryName} first.`,
+          `Choose your clone of ${shortName} first.`,
           "clone_not_chosen",
         );
         return;
@@ -3110,7 +3119,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       if (clone?.environment.kind === "wsl") {
         refuse(
           409,
-          `Your clone of ${repositoryName} is in WSL, where Ajour can't start a review yet. Choose a clone on this computer.`,
+          `Your clone of ${shortName} is in WSL, where Ajour can't start a review yet. Choose a clone on this computer.`,
           "clone_unavailable",
         );
         return;
@@ -3130,11 +3139,14 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       const description = await deckConversation(source)
         .then((conversation) => conversation.description)
         .catch(() => undefined);
-      const ref = `${repositoryName}#${source.number}`;
+      const ref = `${shortName}#${source.number}`;
       let prompt: string;
       try {
         prompt =
-          payload.promptOverride ??
+          payload.promptOverride?.replaceAll(
+            "{{pr.description}}",
+            description ?? "",
+          ) ??
           fillReviewPrompt(templates.review, {
             pullRequest: {
               id: payload.pullRequest,
@@ -3148,7 +3160,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
               head: payload.head,
               ...(description ? { description } : {}),
             },
-            repoName: repositoryName,
+            repoName: shortName,
             ...(payload.reviewPolicy
               ? { reviewPolicy: payload.reviewPolicy }
               : {}),

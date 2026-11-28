@@ -3560,14 +3560,10 @@ export const catalog = defineCatalog({
         deck: { clone_count: operational<number>() },
       },
     },
-    /** The user forgot a repository's clone. */
-    /**
-     * What the review policy reads of a pull request at a head (#986):
-     * `not_held` when Deck can't read it at that head.
-     */
     /**
      * The review bot's send (#988), as the window reports it: what went,
-     * and the rule of the review policy that decided it.
+     * what the bot proposed, and the rule of the review policy that
+     * decided it.
      */
     "review_bot.send": {
       kinds: ["command", "job", "request"],
@@ -3584,15 +3580,22 @@ export const catalog = defineCatalog({
             | "failed"
           >(),
           rule: operational<number>(),
+          /** The verdict the bot's tool proposed, if any. */
+          proposed: operational<"approve" | "comment" | "request_changes">(),
           handoff_id: operational(),
         },
       },
     },
+    /**
+     * What the review policy reads of a pull request at a head (#986):
+     * `not_held` when Deck can't read it at that head.
+     */
     "deck.review_facts": {
       kinds: ["command", "job", "request"],
       reasons: ["not_held", ...requestReasons],
       fields: { ...requestFields },
     },
+    /** The user forgot a repository's clone. */
     "deck.clone_forget": {
       kinds: ["command", "request"],
       reasons: ["not_found", ...requestReasons],

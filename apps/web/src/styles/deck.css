@@ -2036,8 +2036,11 @@
     background: var(--success);
   }
 
-  .deck-dock-review-mark[data-mark="needs-you"] {
-    background: var(--warning);
+  .deck-dock-review-needs-you {
+    width: 0.875rem;
+    height: 0.875rem;
+    flex: none;
+    color: var(--warning);
   }
 
   .deck-review-handoff {

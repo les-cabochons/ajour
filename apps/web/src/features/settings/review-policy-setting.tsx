@@ -453,7 +453,8 @@ export function ReviewPolicySetting() {
         What the review bot may send, rule by rule. Ajour enforces the checks
         and outcomes; the bot follows the instructions, written with MUST,
         SHOULD and MAY. A MUST NOT beats a MAY whatever the order, and the bot
-        approves nothing no rule allows. A fact Ajour can't read meets no check.
+        approves nothing no rule allows. A fact Ajour can't read meets a MUST
+        NOT rule's check and no other, so missing data never allows a vote.
       </p>
       {draft.map((rule, index) => (
         <RuleEditor

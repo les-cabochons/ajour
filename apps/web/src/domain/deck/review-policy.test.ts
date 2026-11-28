@@ -109,6 +109,16 @@ describe("the review policy (#986)", () => {
     );
   });
 
+  it("lets a MUST NOT rule match when its fact is unknown, so missing data never allows an approval", () => {
+    const unread = { ...facts, risks: undefined, paths: undefined };
+    const result = evaluateReviewPolicy([migrations, dependabot], unread);
+    expect(result.allowed.approve).toBe(false);
+    expect(result.decidedBy?.approve).toBe("migrations");
+    expect(result.reasons).toContain(
+      "Ajour couldn't read what rule 1 checks, so it holds.",
+    );
+  });
+
   it("keeps the other verdicts and sending unless a rule takes them away", () => {
     const quiet = evaluateReviewPolicy(
       [

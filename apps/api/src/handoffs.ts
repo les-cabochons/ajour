@@ -661,8 +661,8 @@ export class Handoffs {
   /**
    * Starts a review handoff (#984): a pull request's review, in the Deck
    * worktree at its head that `folder` names. The caller filled the
-   * prompt and made the folder. A tool that makes its own worktree can't
-   * review at a head Ajour checked out, so it is refused.
+   * prompt and made the folder. A tool that makes its own worktree gets
+   * no branch and no source, as under Main folder, so it starts there too.
    */
   async startReview(input: {
     /** The handoff's id, when the prompt had to name it, as a bot's does. */

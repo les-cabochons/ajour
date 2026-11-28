@@ -4,6 +4,7 @@ import {
   normalizeReviewBots,
   reviewBotRuns,
   reviewBotSendPlan,
+  reviewBotSends,
   type ReviewBotRecord,
   type ReviewBotRepository,
 } from "./review-bot";
@@ -266,5 +267,44 @@ describe("what the review bot sends once its thread ends (#988)", () => {
       kind: "keep",
       outcome: "head_moved",
     });
+  });
+});
+
+describe("the review bot's runs to send (#988)", () => {
+  const run = (
+    state: "done" | "ready" | "working",
+    patch: Record<string, unknown> = {},
+  ) => ({
+    id: `h-${state}`,
+    state,
+    pullRequest: {
+      key: JSON.stringify(["deck", "github", "work", "acme/api", 1]),
+      head: "head-1",
+      bot: true as const,
+      ...patch,
+    },
+  });
+
+  it("sends a bot run once its thread is done or ready, and none with a result, the user's own or another repository's", () => {
+    const sends = reviewBotSends({
+      bots: [bot],
+      pullRequests: [pullRequest(1)],
+      records: [
+        run("done"),
+        run("ready"),
+        run("working"),
+        run("done", { result: { outcome: "kept", at: 1 } }),
+        run("done", { bot: undefined }),
+        {
+          ...run("done"),
+          pullRequest: {
+            ...run("done").pullRequest,
+            key: JSON.stringify(["deck", "github", "work", "acme/web", 1]),
+          },
+        },
+      ],
+    });
+    expect(sends.map((send) => send.record.state)).toEqual(["done", "ready"]);
+    expect(sends[0]!.pullRequest.facts.number).toBe(1);
   });
 });

@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { parseDeckPullRequestKey } from "@ajour/shared/deck";
+import type { Handoff } from "@ajour/shared/handoffs";
 import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
 
 /*
@@ -40,7 +42,7 @@ export interface ReviewBotTarget {
 export interface ReviewBotRecord {
   pullRequest: ReviewBotTarget;
   head: string;
-  state: string;
+  state: Handoff["state"];
 }
 
 export interface ReviewBotRun {
@@ -205,4 +207,44 @@ export function reviewBotSendPlan({
       reasons: ["The review policy doesn't allow requesting changes."],
     };
   return { kind: "send", verdict: proposed, body, reasons: [] };
+}
+
+/** A review handoff record, as far as the bot reads it. */
+export interface ReviewBotRunRecord {
+  id: string;
+  state: Handoff["state"];
+  pullRequest?: {
+    key: string;
+    head: string;
+    bot?: true;
+    result?: unknown;
+  };
+}
+
+/**
+ * The bot's runs whose review Ajour sends now (#988): their thread is Done
+ * or Ready, nothing was sent for them yet, and the bot is still on for the
+ * repository of a pull request Deck lists. A failed send waits for Retry.
+ */
+export function reviewBotSends<Run extends ReviewBotRunRecord>({
+  records,
+  bots,
+  pullRequests,
+}: {
+  records: readonly Run[];
+  bots: readonly ReviewBotRepository[];
+  pullRequests: readonly LocalPullRequest[];
+}): { record: Run; bot: ReviewBotRepository; pullRequest: LocalPullRequest }[] {
+  return records.flatMap((record) => {
+    const run = record.pullRequest;
+    if (!run?.bot || run.result) return [];
+    if (record.state !== "done" && record.state !== "ready") return [];
+    const target = parseDeckPullRequestKey(run.key);
+    if (!target) return [];
+    const bot = bots.find((candidate) => sameRepository(candidate, target));
+    const pullRequest = pullRequests.find((item) =>
+      samePullRequest(targetOf(item), target),
+    );
+    return bot && pullRequest ? [{ record, bot, pullRequest }] : [];
+  });
 }

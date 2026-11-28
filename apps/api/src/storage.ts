@@ -1835,11 +1835,6 @@ export class AppApiStorage {
     });
   }
   /**
-   * Saves refreshed states. A handoff done or gone for 24 hours has its hook
-   * token revoked first, so no refresh can bring the token back with it, and
-   * so does one that becomes `started`, whose state nothing reads.
-   */
-  /**
    * Changes a review handoff's pull request part (#988), such as the bot's
    * proposal or what Ajour sent. Undefined when the record is gone or
    * isn't a review, or `change` keeps it as it is.
@@ -1867,6 +1862,11 @@ export class AppApiStorage {
     });
   }
 
+  /**
+   * Saves refreshed states. A handoff done or gone for 24 hours has its hook
+   * token revoked first, so no refresh can bring the token back with it, and
+   * so does one that becomes `started`, whose state nothing reads.
+   */
   async updateHandoffs(
     updates: HostHandoffUpdate[],
     now: number,

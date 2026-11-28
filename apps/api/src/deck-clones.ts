@@ -1040,13 +1040,17 @@ export function createDeckClones(options: DeckClonesOptions) {
     const hold = (id: string) => {
       if (!ours.has(id)) held.add(id);
     };
+    const busy = new Set<string>();
     try {
       for (const tree of await worktreesOf(opened.git)) {
         // Only a direct child of the worktrees folder named like Deck's.
         const folder = normalized(opened, tree.folder);
         const id = idIn(opened, folder);
         if (!id) continue;
-        if (liveIds.has(id)) {
+        // A review thread still at work keeps its worktree (#984), and the
+        // worktree its ref.
+        if (liveIds.has(id) || (await options.inUse?.(folder))) {
+          busy.add(id);
           hold(id);
           continue;
         }
@@ -1058,7 +1062,7 @@ export function createDeckClones(options: DeckClonesOptions) {
       );
       for (const ref of refs.split(/\r?\n/).filter(Boolean)) {
         const id = /^refs\/ajour\/deck\/([0-9a-f]+)\/head$/.exec(ref)?.[1];
-        if (id && liveIds.has(id)) {
+        if (id && (liveIds.has(id) || busy.has(id))) {
           hold(id);
           continue;
         }
