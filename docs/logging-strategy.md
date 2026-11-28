@@ -1151,6 +1151,7 @@ channel to read the event each emits.
 | `deck.chat`                          | command, request                        | route, client call                               |
 | `deck.clone_choose`                  | command, request, ipc                   | route, IPC channel, client call                  |
 | `deck.clone_forget`                  | command, request                        | route, client call                               |
+| `deck.review_facts`                  | command, job, request                   | route, client call                               |
 | `deck.clone_kept`                    | job                                     | local API                                        |
 | `deck.clone_suggestions`             | command, request                        | route, client call                               |
 | `deck.clones`                        | command, request                        | route, client call                               |
@@ -1163,6 +1164,7 @@ channel to read the event each emits.
 | `deck.draft_comment_remove`          | command                                 | store command                                    |
 | `deck.draft_review_complete`         | command                                 | store command                                    |
 | `deck.draft_review_discard`          | command                                 | store command                                    |
+| `deck.review_policy_update`          | command                                 | store command                                    |
 | `deck.draft_review_refresh`          | command                                 | store command                                    |
 | `deck.guide_build`                   | job                                     | local API                                        |
 | `deck.guide_read`                    | command, request                        | route, client call                               |

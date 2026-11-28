@@ -15,6 +15,7 @@ import {
   handoffEnabledToolsSchema,
   handoffToolConnectionsSchema,
   handoffToolSwitchSchema,
+  type DeckReviewHandoffStart,
   type HandoffStartRoute,
   type HandoffToolConnections,
 } from "@ajour/shared/handoffs";
@@ -221,6 +222,7 @@ import {
   deckOpenedPullRequestSchema,
   deckRegroupResponseSchema,
   deckPreloadResultSchema,
+  deckReviewFactsSchema,
   deckSinceReviewSchema,
   type DeckAskRequest,
   type DeckChatRequest,
@@ -230,6 +232,7 @@ import {
   type DeckGuideRequest,
   type DeckOpenRequest,
   type DeckRegroupRequest,
+  type DeckReviewFactsRequest,
   type DeckSinceReviewRequest,
 } from "@ajour/shared/deck";
 import {
@@ -493,6 +496,34 @@ export function forgetDeckClone(repository: DeckConsentRevokeRequest) {
       body: JSON.stringify(repository),
     },
     deckClonesSchema,
+  );
+}
+
+/** What the review policy reads of a pull request at a head (#986). */
+export function readDeckReviewFacts(request: DeckReviewFactsRequest) {
+  return appApiRequest(
+    "readDeckReviewFacts",
+    "/api/deck/review-facts",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    },
+    deckReviewFactsSchema,
+  );
+}
+
+/** Hands a pull request to a handoff tool for a review (#984). */
+export function startReviewHandoff(request: DeckReviewHandoffStart) {
+  return appApiRequest(
+    "startReviewHandoff",
+    "/api/deck/review-handoffs",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    },
+    handoffRecordSchema,
   );
 }
 

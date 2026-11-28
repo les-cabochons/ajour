@@ -92,6 +92,8 @@ export const APP_API_CLIENT = {
   chooseDeckCloneFolder: "deck.clone_choose",
   getDeckClones: "deck.clones",
   forgetDeckClone: "deck.clone_forget",
+  readDeckReviewFacts: "deck.review_facts",
+  startReviewHandoff: "handoff.start",
   cancelAgentTurn: "agent_turn.cancel",
   getProjectDataShapePlugins: "schema.list",
   exportProjectsWithDataShape: "project.export",

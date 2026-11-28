@@ -426,6 +426,11 @@ export const deckReviewHandoffStartSchema = z
       })
       .strict(),
     promptOverride: z.string().min(1).max(1_048_576).optional(),
+    /**
+     * The review policy's instructions for this pull request (#986), which
+     * fill `{{review.policy}}`: the window keeps the policy.
+     */
+    reviewPolicy: z.string().max(65_536).optional(),
   })
   .strict();
 export type DeckReviewHandoffStart = z.infer<

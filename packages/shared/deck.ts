@@ -1237,3 +1237,41 @@ export const deckClientDraftCommentCallSchema = deckDraftCommentCallSchema.omit(
 export type DeckClientDraftCommentCall = z.infer<
   typeof deckClientDraftCommentCallSchema
 >;
+
+/**
+ * What the review policy reads of a pull request at a head (#986), from
+ * what Deck holds: the summary's rules, never an agent's regroup, and the
+ * diff. `kinds` and `risks` are null while the guide isn't built.
+ */
+export const deckReviewFactsRequestSchema = z.object({
+  pullRequest: z.string().min(1).max(2_000),
+  head: z.string().trim().min(1).max(120),
+});
+export type DeckReviewFactsRequest = z.infer<
+  typeof deckReviewFactsRequestSchema
+>;
+
+export const deckReviewFactsSchema = z.object({
+  kinds: z.array(deckChangeKindSchema).nullable(),
+  /** The risky areas the rules found: `migrations`, `auth`, `deletion`, `concurrency`. */
+  risks: z.array(z.string()).nullable(),
+  /** Every changed file's path, and a renamed file's earlier path too. */
+  paths: z.array(z.string()),
+  /** Added and removed lines, over every hunk. */
+  changedLines: z.number().int().nonnegative(),
+});
+export type DeckReviewFacts = z.infer<typeof deckReviewFactsSchema>;
+
+/** Added and removed lines of a diff, over every hunk's patch. */
+export function deckChangedLineCount(diff: DeckPullRequestDiff): number {
+  let count = 0;
+  for (const file of diff.files) {
+    for (const hunk of file.hunks) {
+      for (const line of hunk.patch.split("\n")) {
+        if (line.startsWith("+++") || line.startsWith("---")) continue;
+        if (line.startsWith("+") || line.startsWith("-")) count++;
+      }
+    }
+  }
+  return count;
+}

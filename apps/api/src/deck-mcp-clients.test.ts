@@ -376,4 +376,27 @@ describe("Deck's reads for a client the user created", () => {
       expect(window.calls).toHaveLength(1);
     },
   );
+
+  it(
+    "answers the review policy's facts of a pull request at a head (#986)",
+    { timeout: 20_000 },
+    async () => {
+      const api = await startClientApi();
+      const facts = await apiRequest(api.baseUrl, "/api/deck/review-facts", {
+        pullRequest: api.pullRequest,
+        head: HEAD,
+      });
+      expect(facts.status).toBe(200);
+      expect(facts.body).toMatchObject({
+        paths: ["src/api.ts"],
+        changedLines: 2,
+      });
+
+      const stale = await apiRequest(api.baseUrl, "/api/deck/review-facts", {
+        pullRequest: api.pullRequest,
+        head: "0000000",
+      });
+      expect(stale.status).toBe(409);
+    },
+  );
 });

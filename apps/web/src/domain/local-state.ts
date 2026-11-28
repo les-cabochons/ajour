@@ -20,6 +20,7 @@ import type {
 import type { PriorityLevel } from "@/domain/backlog/priority";
 import type { LocalProjectIcon } from "@/domain/projects/project-icon";
 import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
+import type { ReviewPolicyRule } from "@/domain/deck/review-policy";
 import type { DeckDraftReview } from "@/domain/deck/draft-review";
 import type { DeckViewedMarks } from "@/domain/deck/viewed-marks";
 
@@ -1112,6 +1113,11 @@ export interface LocalAppState {
    * its draft. See `domain/deck/draft-review.ts`.
    */
   deckDraftReviews?: DeckDraftReview[];
+  /**
+   * The review policy (#986): the ordered rules that gate what the review
+   * bot sends. Kept on this computer. See `domain/deck/review-policy.ts`.
+   */
+  deckReviewPolicy?: ReviewPolicyRule[];
   /**
    * Deck's viewed marks, one entry per pull request with hunks marked
    * viewed, dropped once the pull request leaves the list. See

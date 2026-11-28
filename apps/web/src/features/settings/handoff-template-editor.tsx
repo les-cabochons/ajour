@@ -17,6 +17,12 @@ import {
   type ReviewTemplateContext,
 } from "@ajour/shared/handoff-templates";
 import { deckPullRequestKey } from "@ajour/shared/deck";
+import {
+  evaluateReviewPolicy,
+  reviewPolicyFactsOf,
+  reviewPolicyInstructions,
+  type ReviewPolicyRule,
+} from "@/domain/deck/review-policy";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -374,8 +380,11 @@ export function PluginHandoffTemplates({ pluginId }: { pluginId: string }) {
     });
   }, [state.workItems, state.projects]);
   const pullRequests = useMemo(
-    () => (state.pullRequests ?? []).flatMap(reviewPreviewOf),
-    [state.pullRequests],
+    () =>
+      (state.pullRequests ?? []).flatMap((item) =>
+        reviewPreviewOf(item, state.deckReviewPolicy ?? []),
+      ),
+    [state.pullRequests, state.deckReviewPolicy],
   );
   if (error) return <p role="alert">{error}</p>;
   return initial ? (
@@ -394,6 +403,7 @@ export function PluginHandoffTemplates({ pluginId }: { pluginId: string }) {
 /** An open pull request of Deck's list, as the Review prompt's preview fills it. */
 function reviewPreviewOf(
   item: NonNullable<ReturnType<typeof useLocalState>["pullRequests"]>[number],
+  policy: readonly ReviewPolicyRule[],
 ): PreviewPullRequest[] {
   const { facts } = item;
   if (facts.state !== "open") return [];
@@ -420,6 +430,11 @@ function reviewPreviewOf(
           head: facts.headSha,
         },
         repoName: name,
+        // The rules whose checks the sync's facts meet: the code's facts
+        // are read only when a review starts.
+        reviewPolicy: reviewPolicyInstructions(
+          evaluateReviewPolicy(policy, reviewPolicyFactsOf(item, undefined)),
+        ),
       },
     },
   ];

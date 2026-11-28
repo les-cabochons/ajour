@@ -1394,6 +1394,17 @@ Decided in [Deck: hand off a review](https://github.com/les-cabochons/ajour/issu
 - The thread is kept with the pull request, also after a restart, and Ajour follows it as any handoff: its state, its hook, Open, Refresh, Close and Remove. It belongs to no project and no backlog item.
 - The worktree goes with the pull request's cache entry, as an ask's does, but not while one of its review threads is Working or Needs you: then it stays until the next start sweeps it. Ajour removes it only when git finds nothing of the user's in it, so a tool that left files there keeps it, counted under Settings › Storage › Clone folders kept.
 
+### Review policy
+
+Decided in [Deck: hand off a review](https://github.com/les-cabochons/ajour/issues/980), built in [#986](https://github.com/les-cabochons/ajour/issues/986). See ADR 0026.
+
+- Settings › Agents › **Review policy** lists the rules that decide what the review bot may send, in order, each as a group named "Rule 1", "Rule 2"…, with **Move up**, **Move down** and **Remove**. **Add rule** adds one at the end. **Save policy** keeps them on this computer and says "Review policy saved."; nothing is kept before it.
+- A rule's checks must all hold for it to match; with none, it matches every pull request. **Add check** adds one, on the repository at first. Each check has its kind, "is" or "is not", and its values: **Repository**, **Author** and **Target branch** take names separated by commas (a branch takes `*` and `**`), **Changes a path** takes globs such as `db/**`, **Kinds of change only** and **Touches a risky area** take chips (Migrations, Auth and security, Deletion, Locking and concurrency), **Checks** takes Passed, Pending, Failed and No checks, and **Changed lines at most** takes a number. A check with an empty value can't be saved: "A check needs a value."
+- A rule's **outcome** is MAY approve, MUST NOT approve, MUST NOT request changes, MUST NOT send, or none, for a rule that only adds instructions. A MUST NOT beats a MAY whatever the order, and the bot approves nothing no rule allows.
+- A rule's **Instructions** are free text written as an Agent SOP's constraints, such as "You MUST check that every new endpoint checks permissions.". MUST, MUST NOT, SHOULD, SHOULD NOT and MAY show in bold under the field. Every matching rule's instructions go to the bot as `{{review.policy}}`, a "Constraints:" list in rule order. The section says that Ajour enforces the checks and outcomes and the bot follows the instructions.
+- The facts are Ajour's: the repository, author, target branch and checks from the last sync, and the kinds of change, risky areas, paths and changed lines from the summary's rules and the diff at the head, never an agent's regroup. A fact Ajour couldn't read meets no check, "is not" included.
+- **Test against a pull request** picks an open pull request of Deck's list and says which rules match ("Matches rule 2."), whether approving, requesting changes and sending are allowed, why an approval isn't, and the instructions the bot would get. When Deck can't read its code, it says that the checks on kinds, risky areas, paths and lines don't hold.
+
 ### Reviewing from your tools
 
 Decided in [Deck: hand off a review](https://github.com/les-cabochons/ajour/issues/980), built in [#981](https://github.com/les-cabochons/ajour/issues/981).

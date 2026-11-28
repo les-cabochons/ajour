@@ -6,6 +6,7 @@ import { OptionSelect } from "@/components/ui/option-select";
 import { AgentInstructionsSetting } from "./agent-instructions-setting";
 import { DeckClonesSetting } from "./deck-clones-setting";
 import { DeckConsentsSetting } from "./deck-consents-setting";
+import { ReviewPolicySetting } from "./review-policy-setting";
 import { updateAgentRunnerSettings } from "@/lib/app-api";
 import {
   refreshAgentRunner,
@@ -26,6 +27,7 @@ export function SettingsAgentsPage() {
       <AgentRunnerSetting />
       <DeckConsentsSetting />
       <DeckClonesSetting />
+      <ReviewPolicySetting />
     </div>
   );
 }

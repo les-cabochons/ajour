@@ -84,6 +84,10 @@ import {
   type DeckSentComment,
 } from "@/domain/deck/draft-review";
 import {
+  normalizeReviewPolicy,
+  type ReviewPolicyRule,
+} from "@/domain/deck/review-policy";
+import {
   adoptViewedFiles,
   forgetViewedMarks,
   normalizeViewedMarks,
@@ -522,6 +526,7 @@ function createDefaultState(): LocalAppState {
     workItems: [],
     pullRequests: [],
     deckDraftReviews: [],
+    deckReviewPolicy: [],
     deckViewedMarks: [],
     calendarDecisions: [],
     calendarEventRules: [],
@@ -657,6 +662,7 @@ function normalizeState(state: Partial<LocalAppState>): LocalAppState {
       workItems,
       pullRequests: normalizePullRequests(persistedState.pullRequests),
       deckDraftReviews: normalizeDraftReviews(persistedState.deckDraftReviews),
+      deckReviewPolicy: normalizeReviewPolicy(persistedState.deckReviewPolicy),
       deckViewedMarks: normalizeViewedMarks(persistedState.deckViewedMarks),
       calendarDecisions: pruneCalendarDecisions(
         arrayOrDefault(
@@ -1985,6 +1991,13 @@ const store = {
     return updateDraftReviews((reviews) =>
       completeDraftComments(reviews, ref, commentIds),
     );
+  },
+  /** Replaces the review policy's rules, in order (#986). */
+  setReviewPolicy(rules: readonly ReviewPolicyRule[]) {
+    return updateState((state) => ({
+      ...state,
+      deckReviewPolicy: normalizeReviewPolicy(rules),
+    }));
   },
   discardDraftReview(ref: DeckReviewRef) {
     return updateDraftReviews((reviews) => discardDraftReview(reviews, ref));
@@ -4157,6 +4170,7 @@ export const STORE_COMMANDS = {
   },
   addDraftComment: "deck.draft_comment_add",
   addClientDraftComment: "deck.draft_comment_add",
+  setReviewPolicy: "deck.review_policy_update",
   editDraftComment: "deck.draft_comment_edit",
   removeDraftComment: "deck.draft_comment_remove",
   refreshDraftReview: {

@@ -152,6 +152,8 @@ import {
   type CodeHostOperationResult,
 } from "../../../packages/shared/code-host.ts";
 import {
+  deckChangedLineCount,
+  deckReviewFactsRequestSchema,
   DECK_CLIENT_DRAFT_COMMENT_TOOL,
   DECK_DRAFT_COMMENT_TOOL,
   deckClientDraftCommentOutputSchema,
@@ -2961,6 +2963,34 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         );
       }
     },
+    deckReviewFacts: async ({ request, response, unit }) => {
+      const payload = await readRequest(request, deckReviewFactsRequestSchema);
+      const held = await deckHoldForClient(
+        payload.pullRequest,
+        payload.head,
+      ).catch(() => undefined);
+      if (!held) {
+        unit.refuse("not_held");
+        writeJson(response, 409, {
+          error: "Deck can't read this pull request at that head.",
+        });
+        return;
+      }
+      // The rules' summary, never the agent's: the policy reads Ajour's facts.
+      const summary = held.builtGuide?.summary;
+      writeJson(response, 200, {
+        kinds: summary ? summary.kinds : null,
+        risks: summary
+          ? summary.risks.flatMap((line) =>
+              line.id.startsWith("risk:") ? [line.id.slice(5)] : [],
+            )
+          : null,
+        paths: held.diff.files.flatMap((file) =>
+          file.previousPath ? [file.path, file.previousPath] : [file.path],
+        ),
+        changedLines: deckChangedLineCount(held.diff),
+      });
+    },
     deckReviewHandoffStart: async ({ request, response, unit }) => {
       const payload = await readRequest(request, deckReviewHandoffStartSchema);
       unit.set({
@@ -3065,6 +3095,9 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
               ...(description ? { description } : {}),
             },
             repoName: repositoryName,
+            ...(payload.reviewPolicy
+              ? { reviewPolicy: payload.reviewPolicy }
+              : {}),
           });
       } catch (error) {
         refuse(

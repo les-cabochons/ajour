@@ -758,6 +758,8 @@ export const rendererEvents = {
     deck: { comment_count: operational<number>() },
   }),
   "deck.draft_review_discard": command({}),
+  /** The user saved the review policy's rules (#986). */
+  "deck.review_policy_update": command({}),
 
   // Deck's viewed marks (#785). Never a path or a hunk.
   "deck.viewed_marks_set": command({

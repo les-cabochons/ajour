@@ -3561,6 +3561,15 @@ export const catalog = defineCatalog({
       },
     },
     /** The user forgot a repository's clone. */
+    /**
+     * What the review policy reads of a pull request at a head (#986):
+     * `not_held` when Deck can't read it at that head.
+     */
+    "deck.review_facts": {
+      kinds: ["command", "job", "request"],
+      reasons: ["not_held", ...requestReasons],
+      fields: { ...requestFields },
+    },
     "deck.clone_forget": {
       kinds: ["command", "request"],
       reasons: ["not_found", ...requestReasons],
