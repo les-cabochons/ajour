@@ -2027,6 +2027,25 @@
     color: var(--text-tertiary);
   }
 
+  /* Review's launcher: a review works, or one needs the user (#985). */
+  .deck-dock-review-mark {
+    width: 0.375rem;
+    height: 0.375rem;
+    flex: none;
+    border-radius: 9999px;
+    background: var(--success);
+  }
+
+  .deck-dock-review-mark[data-mark="needs-you"] {
+    background: var(--warning);
+  }
+
+  .deck-review-handoff {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
   .deck-view-note {
     color: var(--text-secondary);
     font-size: var(--text-xs);

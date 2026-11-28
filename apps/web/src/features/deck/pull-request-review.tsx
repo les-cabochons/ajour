@@ -94,6 +94,13 @@ import {
   type ReviewNoteActions,
 } from "./review-notes";
 import { ReviewDock, ReviewSidePanel } from "./review-dock";
+import {
+  ReviewHandoffView,
+  reviewMark,
+  useReviewHandoffs,
+} from "./review-handoff-view";
+import { DeckClonePicker } from "./deck-clone-picker";
+import { useHandoffTools } from "@/lib/handoff-tools";
 import type { AddComment } from "./review-sections";
 import { StatusView } from "./status-view";
 import { ThreadActionsContext, type ThreadActions } from "./thread-actions";
@@ -784,8 +791,34 @@ export function PullRequestReview({
     },
     [shown, placement, onReach],
   );
+  const reviewRecords = useReviewHandoffs(pullRequest);
+  const reviewTools = useHandoffTools();
+  const [pickingClone, setPickingClone] = useState(false);
+  const toolDrafts = useMemo(
+    () => (draft?.comments ?? []).filter((comment) => comment.source),
+    [draft],
+  );
+  const showDraft = useCallback(
+    (comment: DeckDraftComment) => {
+      const entry = threadEntries.find(
+        (candidate) => candidate.draft?.id === comment.id,
+      );
+      if (entry) showThread(entry);
+    },
+    [threadEntries, showThread],
+  );
   const renderView = (view: DeckView) =>
-    view === "status" ? (
+    view === "review" ? (
+      <ReviewHandoffView
+        pullRequest={pullRequest}
+        head={shown?.headSha}
+        clone={cloneSource}
+        records={reviewRecords}
+        drafts={toolDrafts}
+        onShowDraft={showDraft}
+        onChooseClone={() => setPickingClone(true)}
+      />
+    ) : view === "status" ? (
       <StatusView
         pullRequest={pullRequest}
         readiness={readiness}
@@ -825,6 +858,15 @@ export function PullRequestReview({
       readiness={readiness}
       threads={threadCounts.open + threadCounts.drafts}
       chatReady={!!chatTarget}
+      review={
+        reviewTools.length || reviewRecords.length
+          ? {
+              ...(reviewMark(reviewRecords)
+                ? { mark: reviewMark(reviewRecords) }
+                : {}),
+            }
+          : undefined
+      }
       merge={
         author ? (
           <MergePullRequest
@@ -1000,6 +1042,18 @@ export function PullRequestReview({
         />
       ) : null}
       {chatConsent.dialog}
+      {/* A review asks for the clone first, as Read your clone too does. */}
+      <DeckClonePicker
+        target={
+          pickingClone && cloneSource
+            ? { pluginId, connectionId, repository, clone: cloneSource }
+            : undefined
+        }
+        onOpenChange={(open) => {
+          if (!open) setPickingClone(false);
+        }}
+        onChosen={() => setPickingClone(false)}
+      />
     </DeckChatContext.Provider>
   );
 }
