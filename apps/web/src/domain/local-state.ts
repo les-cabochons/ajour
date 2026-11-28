@@ -21,6 +21,7 @@ import type { PriorityLevel } from "@/domain/backlog/priority";
 import type { LocalProjectIcon } from "@/domain/projects/project-icon";
 import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
 import type { ReviewPolicyRule } from "@/domain/deck/review-policy";
+import type { ReviewBotRepository } from "@/domain/deck/review-bot";
 import type { DeckDraftReview } from "@/domain/deck/draft-review";
 import type { DeckViewedMarks } from "@/domain/deck/viewed-marks";
 
@@ -1118,6 +1119,8 @@ export interface LocalAppState {
    * bot sends. Kept on this computer. See `domain/deck/review-policy.ts`.
    */
   deckReviewPolicy?: ReviewPolicyRule[];
+  /** The repositories the review bot runs in (#987), kept on this computer. */
+  deckReviewBots?: ReviewBotRepository[];
   /**
    * Deck's viewed marks, one entry per pull request with hunks marked
    * viewed, dropped once the pull request leaves the list. See

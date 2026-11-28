@@ -1398,6 +1398,17 @@ Decided in [Deck: hand off a review](https://github.com/les-cabochons/ajour/issu
 - The thread is kept with the pull request, also after a restart, and Ajour follows it as any handoff: its state, its hook, Open, Refresh, Close and Remove. It belongs to no project and no backlog item.
 - The worktree goes with the pull request's cache entry, as an ask's does, but not while one of its review threads is Working or Needs you: then it stays until the next start sweeps it. Ajour removes it only when git finds nothing of the user's in it, so a tool that left files there keeps it, counted under Settings › Storage › Clone folders kept.
 
+### Review bot
+
+Decided in [Deck: hand off a review](https://github.com/les-cabochons/ajour/issues/980), built in [#987](https://github.com/les-cabochons/ajour/issues/987). Only the desktop app runs it.
+
+- Settings › Agents › **Review bot**, while a handoff tool is on or a repository has the bot, lists the repositories where it runs, each with its tool, **When** (Review requests, or Review requests and new commits), **Then** (Keep as draft; the sends come with [#988](https://github.com/les-cabochons/ajour/issues/988)) and **Remove**, which turns it off there; threads already running are left alone. **Add repository** adds one of the repositories Deck lists, with the first tool that is on, Review requests and Keep as draft. With none, the panel says "No repository yet". The choices are kept on this computer.
+- The window runs it while Ajour runs, the window hidden included, never while Ajour is quit. It waits for the list of review threads, so a launch never reviews again what it reviewed.
+- It reviews an open pull request of its repository that asks for the user's review, once. Under Review requests and new commits, it reviews each new head of a pull request it reviewed before, or that asks for the user's review. Never the user's own pull request, nor one whose draft review holds a comment the user wrote.
+- One review per repository at a time: while one of the bot's threads in a repository works, needs the user or is starting, the next waits. The longest waiting pull request goes first.
+- A run is a review handoff, as the Review view starts it, marked as the bot's, with the review policy's instructions. A start that fails says so once, in an error toast, "The review bot couldn't review api#482" with the reason, and the bot doesn't try that head again until Ajour starts again.
+- Deck's list marks a pull request the bot reviewed "Bot reviewed". It stays on the user's plate: the user's own review is still owed.
+
 ### Review policy
 
 Decided in [Deck: hand off a review](https://github.com/les-cabochons/ajour/issues/980), built in [#986](https://github.com/les-cabochons/ajour/issues/986). See ADR 0026.

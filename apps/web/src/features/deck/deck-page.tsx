@@ -20,6 +20,8 @@ import { syncCodeHostConnection } from "@/lib/app-api";
 import { localStore } from "@/lib/local-store";
 import { useNow } from "@/lib/use-now";
 import { PullRequestRow } from "./pull-request-row";
+import { reviewKeyOf } from "./review-start";
+import { useHandoffs } from "@/lib/handoffs";
 import { PullRequestReview } from "./pull-request-review";
 
 /**
@@ -29,6 +31,17 @@ import { PullRequestReview } from "./pull-request-review";
 export function DeckPage({ itemId }: { itemId?: string }) {
   const state = useLocalState();
   const { overview, groups } = useCodeHostConnections();
+  // The pull requests the review bot reviewed (#987), read once for the list.
+  const handoffs = useHandoffs();
+  const botReviewed = useMemo(
+    () =>
+      new Set(
+        handoffs.flatMap((record) =>
+          record.pullRequest?.bot ? [record.pullRequest.key] : [],
+        ),
+      ),
+    [handoffs],
+  );
   const now = useNow();
   const pullRequests = state.pullRequests;
   const items = useMemo(
@@ -172,6 +185,7 @@ export function DeckPage({ itemId }: { itemId?: string }) {
                 item={entry}
                 now={now}
                 stack={stackRows?.get(entry._id)}
+                botReviewed={botReviewed.has(reviewKeyOf(entry))}
                 showConnection={
                   groups.reduce(
                     (count, group) => count + group.connections.length,

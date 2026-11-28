@@ -3124,6 +3124,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             key: payload.pullRequest,
             head: payload.head,
             root: prepared.root,
+            ...(payload.bot ? { bot: true as const } : {}),
           },
           folder: { id: folderId, name: `pr-${source.number}` },
           item: { key: ref, url: payload.facts.url },

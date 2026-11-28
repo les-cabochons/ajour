@@ -1,30 +1,16 @@
 import { useMemo, useState } from "react";
-import {
-  deckPullRequestKey,
-  repositoryName,
-  type DeckCloneSource,
-} from "@ajour/shared/deck";
+import { repositoryName, type DeckCloneSource } from "@ajour/shared/deck";
 import { fillReviewPrompt } from "@ajour/shared/handoff-templates";
 import type { Handoff } from "@ajour/shared/handoffs";
 import { showActionToast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { DeckDraftComment } from "@/domain/deck/draft-review";
-import {
-  evaluateReviewPolicy,
-  reviewPolicyFactsOf,
-  reviewPolicyInstructions,
-} from "@/domain/deck/review-policy";
 import { getHandoffChip, type HandoffTool } from "@/domain/handoffs/handoffs";
 import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
 import { openHandoffThread } from "@/features/backlog/handoff-workflow";
 import { HandoffToolIcon } from "@/features/backlog/handoff-button";
-import {
-  AppApiError,
-  getHandoffTemplates,
-  readDeckReviewFacts,
-  startReviewHandoff,
-} from "@/lib/app-api";
+import { AppApiError, getHandoffTemplates } from "@/lib/app-api";
 import {
   hasSeenHandoffNotice,
   markHandoffNoticeSeen,
@@ -32,8 +18,14 @@ import {
   useHandoffTools,
   useLastHandoffTool,
 } from "@/lib/handoff-tools";
-import { upsertHandoff, useHandoffs } from "@/lib/handoffs";
+import { useHandoffs } from "@/lib/handoffs";
 import { useLocalState } from "@/lib/local-hooks";
+import {
+  reviewFactsOf,
+  reviewKeyOf,
+  reviewPolicyFor,
+  startPullRequestReview,
+} from "./review-start";
 
 /*
  * The dock's Review view (#985): hands the pull request to a handoff tool
@@ -53,15 +45,6 @@ export function useReviewHandoffs(pullRequest: LocalPullRequest) {
         .sort((a, b) => b.startedAt - a.startedAt),
     [all, key],
   );
-}
-
-export function reviewKeyOf(pullRequest: LocalPullRequest) {
-  return deckPullRequestKey({
-    pluginId: pullRequest.pluginId,
-    connectionId: pullRequest.connectionId,
-    repository: pullRequest.facts.repository,
-    number: pullRequest.facts.number,
-  });
 }
 
 /** The dock launcher's mark: a review that works, or one that needs the user. */
@@ -120,27 +103,7 @@ export function ReviewHandoffView({
   const ref = `${name}#${facts.number}`;
   const key = reviewKeyOf(pullRequest);
 
-  const reviewFacts = {
-    title: facts.title,
-    url: facts.url,
-    author: facts.author.displayName ?? facts.author.login,
-    ...(facts.headRef ? { branch: facts.headRef } : {}),
-    ...(facts.baseRef ? { base: facts.baseRef } : {}),
-  };
-
-  /** The policy's instructions for this pull request, from Ajour's facts. */
-  const policyFor = async (at: string) => {
-    if (!policy?.length) return undefined;
-    const code = await readDeckReviewFacts({
-      pullRequest: key,
-      head: at,
-    }).catch(() => undefined);
-    return (
-      reviewPolicyInstructions(
-        evaluateReviewPolicy(policy, reviewPolicyFactsOf(pullRequest, code)),
-      ) || undefined
-    );
-  };
+  const policyFor = (at: string) => reviewPolicyFor(pullRequest, at, policy);
 
   const start = async (tool: HandoffTool, promptOverride?: string) => {
     if (!head || !clone) return;
@@ -148,18 +111,14 @@ export function ReviewHandoffView({
     setError(undefined);
     setNeedsClone(false);
     try {
-      const reviewPolicy = await policyFor(head);
-      const record = await startReviewHandoff({
-        pluginId: tool.pluginId,
-        toolId: tool.toolId,
-        pullRequest: key,
+      const record = await startPullRequestReview({
+        pullRequest,
         head,
-        facts: reviewFacts,
         clone,
+        tool,
+        policy,
         ...(promptOverride ? { promptOverride } : {}),
-        ...(reviewPolicy ? { reviewPolicy } : {}),
       });
-      upsertHandoff(record);
       setLastHandoffTool(tool.key);
       setPrompt(undefined);
       showActionToast({
@@ -197,7 +156,7 @@ export function ReviewHandoffView({
             id: key,
             ref,
             number: facts.number,
-            ...reviewFacts,
+            ...reviewFactsOf(pullRequest),
             head,
           },
           repoName: name,

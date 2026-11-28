@@ -1165,6 +1165,7 @@ channel to read the event each emits.
 | `deck.draft_review_complete`         | command                                 | store command                                    |
 | `deck.draft_review_discard`          | command                                 | store command                                    |
 | `deck.review_policy_update`          | command                                 | store command                                    |
+| `deck.review_bots_update`            | command                                 | store command                                    |
 | `deck.draft_review_refresh`          | command                                 | store command                                    |
 | `deck.guide_build`                   | job                                     | local API                                        |
 | `deck.guide_read`                    | command, request                        | route, client call                               |

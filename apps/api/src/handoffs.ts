@@ -669,7 +669,7 @@ export class Handoffs {
     toolId: string;
     connectionId?: string;
     /** The pull request, its head, and the Deck worktree's folder there. */
-    pullRequest: { key: string; head: string; root: string };
+    pullRequest: { key: string; head: string; root: string; bot?: true };
     /** The Deck worktree at the head, by the id the broker resolves. */
     folder: { id: string; name: string };
     /** The pull request's ref (`billing-api#482`) and link, as the tool's item. */

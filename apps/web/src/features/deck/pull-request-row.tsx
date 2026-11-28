@@ -120,6 +120,7 @@ export function PullRequestRow({
   showConnection = false,
   selected = false,
   stack,
+  botReviewed = false,
 }: {
   item: LocalPullRequest;
   now: number;
@@ -128,6 +129,8 @@ export function PullRequestRow({
   selected?: boolean;
   /** Its place in its stack, which Deck's list shows as "Stack 2/3" (#788). */
   stack?: DeckStackRow;
+  /** The review bot reviewed it (#987). */
+  botReviewed?: boolean;
 }) {
   const navigate = useNavigate();
   const actions = pullRequestActions(item, now);
@@ -249,6 +252,7 @@ export function PullRequestRow({
                       : reasonLabels[item.reason ?? "manual"]}
               </span>
               {item.facts.draft ? <Chip>Draft</Chip> : null}
+              {botReviewed ? <Chip>Bot reviewed</Chip> : null}
               {item.facts.checks !== "none" ? (
                 <span>
                   Checks{" "}

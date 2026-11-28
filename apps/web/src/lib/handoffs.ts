@@ -14,10 +14,16 @@ let marks: ReadonlyMap<string, HandoffMark> = new Map();
 const listeners = new Set<() => void>();
 const markListeners = new Set<() => void>();
 let loaded = false;
+/** The API's list arrived once, so an empty list means none (#987). */
+let ready = false;
 let revision = 0;
 export function setHandoffs(records: Handoff[]) {
   revision++;
   loaded = true;
+  if (!ready) {
+    ready = true;
+    listeners.forEach((listener) => listener());
+  }
   const previous = new Map(current.map((record) => [record.id, record]));
   const stable = records.map((record) => {
     const old = previous.get(record.id);
@@ -77,6 +83,11 @@ function subscribe(listener: () => void) {
     listeners.delete(listener);
   };
 }
+/** Whether the window has the API's list of handoffs yet. */
+export function useHandoffsReady(): boolean {
+  return useSyncExternalStore(subscribe, () => ready);
+}
+
 export function useHandoffs(workItemId?: string): readonly Handoff[] {
   return useSyncExternalStore(subscribe, () =>
     workItemId === undefined ? current : (byItem.get(workItemId) ?? EMPTY),

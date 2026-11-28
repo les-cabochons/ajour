@@ -88,6 +88,10 @@ import {
   type ReviewPolicyRule,
 } from "@/domain/deck/review-policy";
 import {
+  normalizeReviewBots,
+  type ReviewBotRepository,
+} from "@/domain/deck/review-bot";
+import {
   adoptViewedFiles,
   forgetViewedMarks,
   normalizeViewedMarks,
@@ -527,6 +531,7 @@ function createDefaultState(): LocalAppState {
     pullRequests: [],
     deckDraftReviews: [],
     deckReviewPolicy: [],
+    deckReviewBots: [],
     deckViewedMarks: [],
     calendarDecisions: [],
     calendarEventRules: [],
@@ -663,6 +668,7 @@ function normalizeState(state: Partial<LocalAppState>): LocalAppState {
       pullRequests: normalizePullRequests(persistedState.pullRequests),
       deckDraftReviews: normalizeDraftReviews(persistedState.deckDraftReviews),
       deckReviewPolicy: normalizeReviewPolicy(persistedState.deckReviewPolicy),
+      deckReviewBots: normalizeReviewBots(persistedState.deckReviewBots),
       deckViewedMarks: normalizeViewedMarks(persistedState.deckViewedMarks),
       calendarDecisions: pruneCalendarDecisions(
         arrayOrDefault(
@@ -1997,6 +2003,13 @@ const store = {
     return updateState((state) => ({
       ...state,
       deckReviewPolicy: normalizeReviewPolicy(rules),
+    }));
+  },
+  /** Replaces the repositories the review bot runs in (#987). */
+  setReviewBots(bots: readonly ReviewBotRepository[]) {
+    return updateState((state) => ({
+      ...state,
+      deckReviewBots: normalizeReviewBots(bots),
     }));
   },
   discardDraftReview(ref: DeckReviewRef) {
@@ -4171,6 +4184,7 @@ export const STORE_COMMANDS = {
   addDraftComment: "deck.draft_comment_add",
   addClientDraftComment: "deck.draft_comment_add",
   setReviewPolicy: "deck.review_policy_update",
+  setReviewBots: "deck.review_bots_update",
   editDraftComment: "deck.draft_comment_edit",
   removeDraftComment: "deck.draft_comment_remove",
   refreshDraftReview: {

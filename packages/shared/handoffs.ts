@@ -245,6 +245,8 @@ export const handoffRecordSchema = startHandoffResultSchema.extend({
        * to while it is still one of Deck's worktrees.
        */
       root: z.string().min(1).max(4_000),
+      /** The review bot started it, not the user (#987). */
+      bot: z.literal(true).optional(),
     })
     .strict()
     .optional(),
@@ -431,6 +433,8 @@ export const deckReviewHandoffStartSchema = z
      * fill `{{review.policy}}`: the window keeps the policy.
      */
     reviewPolicy: z.string().max(65_536).optional(),
+    /** The review bot starts it, not the user (#987). */
+    bot: z.literal(true).optional(),
   })
   .strict();
 export type DeckReviewHandoffStart = z.infer<
