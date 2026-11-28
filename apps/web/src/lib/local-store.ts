@@ -1868,6 +1868,42 @@ const store = {
       },
     );
   },
+  /**
+   * A client's draft comment (#982): added once for the same words on the
+   * same lines at the same head, from the same client.
+   */
+  addClientDraftComment(
+    ref: DeckReviewRef,
+    input: Parameters<typeof addDraftComment>[2] & {
+      source: { client: string };
+    },
+  ) {
+    return updateStateWithResult(
+      (
+        state,
+      ): {
+        state: LocalAppState;
+        result: { comment: DeckDraftComment; existing: boolean } | undefined;
+      } => {
+        const added = addDraftComment(
+          state.deckDraftReviews ?? [],
+          ref,
+          input,
+          {
+            now: Date.now(),
+            createId: () => createId("draft_comment"),
+          },
+        );
+        if (!added.comment) return { state, result: undefined };
+        return {
+          state: added.existing
+            ? state
+            : { ...state, deckDraftReviews: added.reviews },
+          result: { comment: added.comment, existing: added.existing === true },
+        };
+      },
+    );
+  },
   editDraftComment(ref: DeckReviewRef, commentId: string, body: string) {
     return updateDraftReviews((reviews) =>
       editDraftComment(reviews, ref, commentId, body, Date.now()),
@@ -4120,6 +4156,7 @@ export const STORE_COMMANDS = {
     fields: { pull_request: { id: ([id]) => id } },
   },
   addDraftComment: "deck.draft_comment_add",
+  addClientDraftComment: "deck.draft_comment_add",
   editDraftComment: "deck.draft_comment_edit",
   removeDraftComment: "deck.draft_comment_remove",
   refreshDraftReview: {

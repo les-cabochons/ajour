@@ -149,7 +149,12 @@ import {
   type CodeHostOperationResult,
 } from "../../../packages/shared/code-host.ts";
 import {
+  DECK_CLIENT_DRAFT_COMMENT_TOOL,
   DECK_DRAFT_COMMENT_TOOL,
+  deckClientDraftCommentOutputSchema,
+  deckLineText,
+  type DeckClientDraftCommentInput,
+  type DeckClientDraftCommentOutput,
   deckAskRequestSchema,
   deckChatRequestSchema,
   deckDraftCommentResultSchema,
@@ -246,6 +251,7 @@ import {
   bridgeToolResultSchema,
   mcpClientCreateRequestSchema,
   mcpSettingsUpdateSchema,
+  type AgentClientRef,
 } from "../../../packages/shared/agent-tools.ts";
 import { RESERVED_CONNECTION_FIELD_IDS } from "./connection-values.ts";
 import {
@@ -2462,16 +2468,74 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     return deckService.held(pullRequest, head);
   }
 
+  const DECK_CLIENT_NOT_HELD =
+    "Deck doesn't have this pull request at that head. Call list_pull_requests for its id and current head, then read it again.";
+
   /** Deck's reads for a client the user created, which trusts it with its data (#981). */
   const deckClientReads = createDeckAgentReads<DeckReadBinding>({
     deck: { held: deckHoldForClient },
     // The user created the client, and gave it their data: no consent per
     // repository, as Deck's own agent needs to send code out (#981).
     allowed: async () => true,
-    notHeld:
-      "Deck doesn't have this pull request at that head. Call list_pull_requests for its id and current head, then read it again.",
+    notHeld: DECK_CLIENT_NOT_HELD,
     conversation: deckConversation,
   });
+
+  /**
+   * A client's draft comment (#982): checked against the diff at the head
+   * it names, then added by the window, where the draft review lives.
+   */
+  const deckClientDrafts = {
+    async add(
+      client: AgentClientRef,
+      input: DeckClientDraftCommentInput,
+    ): Promise<DeckClientDraftCommentOutput> {
+      const { pullRequest, head, body, ...lines } = input;
+      const source = parseDeckPullRequestKey(pullRequest);
+      const held = source
+        ? await deckHoldForClient(pullRequest, head)
+        : undefined;
+      if (!source || !held) throw new DeckReadRefused(DECK_CLIENT_NOT_HELD);
+      const lineText = deckLineText(held.diff, lines);
+      if (lineText === undefined) {
+        throw new DeckReadRefused(
+          `The diff at ${head} doesn't show ${lines.path}:${lines.line} on the ${lines.side} side. Comment only on lines read_hunks shows, by the base's numbers for removed lines and the head's for the others.`,
+        );
+      }
+      let result;
+      try {
+        result = await mcpBridge.call(
+          DECK_CLIENT_DRAFT_COMMENT_TOOL,
+          {
+            pluginId: source.pluginId,
+            connectionId: source.connectionId,
+            repository: source.repository,
+            number: source.number,
+            headSha: head,
+            anchor: lines,
+            body,
+            lineText,
+          },
+          client,
+        );
+      } catch (error) {
+        if (!(error instanceof BridgeCallError)) throw error;
+        throw new DeckReadRefused(
+          "The Ajour window didn't answer, so the draft comment wasn't added. Tell the user to open Ajour.",
+        );
+      }
+      if (!result.ok) throw new DeckReadRefused(result.error);
+      const parsed = deckClientDraftCommentOutputSchema.safeParse(
+        result.output,
+      );
+      if (!parsed.success) {
+        throw new DeckReadRefused(
+          "The Ajour window didn't add the draft comment.",
+        );
+      }
+      return parsed.data;
+    },
+  };
 
   const deckReads = createDeckAgentReads({
     deck: deckService,
@@ -2549,6 +2613,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     localLogs: options.localLogs,
     deckReads,
     deckClientReads,
+    deckClientDrafts,
     deckGuides: deckGuideRuns,
     deckChat,
   };

@@ -7,8 +7,10 @@ import {
   type ReadToolName,
 } from "@ajour/shared/agent-tools";
 import {
+  DECK_CLIENT_DRAFT_COMMENT_TOOL,
   DECK_DRAFT_COMMENT_TOOL,
   DECK_LIST_PULL_REQUESTS_TOOL,
+  deckClientDraftCommentCallSchema,
   deckDraftCommentCallSchema,
   deckListPullRequestsInputSchema,
 } from "@ajour/shared/deck";
@@ -302,6 +304,44 @@ function addDeckDraftComment(call: BridgeToolCall): BridgeToolResult {
   };
 }
 
+/**
+ * A client's draft comment (#982), named by the client the API says made
+ * the call: the user reads, edits and sends it with Finish review.
+ */
+function addClientDraftComment(call: BridgeToolCall): BridgeToolResult {
+  const input = deckClientDraftCommentCallSchema.parse(call.input);
+  const ref = {
+    pluginId: input.pluginId,
+    connectionId: input.connectionId,
+    repository: input.repository,
+    number: input.number,
+  };
+  if (
+    draftOnOtherHead(
+      localStore.snapshot().deckDraftReviews ?? [],
+      ref,
+      input.headSha,
+    )
+  ) {
+    throw new AgentToolRefusal(
+      "The user's draft review of this pull request is on another head, so Ajour added nothing. Call list_pull_requests for its current head, or tell the user to finish or discard their draft.",
+    );
+  }
+  const added = localStore.addClientDraftComment(ref, {
+    headSha: input.headSha,
+    anchor: input.anchor,
+    body: input.body,
+    lineText: input.lineText,
+    source: { client: call.client.name },
+  });
+  if (!added) throw new AgentToolRefusal("The draft comment is blank.");
+  return {
+    requestId: call.requestId,
+    ok: true,
+    output: { draftId: added.comment.id, alreadyInDraft: added.existing },
+  };
+}
+
 /** Deck's list, as the window shows it, for a client the user created (#981). */
 async function listDeckPullRequests(
   call: BridgeToolCall,
@@ -376,6 +416,9 @@ export async function runAgentToolCall(
     }
     if (tool === DECK_LIST_PULL_REQUESTS_TOOL) {
       return await listDeckPullRequests(call);
+    }
+    if (tool === DECK_CLIENT_DRAFT_COMMENT_TOOL) {
+      return asAgent(() => addClientDraftComment(call));
     }
     if (tool === DECK_DRAFT_COMMENT_TOOL) {
       return asAgent(() => addDeckDraftComment(call));

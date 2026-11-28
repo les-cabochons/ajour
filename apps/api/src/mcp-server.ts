@@ -26,6 +26,8 @@ import {
   DECK_LIST_PULL_REQUESTS_TOOL,
   deckChatToolInputSchemas,
   deckChatToolOutputSchema,
+  deckClientDraftCommentInputSchema,
+  deckClientDraftCommentOutputSchema,
   deckClientToolInputSchemas,
   deckClientToolOutputSchemas,
   deckListPullRequestsInputSchema,
@@ -36,6 +38,8 @@ import {
   deckToolInputSchemas,
   deckToolOutputSchemas,
   type DeckChatToolName,
+  type DeckClientDraftCommentInput,
+  type DeckClientDraftCommentOutput,
   type DeckClientToolName,
   type DeckSubmitGuideInput,
   type DeckToolName,
@@ -99,6 +103,13 @@ export interface McpRequestContext {
    * pull request and head of each read. Without them it has no such tool.
    */
   deckClientReads?: DeckClientReads;
+  /** A client's draft comments (#982), which the window adds. */
+  deckClientDrafts?: {
+    add(
+      client: AgentClientRef,
+      input: DeckClientDraftCommentInput,
+    ): Promise<DeckClientDraftCommentOutput>;
+  };
   /**
    * Deck's guide runs, whose `submit_guide` a pull request conversation's
    * client calls in a guide turn (#794). Without them it has no such tool.
@@ -446,7 +457,7 @@ const AJOUR_INSTRUCTIONS = [
   "A write refused by Ajour returns an error with the reason. Do not retry it unchanged.",
   "Each write returns an undoToken. Pass it to undo to take the write back while its Undo toast shows.",
   "A submitted week is read-only: Ajour refuses writes to its entries until the user reopens it.",
-  "Deck holds the user's pull requests: list_pull_requests lists them with each one's id and head, and read_pull_request, read_hunks, read_file, read_threads and read_guide read one at that head.",
+  "Deck holds the user's pull requests: list_pull_requests lists them with each one's id and head, and read_pull_request, read_hunks, read_file, read_threads and read_guide read one at that head. add_draft_comment adds a comment to the user's draft review, which they send themselves: no tool posts, votes or merges.",
 ].join("\n");
 
 /** What a pull request conversation's agent reads first. */
@@ -891,6 +902,10 @@ function registerTools(
   );
 }
 
+/** A client's add_draft_comment (#982), which names its pull request and head. */
+const DECK_CLIENT_DRAFT_DESCRIPTION =
+  "Adds a comment on lines of a pull request at `head` to the user's draft review, which they read, edit and send with Finish review: nothing reaches the code host. `side` is `base` for removed lines, by the base's numbers, and `head` for the others; `startLine` starts a comment on several lines. The same words on the same lines are added once.";
+
 /** How a client's read tool says it reads the pull request it names, not "this" one. */
 const DECK_CLIENT_READ_DESCRIPTIONS: Record<
   Exclude<DeckClientToolName, "read_pull_request">,
@@ -917,7 +932,41 @@ function registerDeckClientTools(
   context: McpRequestContext,
   callOf: (extra: { requestId: unknown }) => ToolCall | undefined,
 ) {
-  const { deckClientReads } = context;
+  const { deckClientReads, deckClientDrafts } = context;
+  if (deckClientDrafts) {
+    server.registerTool(
+      "add_draft_comment",
+      {
+        description: DECK_CLIENT_DRAFT_DESCRIPTION,
+        inputSchema: deckClientDraftCommentInputSchema.shape,
+        outputSchema: deckClientDraftCommentOutputSchema.shape,
+      },
+      async (input: unknown, extra: { requestId: unknown }) => {
+        const call = callOf(extra);
+        return withToolEvent(
+          "add_draft_comment",
+          "write",
+          client,
+          context,
+          call,
+          async () => {
+            try {
+              return structuredResult(
+                await deckClientDrafts.add(
+                  client,
+                  input as DeckClientDraftCommentInput,
+                ),
+              );
+            } catch (error) {
+              if (!(error instanceof DeckReadRefused)) throw error;
+              call?.unit.refuse("tool_refused");
+              return errorResult(error.message);
+            }
+          },
+        );
+      },
+    );
+  }
   if (!deckClientReads) return;
   server.registerTool(
     "list_pull_requests",

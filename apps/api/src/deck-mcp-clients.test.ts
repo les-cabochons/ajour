@@ -5,6 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  DECK_CLIENT_DRAFT_COMMENT_TOOL,
   DECK_LIST_PULL_REQUESTS_TOOL,
   deckPullRequestKey,
 } from "../../../packages/shared/deck.ts";
@@ -307,6 +308,72 @@ describe("Deck's reads for a client the user created", () => {
           input: { needsMe: true },
         }),
       ]);
+    },
+  );
+
+  it(
+    "adds a draft comment through the window, on lines the diff shows, with their text (#982)",
+    { timeout: 20_000 },
+    async () => {
+      const api = await startClientApi();
+      const window = await openFakeWindow(api.window, (call) =>
+        call.tool === DECK_CLIENT_DRAFT_COMMENT_TOOL
+          ? {
+              requestId: call.requestId,
+              ok: true,
+              output: { draftId: "draft-1", alreadyInDraft: false },
+            }
+          : undefined,
+      );
+      stops.push(window.close);
+
+      const added = await api.agent.callTool({
+        name: "add_draft_comment",
+        arguments: {
+          pullRequest: api.pullRequest,
+          head: HEAD,
+          path: "src/api.ts",
+          side: "head",
+          line: 2,
+          body: "Why upper case?",
+        },
+      });
+      expect(added.isError).toBeFalsy();
+      expect(structured(added)).toEqual({
+        draftId: "draft-1",
+        alreadyInDraft: false,
+      });
+      expect(window.calls).toEqual([
+        expect.objectContaining({
+          tool: DECK_CLIENT_DRAFT_COMMENT_TOOL,
+          client: expect.objectContaining({ name: "Claude Code" }),
+          input: {
+            pluginId: "github",
+            connectionId: expect.any(String),
+            repository: REPOSITORY,
+            number: 482,
+            headSha: HEAD,
+            anchor: { path: "src/api.ts", side: "head", line: 2 },
+            body: "Why upper case?",
+            lineText: "TWO",
+          },
+        }),
+      ]);
+
+      const offDiff = await api.agent.callTool({
+        name: "add_draft_comment",
+        arguments: {
+          pullRequest: api.pullRequest,
+          head: HEAD,
+          path: "src/api.ts",
+          side: "head",
+          line: 40,
+          body: "Nowhere.",
+        },
+      });
+      expect(offDiff.isError).toBe(true);
+      expect(text(offDiff)).toContain("read_hunks");
+      expect(window.calls).toHaveLength(1);
     },
   );
 });

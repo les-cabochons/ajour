@@ -1138,9 +1138,9 @@ describe("MCP endpoint", () => {
     const agent = await connectAgent(baseUrl, token);
 
     const { tools } = await agent.listTools();
-    // 39 data, session and log tools, and Deck's six for a client the
-    // user created (#981).
-    expect(tools).toHaveLength(45);
+    // 39 data, session and log tools, and Deck's seven for a client the
+    // user created (#981, #982).
+    expect(tools).toHaveLength(46);
     expect(tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         "list_pull_requests",

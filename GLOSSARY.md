@@ -212,6 +212,10 @@ _Avoid_: Repo mapping, review rule
 The user's unsent comments on one pull request, kept by Ajour until the user submits them together as a review.
 _Avoid_: Pending review, unsent comments
 
+**Bot draft**:
+A comment of the draft review that an MCP client added, such as a coding tool reviewing the pull request. It shows the client's name until the user sends it, and is then the user's comment like any other. See ADR 0025.
+_Avoid_: Bot comment, AI comment, suggestion (a suggested change is another thing)
+
 **Viewed mark**:
 The user's note that they read a hunk, kept on their computer. It names the hunk by its file and its added and removed lines, so it stays on a hunk a push only moved and is cleared from one the push changed. A file whose hunks all carry one is viewed, which the code host is told where it keeps per-file viewed state.
 _Avoid_: Seen, read mark, reviewed (for a hunk)

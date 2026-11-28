@@ -1206,3 +1206,34 @@ export const deckClientToolOutputSchemas = {
 export type DeckClientToolOutput<Name extends DeckClientToolName> = z.infer<
   (typeof deckClientToolOutputSchemas)[Name]
 >;
+
+/**
+ * A client's draft comment (#982): on lines of the head it names, in the
+ * user's draft review, which they read, edit and send with Finish review.
+ * Nothing reaches the code host.
+ */
+export const deckClientDraftCommentInputSchema = deckClientTargetSchema
+  .extend(chatLinesSchema.shape)
+  .extend({ body: chatBodySchema });
+export type DeckClientDraftCommentInput = z.infer<
+  typeof deckClientDraftCommentInputSchema
+>;
+
+export const deckClientDraftCommentOutputSchema = z.object({
+  draftId: z.string(),
+  /** The same words were on the same lines at this head already: nothing was added. */
+  alreadyInDraft: z.boolean(),
+});
+export type DeckClientDraftCommentOutput = z.infer<
+  typeof deckClientDraftCommentOutputSchema
+>;
+
+/** A client's draft comment, as the local API hands it to the window. */
+export const DECK_CLIENT_DRAFT_COMMENT_TOOL = "deck_client_add_draft_comment";
+
+export const deckClientDraftCommentCallSchema = deckDraftCommentCallSchema.omit(
+  { turnId: true },
+);
+export type DeckClientDraftCommentCall = z.infer<
+  typeof deckClientDraftCommentCallSchema
+>;
