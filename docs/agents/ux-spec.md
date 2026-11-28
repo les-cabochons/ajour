@@ -1383,6 +1383,17 @@ Decided in [Asks read the local clone](https://github.com/les-cabochons/ajour/is
 
 - The sidebar work list has a collapsible **Pull requests** section after the backlog items, shown only while pull requests need the user: the active, unsnoozed ones, longest waiting first. It starts open, and its state is saved per device. Settled pull requests are not listed there.
 
+### Hand off a review
+
+Decided in [Deck: hand off a review](https://github.com/les-cabochons/ajour/issues/980); the start is [#984](https://github.com/les-cabochons/ajour/issues/984). Only the desktop app hands off.
+
+- A review hands the pull request to a handoff tool that is on, at the head the page shows. The tool starts in Deck's worktree at that head in the user's clone of the repository, the one asks read (see Asks read your clone), named after the pull request, such as `pr-482`. Ajour fetches the head into the clone first, as an ask does, and never touches the user's branches or files.
+- The tool gets the Review prompt (see Handoff templates), filled from the pull request: what the sync knows of it, the head, and its description, read again from the code host. The thread is titled `[api#482] Retry failed syncs per user`, and its item is the pull request's ref and link.
+- Without a chosen clone, the start is refused with "Choose your clone of api first.", and the window offers the clone dialog. A clone that can't be read, such as one whose remote no longer names the repository, refuses it with the reason an ask's footer gives. A clone in WSL is refused for now: "Your clone of api is in WSL, where Ajour can't start a review yet. Choose a clone on this computer."
+- A tool that makes its own worktree is refused: it can't review at the head Ajour checked out. A tool that is off is refused as a hand off is.
+- The thread is kept with the pull request, also after a restart, and Ajour follows it as any handoff: its state, its hook, Open, Refresh, Close and Remove. It belongs to no project and no backlog item.
+- The worktree goes with the pull request's cache entry, as an ask's does, but not while one of its review threads is Working or Needs you: then it stays until the next start sweeps it. Ajour removes it only when git finds nothing of the user's in it, so a tool that left files there keeps it, counted under Settings › Storage › Clone folders kept.
+
 ### Reviewing from your tools
 
 Decided in [Deck: hand off a review](https://github.com/les-cabochons/ajour/issues/980), built in [#981](https://github.com/les-cabochons/ajour/issues/981).

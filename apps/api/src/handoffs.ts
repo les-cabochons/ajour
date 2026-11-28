@@ -4,8 +4,11 @@ import {
   handoffTitle,
   isValidHandoffBranch,
 } from "../../../packages/shared/handoff-templates.ts";
-import { startHandoffRequestSchema } from "../../../packages/shared/handoffs.ts";
-import { randomUUID } from "node:crypto";
+import {
+  DECK_REVIEW_PROJECT_ID,
+  startHandoffRequestSchema,
+} from "../../../packages/shared/handoffs.ts";
+import { createHash, randomUUID } from "node:crypto";
 import type {
   DetectToolsResult,
   Handoff,
@@ -208,6 +211,15 @@ interface ThreadListing {
   at: number;
   threads: ListedHandoffThread[];
   failed: boolean;
+}
+
+/**
+ * A review handoff's item id (#984), made from the pull request's Deck
+ * key: the same pull request always has the same one, and no backlog item
+ * has it.
+ */
+export function reviewWorkItemId(pullRequest: string): string {
+  return `review-${createHash("sha256").update(pullRequest).digest("hex").slice(0, 32)}`;
 }
 
 export class HandoffRefused extends Error {
@@ -646,6 +658,94 @@ export class Handoffs {
         : {}),
     };
   }
+  /**
+   * Starts a review handoff (#984): a pull request's review, in the Deck
+   * worktree at its head that `folder` names. The caller filled the
+   * prompt and made the folder. A tool that makes its own worktree can't
+   * review at a head Ajour checked out, so it is refused.
+   */
+  async startReview(input: {
+    pluginId: string;
+    toolId: string;
+    connectionId?: string;
+    /** The pull request, its head, and the Deck worktree's folder there. */
+    pullRequest: { key: string; head: string; root: string };
+    /** The Deck worktree at the head, by the id the broker resolves. */
+    folder: { id: string; name: string };
+    /** The pull request's ref (`billing-api#482`) and link, as the tool's item. */
+    item: { key: string; url: string };
+    title: string;
+    prompt: string;
+  }): Promise<Handoff> {
+    const plugin = (await this.options.plugins.listPlugins()).find(
+      (p) => p.id === input.pluginId,
+    );
+    const tool = plugin?.capabilities.handoff?.tools.find(
+      (t) => t.id === input.toolId,
+    );
+    if (!plugin?.capabilities.handoff || !tool)
+      throw new HandoffRefused("This handoff tool is not available.");
+    if (!(await this.enabledTools(input.pluginId)).has(tool.id))
+      throw new HandoffToolOff(toolIsOff(tool, "review with it"));
+    if (tool.ownWorktree)
+      throw new HandoffRefused(
+        `${tool.label ?? tool.id} makes its own worktree, so it can't review at the head Ajour checked out.`,
+      );
+    if (!input.prompt.trim())
+      throw new HandoffTemplateRefused(
+        "The Review prompt is empty for this pull request. Edit the Review prompt template.",
+      );
+    const connection = await this.startConnection(input, tool);
+    const id = randomUUID();
+    const follows = tool.followsState !== false;
+    const hook =
+      this.options.hookUrl && follows ? createHookToken() : undefined;
+    const request = startHandoffRequestSchema.parse({
+      tool: tool.id,
+      folder: input.folder,
+      title: handoffTitle(input.title).trim() || input.item.key,
+      prompt: input.prompt,
+      item: input.item,
+      settings: {},
+      ...(hook ? { hook: { url: this.options.hookUrl!(id, hook.token) } } : {}),
+    });
+    let result: StartHandoffResult;
+    try {
+      result = await this.options.plugins.startHandoff(
+        input.pluginId,
+        request,
+        DECK_REVIEW_PROJECT_ID,
+        ...(connection ? [connection] : []),
+      );
+    } catch (error) {
+      throw new HandoffRefused(
+        error instanceof Error ? error.message : "The tool refused the review.",
+        startRefusal(error, tool, request),
+      );
+    }
+    const record: Handoff = {
+      ...startHandoff(
+        {
+          id,
+          pluginId: input.pluginId,
+          toolId: tool.id,
+          workItemId: reviewWorkItemId(input.pullRequest.key),
+          projectId: DECK_REVIEW_PROJECT_ID,
+          folderId: input.folder.id,
+          ...(connection ? { connectionId: connection.id } : {}),
+          title: request.title,
+        },
+        result,
+        this.now(),
+        follows,
+      ),
+      pullRequest: input.pullRequest,
+    };
+    await this.options.storage.addHandoff(record, hook?.tokenHash);
+    await this.publish();
+    return record;
+  }
+
   /** Runs the work of one key one at a time, in the order asked. */
   private async inTurn<T>(key: string, run: () => Promise<T>): Promise<T> {
     const previous = this.startTurns.get(key);
@@ -826,7 +926,7 @@ export class Handoffs {
    * tool that uses none gets none.
    */
   private async startConnection(
-    input: HandoffStartRoute,
+    input: Pick<HandoffStartRoute, "pluginId" | "connectionId">,
     tool: HandoffTool,
   ): Promise<HandoffConnection | undefined> {
     if (tool.connection !== "required") {

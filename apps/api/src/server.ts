@@ -1,7 +1,7 @@
 import {
-  handoffTemplateDefaults,
+  fillReviewPrompt,
   handoffTemplatesSchema,
-  withReviewPrompt,
+  pluginHandoffTemplates,
 } from "../../../packages/shared/handoff-templates.ts";
 import {
   Handoffs,
@@ -11,6 +11,8 @@ import {
   HandoffMayHaveStarted,
 } from "./handoffs.ts";
 import {
+  DECK_REVIEW_PROJECT_ID,
+  deckReviewHandoffStartSchema,
   handoffStartRouteSchema,
   handoffToolConnectionsSchema,
   handoffToolSwitchSchema,
@@ -62,9 +64,10 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Socket } from "node:net";
 import { existsSync, readdirSync } from "node:fs";
+import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1741,7 +1744,56 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     userData: path.dirname(statePath),
     install: path.resolve(import.meta.dirname, "../.."),
   };
-  const folderResolver = new FolderResolver(storage, protectedFolders);
+  /** Where Deck checks pull requests out at a head (#795), in the content cache. */
+  const deckWorktreesFolder = path.join(
+    storage.dataDirectory,
+    "deck-cache",
+    "worktrees",
+  );
+  /** Review folders whose handoff is starting, before its record is kept (#984). */
+  const startingReviewFolders = new Map<string, string>();
+  /**
+   * A review handoff's folder (#984): the Deck worktree its record names,
+   * only while it is a folder under Deck's worktrees, so a record can't
+   * send a tool anywhere else.
+   */
+  async function reviewFolder(id: string): Promise<string | undefined> {
+    const root =
+      startingReviewFolders.get(id) ??
+      (await storage.listHandoffs()).find(
+        (handoff) =>
+          handoff.projectId === DECK_REVIEW_PROJECT_ID &&
+          handoff.folderId === id,
+      )?.pullRequest?.root;
+    if (!root) return undefined;
+    const [real, worktrees] = await Promise.all([
+      fs.realpath(root).catch(() => undefined),
+      fs.realpath(deckWorktreesFolder).catch(() => undefined),
+    ]);
+    if (!real || !worktrees) return undefined;
+    const relative = path.relative(worktrees, real);
+    if (
+      !relative ||
+      relative.startsWith("..") ||
+      path.isAbsolute(relative) ||
+      !(await fs.stat(real).catch(() => undefined))?.isDirectory()
+    ) {
+      return undefined;
+    }
+    return real;
+  }
+  /** A review's folder name, such as `pr-482`, as its start names it. */
+  const reviewFolderName = (pullRequest: string | undefined) => {
+    const number = pullRequest
+      ? parseDeckPullRequestKey(pullRequest)?.number
+      : undefined;
+    return number === undefined ? undefined : `pr-${number}`;
+  };
+  const folderResolver = new FolderResolver(
+    storage,
+    protectedFolders,
+    reviewFolder,
+  );
   const commandBridge = new McpBridge({
     onDetach: () => commandAsks.disconnect(),
     onAttach: () =>
@@ -1781,10 +1833,18 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         caller.development === true,
       ),
     ask: (ask, signal) => commandAsks.ask(ask, signal),
-    // A worktree shows under its own name, such as `aj-4821`.
+    // A worktree shows under its own name, such as `aj-4821`, and a review's
+    // under its pull request's, such as `pr-482` (#984).
     folderName: async (id) =>
       (await storage.listRepositoryFolders()).find((f) => f.id === id)?.name ??
-      (await storage.listWorktrees()).find((w) => w.id === id)?.name,
+      (await storage.listWorktrees()).find((w) => w.id === id)?.name ??
+      reviewFolderName(
+        (await storage.listHandoffs()).find(
+          (handoff) =>
+            handoff.projectId === DECK_REVIEW_PROJECT_ID &&
+            handoff.folderId === id,
+        )?.pullRequest?.key,
+      ),
     // For access a worktree counts as its repository folder (#860).
     accessFolder: async (id, projectId) => {
       const worktree = (await storage.listWorktrees()).find(
@@ -1965,11 +2025,14 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
    */
   const deckClones = createDeckClones({
     storage,
-    worktreesFolder: path.join(
-      storage.dataDirectory,
-      "deck-cache",
-      "worktrees",
-    ),
+    worktreesFolder: deckWorktreesFolder,
+    // A review thread still at work keeps its worktree (#984).
+    inUse: async (root) =>
+      (await storage.listHandoffs()).some(
+        (handoff) =>
+          handoff.pullRequest?.root === root &&
+          (handoff.state === "working" || handoff.state === "needs-you"),
+      ),
     // An earlier run's worktrees of entries the cache still holds stay.
     liveEntries: async () =>
       (await deckService.cache.keys()).map((key) => ({
@@ -2720,10 +2783,9 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       writeJson(
         response,
         200,
-        withReviewPrompt(
-          (await storage.getHandoffTemplates(params.pluginId)) ??
-            handoffTemplateDefaults(plugin.capabilities.handoff.promptTemplate),
-          plugin.capabilities.handoff.reviewPromptTemplate,
+        pluginHandoffTemplates(
+          await storage.getHandoffTemplates(params.pluginId),
+          plugin.capabilities.handoff,
         ),
       );
     },
@@ -2897,6 +2959,161 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             ...error.refusal,
           },
         );
+      }
+    },
+    deckReviewHandoffStart: async ({ request, response, unit }) => {
+      const payload = await readRequest(request, deckReviewHandoffStartSchema);
+      unit.set({
+        plugin: { id: payload.pluginId },
+        handoff: { tool: payload.toolId, start_in: "review" },
+      });
+      const refuse = (
+        status: number,
+        error: string,
+        refusal?: "clone_not_chosen" | "clone_unavailable",
+      ) => {
+        unit.refuse("handoff_refused");
+        if (refusal) unit.set({ handoff: { refusal } });
+        writeJson(response, status, {
+          error,
+          ...(refusal === "clone_not_chosen"
+            ? { cloneNotChosen: true as const }
+            : {}),
+        });
+      };
+      const source = parseDeckPullRequestKey(payload.pullRequest);
+      const held = source
+        ? await deckHoldForClient(payload.pullRequest, payload.head).catch(
+            () => undefined,
+          )
+        : undefined;
+      if (!source || !held) {
+        refuse(
+          409,
+          "Deck can't read this pull request at its head now. Refresh the page, then review again.",
+        );
+        return;
+      }
+      const repositoryName =
+        source.repository.split("/").at(-1) ?? source.repository;
+      const prepared = await deckClones.prepare({
+        pluginId: source.pluginId,
+        connectionId: source.connectionId,
+        repository: source.repository,
+        key: held.key,
+        number: source.number,
+        head: payload.head,
+        clone: payload.clone,
+      });
+      if (prepared.state === "not_chosen") {
+        refuse(
+          409,
+          `Choose your clone of ${repositoryName} first.`,
+          "clone_not_chosen",
+        );
+        return;
+      }
+      if (prepared.state === "unavailable") {
+        refuse(409, prepared.reason, "clone_unavailable");
+        return;
+      }
+      const clone = (await deckClones.clones()).find(
+        (candidate) =>
+          candidate.pluginId === source.pluginId &&
+          candidate.connectionId === source.connectionId &&
+          candidate.repository === source.repository,
+      );
+      if (clone?.environment.kind === "wsl") {
+        refuse(
+          409,
+          `Your clone of ${repositoryName} is in WSL, where Ajour can't start a review yet. Choose a clone on this computer.`,
+          "clone_unavailable",
+        );
+        return;
+      }
+      const plugin = (await pluginManager.listPlugins()).find(
+        (candidate) => candidate.id === payload.pluginId,
+      );
+      if (!plugin?.capabilities.handoff) {
+        refuse(404, "This plugin has no handoff capability.");
+        return;
+      }
+      const templates = pluginHandoffTemplates(
+        await storage.getHandoffTemplates(payload.pluginId),
+        plugin.capabilities.handoff,
+      );
+      // The description, read again as an ask's context is: Deck keeps none.
+      const description = await deckConversation(source)
+        .then((conversation) => conversation.description)
+        .catch(() => undefined);
+      const ref = `${repositoryName}#${source.number}`;
+      let prompt: string;
+      try {
+        prompt =
+          payload.promptOverride ??
+          fillReviewPrompt(templates.review, {
+            pullRequest: {
+              id: payload.pullRequest,
+              ref,
+              number: source.number,
+              title: payload.facts.title,
+              url: payload.facts.url,
+              author: payload.facts.author,
+              ...(payload.facts.branch ? { branch: payload.facts.branch } : {}),
+              ...(payload.facts.base ? { base: payload.facts.base } : {}),
+              head: payload.head,
+              ...(description ? { description } : {}),
+            },
+            repoName: repositoryName,
+          });
+      } catch (error) {
+        refuse(
+          400,
+          error instanceof Error
+            ? error.message
+            : "The Review prompt is invalid.",
+        );
+        return;
+      }
+      const folderId = `deck-review-${createHash("sha256")
+        .update(`${payload.pullRequest}\n${payload.head}`)
+        .digest("hex")
+        .slice(0, 32)}`;
+      startingReviewFolders.set(folderId, prepared.root);
+      try {
+        const record = await handoffs.startReview({
+          pluginId: payload.pluginId,
+          toolId: payload.toolId,
+          ...(payload.connectionId
+            ? { connectionId: payload.connectionId }
+            : {}),
+          pullRequest: {
+            key: payload.pullRequest,
+            head: payload.head,
+            root: prepared.root,
+          },
+          folder: { id: folderId, name: `pr-${source.number}` },
+          item: { key: ref, url: payload.facts.url },
+          title: `[${ref}] ${payload.facts.title}`,
+          prompt,
+        });
+        unit.set({ handoff: { id: record.id, count: 1 } });
+        writeJson(response, 200, record);
+      } catch (error) {
+        if (!(error instanceof HandoffRefused)) throw error;
+        unit.refuse(
+          error instanceof HandoffToolOff ? "tool_off" : "handoff_refused",
+        );
+        writeJson(
+          response,
+          error instanceof HandoffTemplateRefused ? 400 : 409,
+          {
+            error: error.message,
+            ...error.refusal,
+          },
+        );
+      } finally {
+        startingReviewFolders.delete(folderId);
       }
     },
     handoffRefreshAll: async ({ response }) => {
@@ -7472,4 +7689,15 @@ export async function addRepositoryFolderForServer(
   if (!runtime || runtime.stopping)
     throw new Error("Repository folders need the active desktop app.");
   return runtime.folderResolver.addFromChooser(projectId, chosenPath);
+}
+
+/** Where the broker would start a process in `folderId`, for a test (#984). */
+export async function resolveFolderForServer(
+  server: Server,
+  folderId: string,
+  projectId: string,
+) {
+  const runtime = appApiRuntimesByServer.get(server);
+  if (!runtime) throw new Error("No API runs on this server.");
+  return runtime.folderResolver.resolve(folderId, projectId);
 }

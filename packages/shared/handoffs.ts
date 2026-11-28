@@ -231,6 +231,24 @@ export const handoffRecordSchema = startHandoffResultSchema.extend({
   /** The repository folder, also for a handoff that runs in a worktree. */
   folderId: id,
   /**
+   * The pull request a review handoff reviews (#984), by Deck's key, and
+   * the head it reviews. Its `projectId` is `DECK_REVIEW_PROJECT_ID`, its
+   * `workItemId` is made from the key, and its `folderId` is the Deck
+   * worktree at the head. Absent for a backlog item's handoff.
+   */
+  pullRequest: z
+    .object({
+      key: z.string().min(1).max(2_000),
+      head: z.string().min(1).max(120),
+      /**
+       * The Deck worktree's folder, which the broker resolves `folderId`
+       * to while it is still one of Deck's worktrees.
+       */
+      root: z.string().min(1).max(4_000),
+    })
+    .strict()
+    .optional(),
+  /**
    * The worktree the handoff runs in (#860), when Ajour started it in one.
    * The tool then receives this id as the handoff's folder. Absent, the
    * handoff runs in the repository folder.
@@ -362,6 +380,59 @@ export const handoffStartRouteSchema = z
   })
   .strict();
 /**
+ * A review handoff's project (#984): a pull request belongs to none, and
+ * the folders its tool starts in are Deck's worktrees at a head.
+ */
+export const DECK_REVIEW_PROJECT_ID = "deck-review";
+
+/**
+ * Hands a pull request to a handoff tool for a review (#984). The window
+ * sends what the sync knows of it: the local API keeps no pull request
+ * facts. The tool starts in Deck's worktree at `head`, in the user's clone.
+ */
+export const deckReviewHandoffStartSchema = z
+  .object({
+    pluginId: id,
+    toolId: id,
+    connectionId: id.optional(),
+    /** Deck's key of the pull request. */
+    pullRequest: z.string().min(1).max(2_000),
+    head: z.string().trim().min(1).max(120),
+    facts: z
+      .object({
+        title: z.string().min(1).max(1_000),
+        url: z.string().max(2_000),
+        author: z.string().max(500),
+        branch: z.string().max(400).optional(),
+        base: z.string().max(400).optional(),
+      })
+      .strict(),
+    /** Where the repository is cloned from, as the sync read it. */
+    clone: z
+      .object({
+        repositoryIdentity: z.object({
+          cloneUrls: z.array(z.string().trim().min(1).max(2_000)).min(1).max(4),
+          source: z
+            .object({
+              repository: z.string().min(1).max(240),
+              cloneUrls: z
+                .array(z.string().trim().min(1).max(2_000))
+                .min(1)
+                .max(4),
+            })
+            .optional(),
+        }),
+        headRef: z.string().trim().min(1).max(400).optional(),
+      })
+      .strict(),
+    promptOverride: z.string().min(1).max(1_048_576).optional(),
+  })
+  .strict();
+export type DeckReviewHandoffStart = z.infer<
+  typeof deckReviewHandoffStartSchema
+>;
+
+/**
  * Why the start route refused a start, beside the tool's reason (#819).
  * `branchExists`: the branch Ajour asked for already exists, so the window
  * looks for the item's listed thread to offer for linking. `setting`: the
@@ -371,6 +442,11 @@ export const handoffStartRouteSchema = z
  */
 export const handoffStartRefusalSchema = z.object({
   error: z.string(),
+  /**
+   * A review handoff needs the user's clone of the repository first
+   * (#984): the window offers to choose it.
+   */
+  cloneNotChosen: z.literal(true).optional(),
   branchExists: z.literal(true).optional(),
   setting: z
     .object({

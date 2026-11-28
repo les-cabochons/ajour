@@ -164,6 +164,12 @@ export interface DeckClonesOptions {
    * worktrees, an earlier run's included, stay when a clone is swept.
    */
   liveEntries?: () => Promise<Iterable<DeckCloneLive>>;
+  /**
+   * Whether a review handoff's thread still works in the worktree at
+   * `root` (#984): its entry's release keeps it, and the sweep at the next
+   * start removes it once nothing uses it.
+   */
+  inUse?: (root: string) => Promise<boolean>;
   /** Cleanup left a worktree folder where it was: never a path. */
   onKept?: (kept: {
     reason: DeckCloneKept;
@@ -1363,6 +1369,7 @@ export function createDeckClones(options: DeckClonesOptions) {
       if (repository) await releaseLeftover(key, repository);
       return;
     }
+    if (await options.inUse?.(kept.root)) return;
     prepared.delete(key);
     await locked(kept.clone, async () => {
       const opened = await open(kept.clone.environment, kept.clone.path);

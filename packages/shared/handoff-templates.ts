@@ -113,6 +113,24 @@ export function withReviewPrompt(
   };
 }
 
+/**
+ * A plugin's templates as the user saved them, else its defaults: the
+ * plugin's prompts when it gives them, else Ajour's.
+ */
+export function pluginHandoffTemplates(
+  saved: HandoffTemplates | undefined,
+  plugin: { promptTemplate?: string; reviewPromptTemplate?: string },
+): Required<HandoffTemplates> {
+  return withReviewPrompt(
+    saved ??
+      handoffTemplateDefaults(
+        plugin.promptTemplate,
+        plugin.reviewPromptTemplate,
+      ),
+    plugin.reviewPromptTemplate,
+  );
+}
+
 /** A pull request, as the Review prompt names it. */
 export interface ReviewTemplateContext {
   pullRequest: {

@@ -1443,7 +1443,10 @@ counts the records it answers, and `worktree.settings_update` records
 
 Choosing where a hand off starts (#861) adds three things. `handoff.start`
 records `handoff.start_in`, the place the request named: `main`, `new`,
-`worktree`, or `default` when it named none and the API decided.
+`worktree`, or `default` when it named none and the API decided. A review
+handoff of a pull request (#984), `POST /api/deck/review-handoffs`, is a
+`handoff.start` too, with `review`; one refused for the user's clone records
+`handoff.refusal`, `clone_not_chosen` or `clone_unavailable`.
 `worktree.create` records `worktree.source_choice`: `picked` when the start
 named its source, `remembered` for the source last picked for the repository
 folder, `default` otherwise. `worktree.list_branches` counts the branches it

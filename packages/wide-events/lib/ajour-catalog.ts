@@ -2140,14 +2140,21 @@ export const catalog = defineCatalog({
            * What the window offers for a refused start (#819): the item's
            * thread when the branch exists, or the tool's setting to ask for.
            */
-          refusal: operational<"branch_exists" | "setting">(),
+          refusal: operational<
+            | "branch_exists"
+            | "setting"
+            | "clone_not_chosen"
+            | "clone_unavailable"
+          >(),
           /** The id of the tool's setting it refused, such as `base`. */
           refused_setting: operational(),
           /**
            * Where the start asked to run (#861): the main folder, a new
            * worktree or one the item has. `default`: it named no place.
            */
-          start_in: operational<"main" | "new" | "worktree" | "default">(),
+          start_in: operational<
+            "main" | "new" | "worktree" | "default" | "review"
+          >(),
           /**
            * The tool makes its own worktree and this start told it to
            * (#863): it got a branch and a source, and Ajour made none.
