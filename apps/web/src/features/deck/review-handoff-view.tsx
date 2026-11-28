@@ -113,7 +113,7 @@ export function ReviewHandoffView({
   const [prompt, setPrompt] = useState<{ tool: HandoffTool; text: string }>();
   const ordered = useMemo(
     () =>
-      [...tools.filter((tool) => !tool.ownWorktree)].sort(
+      [...tools].sort(
         (a, b) => Number(b.key === last) - Number(a.key === last),
       ),
     [tools, last],

@@ -291,7 +291,7 @@ describe("a review handoff", () => {
   );
 
   it(
-    "asks for the clone first, and refuses a tool that makes its own worktree",
+    "asks for the clone first, and starts a tool that makes its own worktree in Deck's, with no branch",
     { timeout: 60_000 },
     async () => {
       const api = await startReviewApi();
@@ -303,11 +303,15 @@ describe("a review handoff", () => {
         cloneNotChosen: true,
       });
 
+      expect(await api.starts()).toEqual([]);
+
       await api.chooseClone();
       const own = await api.review({ toolId: "own" });
-      expect(own.status).toBe(409);
-      expect(own.body.error).toContain("makes its own worktree");
-      expect(await api.starts()).toEqual([]);
+      expect(own.status).toBe(200);
+      const [start] = await api.starts();
+      expect(start).toMatchObject({ tool: "own", folder: { name: "pr-17" } });
+      expect(start).not.toHaveProperty("branch");
+      expect(start).not.toHaveProperty("source");
     },
   );
 

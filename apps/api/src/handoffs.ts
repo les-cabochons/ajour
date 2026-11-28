@@ -689,10 +689,8 @@ export class Handoffs {
       throw new HandoffRefused("This handoff tool is not available.");
     if (!(await this.enabledTools(input.pluginId)).has(tool.id))
       throw new HandoffToolOff(toolIsOff(tool, "review with it"));
-    if (tool.ownWorktree)
-      throw new HandoffRefused(
-        `${tool.label ?? tool.id} makes its own worktree, so it can't review at the head Ajour checked out.`,
-      );
+    // A tool that makes its own worktree gets no branch and no source here,
+    // as under Main folder (#863): it starts in Deck's worktree as it is.
     if (!input.prompt.trim())
       throw new HandoffTemplateRefused(
         "The Review prompt is empty for this pull request. Edit the Review prompt template.",

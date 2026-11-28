@@ -42,7 +42,7 @@ const keyOf = (repository: {
 
 export function ReviewBotSetting() {
   const state = useLocalState();
-  const tools = useHandoffTools().filter((tool) => !tool.ownWorktree);
+  const tools = useHandoffTools();
   const bots = state.deckReviewBots ?? [];
   const [adding, setAdding] = useState("");
   /** The repository whose Then waits for the user to confirm the verdict. */
