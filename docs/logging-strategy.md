@@ -1299,6 +1299,7 @@ channel to read the event each emits.
 | `repository_folder.list`             | request, command                        | route, client call                               |
 | `repository_folder.remove`           | request, command                        | route, client call                               |
 | `repository_folder.use`              | request, command                        | route, client call                               |
+| `review_bot.guard`                   | job, request                            | route, client call                               |
 | `review_bot.send`                    | command, job, request                   | route, client call                               |
 | `route.change`                       | navigation                              | renderer                                         |
 | `schema.list`                        | command, request                        | route, client call                               |

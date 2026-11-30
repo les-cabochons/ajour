@@ -1252,6 +1252,19 @@ export const deckProposeVerdictInputSchema = z.object({
   agent: z.string().trim().min(1).max(100).optional(),
 });
 
+/** What a review bot wrote, for the guard to check before it is sent. */
+export const deckReviewGuardRequestSchema = z.object({
+  pullRequest: z.string().min(1).max(2_000),
+  head: z.string().trim().min(1).max(120),
+  texts: z.array(z.string().max(70_000)).min(1).max(200),
+  /** The pull request's own origin, which links may name. */
+  origin: z.string().max(400).optional(),
+});
+export const deckReviewGuardResultSchema = z.object({
+  ok: z.boolean(),
+  reasons: z.array(z.string()),
+});
+
 /** The pull request's head as the code host has it now (#988). */
 export const deckReviewHeadRequestSchema = z.object({
   pullRequest: z.string().min(1).max(2_000),

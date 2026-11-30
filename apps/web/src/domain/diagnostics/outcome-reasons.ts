@@ -178,6 +178,7 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
   no_result:
     "The agent ended its turn without what the task asks for, such as a regrouped guide.",
   no_route: "No route of the local API matches that address.",
+  flagged: "The review bot's guard kept what it wrote as a draft.",
   not_held: "Deck couldn't read the pull request at that head.",
   not_found: "There was nothing of that name to change.",
   not_open:

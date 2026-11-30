@@ -156,6 +156,7 @@ import {
   deckChangedLineCount,
   deckListPullRequestsOutputSchema,
   deckReviewFactsRequestSchema,
+  deckReviewGuardRequestSchema,
   deckReviewHeadRequestSchema,
   DECK_LIST_PULL_REQUESTS_TOOL,
   DECK_CLIENT_DRAFT_COMMENT_TOOL,
@@ -211,6 +212,7 @@ import {
   type DeckClones,
 } from "./deck-clones.ts";
 import { createDeckGuideRuns } from "./deck-guide-runs.ts";
+import { createDeckReviewGuard } from "./deck-review-guard.ts";
 import {
   createDeckContentCache,
   deckCacheKeyString,
@@ -2262,6 +2264,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     // Deck's asks read them too, to cache their answers.
     publishTurnEvent: (event) => {
       deckAsks.observe(event);
+      reviewGuard.observe(event);
       deckGuideRuns.observe(event);
       deckChat.observe(event);
       mcpBridge.publish("agent-turn", event);
@@ -2661,6 +2664,13 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       return parsed.data;
     },
   };
+
+  /** The review bot's guard (#997 review), before anything a bot wrote is sent. */
+  const reviewGuard = createDeckReviewGuard({
+    deck: deckService,
+    requireConsent: (pullRequest) => deckAsks.requireTurnConsent(pullRequest),
+    startTurn: (request) => agentRunner.startTurn(request),
+  });
 
   const deckReads = createDeckAgentReads({
     deck: deckService,
@@ -3078,6 +3088,12 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       }
       await handoffs.publish();
       writeJson(response, 200, record);
+    },
+    reviewBotGuard: async ({ request, response, unit }) => {
+      const payload = await readRequest(request, deckReviewGuardRequestSchema);
+      const result = await reviewGuard.check(payload);
+      if (!result.ok) unit.refuse("flagged");
+      writeJson(response, 200, result);
     },
     deckReviewHead: async ({ request, response, unit }) => {
       const payload = await readRequest(request, deckReviewHeadRequestSchema);

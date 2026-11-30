@@ -444,4 +444,50 @@ describe("Deck's reads for a client the user created", () => {
       expect(stale.status).toBe(409);
     },
   );
+
+  it(
+    "records the review bot's routes: the code host's head, the guard and a send (#988, #997)",
+    { timeout: 20_000 },
+    async () => {
+      const api = await startClientApi();
+      const named = (name: string) =>
+        api.events.find((event) => event.name === name);
+
+      const head = await apiRequest(api.baseUrl, "/api/deck/review-head", {
+        pullRequest: api.pullRequest,
+      });
+      expect(head.body).toEqual({ head: HEAD });
+      expect(named("deck.review_head")).toMatchObject({ outcome: "ok" });
+
+      const guarded = await apiRequest(api.baseUrl, "/api/deck/review-guard", {
+        pullRequest: api.pullRequest,
+        head: HEAD,
+        texts: ["Use ghp_abcdefghijklmnopqrstuvwxyz0123456789 here."],
+        origin: "https://github.com",
+      });
+      expect(guarded.body).toEqual({
+        ok: false,
+        reasons: expect.arrayContaining([
+          "It holds what looks like a GitHub token.",
+        ]),
+      });
+      expect(named("review_bot.guard")).toMatchObject({
+        outcome: "refused",
+        outcome_reason: "flagged",
+      });
+      // The event never holds what the bot wrote.
+      expect(JSON.stringify(named("review_bot.guard"))).not.toContain("ghp_");
+
+      const sent = await apiRequest(
+        api.baseUrl,
+        "/api/deck/review-handoffs/not-a-run/result",
+        { outcome: "commented" },
+      );
+      expect(sent.status).toBe(404);
+      expect(named("review_bot.send")).toMatchObject({
+        outcome: "refused",
+        outcome_reason: "not_found",
+      });
+    },
+  );
 });

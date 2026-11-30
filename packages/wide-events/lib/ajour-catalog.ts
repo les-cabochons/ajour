@@ -673,7 +673,9 @@ export const catalog = defineCatalog({
         agent: {
           turn_id: operational(),
           conversation_id: operational(),
-          task: operational<"deck.guide" | "deck.ask" | "deck.chat">(),
+          task: operational<
+            "deck.guide" | "deck.ask" | "deck.chat" | "deck.guard"
+          >(),
           cli: operational(),
           /** What it waited for, when the slot was busy. */
           waited_for: operational<"agent-run" | "turn">(),
@@ -3585,6 +3587,15 @@ export const catalog = defineCatalog({
           handoff_id: operational(),
         },
       },
+    },
+    /**
+     * The review bot's guard (#997 review): the scan and the judge's
+     * verdict on what a bot wrote, `flagged` when it keeps it a draft.
+     */
+    "review_bot.guard": {
+      kinds: ["job", "request"],
+      reasons: ["flagged", ...requestReasons],
+      fields: { ...requestFields },
     },
     /**
      * The pull request's head as the code host has it now, which the

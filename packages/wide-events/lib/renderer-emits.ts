@@ -95,6 +95,7 @@ export const APP_API_CLIENT = {
   readDeckReviewFacts: "deck.review_facts",
   readDeckReviewHead: "deck.review_head",
   reportReviewBotResult: "review_bot.send",
+  guardBotReview: "review_bot.guard",
   startReviewHandoff: "handoff.start",
   cancelAgentTurn: "agent_turn.cancel",
   getProjectDataShapePlugins: "schema.list",

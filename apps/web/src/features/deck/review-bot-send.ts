@@ -12,6 +12,7 @@ import {
 } from "@/domain/deck/review-policy";
 import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
 import {
+  guardBotReview,
   readDeckReviewFacts,
   readDeckReviewHead,
   reportReviewBotResult,
@@ -24,8 +25,9 @@ import { mayAlreadyBeThere, writeFailure } from "./finish-review";
 
 /*
  * The review bot's send (#988, ADR 0026): once its thread ended, Ajour
- * reads the pull request's facts and its head from the code host, then, in
- * one synchronous step, checks the draft review and names the submission:
+ * reads the pull request's facts and its head from the code host, checks the
+ * draft review, has the guard read exactly what would go, then checks the
+ * draft is unchanged and names the submission in one synchronous step:
  * nothing the user or another tool adds meanwhile can ride along. Only the
  * run's own comments go, each signed with the agent and the tool that ran
  * it, through Finish review's path, so a retry posts once. The local API
@@ -54,6 +56,15 @@ async function report(
 ): Promise<void> {
   const updated = await reportReviewBotResult(record.id, result);
   upsertHandoff(updated);
+}
+
+/** The pull request's own origin, which the bot's links may name. */
+function originOf(pullRequest: LocalPullRequest) {
+  try {
+    return new URL(pullRequest.facts.url).origin;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The tool that ran the review, as its plugin names it. */
@@ -123,6 +134,37 @@ export async function sendBotReview(
     await report(record, {
       outcome: plan.outcome,
       ...(plan.reasons.length ? { reasons: plan.reasons } : {}),
+    });
+    return;
+  }
+  // The guard reads exactly what would go, then the draft must be as it
+  // read it: a comment added or edited meanwhile keeps it a draft.
+  const texts = [plan.body, ...ours.map((comment) => comment.body)];
+  const guard = await guardBotReview({
+    pullRequest: run.key,
+    head: run.head,
+    texts,
+    ...(originOf(pullRequest) ? { origin: originOf(pullRequest)! } : {}),
+  }).catch(() => ({
+    ok: false,
+    reasons: ["The guard didn't answer, so Ajour kept it."],
+  }));
+  if (!guard.ok) {
+    await report(record, { outcome: "kept", reasons: guard.reasons });
+    return;
+  }
+  const now = draftReviewOf(localStore.snapshot().deckDraftReviews ?? [], ref);
+  const same =
+    (now?.comments.length ?? 0) === ours.length &&
+    ours.every((comment) =>
+      now?.comments.some(
+        (other) => other.id === comment.id && other.body === comment.body,
+      ),
+    );
+  if (!same) {
+    await report(record, {
+      outcome: "kept",
+      reasons: ["The draft review changed while the guard read it."],
     });
     return;
   }

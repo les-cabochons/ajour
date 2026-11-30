@@ -224,6 +224,8 @@ import {
   deckRegroupResponseSchema,
   deckPreloadResultSchema,
   deckReviewFactsSchema,
+  deckReviewGuardRequestSchema,
+  deckReviewGuardResultSchema,
   deckReviewHeadSchema,
   deckSinceReviewSchema,
   type DeckAskRequest,
@@ -529,6 +531,22 @@ export function reportReviewBotResult(
       body: JSON.stringify(result),
     },
     handoffRecordSchema,
+  );
+}
+
+/** The guard's check of what a review bot wrote, before it is sent. */
+export function guardBotReview(
+  request: z.infer<typeof deckReviewGuardRequestSchema>,
+) {
+  return appApiRequest(
+    "guardBotReview",
+    "/api/deck/review-guard",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    },
+    deckReviewGuardResultSchema,
   );
 }
 

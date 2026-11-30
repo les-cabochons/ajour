@@ -6,6 +6,7 @@ import type { ReviewBotRepository } from "@/domain/deck/review-bot";
 import type { ReviewPolicyRule } from "@/domain/deck/review-policy";
 import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
 import {
+  guardBotReview,
   readDeckReviewHead,
   reportReviewBotResult,
   submitPullRequestReview,
@@ -23,6 +24,7 @@ vi.mock("@/lib/app-api", () => ({
     changedLines: 4,
   })),
   readDeckReviewHead: vi.fn(async () => ({ head: "abc" })),
+  guardBotReview: vi.fn(async () => ({ ok: true, reasons: [] })),
   submitPullRequestReview: vi.fn(async () => ({ reviewId: "r1" })),
   reportReviewBotResult: vi.fn(async (id: string) => ({ id })),
 }));
@@ -185,4 +187,21 @@ it("reports a sent review again when its first report failed, and never sends it
     "h1",
     expect.objectContaining({ outcome: "commented" }),
   );
+});
+
+it("keeps the review a draft when the guard flags what the bot wrote", async () => {
+  policy = [];
+  vi.mocked(guardBotReview).mockResolvedValueOnce({
+    ok: false,
+    reasons: ["It holds what looks like a GitHub token."],
+  });
+  await sendBotReview(record(), pullRequest, bot);
+  expect(guardBotReview).toHaveBeenLastCalledWith(
+    expect.objectContaining({ texts: ["Fine."] }),
+  );
+  expect(submitPullRequestReview).not.toHaveBeenCalled();
+  expect(reportReviewBotResult).toHaveBeenCalledWith("h1", {
+    outcome: "kept",
+    reasons: ["It holds what looks like a GitHub token."],
+  });
 });
