@@ -1,5 +1,5 @@
 import type { AgentsSnapshot } from "@ajour/shared/agent-tools";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Chip } from "@/components/ui/chip";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Markdown } from "@/components/markdown";
@@ -20,6 +20,53 @@ import { NowCards, type SessionActions } from "./agent-session-cards";
  * replies in order. A reply streams in as Markdown; its follow-ups line
  * becomes pills under the last answer, and a pill sends its words.
  */
+
+/** How close to the end, in pixels, still counts as reading the latest line. */
+const STUCK_WITHIN = 48;
+
+/**
+ * Keeps the panel's scroller at the chat's end while the user reads there:
+ * a reply streaming in, a receipt or the follow-ups stay in view. Scrolling
+ * up lets go, so earlier messages can be read while an answer comes; a new
+ * entry, such as the user's own message, takes the end again. It follows
+ * the chat's size, not React's state, so a streamed piece costs no render.
+ */
+function useStickToEnd(entryCount: number) {
+  const chat = useRef<HTMLDivElement>(null);
+  const stuck = useRef(true);
+  useEffect(() => {
+    const element = chat.current;
+    const scroller = element?.closest<HTMLElement>(".agent-panel-body");
+    if (!element || !scroller) return;
+    const toEnd = () => {
+      scroller.scrollTop = scroller.scrollHeight;
+    };
+    const onScroll = () => {
+      stuck.current =
+        scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <
+        STUCK_WITHIN;
+    };
+    toEnd();
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(() => {
+            if (stuck.current) toEnd();
+          });
+    observer?.observe(element);
+    return () => {
+      scroller.removeEventListener("scroll", onScroll);
+      observer?.disconnect();
+    };
+  }, []);
+  useEffect(() => {
+    stuck.current = true;
+    const scroller = chat.current?.closest<HTMLElement>(".agent-panel-body");
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+  }, [entryCount]);
+  return chat;
+}
 
 const entryKey = (entry: TimesheetChatEntry) =>
   entry.kind === "action" ? `action:${entry.action.id}` : entry.id;
@@ -163,11 +210,12 @@ export function AgentChatView({
   onUndo(actionId: string, undoToken: string): void;
 }) {
   const year = Number(todayIsoDate().slice(0, 4));
+  const end = useStickToEnd(chat.entries.length);
   const lastReply = [...chat.entries]
     .reverse()
     .find((entry) => entry.kind === "reply");
   return (
-    <div className="agent-chat">
+    <div className="agent-chat" ref={end}>
       <NowCards snapshot={snapshot} actions={actions} />
       <ol className="agent-chat-log" role="log" aria-label="Messages">
         {chat.entries.map((entry) => {

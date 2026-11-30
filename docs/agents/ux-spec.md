@@ -947,7 +947,7 @@ One timeline replaces the old Sessions and Activity tabs. Open questions and run
 
 ### Receipts
 
-- Each write the chat makes shows once, before the reply. An entry write is a receipt: "✓ Edited 5 entries · 2:05" with **Undo**, then the entries it changed as the Day view draws them, by day: the project's mark, the note, " · Project / Task", the time and the day. Only the changed parts are tinted with the accent, and the old value is read out and shown on hover ("Was: standup"). A new entry is tinted whole, and a deleted one struck through. The first three show; "2 more · Thu, Fri" opens the rest. "Added 12 entries · 31:30" reads the same.
+- Each write the chat makes shows once, before the reply. An entry write is a receipt: "✓ Edited 5 entries · 2:05" with **Undo**, then the entries it changed as the Day view draws them, by day: the project's mark, the note, " · Project / Task", the time and the day. Only the changed parts are tinted with the accent, and the old value is read out and shown on hover ("Was: standup"). A new entry has no tint, since its receipt says "Added", and a deleted one is struck through. The first three show; "2 more · Thu, Fri" opens the rest. "Added 12 entries · 31:30" reads the same. The chat stays at its latest line while a reply, a receipt or the follow-ups come in; scrolling up lets go of it until the next message.
 - The write's one Undo undoes all of it, as its toast would, which closes. The line then says "Undone", or why it can't: "That change can't be undone any more." or "Can't undo. The entry changed after that action." The toast "<Agent>, timesheet chat: Edited 5 entries" shows as for any agent write.
 - Any other write is a quiet line with its own Undo when it has one, such as "✓ Stopped the entry".
 

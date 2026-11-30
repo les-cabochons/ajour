@@ -116,10 +116,10 @@ export interface ChangedParts {
 
 export function changedParts(change: TimesheetChatEntryChange): ChangedParts {
   const { before, after } = change;
-  // A new entry is new as a whole: every part is lit. A deleted one is
-  // struck through instead.
-  if (!before) return { note: true, label: true, minutes: true, date: true };
-  if (!after) {
+  // A new entry is new as a whole, and its receipt says "Added": lighting
+  // every part of every row would mark nothing. A deleted one is struck
+  // through instead.
+  if (!before || !after) {
     return { note: false, label: false, minutes: false, date: false };
   }
   return {

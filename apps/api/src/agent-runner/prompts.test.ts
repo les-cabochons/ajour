@@ -148,10 +148,11 @@ describe("a timesheet chat's prompts (ADR 0025)", () => {
     for (const rule of [
       "Skip all-day events, declined or cancelled ones and ones that look private unless the user asks for them. Lunch and breaks are not work.",
       "Read the entries of the week before the one you fill with list_time_entries, more weeks when that isn't enough, and list_projects. Give each event the project and task that an entry with the same or a similar note had before.",
-      "Otherwise ask the user once, listing every unmatched event together, before you add anything.",
+      "Add every matched event at once with one create_entries call",
+      "Don't wait for the user's answer about the others.",
+      "ask the user once which project each unmatched event goes on, listing them together",
       "leave out an event that a day already holds with the same note and duration",
-      "Add everything with one create_entries call",
-      "Then say each day's total briefly.",
+      "Then say each day's total briefly, and what you left out and why.",
       "If the image can't be read, or it shows no dates and the user's words don't say which week it is, ask instead of guessing.",
     ]) {
       expect(TIMESHEET_CHAT_IMAGE_GUIDE).toContain(rule);

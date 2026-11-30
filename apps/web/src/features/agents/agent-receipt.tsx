@@ -35,7 +35,7 @@ function weekday(localDate: string) {
 
 /**
  * A changed part: lit, with what it was for a screen reader and a tooltip.
- * A new entry's parts are lit with nothing before them.
+ * A new entry has no part lit: its receipt says it was added.
  */
 function Changed({
   lit,

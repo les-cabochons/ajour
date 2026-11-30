@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Value } from "@/components/ui/value";
 import { describeSessionTimeLeft } from "@/domain/agents/agent-sessions";
+import { isChatClient } from "@/domain/agents/chat-client";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
 
@@ -360,12 +361,6 @@ export function NowCards({
     </div>
   );
 }
-
-/** The agent panel's own chats' client, as the local API names it. */
-export const CHAT_CLIENT_SUFFIX = ", timesheet chat";
-
-export const isChatClient = (client: { name: string }) =>
-  client.name.endsWith(CHAT_CLIENT_SUFFIX);
 
 type TimelineItem =
   | { kind: "session"; at: number; session: AgentSession }

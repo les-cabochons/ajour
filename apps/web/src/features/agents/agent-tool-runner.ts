@@ -55,6 +55,7 @@ import {
   sendPendingSourceWrites,
 } from "@/features/backlog/backlog-source-writes";
 import { offerUndo } from "@/features/feedback/undo-toast";
+import { chatAgentName } from "@/domain/agents/chat-client";
 import { receiveAgentTurnEvent } from "@/lib/agent-turns";
 import { getUncheckedChangeIds } from "@/lib/commit-selection";
 import { localStore } from "@/lib/local-store";
@@ -270,7 +271,8 @@ function finishWrite(
   unit?.set({ agent_tool: { undo_offered: outcome.undoToken !== null } });
   rememberAgentWrite(outcome, call.client.id);
   offerUndo(outcome.undoToken, {
-    title: `${call.client.name}: ${outcome.action}`,
+    // A chat's write is named by its agent alone: "Claude Code: Edited 5 entries".
+    title: `${chatAgentName(call.client)}: ${outcome.action}`,
     subject: outcome.undoSubject,
     onWindowClosed:
       sourceWriteIds.length > 0 || settleComments.length > 0

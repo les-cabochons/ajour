@@ -122,7 +122,7 @@ describe("diffEntriesForReceipt", () => {
 });
 
 describe("changedParts", () => {
-  it("lights only what changed, all of a new entry, and nothing of a deleted one", () => {
+  it("lights only what changed, and nothing of a new or a deleted entry", () => {
     const was = { date: "2026-11-24", note: "a", label: "X", minutes: 10 };
     expect(
       changedParts({
@@ -132,10 +132,10 @@ describe("changedParts", () => {
       }),
     ).toEqual({ note: false, label: true, minutes: true, date: false });
     expect(changedParts({ entryId: "e", after: was })).toEqual({
-      note: true,
-      label: true,
-      minutes: true,
-      date: true,
+      note: false,
+      label: false,
+      minutes: false,
+      date: false,
     });
     expect(changedParts({ entryId: "e", before: was })).toEqual({
       note: false,
