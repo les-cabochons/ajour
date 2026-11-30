@@ -50,7 +50,13 @@ export function deckSectionOf(
   return REVIEW_REASONS.has(item.reason ?? "manual") ? "review" : "mentions";
 }
 
+/**
+ * Ties break on the repository and number, which every sync names the same
+ * way, then the local id: pull requests from one sync share their times.
+ */
 const byId = (a: LocalPullRequest, b: LocalPullRequest) =>
+  a.facts.repository.localeCompare(b.facts.repository) ||
+  a.facts.number - b.facts.number ||
   a._id.localeCompare(b._id);
 const longestWaitingFirst = (a: LocalPullRequest, b: LocalPullRequest) =>
   a.activeAt - b.activeAt || byId(a, b);

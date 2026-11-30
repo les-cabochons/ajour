@@ -11,6 +11,7 @@ import {
   deckFilterOptions,
   deckSections,
   matchesDeckFilters,
+  type DeckFilterField,
   type DeckFilterOption,
 } from "@/domain/deck/deck-list";
 import {
@@ -63,14 +64,26 @@ export function DeckPage({ itemId }: { itemId?: string }) {
   const narrow = useIsNarrowView();
   const view = useDeckView();
   const { query } = useDeckSearch();
+  const search = useMemo(() => createDeckSearch(query), [query]);
   const shown = useMemo(() => {
     if (itemId) return [];
-    const search = createDeckSearch(query);
     return items.filter(
       (entry) =>
         matchesDeckFilters(entry, view.filters) && search.matches(entry),
     );
-  }, [itemId, items, query, view.filters]);
+  }, [itemId, items, search, view.filters]);
+  // Each field's values and counts, once per change of the list, not per
+  // chip and render.
+  const filterOptions = useMemo(
+    () =>
+      Object.fromEntries(
+        (Object.keys(DECK_FILTER_FIELDS) as DeckFilterField[]).map((field) => [
+          field,
+          itemId ? [] : deckFilterOptions(items, field).map(filterOption),
+        ]),
+      ) as Record<DeckFilterField, FilterMenuOption[]>,
+    [itemId, items],
+  );
   const sections = useMemo(() => deckSections(shown, now), [shown, now]);
   const visibleItemId = item?._id;
   useEffect(() => {
@@ -108,7 +121,7 @@ export function DeckPage({ itemId }: { itemId?: string }) {
     0,
   );
   const hasConnection = connectionCount > 0;
-  const narrowed = view.filters.length > 0 || createDeckSearch(query).active;
+  const narrowed = view.filters.length > 0 || search.active;
   const onPlate = sections.some(
     (section) =>
       section.id === "review" ||
@@ -133,7 +146,7 @@ export function DeckPage({ itemId }: { itemId?: string }) {
     <FilterMenu
       fields={DECK_FILTER_FIELDS}
       filters={view.filters}
-      options={(field) => deckFilterOptions(items, field).map(filterOption)}
+      options={(field) => filterOptions[field]}
       onChange={(next) => updateDeckView({ filters: next })}
       onSearch={(text) => updateDeckSearch({ open: true, query: text })}
       label="Add Deck filter"
@@ -201,15 +214,22 @@ export function DeckPage({ itemId }: { itemId?: string }) {
             requests.
           </MessagePanel>
         ) : null}
-        <div className="deck-list-head" aria-hidden="true">
-          <span>Pull request</span>
-          <span>Labels</span>
-          <span>Why</span>
-          <span>Checks</span>
-          <span>Size</span>
-          <span>Waited</span>
-        </div>
-        <div className="backlog-workspace-scroll" data-focus-scope>
+        <div
+          className="backlog-workspace-scroll deck-list-scroll"
+          data-focus-scope
+        >
+          {/* Inside the scroller, so the scrollbar narrows it as it narrows
+              the rows; each row describes itself to a screen reader. */}
+          {sections.length ? (
+            <div className="deck-list-head" aria-hidden="true">
+              <span>Pull request</span>
+              <span>Labels</span>
+              <span>Why</span>
+              <span>Checks</span>
+              <span>Size</span>
+              <span>Waited</span>
+            </div>
+          ) : null}
           {narrowed && !shown.length ? (
             <div className="deck-list-empty">
               <p>No matching pull requests</p>
@@ -236,13 +256,14 @@ export function DeckPage({ itemId }: { itemId?: string }) {
             >
               {groupByStack(section.items, stackRows ?? new Map()).map(
                 (entry) => (
-                  <PullRequestRow
-                    key={entry._id}
-                    item={entry}
-                    now={now}
-                    stack={stackRows?.get(entry._id)}
-                    showConnection={connectionCount > 1}
-                  />
+                  <div key={entry._id} role="listitem">
+                    <PullRequestRow
+                      item={entry}
+                      now={now}
+                      stack={stackRows?.get(entry._id)}
+                      showConnection={connectionCount > 1}
+                    />
+                  </div>
                 ),
               )}
             </BacklogShelf>

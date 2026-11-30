@@ -132,9 +132,17 @@ it("sorts review requests and the user's own into their sections, a row per pull
   expect(within(row).getByText("+1")).toBeTruthy();
   expect(within(row).getByText("acme/api #482")).toBeTruthy();
   expect(within(row).getByText("Review requested")).toBeTruthy();
-  expect(within(row).getByText("Checks failed")).toBeTruthy();
   expect(within(row).getByText("+214")).toBeTruthy();
   expect(within(row).getByText("−38")).toBeTruthy();
+  // A screen reader hears the title, then every column as the description.
+  const description = document.getElementById(
+    row.getAttribute("aria-describedby")!,
+  )!.textContent;
+  expect(description).toBe(
+    "acme/api #482. Labels: security, feature, api. Review requested. Checks failed. 214 lines added, 38 removed. Waited " +
+      within(row).getByText(/^(\d+[hd]|Just now)$/).textContent,
+  );
+  expect(row.parentElement!.getAttribute("role")).toBe("listitem");
   // The user's own pull request waits on its reviewers.
   expect(within(yours).getByText("Settled")).toBeTruthy();
 });

@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   RiGitPullRequestLine as PullRequestIcon,
@@ -140,6 +141,8 @@ export function PullRequestRow({
   stack?: DeckStackRow;
 }) {
   const navigate = useNavigate();
+  // The list row's name is its title; its columns read as its description.
+  const descriptionId = useId();
   const actions = pullRequestActions(item, now);
   function open() {
     void navigate({
@@ -160,6 +163,7 @@ export function PullRequestRow({
           role="link"
           tabIndex={0}
           aria-label={`Open ${item.facts.title}`}
+          aria-describedby={compact ? undefined : descriptionId}
           data-pull-request-id={item._id}
           data-focus-column="0"
           className={cn(
@@ -218,6 +222,7 @@ export function PullRequestRow({
         </>
       ) : (
         <ListCells
+          descriptionId={descriptionId}
           item={item}
           now={now}
           returned={returned}
@@ -277,12 +282,14 @@ const SHOWN_LABELS = 2;
  * labels, why it's listed, its checks, its size and how long it waited.
  */
 function ListCells({
+  descriptionId,
   item,
   now,
   returned,
   showConnection,
   stack,
 }: {
+  descriptionId: string;
   item: LocalPullRequest;
   now: number;
   returned: boolean;
@@ -292,6 +299,10 @@ function ListCells({
   const { facts } = item;
   const labels = facts.labels ?? [];
   const why = whyListed(item, now);
+  const age = waitingAge(
+    facts.state === "open" ? item.activeAt : (item.closedAt ?? facts.updatedAt),
+    now,
+  );
   const StateIcon =
     facts.state === "merged"
       ? Merged
@@ -330,9 +341,10 @@ function ListCells({
             : undefined
         }
       >
-        {labels.slice(0, SHOWN_LABELS).map((label) => (
+        {labels.slice(0, SHOWN_LABELS).map((label, index) => (
           <Chip
-            key={label.name}
+            // Two labels can share a name once trimmed.
+            key={`${index}:${label.name}`}
             color={label.color ? `#${label.color}` : undefined}
             className="min-w-0"
           >
@@ -349,31 +361,35 @@ function ListCells({
         {why.short}
       </span>
       <span className="deck-list-checks">
-        {facts.checks !== "none" ? (
-          <>
-            <CheckMark state={facts.checks} />
-            <span className="sr-only">{checkLabels[facts.checks]}</span>
-          </>
-        ) : null}
+        {facts.checks !== "none" ? <CheckMark state={facts.checks} /> : null}
       </span>
       <span className="deck-list-size">
         {facts.additions !== undefined && facts.deletions !== undefined ? (
           <>
             <span className="deck-list-added">+{facts.additions}</span>
             <span className="deck-list-deleted">−{facts.deletions}</span>
-            <span className="sr-only">
-              {` ${facts.additions} lines added, ${facts.deletions} removed`}
-            </span>
           </>
         ) : null}
       </span>
-      <span className="deck-list-age">
-        {waitingAge(
-          facts.state === "open"
-            ? item.activeAt
-            : (item.closedAt ?? facts.updatedAt),
-          now,
-        )}
+      <span className="deck-list-age">{age}</span>
+      <span id={descriptionId} className="sr-only">
+        {[
+          `${facts.repository} #${facts.number}`,
+          stack ? `Stack ${stack.index} of ${stack.size}` : "",
+          returned ? "Returned" : "",
+          facts.draft ? "Draft" : "",
+          labels.length
+            ? `Labels: ${labels.map((label) => label.name).join(", ")}`
+            : "",
+          why.full ?? why.short,
+          facts.checks !== "none" ? checkLabels[facts.checks] : "",
+          facts.additions !== undefined && facts.deletions !== undefined
+            ? `${facts.additions} lines added, ${facts.deletions} removed`
+            : "",
+          `Waited ${age}`,
+        ]
+          .filter(Boolean)
+          .join(". ")}
       </span>
     </>
   );

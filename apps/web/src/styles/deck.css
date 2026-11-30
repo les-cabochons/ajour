@@ -2297,12 +2297,21 @@
     padding: 0 0.5rem 0 1rem;
   }
 
+  /* The header sticks at the top of the scroller, and the sections'
+     headers stick under it. */
   .deck-list-head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
     height: 30px;
-    flex-shrink: 0;
     border-bottom: 1px solid var(--border);
+    background: var(--background);
     color: var(--text-tertiary);
     font-size: var(--text-2xs);
+  }
+
+  .deck-list-scroll .backlog-group-header {
+    top: 30px;
   }
 
   .deck-list-head > :nth-child(4) {
@@ -2387,6 +2396,12 @@
     overflow: hidden;
   }
 
+  /* A label's color is the code host's: a hairline keeps a white or a
+     black dot visible in either theme. */
+  .deck-list-labels [data-slot="chip"] > [aria-hidden="true"] {
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 18%, transparent);
+  }
+
   .deck-list-more {
     flex: none;
     color: var(--text-tertiary);
@@ -2455,6 +2470,10 @@
 @media (width < 768px) {
   .deck-list-head {
     display: none;
+  }
+
+  .deck-list-scroll .backlog-group-header {
+    top: 0;
   }
 
   .deck-list-row {

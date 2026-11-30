@@ -113,6 +113,18 @@ describe("Deck's sections", () => {
     expect(numbers(review!.items)).toEqual([2, 3, 1]);
   });
 
+  it("breaks a tie by repository and number, whatever the local ids", () => {
+    const [review] = deckSections(
+      [
+        pr(9, { _id: "a", activeAt: 5 }, { repository: "acme/web" }),
+        pr(12, { _id: "b", activeAt: 5 }),
+        pr(3, { _id: "c", activeAt: 5 }),
+      ],
+      now,
+    );
+    expect(numbers(review!.items)).toEqual([3, 12, 9]);
+  });
+
   it("puts the user's own on the plate before their settled ones", () => {
     const mine = { viewerIsAuthor: true };
     const [yours] = deckSections(

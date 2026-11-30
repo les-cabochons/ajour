@@ -304,6 +304,56 @@ describe("code host contract", () => {
     ).toThrow();
   });
 
+  it("keeps the labels and the lines added and removed, optional so stored pull requests still read", () => {
+    const stored = {
+      id: "PR_3",
+      repository: "acme/api",
+      number: 44,
+      url: "https://github.com/acme/api/pull/44",
+      title: "Rotate refresh tokens",
+      author: user,
+      state: "open",
+      draft: false,
+      createdAt: 1,
+      updatedAt: 1,
+      viewerIsAuthor: false,
+      headSha: "abc",
+      lastPushedAt: 1,
+      reviewRequests: [],
+      reviews: [],
+      comments: [],
+      checks: "none",
+      mergeability: "unknown",
+    };
+    const facts = codeHostPullRequestFactsSchema.parse(stored);
+    expect(facts.labels).toBeUndefined();
+    expect(facts.additions).toBeUndefined();
+    const labelled = codeHostPullRequestFactsSchema.parse({
+      ...stored,
+      labels: [{ name: "security", color: "D73A4A" }, { name: "needs design" }],
+      additions: 214,
+      deletions: 0,
+    });
+    expect(labelled.labels).toEqual([
+      { name: "security", color: "D73A4A" },
+      { name: "needs design" },
+    ]);
+    expect(labelled.deletions).toBe(0);
+    for (const labels of [
+      [{ name: "" }],
+      [{ name: "x".repeat(201) }],
+      [{ name: "bug", color: "#d73a4a" }],
+      [{ name: "bug", color: "red" }],
+      Array.from({ length: 101 }, (_, index) => ({ name: `l${index}` })),
+    ])
+      expect(() =>
+        codeHostPullRequestFactsSchema.parse({ ...stored, labels }),
+      ).toThrow();
+    expect(() =>
+      codeHostPullRequestFactsSchema.parse({ ...stored, additions: -1 }),
+    ).toThrow();
+  });
+
   it("names every operation in the operation schema", () => {
     expect(codeHostOperationSchema.options).toEqual(
       Object.keys(codeHostOperations),
