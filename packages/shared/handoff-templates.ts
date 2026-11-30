@@ -32,7 +32,7 @@ export const REVIEW_SLOTS = [
 export const DEFAULT_REVIEW_PROMPT = `Review pull request {{pr.ref}}: {{pr.title}}, by {{pr.author}}.
 {{pr.url}}
 
-The folder you start in is checked out at its head, {{pr.head}}, from {{pr.branch}} into {{pr.base}}. Read the code there, and run it when that helps.
+The folder you start in is checked out at its head, {{pr.head}}, from {{pr.branch}} into {{pr.base}}. Read the code there. You may build it and run its tests, or a functional test of what it changes; change no tracked file and push nothing.
 
 Use Ajour's MCP tools, with pullRequest {{pr.id}} and head {{pr.head}}:
 - read_pull_request for its changed files and Deck's summary, then read_hunks, read_file and read_threads as you need them;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
 import {
+  botSignature,
   normalizeReviewBots,
   reviewBotRuns,
   reviewBotSendPlan,
@@ -202,7 +203,8 @@ describe("what the review bot sends once its thread ends (#988)", () => {
       currentHead: "head-1",
       proposal: { verdict: "approve", summary: "Fine.", at: 1 },
       policy: allowed(true),
-      ownDrafts: false,
+      foreignDrafts: false,
+      botComments: 1,
       ...patch,
     });
 
@@ -259,7 +261,7 @@ describe("what the review bot sends once its thread ends (#988)", () => {
       kind: "keep",
       outcome: "kept",
     });
-    expect(plan({ ownDrafts: true })).toMatchObject({
+    expect(plan({ foreignDrafts: true })).toMatchObject({
       kind: "keep",
       outcome: "kept",
     });
@@ -306,5 +308,41 @@ describe("the review bot's runs to send (#988)", () => {
     });
     expect(sends.map((send) => send.record.state)).toEqual(["done", "ready"]);
     expect(sends[0]!.pullRequest.facts.number).toBe(1);
+  });
+});
+
+describe("what the bot sends, once more (#997 review)", () => {
+  const base = {
+    then: "verdict" as const,
+    reviewedHead: "head-1",
+    currentHead: "head-1",
+    proposal: { verdict: "approve" as const, summary: "Fine." },
+    policy: {
+      allowed: { approve: true, requestChanges: true, send: true },
+      reasons: [],
+    },
+    foreignDrafts: false,
+    botComments: 0,
+  };
+
+  it("sends nothing onto a draft review at another head", () => {
+    expect(reviewBotSendPlan({ ...base, draftHead: "head-0" })).toMatchObject({
+      kind: "keep",
+      outcome: "head_moved",
+    });
+  });
+
+  it("posts nothing when the bot proposed nothing and left no comment", () => {
+    expect(reviewBotSendPlan({ ...base, proposal: undefined })).toEqual({
+      kind: "keep",
+      outcome: "kept",
+      reasons: ["The bot proposed no verdict and left no comment."],
+    });
+  });
+
+  it("signs what it sends with the agent and the harness", () => {
+    expect(
+      botSignature({ agent: "Claude Opus 5.5", harness: "Claude Code" }),
+    ).toBe("\n\n---\nagent: Claude Opus 5.5\nharness: Claude Code");
   });
 });

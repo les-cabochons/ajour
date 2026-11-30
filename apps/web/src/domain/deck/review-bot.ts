@@ -157,11 +157,16 @@ export function reviewBotSendPlan({
   currentHead,
   proposal,
   policy,
-  ownDrafts,
+  foreignDrafts,
+  botComments,
+  draftHead,
 }: {
   then: ReviewBotRepository["then"];
   reviewedHead: string;
+  /** The head as the code host has it right before the send. */
   currentHead: string;
+  /** The draft review's head, when there is one. */
+  draftHead?: string;
   proposal:
     { verdict: ReviewBotVerdict; summary?: string; at?: number } | undefined;
   /** The review policy at the reviewed head. */
@@ -169,23 +174,37 @@ export function reviewBotSendPlan({
     allowed: { approve: boolean; requestChanges: boolean; send: boolean };
     reasons: string[];
   };
-  /** The draft review holds a comment the user wrote. */
-  ownDrafts: boolean;
+  /**
+   * The draft review holds a comment this run didn't add: the user's, or
+   * another tool's. Only a run's own comments go out with its review.
+   */
+  foreignDrafts: boolean;
+  /** The comments this run added to the draft review. */
+  botComments: number;
 }): ReviewBotSendPlan {
-  if (currentHead !== reviewedHead)
+  if (
+    currentHead !== reviewedHead ||
+    (draftHead !== undefined && draftHead !== reviewedHead)
+  )
     return {
       kind: "keep",
       outcome: "head_moved",
       reasons: ["New commits came in after the bot's review."],
     };
   if (then === "draft") return { kind: "keep", outcome: "kept", reasons: [] };
-  if (ownDrafts)
+  if (foreignDrafts)
     return {
       kind: "keep",
       outcome: "kept",
       reasons: [
-        "Your own draft comments are in the review: it's yours to send.",
+        "The draft review holds comments the bot didn't write: it's yours to send.",
       ],
+    };
+  if (!proposal && botComments === 0)
+    return {
+      kind: "keep",
+      outcome: "kept",
+      reasons: ["The bot proposed no verdict and left no comment."],
     };
   if (!policy.allowed.send)
     return {
@@ -247,4 +266,19 @@ export function reviewBotSends<Run extends ReviewBotRunRecord>({
     );
     return bot && pullRequest ? [{ record, bot, pullRequest }] : [];
   });
+}
+
+/**
+ * What Ajour adds to everything the review bot sends, its summary and each
+ * comment, so readers know an agent wrote it: the model the bot said it
+ * runs, and the tool that ran it. The bot can't leave it out.
+ */
+export function botSignature({
+  agent,
+  harness,
+}: {
+  agent: string;
+  harness: string;
+}): string {
+  return `\n\n---\nagent: ${agent}\nharness: ${harness}`;
 }

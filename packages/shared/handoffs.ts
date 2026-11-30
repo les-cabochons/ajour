@@ -228,7 +228,9 @@ export type ReviewVerdict = z.infer<typeof reviewVerdictSchema>;
 export const reviewBotProposalSchema = z
   .object({
     verdict: reviewVerdictSchema,
-    summary: z.string().max(65_536).optional(),
+    summary: z.string().max(4_000).optional(),
+    /** The model the bot said it runs, which signs what is sent. */
+    agent: z.string().max(100).optional(),
     at: z.number().finite(),
   })
   .strict();

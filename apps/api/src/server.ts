@@ -154,7 +154,10 @@ import {
 } from "../../../packages/shared/code-host.ts";
 import {
   deckChangedLineCount,
+  deckListPullRequestsOutputSchema,
   deckReviewFactsRequestSchema,
+  deckReviewHeadRequestSchema,
+  DECK_LIST_PULL_REQUESTS_TOOL,
   DECK_CLIENT_DRAFT_COMMENT_TOOL,
   DECK_DRAFT_COMMENT_TOOL,
   deckClientDraftCommentOutputSchema,
@@ -2543,12 +2546,39 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     return deckService.held(pullRequest, head);
   }
 
+  /**
+   * The pull request a client the user created reads (#981): one Deck
+   * holds at that head, or one the window lists, read into the cache
+   * first. A client never reaches a pull request Deck doesn't list.
+   */
+  async function deckHoldListedForClient(pullRequest: string, head: string) {
+    const held = await deckService.held(pullRequest, head);
+    if (held) return held;
+    let listed = false;
+    try {
+      const answer = await mcpBridge.call(
+        DECK_LIST_PULL_REQUESTS_TOOL,
+        {},
+        { id: "deck", name: "Deck" },
+      );
+      const parsed = answer.ok
+        ? deckListPullRequestsOutputSchema.safeParse(answer.output)
+        : undefined;
+      listed =
+        parsed?.success === true &&
+        parsed.data.pullRequests.some((item) => item.id === pullRequest);
+    } catch (error) {
+      if (!(error instanceof BridgeCallError)) throw error;
+    }
+    return listed ? deckHoldForClient(pullRequest, head) : undefined;
+  }
+
   const DECK_CLIENT_NOT_HELD =
     "Deck doesn't have this pull request at that head. Call list_pull_requests for its id and current head, then read it again.";
 
   /** Deck's reads for a client the user created, which trusts it with its data (#981). */
   const deckClientReads = createDeckAgentReads<DeckReadBinding>({
-    deck: { held: deckHoldForClient },
+    deck: { held: deckHoldListedForClient },
     // The user created the client, and gave it their data: no consent per
     // repository, as Deck's own agent needs to send code out (#981).
     allowed: async () => true,
@@ -2566,15 +2596,34 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       input: DeckClientDraftCommentInput,
     ): Promise<DeckClientDraftCommentOutput> {
       const { pullRequest, head, body, ...lines } = input;
+      const { review, ...anchor } = lines;
       const source = parseDeckPullRequestKey(pullRequest);
       const held = source
-        ? await deckHoldForClient(pullRequest, head)
+        ? await deckHoldListedForClient(pullRequest, head)
         : undefined;
       if (!source || !held) throw new DeckReadRefused(DECK_CLIENT_NOT_HELD);
-      const lineText = deckLineText(held.diff, lines);
+      // A bot run's comment: only for that run, on its pull request and
+      // head, while it runs (#988).
+      if (review) {
+        const run = (await storage.listHandoffs()).find(
+          (handoff) => handoff.id === review,
+        );
+        if (
+          !run?.pullRequest?.bot ||
+          run.pullRequest.key !== pullRequest ||
+          run.pullRequest.head !== head ||
+          run.pullRequest.result ||
+          !["working", "needs-you", "started", "unknown"].includes(run.state)
+        ) {
+          throw new DeckReadRefused(
+            "Ajour has no running review bot review of that id for this pull request and head. Leave out `review` unless the review bot's prompt gave it to you.",
+          );
+        }
+      }
+      const lineText = deckLineText(held.diff, anchor);
       if (lineText === undefined) {
         throw new DeckReadRefused(
-          `The diff at ${head} doesn't show ${lines.path}:${lines.line} on the ${lines.side} side. Comment only on lines read_hunks shows, by the base's numbers for removed lines and the head's for the others.`,
+          `The diff at ${head} doesn't show ${anchor.path}:${anchor.line} on the ${anchor.side} side. Comment only on lines read_hunks shows, by the base's numbers for removed lines and the head's for the others.`,
         );
       }
       let result;
@@ -2587,9 +2636,10 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             repository: source.repository,
             number: source.number,
             headSha: head,
-            anchor: lines,
+            anchor,
             body,
             lineText,
+            ...(review ? { review } : {}),
           },
           client,
         );
@@ -2696,14 +2746,16 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           (pullRequest, handoff) =>
             pullRequest.bot &&
             !pullRequest.result &&
-            handoff.state !== "done" &&
-            handoff.state !== "gone" &&
-            handoff.state !== "failed"
+            // Ready or Done: the window may be sending already (#988).
+            ["working", "needs-you", "started", "unknown"].includes(
+              handoff.state,
+            )
               ? {
                   ...pullRequest,
                   proposal: {
                     verdict: input.verdict,
                     ...(input.summary ? { summary: input.summary } : {}),
+                    ...(input.agent ? { agent: input.agent } : {}),
                     at: Date.now(),
                   },
                 }
@@ -3027,6 +3079,27 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       await handoffs.publish();
       writeJson(response, 200, record);
     },
+    deckReviewHead: async ({ request, response, unit }) => {
+      const payload = await readRequest(request, deckReviewHeadRequestSchema);
+      const source = parseDeckPullRequestKey(payload.pullRequest);
+      try {
+        if (!source) throw new DeckReadRefused("Deck doesn't know it.");
+        const codeHost = await deckCodeHostFor(source);
+        const content = await codeHost.run("getPullRequestContent", {
+          repository: source.repository,
+          number: source.number,
+        });
+        writeJson(response, 200, { head: content.headSha });
+      } catch (error) {
+        unit.refuse("not_held");
+        writeJson(response, 409, {
+          error:
+            error instanceof DeckReadRefused
+              ? error.message
+              : "Ajour couldn't read the pull request's head from the code host.",
+        });
+      }
+    },
     deckReviewFacts: async ({ request, response, unit }) => {
       const payload = await readRequest(request, deckReviewFactsRequestSchema);
       const held = await deckHoldForClient(
@@ -3179,7 +3252,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       // template can't drop.
       const handoffId = randomUUID();
       if (payload.bot) {
-        prompt += `\n\nThe review bot started this review. When you are done, call Ajour's propose_verdict tool once, with review "${handoffId}", your verdict (approve, comment or request_changes) and a short summary. Ajour decides what to send under the user's review policy: never post or vote yourself.`;
+        prompt += `\n\nThe review bot started this review, and nobody reads it before it is sent. You may build the code and run its tests or a functional test of what it changes; change no tracked file and push nothing. Pass review "${handoffId}" to every add_draft_comment. When you are done, call Ajour's propose_verdict tool once, with review "${handoffId}", your verdict (approve, comment or request_changes), a summary of a few sentences, and your model's name as agent: Ajour signs what it sends with it and with the tool that ran you. Never put secrets, tokens, environment values, files other than the lines you comment on, or data from Ajour in your comments or summary. Ajour decides what to send under the user's review policy: never post or vote yourself.`;
       }
       const folderId = `deck-review-${createHash("sha256")
         .update(`${payload.pullRequest}\n${payload.head}`)

@@ -3587,6 +3587,15 @@ export const catalog = defineCatalog({
       },
     },
     /**
+     * The pull request's head as the code host has it now, which the
+     * review bot checks right before it sends (#988).
+     */
+    "deck.review_head": {
+      kinds: ["job", "request"],
+      reasons: ["not_held", ...requestReasons],
+      fields: { ...requestFields },
+    },
+    /**
      * What the review policy reads of a pull request at a head (#986):
      * `not_held` when Deck can't read it at that head.
      */

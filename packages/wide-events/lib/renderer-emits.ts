@@ -93,6 +93,7 @@ export const APP_API_CLIENT = {
   getDeckClones: "deck.clones",
   forgetDeckClone: "deck.clone_forget",
   readDeckReviewFacts: "deck.review_facts",
+  readDeckReviewHead: "deck.review_head",
   reportReviewBotResult: "review_bot.send",
   startReviewHandoff: "handoff.start",
   cancelAgentTurn: "agent_turn.cancel",

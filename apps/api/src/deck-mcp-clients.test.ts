@@ -165,6 +165,45 @@ async function startClientApi() {
   };
 }
 
+/** A fake Ajour window whose Deck lists the pull request, and adds draft comments. */
+async function openListingWindow(
+  api: Awaited<ReturnType<typeof startClientApi>>,
+) {
+  const window = await openFakeWindow(api.window, (call) =>
+    call.tool === DECK_LIST_PULL_REQUESTS_TOOL
+      ? {
+          requestId: call.requestId,
+          ok: true,
+          output: {
+            pullRequests: [
+              {
+                id: api.pullRequest,
+                repository: REPOSITORY,
+                number: 482,
+                title: "Retry",
+                url: "https://github.com/acme/billing-api/pull/482",
+                author: "bob",
+                authoredByYou: false,
+                state: "open",
+                isDraft: false,
+                head: HEAD,
+                group: "active",
+              },
+            ],
+          },
+        }
+      : call.tool === DECK_CLIENT_DRAFT_COMMENT_TOOL
+        ? {
+            requestId: call.requestId,
+            ok: true,
+            output: { draftId: "draft-1", alreadyInDraft: false },
+          }
+        : undefined,
+  );
+  stops.push(window.close);
+  return window;
+}
+
 const structured = (result: Awaited<ReturnType<Client["callTool"]>>) =>
   result.structuredContent as Record<string, any>;
 const text = (result: Awaited<ReturnType<Client["callTool"]>>) =>
@@ -172,10 +211,11 @@ const text = (result: Awaited<ReturnType<Client["callTool"]>>) =>
 
 describe("Deck's reads for a client the user created", () => {
   it(
-    "lists the pull request tools and reads one Deck hasn't opened, by its id and head",
+    "lists the pull request tools and reads one Deck lists but hasn't opened, by its id and head",
     { timeout: 20_000 },
     async () => {
       const api = await startClientApi();
+      await openListingWindow(api);
 
       const { tools } = await api.agent.listTools();
       const names = tools.map((tool) => tool.name);
@@ -234,6 +274,16 @@ describe("Deck's reads for a client the user created", () => {
         },
       });
       expect(structured(file).content).toBe(HEAD_TEXT);
+
+      // A pull request of the connection that Deck doesn't list is out of reach.
+      const unlisted = await api.agent.callTool({
+        name: "read_pull_request",
+        arguments: {
+          pullRequest: api.pullRequest.replace("482", "483"),
+          head: HEAD,
+        },
+      });
+      expect(unlisted.isError).toBe(true);
     },
   );
 
@@ -316,16 +366,7 @@ describe("Deck's reads for a client the user created", () => {
     { timeout: 20_000 },
     async () => {
       const api = await startClientApi();
-      const window = await openFakeWindow(api.window, (call) =>
-        call.tool === DECK_CLIENT_DRAFT_COMMENT_TOOL
-          ? {
-              requestId: call.requestId,
-              ok: true,
-              output: { draftId: "draft-1", alreadyInDraft: false },
-            }
-          : undefined,
-      );
-      stops.push(window.close);
+      const window = await openListingWindow(api);
 
       const added = await api.agent.callTool({
         name: "add_draft_comment",
@@ -343,7 +384,11 @@ describe("Deck's reads for a client the user created", () => {
         draftId: "draft-1",
         alreadyInDraft: false,
       });
-      expect(window.calls).toEqual([
+      const drafts = () =>
+        window.calls.filter(
+          (call) => call.tool === DECK_CLIENT_DRAFT_COMMENT_TOOL,
+        );
+      expect(drafts()).toEqual([
         expect.objectContaining({
           tool: DECK_CLIENT_DRAFT_COMMENT_TOOL,
           client: expect.objectContaining({ name: "Claude Code" }),
@@ -373,7 +418,7 @@ describe("Deck's reads for a client the user created", () => {
       });
       expect(offDiff.isError).toBe(true);
       expect(text(offDiff)).toContain("read_hunks");
-      expect(window.calls).toHaveLength(1);
+      expect(drafts()).toHaveLength(1);
     },
   );
 

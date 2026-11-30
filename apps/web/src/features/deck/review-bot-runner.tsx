@@ -58,8 +58,10 @@ export function ReviewBotRunner() {
   );
   const userDrafts = useMemo(
     () =>
+      // Any draft review keeps the bot out: the user's comments, another
+      // tool's, or an earlier run's kept for the user to read (#988).
       (state.deckDraftReviews ?? []).flatMap((review): ReviewBotTarget[] =>
-        review.comments.some((comment) => !comment.source)
+        review.comments.length > 0 || review.submission
           ? [
               {
                 pluginId: review.pluginId,

@@ -224,6 +224,7 @@ import {
   deckRegroupResponseSchema,
   deckPreloadResultSchema,
   deckReviewFactsSchema,
+  deckReviewHeadSchema,
   deckSinceReviewSchema,
   type DeckAskRequest,
   type DeckChatRequest,
@@ -528,6 +529,20 @@ export function reportReviewBotResult(
       body: JSON.stringify(result),
     },
     handoffRecordSchema,
+  );
+}
+
+/** The pull request's head as the code host has it now (#988). */
+export function readDeckReviewHead(pullRequest: string) {
+  return appApiRequest(
+    "readDeckReviewHead",
+    "/api/deck/review-head",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pullRequest }),
+    },
+    deckReviewHeadSchema,
   );
 }
 

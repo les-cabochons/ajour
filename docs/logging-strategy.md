@@ -1172,6 +1172,7 @@ channel to read the event each emits.
 | `deck.regroup`                       | command, request                        | route, client call                               |
 | `deck.review_bots_update`            | command                                 | store command                                    |
 | `deck.review_facts`                  | command, job, request                   | route, client call                               |
+| `deck.review_head`                   | job, request                            | route, client call                               |
 | `deck.review_policy_update`          | command                                 | store command                                    |
 | `deck.review_submission_complete`    | command                                 | store command                                    |
 | `deck.review_submission_prepare`     | command                                 | store command                                    |

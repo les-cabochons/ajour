@@ -354,6 +354,24 @@ describe("a review handoff", () => {
       });
       expect(other.isError).toBe(true);
 
+      // A draft comment names a running bot run of this pull request and head, or none.
+      const strayDraft = await agent.callTool({
+        name: "add_draft_comment",
+        arguments: {
+          pullRequest: api.pullRequest,
+          head: fixture.head,
+          path: "app.ts",
+          side: "head",
+          line: 1,
+          body: "Not this run's.",
+          review: "not-a-run",
+        },
+      });
+      expect(strayDraft.isError).toBe(true);
+      expect((strayDraft.content as { text: string }[])[0]?.text).toContain(
+        "no running review bot review of that id",
+      );
+
       const result = await apiRequest(
         api.baseUrl,
         `/api/deck/review-handoffs/${id}/result`,

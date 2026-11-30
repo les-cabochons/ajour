@@ -71,6 +71,8 @@ export interface DeckDraftComment {
 /** Who added a draft comment that the user didn't write. */
 export interface DeckDraftSource {
   client: string;
+  /** The review bot run that added it (#988): only its comments go with its review. */
+  review?: string;
 }
 
 /** A Finish review the code host hasn't confirmed yet: tried, and failed or still sending. */
@@ -198,7 +200,14 @@ export function addDraftComment(
     lineText: input.lineText,
     createdAt: now,
     updatedAt: now,
-    ...(input.source ? { source: { client: input.source.client } } : {}),
+    ...(input.source
+      ? {
+          source: {
+            client: input.source.client,
+            ...(input.source.review ? { review: input.source.review } : {}),
+          },
+        }
+      : {}),
   };
   return {
     reviews: withDraft(reviews, ref, {
@@ -558,7 +567,12 @@ const storedCommentSchema = z.object({
   updatedAt: z.number().int().nonnegative(),
   outdated: z.literal(true).optional(),
   submission: storedSubmissionSchema,
-  source: z.object({ client: z.string().min(1).max(200) }).optional(),
+  source: z
+    .object({
+      client: z.string().min(1).max(200),
+      review: z.string().min(1).max(200).optional(),
+    })
+    .optional(),
 });
 
 /** A stored draft, its comments read one by one: one it can't read drops alone. */

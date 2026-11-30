@@ -1216,7 +1216,14 @@ export type DeckClientToolOutput<Name extends DeckClientToolName> = z.infer<
  */
 export const deckClientDraftCommentInputSchema = deckClientTargetSchema
   .extend(chatLinesSchema.shape)
-  .extend({ body: chatBodySchema });
+  .extend({
+    body: chatBodySchema,
+    /**
+     * The review bot run it belongs to, as the run's prompt names it: only
+     * a run's own comments are sent with its review (#988).
+     */
+    review: z.string().min(1).max(200).optional(),
+  });
 export type DeckClientDraftCommentInput = z.infer<
   typeof deckClientDraftCommentInputSchema
 >;
@@ -1239,8 +1246,17 @@ export const deckProposeVerdictInputSchema = z.object({
   /** The review's id, as the bot's prompt gives it. */
   review: z.string().min(1).max(200),
   verdict: z.enum(["approve", "comment", "request_changes"]),
-  summary: z.string().trim().max(65_536).optional(),
+  /** What the review says above its comments: short, and sent unread. */
+  summary: z.string().trim().max(4_000).optional(),
+  /** The model you run, such as "Claude Opus 5.5": Ajour signs the review with it. */
+  agent: z.string().trim().min(1).max(100).optional(),
 });
+
+/** The pull request's head as the code host has it now (#988). */
+export const deckReviewHeadRequestSchema = z.object({
+  pullRequest: z.string().min(1).max(2_000),
+});
+export const deckReviewHeadSchema = z.object({ head: z.string().min(1) });
 export type DeckProposeVerdictInput = z.infer<
   typeof deckProposeVerdictInputSchema
 >;
@@ -1251,9 +1267,9 @@ export const deckProposeVerdictOutputSchema = z.object({
 /** A client's draft comment, as the local API hands it to the window. */
 export const DECK_CLIENT_DRAFT_COMMENT_TOOL = "deck_client_add_draft_comment";
 
-export const deckClientDraftCommentCallSchema = deckDraftCommentCallSchema.omit(
-  { turnId: true },
-);
+export const deckClientDraftCommentCallSchema = deckDraftCommentCallSchema
+  .omit({ turnId: true })
+  .extend({ review: z.string().min(1).max(200).optional() });
 export type DeckClientDraftCommentCall = z.infer<
   typeof deckClientDraftCommentCallSchema
 >;

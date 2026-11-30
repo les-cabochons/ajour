@@ -332,7 +332,10 @@ function addClientDraftComment(call: BridgeToolCall): BridgeToolResult {
     anchor: input.anchor,
     body: input.body,
     lineText: input.lineText,
-    source: { client: call.client.name },
+    source: {
+      client: call.client.name,
+      ...(input.review ? { review: input.review } : {}),
+    },
   });
   if (!added) throw new AgentToolRefusal("The draft comment is blank.");
   return {

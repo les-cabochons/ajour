@@ -1,14 +1,20 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { deckPullRequestKey } from "@ajour/shared/deck";
 import type { Handoff } from "@ajour/shared/handoffs";
+import type { DeckDraftReview } from "@/domain/deck/draft-review";
 import type { ReviewBotRepository } from "@/domain/deck/review-bot";
 import type { ReviewPolicyRule } from "@/domain/deck/review-policy";
 import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
-import { reportReviewBotResult, submitPullRequestReview } from "@/lib/app-api";
+import {
+  readDeckReviewHead,
+  reportReviewBotResult,
+  submitPullRequestReview,
+} from "@/lib/app-api";
 import { localStore } from "@/lib/local-store";
 import { sendBotReview } from "./review-bot-send";
 
 let policy: ReviewPolicyRule[] = [];
+let drafts: DeckDraftReview[] = [];
 vi.mock("@/lib/app-api", () => ({
   readDeckReviewFacts: vi.fn(async () => ({
     kinds: ["dependencies"],
@@ -16,17 +22,29 @@ vi.mock("@/lib/app-api", () => ({
     paths: ["package.json"],
     changedLines: 4,
   })),
+  readDeckReviewHead: vi.fn(async () => ({ head: "abc" })),
   submitPullRequestReview: vi.fn(async () => ({ reviewId: "r1" })),
   reportReviewBotResult: vi.fn(async (id: string) => ({ id })),
 }));
 vi.mock("@/lib/handoffs", () => ({ upsertHandoff: vi.fn() }));
+vi.mock("@/lib/handoff-tools", () => ({
+  getHandoffTools: () => [
+    { pluginId: "tools", toolId: "claude", label: "Claude Code" },
+  ],
+}));
 vi.mock("@/lib/local-store", () => ({
   localStore: {
-    snapshot: () => ({ deckReviewPolicy: policy, deckDraftReviews: [] }),
-    prepareReviewSubmission: vi.fn((_ref, input: { verdict: string }) => ({
-      request: { verdict: input.verdict },
-      sent: [],
-    })),
+    snapshot: () => ({ deckReviewPolicy: policy, deckDraftReviews: drafts }),
+    prepareReviewSubmission: vi.fn(
+      (_ref, input: { verdict: string; body: string }) => ({
+        request: {
+          verdict: input.verdict,
+          body: input.body,
+          comments: [{ path: "a.ts", side: "head", line: 2, body: "Cap it." }],
+        },
+        sent: [],
+      }),
+    ),
     completeReviewSubmission: vi.fn(),
   },
 }));
@@ -59,22 +77,44 @@ const bot: ReviewBotRepository = {
 const record = (head = "abc") =>
   ({
     id: "h1",
+    pluginId: "tools",
+    toolId: "claude",
     pullRequest: {
       key: deckPullRequestKey(target),
       head,
       root: "/x",
       bot: true,
-      proposal: { verdict: "approve", summary: "Fine.", at: 1 },
+      proposal: {
+        verdict: "approve",
+        summary: "Fine.",
+        agent: "Claude Opus 5.5",
+        at: 1,
+      },
     },
   }) as unknown as Handoff;
+const comment = (id: string, source?: { client: string; review?: string }) => ({
+  id,
+  path: "a.ts",
+  side: "head" as const,
+  line: 2,
+  body: "Cap it.",
+  lineText: "x",
+  createdAt: 1,
+  updatedAt: 1,
+  ...(source ? { source } : {}),
+});
+const draftWith = (...comments: ReturnType<typeof comment>[]) => [
+  { ...target, headSha: "abc", comments, updatedAt: 1 },
+];
 
 beforeEach(() => {
+  drafts = [];
   vi.mocked(submitPullRequestReview).mockClear();
   vi.mocked(reportReviewBotResult).mockClear();
   vi.mocked(localStore.prepareReviewSubmission).mockClear();
 });
 
-it("approves as the bot proposed when a MAY approve rule matches, and names the rule (#988)", async () => {
+it("approves as the bot proposed when a MAY approve rule matches, signed with the agent and the harness (#988)", async () => {
   policy = [
     {
       id: "deps",
@@ -83,15 +123,15 @@ it("approves as the bot proposed when a MAY approve rule matches, and names the 
       instructions: "",
     },
   ];
+  drafts = draftWith(comment("c1", { client: "Claude Code", review: "h1" }));
   await sendBotReview(record(), pullRequest, bot);
-  expect(localStore.prepareReviewSubmission).toHaveBeenCalledWith(target, {
-    headSha: "abc",
-    verdict: "approve",
-    body: "Fine.",
-    again: false,
-  });
+  const signature = "\n\n---\nagent: Claude Opus 5.5\nharness: Claude Code";
   expect(submitPullRequestReview).toHaveBeenCalledWith("github", "work", {
     verdict: "approve",
+    body: `Fine.${signature}`,
+    comments: [
+      { path: "a.ts", side: "head", line: 2, body: `Cap it.${signature}` },
+    ],
   });
   expect(reportReviewBotResult).toHaveBeenCalledWith("h1", {
     outcome: "approved",
@@ -112,11 +152,37 @@ it("sends a comment when no rule allows the approval", async () => {
   });
 });
 
-it("sends nothing when the head moved since the bot reviewed it", async () => {
-  await sendBotReview(record("old"), pullRequest, bot);
+it("keeps the review a draft when it holds a comment another tool or the user wrote", async () => {
+  drafts = draftWith(
+    comment("c1", { client: "Claude Code", review: "h1" }),
+    comment("c2", { client: "Codex" }),
+  );
+  await sendBotReview(record(), pullRequest, bot);
+  expect(submitPullRequestReview).not.toHaveBeenCalled();
+  expect(reportReviewBotResult).toHaveBeenCalledWith(
+    "h1",
+    expect.objectContaining({ outcome: "kept" }),
+  );
+});
+
+it("sends nothing when the code host's head isn't the one the bot reviewed", async () => {
+  vi.mocked(readDeckReviewHead).mockResolvedValueOnce({ head: "newer" });
+  await sendBotReview(record(), pullRequest, bot);
   expect(submitPullRequestReview).not.toHaveBeenCalled();
   expect(reportReviewBotResult).toHaveBeenCalledWith(
     "h1",
     expect.objectContaining({ outcome: "head_moved" }),
+  );
+});
+
+it("reports a sent review again when its first report failed, and never sends it twice", async () => {
+  policy = [];
+  vi.mocked(reportReviewBotResult).mockRejectedValueOnce(new Error("down"));
+  await sendBotReview(record(), pullRequest, bot);
+  await sendBotReview(record(), pullRequest, bot);
+  expect(submitPullRequestReview).toHaveBeenCalledTimes(1);
+  expect(reportReviewBotResult).toHaveBeenLastCalledWith(
+    "h1",
+    expect.objectContaining({ outcome: "commented" }),
   );
 });

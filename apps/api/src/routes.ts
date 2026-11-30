@@ -80,6 +80,11 @@ export const ROUTES = {
     path: "/api/handoffs",
     name: "handoff.start",
   },
+  deckReviewHead: {
+    method: "POST",
+    path: "/api/deck/review-head",
+    name: "deck.review_head",
+  },
   deckReviewFacts: {
     method: "POST",
     path: "/api/deck/review-facts",
