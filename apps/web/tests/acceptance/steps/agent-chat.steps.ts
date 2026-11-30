@@ -228,3 +228,102 @@ When("I undo the receipt", async ({ page }) => {
 Then("the receipt says {string}", async ({ page }, text: string) => {
   await expect(receipt(page, "Edited 2 entries")).toContainText(text);
 });
+
+When("I paste a screenshot into the composer", async ({ page }) => {
+  const field = panel(page).getByRole("combobox", { name: "Message" });
+  await field.focus();
+  // A screenshot on the clipboard, as the OS puts one there: a PNG file.
+  await field.evaluate(async (element) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 40;
+    canvas.height = 30;
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#4f46e5";
+    context.fillRect(0, 0, 40, 30);
+    const blob = await new Promise<Blob>((resolve) =>
+      canvas.toBlob((png) => resolve(png!), "image/png"),
+    );
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(
+      new File([blob], "screenshot.png", { type: "image/png" }),
+    );
+    element.dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await expect(
+    panel(page).getByRole("button", { name: "Remove image 1" }),
+  ).toBeVisible();
+});
+
+When("I choose {string} in the composer", async ({ page }, label: string) => {
+  await panel(page).getByRole("button", { name: label, exact: true }).click();
+});
+
+When("I send the message", async ({ page }) => {
+  await panel(page).getByRole("button", { name: "Send", exact: true }).click();
+});
+
+Then(
+  "the chat's message carries {int} PNG image and asks to fill the week of {word} {int}",
+  async ({}, count: number, month: string, day: number) => {
+    await expect.poll(() => chat.chatRequests.length).toBe(1);
+    const [request] = chat.chatRequests as {
+      message: string;
+      images?: { mediaType: string; data: string }[];
+    }[];
+    expect(request!.message).toContain(
+      `Fill the week of ${month} ${day} from this calendar screenshot.`,
+    );
+    expect(request!.images).toHaveLength(count);
+    expect(request!.images![0]!.mediaType).toBe("image/png");
+    expect(request!.images![0]!.data).toMatch(/^[A-Za-z0-9+/]+={0,2}$/);
+  },
+);
+
+When(
+  "the agent adds {string} and {string} on Monday",
+  async ({}, first: string, second: string) => {
+    const turn = { turnId: "turn-1", conversationId: "conv-1" };
+    const entry = (note: string, minutes: number) => ({
+      date: "2026-10-05",
+      projectId: "project-atlas",
+      taskId: "task-dev",
+      note,
+      minutes,
+    });
+    chat.queued.push(
+      { event: "agent-turn", data: { type: "started", ...turn } },
+      {
+        event: "tool-call",
+        data: {
+          requestId: "call-2",
+          tool: "create_entries",
+          input: { entries: [entry(first, 30), entry(second, 45)] },
+          client: { id: "chat-client", name: "Claude Code, timesheet chat" },
+          turn,
+        },
+      },
+      {
+        event: "agent-turn",
+        data: { type: "ended", ...turn, outcome: "done" },
+      },
+    );
+    await expect
+      .poll(() => chat.postedResults)
+      .toEqual([expect.objectContaining({ requestId: "call-2", ok: true })]);
+  },
+);
+
+Then(
+  "the chat shows the receipt {string} with {int} rows",
+  async ({ page }, title: string, count: number) => {
+    const card = receipt(page, title);
+    await expect(card).toBeVisible();
+    await expect(card.locator(".agent-receipt-row")).toHaveCount(count);
+  },
+);

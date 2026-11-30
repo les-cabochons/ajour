@@ -20,3 +20,16 @@ Feature: The agent panel's chat about the timesheet
     When I undo the receipt
     Then the receipt says "Undone"
     And the Day list shows "Login form" 1 times
+
+  Scenario: I paste a calendar screenshot and the agent adds the week's entries
+    Given I have a week of saved entries
+    And MCP is off and Claude Code is picked for the chat
+    When I open Monday's Day list
+    And I open the agent panel with Ctrl+J
+    And I paste a screenshot into the composer
+    And I choose "Fill the week from this" in the composer
+    And I send the message
+    Then the chat's message carries 1 PNG image and asks to fill the week of Oct 5
+    When the agent adds "Planning" and "Retro" on Monday
+    Then the chat shows the receipt "Added 2 entries" with 2 rows
+    And the Day list shows "Planning" 1 times
