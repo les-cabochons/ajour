@@ -212,7 +212,7 @@ const STATE_LABEL: Record<AgentSession["state"], string> = {
 function TimeLeft({ session }: { session: AgentSession }) {
   const now = useNow();
   const left = describeSessionTimeLeft(session, now);
-  return left ? <span>{left}</span> : null;
+  return left ? <> · {left}</> : null;
 }
 
 /**
@@ -270,15 +270,8 @@ export function SessionCard({
       </div>
       {latest ? <p className="agent-card-text">{latest}</p> : null}
       <p className="agent-session-meta">
-        <span>{session.client.name}</span>
-        <span aria-hidden="true">·</span>
-        <span>{STATE_LABEL[session.state]}</span>
-        {going ? (
-          <>
-            <span aria-hidden="true">·</span>
-            <TimeLeft session={session} />
-          </>
-        ) : null}
+        {session.client.name} · {STATE_LABEL[session.state]}
+        {going ? <TimeLeft session={session} /> : null}
       </p>
       {!going && session.link ? (
         <a

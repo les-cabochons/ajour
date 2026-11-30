@@ -482,7 +482,7 @@ it("shows a running run as a card with Stop and an agent's question with its cho
   const panel = await renderPanel();
   const run = within(panel).getByRole("region", { name: "Enter in Workday" });
   expect(textOf(run)).toContain("Reading the week");
-  expect(textOf(run)).toContain("Claude Code·Working·30 min left");
+  expect(textOf(run)).toContain("Claude Code · Working · 30 min left");
   const question = within(panel).getByRole("region", {
     name: "Claude Code asks",
   });
