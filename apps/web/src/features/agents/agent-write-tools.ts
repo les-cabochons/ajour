@@ -221,6 +221,7 @@ export const ENTRY_WRITE_TOOLS = [
   "edit_running_entry",
   "create_entry",
   "edit_entry",
+  "edit_entries",
   "move_entry",
   "duplicate_entry",
   "mark_entries_committed",
@@ -427,6 +428,67 @@ export function runEntryWriteTool(
         action: "Edited an entry",
         objectId: entry._id,
         objectTitle: entryTitle(after, updated),
+        undoSubject: "entry",
+      };
+    }
+
+    case "edit_entries": {
+      const input = writeToolInputSchemas.edit_entries.parse(rawInput);
+      // Every change is checked before any write, as edit_entry checks
+      // one, so a refusal names its entry and changes nothing.
+      const planned = input.changes.map((change) => {
+        try {
+          const entry = requireEntry(state, change.entryId);
+          if (isEntryRunning(state, entry)) {
+            throw new AgentToolRefusal(
+              "Use edit_running_entry for the running entry.",
+            );
+          }
+          assertAllowed(entryActions(state, entry), "edit");
+          const projectId = change.projectId ?? entry.projectId;
+          const taskId = nextTaskId(entry, projectId, change.taskId);
+          if (projectId) requireProjectTask(state, projectId, taskId);
+          return { entry, change, projectId, taskId };
+        } catch (error) {
+          if (!(error instanceof AgentToolRefusal)) throw error;
+          throw new AgentToolRefusal(
+            `Ajour changed nothing: entry ${change.entryId} can't change. ${error.message}`,
+          );
+        }
+      });
+      const entryIds = planned.map(({ entry }) => entry._id);
+      if (new Set(entryIds).size !== entryIds.length) {
+        throw new AgentToolRefusal(
+          "Ajour changed nothing: list each entry once.",
+        );
+      }
+      const { undoToken } = localStore.runWithUndo(() => {
+        for (const { entry, change, projectId, taskId } of planned) {
+          localStore.updateTimesheetEntry(entry._id, {
+            projectId,
+            taskId,
+            note: change.note ?? entry.note,
+            durationMs:
+              change.minutes !== undefined
+                ? change.minutes * MINUTE
+                : entry.durationMs,
+          });
+        }
+      });
+      const after = localStore.snapshot();
+      const entries = entryIds.map((entryId) =>
+        toAgentEntry(after, requireEntry(after, entryId)),
+      );
+      const count = formatEntryCount(entries.length);
+      return {
+        output: { entries },
+        undoToken,
+        action: `Edited ${count}`,
+        objectId: entryIds[0]!,
+        objectTitle:
+          entries.length === 1
+            ? entryTitle(after, requireEntry(after, entryIds[0]!))
+            : count,
         undoSubject: "entry",
       };
     }
