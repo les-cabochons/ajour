@@ -261,16 +261,16 @@ When("I open Deck", async ({ page }) => {
   ).toBeVisible();
 });
 Then(
-  "review requests appear under Active and authored changes under Settled",
+  "review requests appear under Needs your review and authored changes under Your pull requests",
   async ({ page }) => {
     await expect(
       page
-        .getByRole("region", { name: "Active", exact: true })
+        .getByRole("region", { name: "Needs your review", exact: true })
         .getByRole("link", { name: "Open Fix request handling" }),
     ).toBeVisible();
     await expect(
       page
-        .getByRole("region", { name: "Settled", exact: true })
+        .getByRole("region", { name: "Your pull requests", exact: true })
         .getByRole("link", { name: "Open Author's change" }),
     ).toBeVisible();
   },
@@ -294,7 +294,7 @@ When(
   "I settle the requested pull request with its row key",
   async ({ page }) => {
     const row = page
-      .getByRole("region", { name: "Active", exact: true })
+      .getByRole("region", { name: "Needs your review", exact: true })
       .getByRole("link", { name: "Open Fix request handling" });
     await row.focus();
     await row.press("e");
@@ -324,7 +324,7 @@ When("I enable Changes end a snooze early", async ({ page }) => {
 });
 When("I snooze the requested pull request", async ({ page }) => {
   const row = page
-    .getByRole("region", { name: "Active", exact: true })
+    .getByRole("region", { name: "Needs your review", exact: true })
     .getByRole("link", { name: "Open Fix request handling" });
   await row.focus();
   await row.press("b");
@@ -384,7 +384,8 @@ Then(
 );
 When("I open the requested pull request summary", async ({ page }) => {
   await page
-    .getByRole("region", { name: "Active", exact: true })
+    // A mention moves it to Mentions and replies; the sidebar has one too.
+    .getByRole("main")
     .getByRole("link", { name: "Open Fix request handling" })
     .click();
 });
@@ -401,7 +402,7 @@ Then("the Returned mark is acknowledged", async ({ page }) => {
 Then("the requested pull request remains snoozed", async ({ page }) => {
   await expect(
     page
-      .getByRole("region", { name: "Active", exact: true })
+      .getByRole("region", { name: "Snoozed", exact: true })
       .getByRole("link", { name: "Open Fix request handling" }),
   ).toContainText("Snoozed");
 });
@@ -572,7 +573,7 @@ When("I Ctrl-click the requested pull request", async ({ page }) => {
     };
   });
   await page
-    .getByRole("region", { name: "Active", exact: true })
+    .getByRole("region", { name: "Needs your review", exact: true })
     .getByRole("link", { name: "Open Fix request handling" })
     // macOS turns Ctrl-click into a right-click, so press Cmd there.
     .click({ modifiers: ["ControlOrMeta"] });

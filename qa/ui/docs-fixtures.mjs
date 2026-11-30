@@ -573,6 +573,7 @@ export function pullRequestsScript() {
       viewerIsAuthor: true, headSha: "a1b2c3d" + id, lastPushedAt: now - 3 * hour,
       reviewRequests: [], reviews: [], comments: [],
       checks: "success", mergeability: "mergeable",
+      labels: [], additions: 24, deletions: 6,
       ...(extra.facts || {}),
     };
     return {
@@ -587,20 +588,31 @@ export function pullRequestsScript() {
     pr("1", "contoso/atlas", 412, "Week grid: arrow keys move between cells", {
       facts: { author: user("jo-park", "Jo Park"), viewerIsAuthor: false,
         reviewRequests: [{ kind: "user", name: "sam-contoso", includesViewer: true }],
-        checks: "pending" },
-      local: { reason: "review-requested" },
+        checks: "pending", additions: 186, deletions: 41,
+        labels: [{ name: "accessibility", color: "0e8a16" }, { name: "week grid", color: "1d76db" }] },
+      local: { reason: "review-requested", activeAt: now - 3 * hour },
+    }),
+    pr("5", "contoso/billing", 1207, "Split the invoice export into chunks of 500", {
+      facts: { author: user("maya-chen", "Maya Chen"), viewerIsAuthor: false,
+        reviewRequests: [{ kind: "user", name: "sam-contoso", includesViewer: true }],
+        checks: "failure", additions: 96, deletions: 120,
+        labels: [{ name: "performance", color: "fbca04" }, { name: "billing", color: "5319e7" }, { name: "refactor", color: "c5def5" }] },
+      local: { reason: "changes-requested", activeAt: now - 26 * hour, returnedAt: now - 30 * min },
     }),
     pr("2", "contoso/atlas", 409, "Fix export rounding on half-hour entries", {
-      facts: { reviews: [{ id: "r1", author: user("jo-park", "Jo Park"), verdict: "changes_requested", submittedAt: now - 2 * hour }] },
+      facts: { reviews: [{ id: "r1", author: user("jo-park", "Jo Park"), verdict: "changes_requested", submittedAt: now - 2 * hour }],
+        additions: 18, deletions: 4, labels: [{ name: "bug", color: "d73a4a" }] },
       local: { reason: "new-review" },
     }),
     pr("3", "contoso/harbor", 88, "Offline sync conflict dialog", {
       facts: { author: user("lee-chen", "Lee Chen"), viewerIsAuthor: false,
-        comments: [{ id: "c1", author: user("lee-chen", "Lee Chen"), createdAt: now - 40 * min, mentionsViewer: true }] },
+        comments: [{ id: "c1", author: user("lee-chen", "Lee Chen"), createdAt: now - 40 * min, mentionsViewer: true }],
+        additions: 302, deletions: 87, labels: [{ name: "needs design", color: "d876e3" }] },
       local: { reason: "mentioned" },
     }),
     pr("4", "contoso/atlas", 401, "Connector worker timeouts", {
-      facts: { reviews: [{ id: "r2", author: user("jo-park", "Jo Park"), verdict: "approved", submittedAt: now - 5 * hour }] },
+      facts: { reviews: [{ id: "r2", author: user("jo-park", "Jo Park"), verdict: "approved", submittedAt: now - 5 * hour }],
+        additions: 64, deletions: 12, labels: [{ name: "connectors", color: "bfd4f2" }] },
       local: { status: "settled", reason: "manual", lastActionAt: now - 4 * hour },
     }),
   ];

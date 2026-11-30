@@ -156,6 +156,10 @@ _Avoid_: PR (in user-facing text), merge request, code review, review item
 The view that lists the user's pull requests and opens each one for review. The name is shared with Review Deck, the Azure DevOps extension.
 _Avoid_: Pull requests page, PR hub, inbox
 
+**Label**:
+A name the code host puts on a pull request to sort it: a GitHub label, with its color, or an Azure DevOps tag. Deck lists, searches and filters pull requests by their labels. Ajour adds none of its own.
+_Avoid_: Tag (except for Azure DevOps' own), category
+
 **Guide**:
 A pull request's changes split into concerns, in reading order, each with a title and a one-line rationale. Deck always builds one from the code; an agent can regroup it, and Deck keeps the built one to go back to.
 _Avoid_: AI review, walkthrough, guided view

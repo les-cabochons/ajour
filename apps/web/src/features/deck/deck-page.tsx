@@ -1,20 +1,33 @@
 import { useEffect, useMemo, useState } from "react";
 import { RiRefreshLine as Refresh } from "@remixicon/react";
 import { MessagePanel } from "@/components/app-surface";
+import { ExpandingSearch } from "@/components/expanding-search";
+import { FilterMenu, type FilterMenuOption } from "@/components/filter-menu";
 import { PageHeader } from "@/components/page-header";
-import { SectionHeading } from "@/components/section-heading";
 import { Button } from "@/components/ui/button";
+import {
+  createDeckSearch,
+  DECK_FILTER_FIELDS,
+  deckFilterOptions,
+  deckSections,
+  matchesDeckFilters,
+  type DeckFilterOption,
+} from "@/domain/deck/deck-list";
 import {
   deckStackIndex,
   deckStackOf,
   groupByStack,
 } from "@/domain/deck/stacks";
-import {
-  isPullRequestSnoozed,
-  selectSidebarPullRequests,
-  selectVisiblePullRequests,
-} from "@/domain/pull-requests/pull-request-lifecycle";
+import { selectVisiblePullRequests } from "@/domain/pull-requests/pull-request-lifecycle";
+import { BacklogShelf } from "@/features/backlog/backlog-shelf";
 import { useCodeHostConnections } from "@/lib/code-host-connections";
+import {
+  updateDeckSearch,
+  updateDeckView,
+  useDeckSearch,
+  useDeckView,
+} from "@/lib/deck-view";
+import { useIsNarrowView } from "@/lib/use-narrow-view";
 import { useLocalState } from "@/lib/local-hooks";
 import { syncCodeHostConnection } from "@/lib/app-api";
 import { localStore } from "@/lib/local-store";
@@ -47,6 +60,18 @@ export function DeckPage({ itemId }: { itemId?: string }) {
   );
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const narrow = useIsNarrowView();
+  const view = useDeckView();
+  const { query } = useDeckSearch();
+  const shown = useMemo(() => {
+    if (itemId) return [];
+    const search = createDeckSearch(query);
+    return items.filter(
+      (entry) =>
+        matchesDeckFilters(entry, view.filters) && search.matches(entry),
+    );
+  }, [itemId, items, query, view.filters]);
+  const sections = useMemo(() => deckSections(shown, now), [shown, now]);
   const visibleItemId = item?._id;
   useEffect(() => {
     if (visibleItemId)
@@ -78,6 +103,43 @@ export function DeckPage({ itemId }: { itemId?: string }) {
       );
     setSyncing(false);
   }
+  const connectionCount = groups.reduce(
+    (count, group) => count + group.connections.length,
+    0,
+  );
+  const hasConnection = connectionCount > 0;
+  const narrowed = view.filters.length > 0 || createDeckSearch(query).active;
+  const onPlate = sections.some(
+    (section) =>
+      section.id === "review" ||
+      section.id === "mentions" ||
+      (section.id === "yours" &&
+        section.items.some((entry) => entry.status === "active")),
+  );
+  const syncButton = (
+    <Button
+      variant="outline"
+      disabled={syncing || !hasConnection}
+      onClick={() => void refresh()}
+    >
+      <Refresh
+        data-icon="inline-start"
+        className={syncing ? "animate-spin" : ""}
+      />
+      {syncing ? "Syncing…" : "Sync"}
+    </Button>
+  );
+  const filters = (part: "all" | "button" | "chips") => (
+    <FilterMenu
+      fields={DECK_FILTER_FIELDS}
+      filters={view.filters}
+      options={(field) => deckFilterOptions(items, field).map(filterOption)}
+      onChange={(next) => updateDeckView({ filters: next })}
+      onSearch={(text) => updateDeckSearch({ open: true, query: text })}
+      label="Add Deck filter"
+      part={part}
+    />
+  );
   if (!groups.length)
     return (
       <div className="p-4 desktop:p-6">
@@ -105,92 +167,120 @@ export function DeckPage({ itemId }: { itemId?: string }) {
         stack={stack}
       />
     );
-  const sections = [
-    {
-      title: "Active",
-      items: [
-        ...selectSidebarPullRequests(items, now),
-        ...items.filter(
-          (entry) =>
-            entry.facts.state === "open" && isPullRequestSnoozed(entry, now),
-        ),
-      ],
-    },
-    {
-      title: "Settled",
-      items: items.filter(
-        (entry) => entry.facts.state === "open" && entry.status === "settled",
-      ),
-    },
-    {
-      title: "Recently closed",
-      items: items
-        .filter((entry) => entry.facts.state !== "open")
-        .sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0)),
-    },
-  ];
   return (
-    <div className="backlog-item-page">
-      <PageHeader
-        title="Deck"
-        meta={items.length}
-        actions={
-          <Button
-            variant="outline"
-            disabled={
-              syncing || !groups.some((group) => group.connections.length)
-            }
-            onClick={() => void refresh()}
-          >
-            <Refresh
-              data-icon="inline-start"
-              className={syncing ? "animate-spin" : ""}
-            />
-            {syncing ? "Syncing…" : "Sync"}
-          </Button>
-        }
-      />
-      {error ? <MessagePanel role="alert">{error}</MessagePanel> : null}
-      {!groups.some((group) => group.connections.length) ? (
-        <MessagePanel>
-          Add a code host connection in Plugins settings to sync pull requests.
-        </MessagePanel>
-      ) : null}
-      {sections.map((section) => (
-        <section
-          key={section.title}
-          data-focus-scope
-          aria-label={section.title}
-        >
-          <SectionHeading trailing={section.items.length}>
-            {section.title}
-          </SectionHeading>
-          {section.items.length ? (
-            groupByStack(section.items, stackRows ?? new Map()).map((entry) => (
-              <PullRequestRow
-                key={entry._id}
-                item={entry}
-                now={now}
-                stack={stackRows?.get(entry._id)}
-                showConnection={
-                  groups.reduce(
-                    (count, group) => count + group.connections.length,
-                    0,
-                  ) > 1
-                }
-              />
-            ))
-          ) : (
-            <p className="py-1 text-sm text-muted-foreground">
-              {section.title === "Active"
-                ? "No pull requests need your attention."
-                : section.title === "Settled"
-                  ? "No settled pull requests."
-                  : "No pull requests closed in the last seven days."}
+    <div className="backlog-page-stack">
+      <div className="backlog-page-main backlog-workspace-main">
+        {/* The narrow view keeps the title, Deck's one heading, and moves
+            Search, Filter and Sync to the toolbar row under it. */}
+        <PageHeader
+          title="Deck"
+          meta={items.length}
+          actions={
+            narrow ? undefined : (
+              <>
+                <DeckSearch />
+                {filters("button")}
+                {syncButton}
+              </>
+            )
+          }
+        />
+        {narrow ? (
+          <div className="backlog-workspace-filterbar">
+            <DeckSearch />
+            {filters("all")}
+            {syncButton}
+          </div>
+        ) : view.filters.length > 0 ? (
+          <div className="backlog-workspace-filterbar">{filters("chips")}</div>
+        ) : null}
+        {error ? <MessagePanel role="alert">{error}</MessagePanel> : null}
+        {!hasConnection ? (
+          <MessagePanel>
+            Add a code host connection in Plugins settings to sync pull
+            requests.
+          </MessagePanel>
+        ) : null}
+        <div className="deck-list-head" aria-hidden="true">
+          <span>Pull request</span>
+          <span>Labels</span>
+          <span>Why</span>
+          <span>Checks</span>
+          <span>Size</span>
+          <span>Waited</span>
+        </div>
+        <div className="backlog-workspace-scroll" data-focus-scope>
+          {narrowed && !shown.length ? (
+            <div className="deck-list-empty">
+              <p>No matching pull requests</p>
+              <p>Change the search or the filters to see more pull requests.</p>
+            </div>
+          ) : !narrowed && !onPlate ? (
+            <p className="deck-list-empty">
+              No pull requests need your attention.
             </p>
-          )}
-        </section>
-      ))}
+          ) : null}
+          {sections.map((section) => (
+            <BacklogShelf
+              key={section.id}
+              label={section.title}
+              count={section.items.length}
+              open={!view.folded.includes(section.id)}
+              onToggle={() =>
+                updateDeckView({
+                  folded: view.folded.includes(section.id)
+                    ? view.folded.filter((id) => id !== section.id)
+                    : [...view.folded, section.id],
+                })
+              }
+            >
+              {groupByStack(section.items, stackRows ?? new Map()).map(
+                (entry) => (
+                  <PullRequestRow
+                    key={entry._id}
+                    item={entry}
+                    now={now}
+                    stack={stackRows?.get(entry._id)}
+                    showConnection={connectionCount > 1}
+                  />
+                ),
+              )}
+            </BacklogShelf>
+          ))}
+        </div>
+      </div>
     </div>
   );
+}
+
+/** Deck's Search, the expanding box Backlog has, before Filter. */
+function DeckSearch() {
+  const state = useDeckSearch();
+  return (
+    <ExpandingSearch
+      state={state}
+      onChange={updateDeckSearch}
+      label="Search pull requests"
+      className="w-44 narrow:w-auto narrow:flex-1"
+    />
+  );
+}
+
+function filterOption(option: DeckFilterOption): FilterMenuOption {
+  return {
+    value: option.value,
+    label: option.label,
+    count: option.count,
+    ...(option.color
+      ? {
+          icon: (
+            <span
+              aria-hidden="true"
+              className="size-1.5 shrink-0 rounded-full"
+              style={{ background: `#${option.color}` }}
+            />
+          ),
+        }
+      : {}),
+  };
 }

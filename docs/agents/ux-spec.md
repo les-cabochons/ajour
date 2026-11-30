@@ -1195,16 +1195,30 @@ Decided in [Deck: review pull requests in Ajour](https://github.com/les-cabochon
 
 ### List
 
-- Three groups: **Active**, **Settled** and **Recently closed**. Active holds the open pull requests that need the user, longest waiting first by the event that made each active, then the snoozed ones. Settled holds the open settled ones. Recently closed holds the merged and closed ones of the last seven days, newest first; after that they leave the local list, unless a draft review keeps one (see Draft review and Finish review).
-- A group with nothing in it says so: "No pull requests need your attention.", "No settled pull requests." or "No pull requests closed in the last seven days."
+- Deck's list follows GitHub's and Graphite's pull request dashboards: Backlog's page, with a table of pull requests in sections. Chosen from four mockups on 2026-11-29 (mockup C).
+- Each pull request shows in one section, the first that fits, and a section with nothing in it isn't shown:
+  1. **Needs your review**: someone else's pull request on the user's plate because their review was requested, new commits came after their change request, or they unsettled it.
+  2. **Mentions and replies**: someone else's pull request on the plate for anything else: a mention, a reply, a review or a comment.
+  3. **Your pull requests**: the user's own open ones that aren't snoozed, those on the plate first, then the settled ones, which wait on their reviewers.
+  4. **Snoozed**: any snoozed pull request, the one that returns first at the top.
+  5. **Settled**: someone else's settled pull requests, latest update first.
+  6. **Recently closed**: the merged and closed ones of the last seven days, newest first. After that they leave the local list, unless a draft review keeps one (see Draft review and Finish review).
+- The first three list longest waiting first, by the event that put each on the plate.
+- A section's header names it, counts its rows, and folds or opens it. This device remembers the sections folded.
+- When no pull request is on the plate, the list starts with "No pull requests need your attention."
+- **Search**, Backlog's expanding box, narrows the list as the user types: every word must appear in the title, the repository, a label, the author's name or login, the provider or the connection, ignoring case and accents, or start the number ("48" and "#48" find #482). The search is never saved.
+- **Filter** works as Backlog's does, with four fields: Label, Repository, Provider and Author. Each value shows how many listed pull requests have it, and a label its color. Values of one field match any; fields match together. Labels and repositories compare without case. Text typed in Filter by… that names no field searches instead. This device remembers the filters.
+- While the search or a filter leaves nothing, the list says "No matching pull requests" and "Change the search or the filters to see more pull requests."
 - Without an enabled code host, the page says "Activate a code host plugin in Settings to use Deck." Without a connection, it says to add one in Plugins settings, and Sync is disabled.
 - **Sync** syncs every connection now. Each connection also syncs on its interval while its automatic sync is on. A failed sync shows its reason above the groups.
 - With more than one connection, rows name their connection.
-- A stack's layers stay together in their group, bottom first, where the first of them would show by time (see Stacks). Each says its place after its number: `acme/api #482 · Stack 2/3`.
+- A stack's layers in one section stay together, bottom first, where the first of them would show (see Stacks). Each says its place after its number: `acme/api #482 · Stack 2/3`.
 
 ### Pull request rows
 
-- A row shows the title, with a Returned mark when it came back, the repository and number, then its state: Merged or Closed, Snoozed until a time, Settled, or the reason it is on the user's plate. A Draft chip, the checks and how long it has waited follow. Its "…" button and right-click open its actions.
+- In Deck's list a row is one 36px line of columns under a header row: **Pull request** (the state icon, the title, a Returned mark when it came back, a Draft chip, then the repository and number, the stack place and, with more than one connection, the connection), **Labels** (two, then "+n"), **Why** (Merged or Closed, Snoozed until a time, Settled, or the reason it is on the plate, "New commits" for new commits after the user's change request), **Checks** (a cross, a ring or a tick), **Size** (lines added and removed) and **Waited**, then its "…" button. Right-click opens the same actions. A column with nothing to show stays empty.
+- Labels are the code host's: GitHub's labels, with their colors, and Azure DevOps' tags, without. Size comes from GitHub only. A pull request synced by a plugin too old to send them shows none.
+- In the narrow view a row takes two lines, as Backlog's do: the pull request, then why, its labels, its checks and how long it waited. The header and the size don't show.
 - In the sidebar, rows are one line: the pull request icon, the title (bold when returned), and its short reason and age, such as "Review · 2h". Like the backlog rows, they have no "…" button; right-click opens their actions.
 - The actions are Open in the provider, then, for an open pull request, Settle or Unsettle and Snooze… or Unsnooze (see Right-click menus). E settles and B opens the shared snooze picker. Enter or a click opens the summary. Ctrl-click (Cmd-click on macOS) opens the pull request in its source without changing routes.
 

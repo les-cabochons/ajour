@@ -1,0 +1,207 @@
+// @vitest-environment jsdom
+import type { ReactNode } from "react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeAll, beforeEach, expect, it } from "vitest";
+import type { CodeHostPullRequestFacts } from "@ajour/shared";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { cachePluginsOverview } from "@/lib/app-api";
+import {
+  DECK_VIEW_STORAGE_KEY,
+  resetDeckViewForTests,
+  updateDeckSearch,
+} from "@/lib/deck-view";
+import { localStore } from "@/lib/local-store";
+import { ShortcutProvider } from "@/lib/shortcut-handlers";
+import { installDomShims, renderRoutes } from "@/test-support/dom";
+import {
+  codeHostOverview,
+  pullRequestFacts,
+} from "../../../tests/fixtures/pull-requests";
+import { DeckPage } from "./deck-page";
+
+/*
+ * Deck's list: sections like GitHub's and Graphite's, a table
+ * whose columns hold the labels, why, checks, size and wait, and Backlog's
+ * Search and Filter to narrow it. Two review requests and the user's own
+ * pull request, synced from one GitHub connection.
+ */
+
+beforeAll(() => installDomShims());
+
+const facts = (
+  number: number,
+  extra: Partial<CodeHostPullRequestFacts>,
+): CodeHostPullRequestFacts => ({
+  ...pullRequestFacts,
+  id: `pr${number}`,
+  number,
+  url: `https://github.com/acme/api/pull/${number}`,
+  ...extra,
+});
+
+const PULL_REQUESTS = [
+  facts(482, {
+    title: "Rotate refresh tokens",
+    author: { login: "maya", displayName: "Maya Chen", isBot: false },
+    labels: [
+      { name: "security", color: "d73a4a" },
+      { name: "feature" },
+      { name: "api" },
+    ],
+    additions: 214,
+    deletions: 38,
+    checks: "failure",
+  }),
+  facts(1207, {
+    title: "Split the invoice export",
+    repository: "acme/web",
+    labels: [{ name: "billing" }],
+  }),
+  facts(3310, {
+    title: "Calendar suggestions panel",
+    viewerIsAuthor: true,
+    reviewRequests: [],
+  }),
+];
+
+const Shell = ({ children }: { children: ReactNode }) => (
+  <ShortcutProvider>
+    <TooltipProvider>{children}</TooltipProvider>
+  </ShortcutProvider>
+);
+
+beforeEach(() => {
+  cachePluginsOverview(codeHostOverview);
+  localStore.syncPullRequests(
+    {
+      pluginId: "github",
+      pluginName: "GitHub",
+      connectionId: "work",
+      connectionLabel: "Work",
+    },
+    { viewer: { login: "alex", isBot: false }, pullRequests: PULL_REQUESTS },
+  );
+});
+
+afterEach(() => {
+  cleanup();
+  localStore.removeConnectionPullRequests("github", "work");
+  window.localStorage.removeItem(DECK_VIEW_STORAGE_KEY);
+  resetDeckViewForTests();
+  updateDeckSearch({ open: false, query: "" });
+});
+
+const renderDeck = () =>
+  renderRoutes({
+    shell: Shell,
+    path: "/deck",
+    routes: { "/deck": () => <DeckPage /> },
+  });
+
+const rowTitles = () =>
+  screen
+    .queryAllByRole("link", { name: /^Open / })
+    .map((row) => row.getAttribute("aria-label"));
+
+it("sorts review requests and the user's own into their sections, a row per pull request", async () => {
+  await renderDeck();
+
+  const review = screen.getByRole("region", { name: "Needs your review" });
+  expect(
+    within(review)
+      .getAllByRole("link")
+      .map((row) => row.getAttribute("aria-label")),
+  ).toEqual(["Open Rotate refresh tokens", "Open Split the invoice export"]);
+  const yours = screen.getByRole("region", { name: "Your pull requests" });
+  expect(within(yours).getByText("Calendar suggestions panel")).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Settled" })).toBeNull();
+
+  const row = within(review).getByRole("link", {
+    name: "Open Rotate refresh tokens",
+  });
+  // Two labels show, and the third is counted.
+  expect(within(row).getByText("security")).toBeTruthy();
+  expect(within(row).getByText("feature")).toBeTruthy();
+  expect(within(row).queryByText("api")).toBeNull();
+  expect(within(row).getByText("+1")).toBeTruthy();
+  expect(within(row).getByText("acme/api #482")).toBeTruthy();
+  expect(within(row).getByText("Review requested")).toBeTruthy();
+  expect(within(row).getByText("Checks failed")).toBeTruthy();
+  expect(within(row).getByText("+214")).toBeTruthy();
+  expect(within(row).getByText("−38")).toBeTruthy();
+  // The user's own pull request waits on its reviewers.
+  expect(within(yours).getByText("Settled")).toBeTruthy();
+});
+
+it("filters by a label from the Filter menu, with each label's count", async () => {
+  await renderDeck();
+
+  fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Label" }));
+  const security = await screen.findByRole("option", { name: /security/ });
+  expect(security.textContent).toContain("1");
+  fireEvent.click(security);
+  act(() => {
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  });
+
+  expect(rowTitles()).toEqual(["Open Rotate refresh tokens"]);
+  expect(
+    screen.getByRole("button", { name: "Edit Label filter" }).textContent,
+  ).toContain("security");
+  // Saved for this device.
+  expect(window.localStorage.getItem(DECK_VIEW_STORAGE_KEY)).toContain(
+    '"field":"label","value":"security"',
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Remove Label filter" }));
+  expect(rowTitles()).toHaveLength(3);
+});
+
+it("filters by repository and provider, every field together", async () => {
+  await renderDeck();
+
+  fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Repository" }));
+  fireEvent.click(await screen.findByRole("option", { name: /acme\/web/ }));
+  act(() => {
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  });
+
+  expect(rowTitles()).toEqual(["Open Split the invoice export"]);
+});
+
+it("searches titles, labels and numbers, and says when nothing matches", async () => {
+  await renderDeck();
+
+  act(() => updateDeckSearch({ open: true, query: "billing" }));
+  expect(rowTitles()).toEqual(["Open Split the invoice export"]);
+  act(() => updateDeckSearch({ query: "#33" }));
+  expect(rowTitles()).toEqual(["Open Calendar suggestions panel"]);
+  act(() => updateDeckSearch({ query: "nothing like it" }));
+  expect(rowTitles()).toEqual([]);
+  expect(screen.getByText("No matching pull requests")).toBeTruthy();
+});
+
+it("folds a section and keeps it folded on this device", async () => {
+  await renderDeck();
+
+  fireEvent.click(screen.getByRole("button", { name: /^Your pull requests/ }));
+  expect(screen.queryByText("Calendar suggestions panel")).toBeNull();
+  expect(
+    screen
+      .getByRole("button", { name: /^Your pull requests/ })
+      .getAttribute("aria-expanded"),
+  ).toBe("false");
+
+  cleanup();
+  resetDeckViewForTests();
+  await renderDeck();
+  expect(screen.queryByText("Calendar suggestions panel")).toBeNull();
+});

@@ -368,7 +368,7 @@ it("groups a stack's layers in the list, bottom first, each with its place", asy
     routes: { "/deck": () => <DeckPage /> },
   });
 
-  const active = screen.getByRole("region", { name: "Active" });
+  const active = screen.getByRole("region", { name: "Needs your review" });
   const rows = within(active).getAllByRole("link");
   const labels = rows.map((row) => row.getAttribute("aria-label"));
   // The lone pull request keeps its place by time, before or after them.
