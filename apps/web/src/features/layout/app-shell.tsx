@@ -111,7 +111,7 @@ import { NewBacklogItemDialogHost } from "@/features/backlog/new-backlog-item-di
 import { SettleDialogHost } from "@/features/backlog/settle-dialog";
 import { SnoozePickerHost } from "@/features/backlog/snooze-picker";
 import { HandoffHost } from "@/features/backlog/handoff-workflow";
-import { ReviewBotRunner } from "@/features/deck/review-bot-runner";
+import { ReviewBotHost } from "@/features/deck/review-bot-host";
 import { WorktreeCleanUpScheduler } from "@/features/worktrees/worktree-clean-up-scheduler";
 import { useShortcut } from "@/lib/shortcut-handlers";
 import { useIsNarrowView } from "@/lib/use-narrow-view";
@@ -694,7 +694,7 @@ export function AppShell() {
       <CommandPalette selectedTimeDate={selectedTimeDate} />
       <SnoozePickerHost />
       <HandoffHost />
-      <ReviewBotRunner />
+      <ReviewBotHost />
       <WorktreeCleanUpScheduler />
       <SettleDialogHost />
       <NewBacklogItemDialogHost />
