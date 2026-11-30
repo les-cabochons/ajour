@@ -132,6 +132,7 @@ export type PluginManifest = {
               | "edit_running_entry"
               | "create_entry"
               | "edit_entry"
+              | "edit_entries"
               | "move_entry"
               | "duplicate_entry"
               | "mark_entries_committed"
