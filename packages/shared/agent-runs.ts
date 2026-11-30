@@ -48,6 +48,11 @@ export const agentCliStatusSchema = z.object({
   installed: z.boolean(),
   version: z.string().optional(),
   refusalReason: z.string().optional(),
+  /**
+   * Whether Ajour can send it a timesheet chat message's images. Absent
+   * from an older API, and false for a CLI Ajour has no adapter for.
+   */
+  images: z.boolean().optional(),
 });
 export type AgentCliStatus = z.infer<typeof agentCliStatusSchema>;
 

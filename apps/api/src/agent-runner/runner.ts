@@ -403,6 +403,7 @@ export class AgentRunner {
             label: cli.label,
             supported: adapter !== undefined,
             installed: executable !== null,
+            images: adapter?.conversation.images !== undefined,
             ...(version ? { version } : {}),
             ...(refusalReason ? { refusalReason } : {}),
           };

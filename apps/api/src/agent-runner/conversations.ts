@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type {
   AgentCliId,
@@ -30,6 +30,7 @@ import type {
   ConversationCodec,
   ConversationEvent,
   ConversationInput,
+  TurnImage,
 } from "./adapter.ts";
 import { defaultReadVersion } from "./cli-path.ts";
 import { startCliProcess, type CliProcess } from "./cli-process.ts";
@@ -183,6 +184,13 @@ interface Turn {
   head?: string;
   /** What the page showed with a timesheet chat message. */
   chatContext?: TimesheetChatContext;
+  /**
+   * The images a timesheet chat message carries, held for the turn only:
+   * a resend after a lost history sends them again, and its end drops them.
+   */
+  images?: readonly TurnImage[];
+  /** The folder its images were written to, for a CLI that reads them as files. */
+  imageFolder?: string;
   /** The head the conversation was bound to before this turn, when it changed. */
   headChangedFrom?: string;
   /** The worktree of the user's clone the turn may read, when one is prepared (#795). */
@@ -285,6 +293,19 @@ export type RunningConversationTurn =
       head?: undefined;
     };
 
+/** A file name's extension for each image type a timesheet chat sends. */
+const IMAGE_EXTENSIONS: Readonly<Record<string, string>> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+};
+
+/** Why a turn with images is refused on an agent that can't read them. */
+export function noImagesMessage(label: string) {
+  return `${label} can't read images. Pick another agent in Settings > Agents, or send the message without the image.`;
+}
+
 /** A timesheet chat conversation's key, which no pull request's key can be. */
 function timesheetChatKey(chat: string) {
   return `timesheet:${chat}`;
@@ -367,6 +388,14 @@ export class AgentConversations {
         "Pick an installed agent in Settings > Agents.",
         400,
       );
+    }
+    // Refused rather than sent without them: the user asked about them.
+    if (
+      request.task === "timesheet.chat" &&
+      (request.images?.length ?? 0) > 0 &&
+      !adapter.conversation.images
+    ) {
+      throw new AgentRunError(noImagesMessage(adapter.label), 400);
     }
     const pathValue = await this.options.loginShellPath();
     if (
@@ -594,6 +623,10 @@ export class AgentConversations {
         conversation_id: conversation.id,
         task: request.task,
         cli: conversation.adapter.id,
+        // How many, never what they show.
+        ...(request.task === "timesheet.chat" && request.images?.length
+          ? { image_count: request.images.length }
+          : {}),
       },
     });
     let finish!: (ending: TurnEnding) => void;
@@ -605,9 +638,10 @@ export class AgentConversations {
       task: request.task,
       ...(request.message === undefined ? {} : { message: request.message }),
       ...(request.task === "timesheet.chat"
-        ? request.context
-          ? { chatContext: request.context }
-          : {}
+        ? {
+            ...(request.context ? { chatContext: request.context } : {}),
+            ...(request.images?.length ? { images: request.images } : {}),
+          }
         : { head: request.head }),
       ...(options.readRoot && conversation.protocol.readsFiles
         ? { readRoot: options.readRoot }
@@ -782,7 +816,7 @@ export class AgentConversations {
           (next) => {
             step = next;
           },
-          turn.readRoot,
+          turn,
         );
         // The turn was stopped while the process started. A closing
         // conversation ends it, and so does a per-turn process, which would
@@ -804,6 +838,17 @@ export class AgentConversations {
       const { process: cli } = conversation;
       if (!cli || turn.settled || conversation.closing) return;
       turn.process = cli;
+      const refusal = turn.images?.length
+        ? cli.codec.refusesImages?.()
+        : undefined;
+      if (refusal) {
+        turn.finish({
+          outcome: "failed",
+          message: refusal,
+          reason: "cli_failed",
+        });
+        return;
+      }
       cli.proc.write(
         cli.codec.sendTurn(
           buildTurnPrompt(turn.task, turn.message, {
@@ -813,9 +858,13 @@ export class AgentConversations {
             ...(turn.historyLost ? { historyLost: true } : {}),
             ...(turn.readRoot ? { readRoot: turn.readRoot } : {}),
             ...(turn.task === "timesheet.chat"
-              ? { chat: turn.chatContext ?? {} }
+              ? {
+                  chat: turn.chatContext ?? {},
+                  imageCount: turn.images?.length ?? 0,
+                }
               : {}),
           }),
+          conversation.protocol.images === "message" ? turn.images : undefined,
         ),
       );
       if (conversation.protocol.mode === "per-turn") cli.proc.endInput();
@@ -854,12 +903,17 @@ export class AgentConversations {
     }
   }
 
-  /** Starts the conversation's process, and its client and folder the first time. */
+  /**
+   * Starts the conversation's process for `turn`, and its client and folder
+   * the first time. A CLI that reads a turn's images as files gets them in
+   * a folder of the turn's own.
+   */
   private async launch(
     conversation: Conversation,
     reached: (step: LaunchStep) => void,
-    readRoot: string | undefined,
+    turn: Turn,
   ): Promise<ConversationProcess> {
+    const { readRoot } = turn;
     const { adapter, protocol } = conversation;
     const pathValue = await this.options.loginShellPath();
     const executable = await this.options.findExecutable(
@@ -909,6 +963,25 @@ export class AgentConversations {
       );
     }
 
+    let imageFiles: string[] | undefined;
+    if (turn.images?.length && protocol.images === "files") {
+      reached("write_files");
+      const folder = path.join(conversation.workDirectory, `images-${turn.id}`);
+      turn.imageFolder = folder;
+      await mkdir(folder, { recursive: true });
+      imageFiles = [];
+      for (const [index, image] of turn.images.entries()) {
+        const file = path.join(
+          folder,
+          `${index + 1}.${IMAGE_EXTENSIONS[image.mediaType] ?? "png"}`,
+        );
+        await writeFile(file, Buffer.from(image.data, "base64"), {
+          mode: 0o600,
+        });
+        imageFiles.push(file);
+      }
+    }
+
     reached("build_invocation");
     const resume = conversation.providerSession;
     const input: ConversationInput = {
@@ -924,6 +997,7 @@ export class AgentConversations {
       token: conversation.client.token,
       ...(resume ? { resume } : {}),
       ...(readRoot ? { readRoot } : {}),
+      ...(imageFiles ? { imageFiles } : {}),
     };
     const invocation = protocol.buildInvocation(input);
 
@@ -1237,6 +1311,15 @@ export class AgentConversations {
     reported: TurnEnding,
   ) {
     this.turns.delete(turn.id);
+    // Its images go with it: nothing keeps them past the turn.
+    turn.images = undefined;
+    if (turn.imageFolder) {
+      void rm(turn.imageFolder, {
+        recursive: true,
+        force: true,
+        maxRetries: 3,
+      }).catch(() => undefined);
+    }
     // Ended by Ajour once its task's result was in: done, however it stopped.
     const done: TurnEnding =
       turn.stopReason === "completed" && reported.outcome === "cancelled"

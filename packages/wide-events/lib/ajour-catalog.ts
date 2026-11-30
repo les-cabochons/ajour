@@ -688,6 +688,8 @@ export const catalog = defineCatalog({
           history_lost: operational<boolean>(),
           /** Set when the turn rebound the conversation to a new head. */
           head_changed: operational<boolean>(),
+          /** How many images a timesheet chat message carried, never what they show (ADR 0025). */
+          image_count: operational<number>(),
           text_piece_count: operational<number>(),
           tool_call_count: operational<number>(),
           stop_reason: operational<

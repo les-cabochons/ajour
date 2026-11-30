@@ -79,6 +79,7 @@ function networkReadRule(root: string): string[] {
 const claudeCodeConversation: ConversationAdapter = {
   mode: "warm",
   readsFiles: true,
+  images: "message",
 
   buildInvocation(input) {
     const mcpConfig = {
@@ -135,12 +136,28 @@ const claudeCodeConversation: ConversationAdapter = {
     let interrupting = false;
     return {
       open: () => [],
-      sendTurn(text) {
+      sendTurn(text, images = []) {
         interrupting = false;
+        // A turn with images sends Messages API content blocks: the images,
+        // then the text.
+        const content =
+          images.length === 0
+            ? text
+            : [
+                ...images.map((image) => ({
+                  type: "image",
+                  source: {
+                    type: "base64",
+                    media_type: image.mediaType,
+                    data: image.data,
+                  },
+                })),
+                { type: "text", text },
+              ];
         return [
           JSON.stringify({
             type: "user",
-            message: { role: "user", content: text },
+            message: { role: "user", content },
             session_id: "",
             parent_tool_use_id: null,
           }),

@@ -11,6 +11,8 @@ import {
 } from "../../../packages/shared/agent-tools.ts";
 import { deckPullRequestKey } from "../../../packages/shared/deck.ts";
 import type { AjourEvent } from "../../../packages/wide-events/catalog.ts";
+import type { AgentCliAdapter } from "./agent-runner/adapter.ts";
+import { OPENCODE_NO_IMAGES } from "./agent-runner/adapters/opencode.ts";
 import { createMcpClient } from "./mcp-clients.ts";
 import { AppApiStorage } from "./storage.ts";
 import { windowTokenHeader } from "./test-support/window-token.ts";
@@ -142,6 +144,8 @@ async function startConversationApi(
     killGraceMs?: number;
     cli?: "claude-code" | "codex" | "opencode";
     statePath?: string;
+    /** Claude Code as an adapter that can't take a turn's images. */
+    withoutImages?: boolean;
   } = {},
 ) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ajour-conversation-"));
@@ -162,11 +166,14 @@ async function startConversationApi(
     allowDevelopmentPlugins: true,
     agentCliPath: bin,
     agentCliAdapters: [
-      fakeCliAdapter(
-        options.timesheet ?? [{ exit: 0 }],
-        report,
-        () => mcpUrl,
-        conversation,
+      withoutImages(
+        fakeCliAdapter(
+          options.timesheet ?? [{ exit: 0 }],
+          report,
+          () => mcpUrl,
+          conversation,
+        ),
+        options.withoutImages === true,
       ),
       fakeCodexAdapter(report, () => mcpUrl, conversation),
       fakeOpencodeAdapter(report, () => mcpUrl, conversation),
@@ -291,11 +298,38 @@ async function startConversationApi(
         (line): line is Launch => typeof line.pid === "number",
       );
     },
-    /** Each turn the fake CLI read on stdin, in order. */
+    /** Each turn the fake CLI read on stdin, in order: its text. */
     async turnsRead(): Promise<string[]> {
       return (await reportLines())
         .filter((line) => line.stdin?.type === "user")
-        .map((line) => String(line.stdin.message.content));
+        .map((line) => {
+          const { content } = line.stdin.message;
+          return Array.isArray(content)
+            ? content
+                .filter((block: { type: string }) => block.type === "text")
+                .map((block: { text: string }) => block.text)
+                .join("")
+            : String(content);
+        });
+    },
+    /** The image blocks of each turn the fake CLI read on stdin, in order. */
+    async imagesRead(): Promise<unknown[][]> {
+      return (await reportLines())
+        .filter((line) => line.stdin?.type === "user")
+        .map((line) => {
+          const { content } = line.stdin.message;
+          return Array.isArray(content)
+            ? content.filter(
+                (block: { type: string }) => block.type === "image",
+              )
+            : [];
+        });
+    },
+    /** What the fake CLI reported under `key`, in order. */
+    async reported(key: string): Promise<unknown[]> {
+      return (await reportLines()).flatMap((line) =>
+        line[key] === undefined ? [] : [line[key]],
+      );
     },
     /** Each turn a Codex process read on stdin, in order. */
     async codexTurnsRead(): Promise<string[]> {
@@ -331,6 +365,13 @@ async function startConversationApi(
       );
     },
   };
+}
+
+/** The adapter, or one whose conversation can't take a turn's images. */
+function withoutImages(adapter: AgentCliAdapter, strip: boolean) {
+  if (!strip) return adapter;
+  const { images: _images, ...conversation } = adapter.conversation;
+  return { ...adapter, conversation };
 }
 
 const named = (events: AjourEvent[], name: string) =>
@@ -2238,6 +2279,254 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
 
       expect(refused.status).toBe(400);
       expect(await api.launches()).toEqual([]);
+    },
+  );
+});
+
+describe("a timesheet chat message's images (ADR 0025)", () => {
+  /** A 1x1 PNG, and a JPEG's first bytes: what the agent must get as sent. */
+  const PNG = { mediaType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAE=" };
+  const JPEG = { mediaType: "image/jpeg", data: "/9j/4AAQSkZJRgABAQ==" };
+
+  /** No wide event and no turn event holds an image's bytes. */
+  function expectNoImageData(api: {
+    events: AjourEvent[];
+    turnEvents: () => AgentTurnEvent[];
+  }) {
+    const held = JSON.stringify([api.events, api.turnEvents()]);
+    expect(held).not.toContain(PNG.data);
+    expect(held).not.toContain(JPEG.data);
+  }
+
+  it(
+    "sends them to Claude Code as image blocks before the text, and counts them only",
+    { timeout: 20_000 },
+    async () => {
+      const api = await startConversationApi(() => [
+        ...answer("Filled."),
+        { readTurn: true },
+      ]);
+
+      const started = await api.chat("chat-1", {
+        message: "Fill my week from my calendar.",
+        images: [PNG, JPEG],
+      });
+
+      expect(started.status).toBe(201);
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === started.body.id && event.outcome === "done",
+      );
+      expect(await api.imagesRead()).toEqual([
+        [
+          {
+            type: "image",
+            source: { type: "base64", media_type: "image/png", data: PNG.data },
+          },
+          {
+            type: "image",
+            source: {
+              type: "base64",
+              media_type: "image/jpeg",
+              data: JPEG.data,
+            },
+          },
+        ],
+      ]);
+      const [read] = await api.turnsRead();
+      expect(read).toContain("The user attached 2 images to this message.");
+      expect(read).toContain("Fill my week from my calendar.");
+      await vi.waitFor(() =>
+        expect(named(api.events, "agent.turn")).toHaveLength(1),
+      );
+      expect(named(api.events, "agent.turn")[0]!.agent).toMatchObject({
+        task: "timesheet.chat",
+        image_count: 2,
+      });
+      expectNoImageData(api);
+    },
+  );
+
+  it(
+    "sends them again with the turn when the resumed conversation is gone",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(
+        ({ index }) =>
+          index === 1
+            ? [{ resumeFails: true }]
+            : index === 0
+              ? [{ session: "s-0" }, ...answer("First"), { readTurn: true }]
+              : [{ session: "s-2" }, ...answer("Fresh"), { readTurn: true }],
+        { idleMs: 300 },
+      );
+      const first = (await api.chat("chat-1")).body;
+      await api.waitForTurnEvent("ended", (event) => event.turnId === first.id);
+      await api.waitForTurnEvent("conversation-closed");
+
+      const retried = (await api.chat("chat-1", { images: [PNG] })).body;
+
+      expect(
+        await api.waitForTurnEvent(
+          "ended",
+          (event) => event.turnId === retried.id,
+        ),
+      ).toMatchObject({ outcome: "done", historyLost: true });
+      const images = await api.imagesRead();
+      expect(images.at(-1)).toEqual([
+        {
+          type: "image",
+          source: { type: "base64", media_type: "image/png", data: PNG.data },
+        },
+      ]);
+      expect((await api.turnsRead()).at(-1)).toContain(
+        "The user attached 1 image to this message.",
+      );
+      expectNoImageData(api);
+    },
+  );
+
+  it(
+    "gives them to Codex as --image files in the work folder, removed when the turn ends",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(
+        () => [
+          { codexThread: "t-1" },
+          { codexReadTurn: true },
+          { codexMessage: "Filled." },
+          { codexDone: true },
+        ],
+        { cli: "codex" },
+      );
+
+      const turn = (await api.chat("chat-1", { images: [PNG, JPEG] })).body;
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === turn.id && event.outcome === "done",
+      );
+
+      expect(await api.reported("codexImages")).toEqual([
+        [PNG.data, JPEG.data],
+      ]);
+      const [launch] = await api.launches();
+      const files = launch!.argv.flatMap((value, index) =>
+        launch!.argv[index - 1] === "--image" ? [value] : [],
+      );
+      expect(files.map((file) => path.basename(file))).toEqual([
+        "1.png",
+        "2.jpg",
+      ]);
+      expect(path.basename(path.dirname(files[0]!))).toBe(`images-${turn.id}`);
+      await vi.waitFor(async () => {
+        for (const file of files) {
+          await expect(readFile(file)).rejects.toMatchObject({
+            code: "ENOENT",
+          });
+        }
+      });
+      expect((await api.codexTurnsRead())[0]).toContain(
+        "The user attached 2 images to this message.",
+      );
+      expectNoImageData(api);
+    },
+  );
+
+  it(
+    "sends them to OpenCode as ACP image blocks, and fails the turn when its agent can't read them",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(
+        ({ index }) =>
+          index === 0
+            ? [{ acpReadTurn: true }, { acpDone: true }, { acpReadTurn: true }]
+            : [{ acpNoImages: true }, { acpReadTurn: true }],
+        { cli: "opencode" },
+      );
+
+      const first = (await api.chat("chat-1", { images: [PNG] })).body;
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === first.id && event.outcome === "done",
+      );
+      expect(await api.reported("acpImages")).toEqual([
+        [{ type: "image", mimeType: "image/png", data: PNG.data }],
+      ]);
+
+      // Another chat's process, whose agent doesn't advertise images.
+      const second = (await api.chat("chat-2", { images: [PNG] })).body;
+      expect(
+        await api.waitForTurnEvent(
+          "ended",
+          (event) => event.turnId === second.id,
+        ),
+      ).toMatchObject({ outcome: "failed", error: OPENCODE_NO_IMAGES });
+      expect(await api.reported("acpImages")).toHaveLength(1);
+      expectNoImageData(api);
+    },
+  );
+
+  it(
+    "takes the most images a message may carry, and answers a larger body as too large",
+    { timeout: 60_000 },
+    async () => {
+      const api = await startConversationApi(() => [
+        ...answer("Read them."),
+        { readTurn: true },
+      ]);
+      const largest = { mediaType: "image/png", data: "A".repeat(3_000_000) };
+
+      const taken = await api.chat("chat-1", {
+        images: [largest, largest, largest, largest],
+      });
+      expect(taken.status).toBe(201);
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === taken.body.id && event.outcome === "done",
+      );
+
+      const tooLarge = await api.chat("chat-1", {
+        images: [largest, largest, largest, largest],
+        message: "x".repeat(8000),
+        padding: "A".repeat(5_000_000),
+      });
+      expect(tooLarge).toMatchObject({
+        status: 400,
+        body: { error: "JSON request body exceeds 16777216 bytes." },
+      });
+    },
+  );
+
+  it(
+    "refuses a message with images for an agent that can't read them, before anything starts",
+    { timeout: 20_000 },
+    async () => {
+      const api = await startConversationApi(() => [], {
+        withoutImages: true,
+      });
+
+      const refused = await api.chat("chat-1", { images: [PNG] });
+
+      expect(refused).toMatchObject({
+        status: 400,
+        body: {
+          error:
+            "Claude Code can't read images. Pick another agent in Settings > Agents, or send the message without the image.",
+        },
+      });
+      expect(await api.launches()).toEqual([]);
+      // The window reads it from the overview.
+      const overview = await apiRequest(api.baseUrl, "/api/agents");
+      expect(
+        overview.body.clis.map((cli: { id: string; images?: boolean }) => [
+          cli.id,
+          cli.images,
+        ]),
+      ).toEqual([
+        ["claude-code", false],
+        ["codex", true],
+        ["opencode", true],
+      ]);
     },
   );
 });

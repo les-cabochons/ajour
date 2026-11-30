@@ -53,6 +53,16 @@ export interface AgentCliAdapter {
   conversation: ConversationAdapter;
 }
 
+/**
+ * An image a turn sends with its text, such as a pasted screenshot of the
+ * user's calendar. Ajour holds it in memory for the turn only.
+ */
+export interface TurnImage {
+  mediaType: string;
+  /** The image's bytes as base64. */
+  data: string;
+}
+
 /** What an adapter needs to start a conversation's process. */
 export interface ConversationInput {
   executable: string;
@@ -73,6 +83,12 @@ export interface ConversationInput {
    * (#795). Only for an adapter whose `readsFiles` is true.
    */
   readRoot?: string;
+  /**
+   * The image files of the turn this process starts for, in the
+   * conversation's work folder, for a CLI that takes a turn's images as
+   * files (`images: "files"`). Removed when the turn ends.
+   */
+  imageFiles?: string[];
 }
 
 /** What the runner learns from one line of a conversation's output. */
@@ -96,8 +112,18 @@ export type ConversationEvent =
 export interface ConversationCodec {
   /** Lines to write as soon as the process starts. */
   open(): string[];
-  /** Lines that send one turn. A codec may hold them until the CLI is ready. */
-  sendTurn(text: string): string[];
+  /**
+   * Lines that send one turn, with its images for a CLI that takes them in
+   * the turn's message (`images: "message"`). A codec may hold them until
+   * the CLI is ready.
+   */
+  sendTurn(text: string, images?: readonly TurnImage[]): string[];
+  /**
+   * Why this process can't take a turn's images, once the CLI said so,
+   * such as an ACP agent that doesn't advertise them. Undefined while it
+   * may: a codec that holds a turn with images until it knows fails it then.
+   */
+  refusesImages?(): string | undefined;
   /** Lines that ask the CLI to stop the turn in progress. Empty when it can't, and the runner ends the process. */
   interrupt(): string[];
   /** What one stdout line says, and the lines to answer it with. */
@@ -124,6 +150,12 @@ export interface ConversationAdapter {
    * and keeps to the pull request.
    */
   readsFiles: boolean;
+  /**
+   * How the CLI takes a turn's images: in the turn's message (`message`),
+   * or as files its process starts with (`files`), which only a `per-turn`
+   * CLI can. Absent: it can't, and Ajour refuses a turn with images.
+   */
+  images?: "message" | "files";
   buildInvocation(input: ConversationInput): AdapterInvocation;
   createCodec(input: ConversationInput): ConversationCodec;
 }

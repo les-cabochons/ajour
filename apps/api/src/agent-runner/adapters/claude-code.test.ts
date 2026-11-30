@@ -296,6 +296,37 @@ describe("Claude Code conversation", () => {
     });
   });
 
+  it("sends a turn's images as image blocks before its text", () => {
+    expect(conversation.images).toBe("message");
+    const codec = conversation.createCodec(conversationInput);
+    const [turn] = codec.sendTurn("Fill my week from this.", [
+      { mediaType: "image/png", data: "iVBORw0KGgo=" },
+      { mediaType: "image/jpeg", data: "/9j/4AAQ" },
+    ]);
+    expect(JSON.parse(turn!).message).toEqual({
+      role: "user",
+      content: [
+        {
+          type: "image",
+          source: {
+            type: "base64",
+            media_type: "image/png",
+            data: "iVBORw0KGgo=",
+          },
+        },
+        {
+          type: "image",
+          source: {
+            type: "base64",
+            media_type: "image/jpeg",
+            data: "/9j/4AAQ",
+          },
+        },
+        { type: "text", text: "Fill my week from this." },
+      ],
+    });
+  });
+
   it("reads the session, text deltas, tool calls and each turn's end", () => {
     expect(
       read({
