@@ -859,7 +859,7 @@ export function AppShell() {
                 )}
               </ScrollArea>
             </main>
-            <AgentPanelHost />
+            <AgentPanelHost shownDate={selectedTimeDate} />
           </div>
 
           {/* Floats at the bottom left, over the page. */}

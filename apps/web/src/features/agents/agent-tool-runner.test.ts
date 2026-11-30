@@ -3502,7 +3502,7 @@ describe("a timesheet chat's writes", () => {
       await import("@/features/agents/agent-tool-runner");
     const { watchAgentTurn } = await import("@/lib/agent-turns");
     const events: { action?: unknown }[] = [];
-    watchAgentTurn("turn-1", (event) => events.push(event));
+    watchAgentTurn("turn-1", (event) => events.push(event as never));
 
     await call("start_timer", {});
     expect(events).toEqual([]);

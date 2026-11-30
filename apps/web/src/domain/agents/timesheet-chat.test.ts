@@ -39,7 +39,9 @@ const action: AgentTurnAction = {
 };
 
 function reply(chat: TimesheetChat) {
-  const entry = chat.entries.findLast((item) => item.kind === "reply");
+  const entry = [...chat.entries]
+    .reverse()
+    .find((item) => item.kind === "reply");
   if (entry?.kind !== "reply") throw new Error("no reply");
   return entry;
 }
