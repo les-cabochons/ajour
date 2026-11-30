@@ -308,6 +308,29 @@ export function AgentPanel({
 
   const close = () => onOpenChange(false);
 
+  // Toasts sit left of the docked panel, clear of its composer.
+  useEffect(() => {
+    if (narrow || !open) return;
+    const root = document.documentElement;
+    const panel = document.querySelector<HTMLElement>(".agent-side-panel");
+    if (!panel) return;
+    const place = () =>
+      root.style.setProperty(
+        "--agent-panel-clearance",
+        `${panel.getBoundingClientRect().width}px`,
+      );
+    place();
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(place);
+    observer?.observe(panel);
+    return () => {
+      observer?.disconnect();
+      root.style.removeProperty("--agent-panel-clearance");
+    };
+  }, [narrow, open]);
+
   if (narrow) {
     return (
       <Sheet open={open} onOpenChange={onOpenChange}>

@@ -114,7 +114,7 @@ export function QuestionCard({
         <Textarea
           id={fieldId}
           rows={1}
-          className="agent-question-field"
+          className="agent-question-field min-h-[var(--control-height)] py-1"
           placeholder="Your answer…"
           value={text}
           onChange={(event) => setText(event.target.value)}

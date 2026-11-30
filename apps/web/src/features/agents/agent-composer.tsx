@@ -208,7 +208,7 @@ export const AgentComposer = forwardRef<ComposerHandle, AgentComposerProps>(
               menuOpen && items[active] ? optionId(active) : undefined
             }
             rows={1}
-            className="agent-composer-field"
+            className="agent-composer-field min-h-5 rounded-none border-0 bg-transparent p-0 shadow-none focus-visible:ring-0 dark:bg-transparent"
             placeholder={placeholder}
             value={draft}
             maxLength={AGENT_TURN_MESSAGE_MAX}
@@ -257,7 +257,7 @@ export const AgentComposer = forwardRef<ComposerHandle, AgentComposerProps>(
                     type="button"
                     variant="outline"
                     size="icon"
-                    className="agent-composer-send"
+                    className="agent-composer-send rounded-[var(--radius-lg)]"
                     onClick={onStop}
                   />
                 }
@@ -271,7 +271,7 @@ export const AgentComposer = forwardRef<ComposerHandle, AgentComposerProps>(
                   <Button
                     type="submit"
                     size="icon"
-                    className="agent-composer-send"
+                    className="agent-composer-send rounded-[var(--radius-lg)]"
                     disabled={!draft.trim()}
                   />
                 }
@@ -294,7 +294,7 @@ export const AgentComposer = forwardRef<ComposerHandle, AgentComposerProps>(
             sideOffset={6}
             initialFocus={false}
             finalFocus={false}
-            className="agent-slash-menu"
+            className="agent-slash-menu w-(--anchor-width) gap-0 p-1"
           >
             <div
               id={listboxId}
