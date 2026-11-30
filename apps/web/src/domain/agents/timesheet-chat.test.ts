@@ -1,0 +1,197 @@
+import { describe, expect, it } from "vitest";
+import type { AgentTurnAction } from "@ajour/shared/agent-runs";
+import {
+  applyChatTurnEvent,
+  chatForStorage,
+  chatGoing,
+  chatReplyStarted,
+  chatTitle,
+  failChatReply,
+  markReceiptUndo,
+  newChat,
+  sendChatMessage,
+  stopChatReply,
+  type TimesheetChat,
+} from "./timesheet-chat";
+import { replyText } from "./turn-reply";
+
+const ids = { turnId: "t1", conversationId: "c1" };
+
+function sent(text = "Call these “Daily standup”") {
+  const chat = sendChatMessage(newChat("chat-1", 0), {
+    id: "m1",
+    text,
+    context: { selected: 5, weekOf: "2026-11-24" },
+    now: 10,
+  });
+  if (!chat) throw new Error("not sent");
+  return chat;
+}
+
+const started = () => chatReplyStarted(sent(), "t1", "c1");
+
+const action: AgentTurnAction = {
+  id: "req-1",
+  kind: "timesheet",
+  text: "Edited 5 entries",
+  entryCount: 5,
+  undoToken: "undo-1",
+};
+
+function reply(chat: TimesheetChat) {
+  const entry = chat.entries.findLast((item) => item.kind === "reply");
+  if (entry?.kind !== "reply") throw new Error("no reply");
+  return entry;
+}
+
+describe("timesheet chat", () => {
+  it("sends a message with its context, titled from it, and waits for the reply", () => {
+    const chat = sent();
+    expect(chat.title).toBe("Call these “Daily standup”");
+    expect(chat.entries[0]).toMatchObject({
+      kind: "message",
+      text: "Call these “Daily standup”",
+      context: { selected: 5, weekOf: "2026-11-24" },
+    });
+    expect(chatGoing(chat)).toBe(true);
+    // Nothing else is sent while the reply comes.
+    expect(
+      sendChatMessage(chat, { id: "m2", text: "And Friday", now: 11 }),
+    ).toBeUndefined();
+  });
+
+  it("sends nothing blank", () => {
+    expect(
+      sendChatMessage(newChat("c", 0), { id: "m", text: "  ", now: 0 }),
+    ).toBeUndefined();
+  });
+
+  it("streams the reply's text and ends it", () => {
+    let chat = started();
+    chat = applyChatTurnEvent(chat, { type: "started", ...ids }, 11);
+    chat = applyChatTurnEvent(
+      chat,
+      { type: "text", ...ids, index: 0, text: "Done." },
+      12,
+    );
+    chat = applyChatTurnEvent(
+      chat,
+      { type: "text", ...ids, index: 1, text: " All five." },
+      13,
+    );
+    expect(replyText(reply(chat).reply)).toBe("Done. All five.");
+    chat = applyChatTurnEvent(
+      chat,
+      { type: "ended", ...ids, outcome: "done" },
+      14,
+    );
+    expect(reply(chat).reply).toEqual({
+      kind: "done",
+      text: "Done. All five.",
+    });
+    expect(chatGoing(chat)).toBe(false);
+    expect(chat.updatedAt).toBe(14);
+  });
+
+  it("puts each write once before its reply", () => {
+    let chat = started();
+    chat = applyChatTurnEvent(chat, { type: "action", ...ids, action }, 12);
+    chat = applyChatTurnEvent(chat, { type: "action", ...ids, action }, 13);
+    expect(chat.entries.map((entry) => entry.kind)).toEqual([
+      "message",
+      "action",
+      "reply",
+    ]);
+  });
+
+  it("ignores another turn's events", () => {
+    const chat = started();
+    expect(
+      applyChatTurnEvent(
+        chat,
+        {
+          type: "text",
+          turnId: "other",
+          conversationId: "c1",
+          index: 0,
+          text: "x",
+        },
+        12,
+      ),
+    ).toBe(chat);
+  });
+
+  it("says what the reply waits for, and fails or stops keeping its text", () => {
+    let chat = applyChatTurnEvent(
+      started(),
+      { type: "waiting", ...ids, waitingFor: "agent-run" },
+      11,
+    );
+    expect(reply(chat).reply).toEqual({
+      kind: "waiting",
+      waitingFor: "agent-run",
+    });
+    chat = applyChatTurnEvent(
+      chat,
+      { type: "text", ...ids, index: 0, text: "Half" },
+      12,
+    );
+    expect(reply(stopChatReply(chat)).reply).toEqual({
+      kind: "stopped",
+      text: "Half",
+    });
+    expect(
+      reply(
+        applyChatTurnEvent(
+          chat,
+          { type: "ended", ...ids, outcome: "failed", error: "No agent" },
+          13,
+        ),
+      ).reply,
+    ).toEqual({ kind: "failed", text: "Half", message: "No agent" });
+    expect(reply(failChatReply(sent(), "Pick an agent")).reply).toMatchObject({
+      kind: "failed",
+      message: "Pick an agent",
+    });
+  });
+
+  it("marks what Undo did on a receipt", () => {
+    let chat = applyChatTurnEvent(
+      started(),
+      { type: "action", ...ids, action },
+      12,
+    );
+    chat = markReceiptUndo(chat, "req-1", "undone");
+    expect(chat.entries[1]).toMatchObject({ kind: "action", undo: "undone" });
+  });
+
+  it("keeps a chat for storage with its last entries and no reply going", () => {
+    const chat = applyChatTurnEvent(
+      markReceiptUndo(
+        applyChatTurnEvent(started(), { type: "action", ...ids, action }, 12),
+        "req-1",
+        "undoing",
+      ),
+      { type: "text", ...ids, index: 0, text: "Partly" },
+      13,
+    );
+    const kept = chatForStorage(chat, 2);
+    expect(kept.conversationId).toBeUndefined();
+    expect(kept.entries).toEqual([
+      { kind: "action", at: 12, action },
+      expect.objectContaining({
+        kind: "reply",
+        reply: { kind: "stopped", text: "Partly" },
+      }),
+    ]);
+  });
+});
+
+describe("chatTitle", () => {
+  it("takes the first line, cut to 60 characters", () => {
+    expect(chatTitle("  Rename these\nto Daily standup")).toBe("Rename these");
+    const title = chatTitle("x".repeat(80));
+    expect(title).toHaveLength(60);
+    expect(title.endsWith("…")).toBe(true);
+  });
+});
