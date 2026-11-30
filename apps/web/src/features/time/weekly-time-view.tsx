@@ -654,6 +654,7 @@ export function WeeklyTimeView({
       entry,
       row: entry,
       localDate: entry.localDate,
+      allowNegativeEntries: preferences.allowNegativeEntries === true,
     });
     if (result.kind === "invalid") {
       invalidCardRef.current = entry._id;

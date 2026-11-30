@@ -750,6 +750,11 @@ export interface UserPreferences {
   calendarSuggestions?: CalendarSuggestionSettings;
   /** How entries' time rounds. Missing is the nearest minute. See domain/time/time-rounding.ts. */
   timeRounding?: TimeRoundingSettings;
+  /**
+   * Typed hours may start with "-" to save a negative entry, a correction
+   * that takes time off its day. Default false.
+   */
+  allowNegativeEntries?: boolean;
 }
 
 /** One step of the user's workflow. The workflow's order is the array order. */

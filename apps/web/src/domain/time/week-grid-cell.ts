@@ -1,8 +1,7 @@
 import type { LocalTimesheetEntry } from "@/domain/local-state";
 import {
-  ENTRY_DURATION_LIMIT,
   formatDurationHoursInput,
-  readDurationInput,
+  readEntryDurationInput,
 } from "@/domain/time/duration";
 
 /**
@@ -47,6 +46,8 @@ export function formatWeekGridCellText(entry?: LocalTimesheetEntry) {
  * - Text equal to what the cell showed writes nothing, so opening and leaving
  *   a cell keeps the entry's exact saved milliseconds.
  * - Text the shared duration parser can't read, or more than 24:00, is invalid.
+ * - "-" before the hours saves a negative entry while `allowNegativeEntries`,
+ *   the user's setting, is on; off, it is invalid.
  * - Otherwise the hours update the entry, or create one with the row's project and task.
  */
 export function commitWeekGridCellText({
@@ -54,11 +55,13 @@ export function commitWeekGridCellText({
   entry,
   row,
   localDate,
+  allowNegativeEntries = false,
 }: {
   text: string;
   entry?: LocalTimesheetEntry;
   row: { projectId?: string; taskId?: string };
   localDate: string;
+  allowNegativeEntries?: boolean;
 }): WeekGridCellCommit {
   const trimmed = text.trim();
   if (entry && trimmed === formatWeekGridCellText(entry)) {
@@ -66,7 +69,7 @@ export function commitWeekGridCellText({
   }
 
   const typed = trimmed
-    ? readDurationInput(trimmed, ENTRY_DURATION_LIMIT)
+    ? readEntryDurationInput(trimmed, { allowNegative: allowNegativeEntries })
     : ({ ok: true, durationMs: 0 } as const);
   if (!typed.ok) {
     return { kind: "invalid", error: typed.error };

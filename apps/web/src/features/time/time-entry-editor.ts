@@ -1,8 +1,7 @@
 import { isValidLocalDate } from "@/domain/time/local-date";
 import {
-  ENTRY_DURATION_LIMIT,
   formatDurationHoursInput,
-  readDurationInput,
+  readEntryDurationInput,
 } from "@/domain/time/duration";
 
 export interface TimeEntryEditorFields {
@@ -104,6 +103,11 @@ export function evaluateTimeEntryEditor(
     original?: TimeEntryValues;
     allowEmptyDuration?: boolean;
     isRunning?: boolean;
+    /**
+     * The user's Negative entries setting: hours may start with "-" to save
+     * a negative entry, a correction. Never for the running entry.
+     */
+    allowNegative?: boolean;
     prefill?: TimeEntryEditorFields;
     /**
      * Why entries on a day cannot change, from `getDateLockReason`. A draft on
@@ -113,6 +117,7 @@ export function evaluateTimeEntryEditor(
   } = {},
 ): TimeEntryEditorState {
   const { original, isRunning = false, prefill } = options;
+  const allowNegative = options.allowNegative === true && !isRunning;
   const unchangedDuration =
     original !== undefined &&
     fields.durationHours === formatDurationHoursInput(original.durationMs);
@@ -121,7 +126,7 @@ export function evaluateTimeEntryEditor(
     unchangedDuration ||
     (options.allowEmptyDuration && !fields.durationHours.trim())
       ? null
-      : readDurationInput(fields.durationHours, ENTRY_DURATION_LIMIT);
+      : readEntryDurationInput(fields.durationHours, { allowNegative });
   const durationMs = unchangedDuration
     ? original.durationMs
     : typedDuration === null
@@ -155,7 +160,10 @@ export function evaluateTimeEntryEditor(
   // its note and task editable.
   const canSave =
     durationMs !== null &&
-    (durationMs > 0 || unchangedDuration || (isRunning && durationMs === 0)) &&
+    (durationMs > 0 ||
+      (allowNegative && durationMs < 0) ||
+      unchangedDuration ||
+      (isRunning && durationMs === 0)) &&
     dateError === null;
   return {
     isNew: !original,
@@ -184,7 +192,7 @@ export function evaluateTimeEntryEditor(
             !isRunning &&
             !unchangedDuration &&
             durationMs !== null &&
-            durationMs <= 0
+            (durationMs === 0 || (durationMs < 0 && !allowNegative))
           ? NON_POSITIVE_DURATION_ERROR
           : null,
     dateError,

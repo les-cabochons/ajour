@@ -142,12 +142,18 @@ export function getTimeRounding(
 
 /**
  * Rounds a time by a rule: the step first, then the minimum. A time of 0
- * stays 0, so the minimum never makes time out of nothing.
+ * stays 0, so the minimum never makes time out of nothing. A negative time,
+ * a correction, rounds its size by the step the same way and keeps its
+ * sign; the minimum never makes a correction bigger.
  */
 export function roundEntryDuration(
   exactMs: number,
   rule: TimeRoundingRule,
 ): number {
+  if (exactMs < 0) {
+    const size = roundEntryDuration(-exactMs, { ...rule, minimumMinutes: 0 });
+    return size === 0 ? 0 : -size;
+  }
   if (!(exactMs > 0)) return 0;
   const stepMs = rule.stepMinutes * MINUTE_MS;
   const stepped =

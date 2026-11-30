@@ -502,3 +502,65 @@ describe("time-entry editor", () => {
     });
   });
 });
+
+describe("negative entries in the entry editor", () => {
+  it("saves a new negative entry while negative entries are on", () => {
+    const fields = {
+      ...createTimeEntryEditorFields(DAY),
+      durationHours: "-1:30",
+    };
+    const result = evaluateTimeEntryEditor(fields, {
+      allowEmptyDuration: true,
+      allowNegative: true,
+    });
+    expect(result.canSave).toBe(true);
+    expect(result.durationError).toBeNull();
+    expect(result.isTimerMode).toBe(false);
+    expect(result.values?.durationMs).toBe(-90 * 60_000);
+  });
+
+  it("changes a saved entry to negative hours while they are on", () => {
+    const original = { durationMs: 60 * 60_000, localDate: DAY };
+    const result = evaluateTimeEntryEditor(
+      { ...createTimeEntryEditorFields(DAY, original), durationHours: "-0:15" },
+      { original, allowNegative: true },
+    );
+    expect(result.canSave).toBe(true);
+    expect(result.durationError).toBeNull();
+    expect(result.values?.durationMs).toBe(-15 * 60_000);
+  });
+
+  it("refuses negative hours while they are off, and for the running entry", () => {
+    const fields = {
+      ...createTimeEntryEditorFields(DAY),
+      durationHours: "-1:30",
+    };
+    const off = evaluateTimeEntryEditor(fields, { allowEmptyDuration: true });
+    expect(off.canSave).toBe(false);
+    expect(off.durationError).toBe(
+      "Negative hours are off. Turn on Negative entries in Settings.",
+    );
+    const running = evaluateTimeEntryEditor(
+      {
+        ...createTimeEntryEditorFields(DAY, { durationMs: 0 }),
+        durationHours: "-1:30",
+      },
+      {
+        original: { durationMs: 0, localDate: DAY },
+        isRunning: true,
+        allowNegative: true,
+      },
+    );
+    expect(running.canSave).toBe(false);
+  });
+
+  it("keeps a saved negative entry's hours when only its note changes", () => {
+    const original = { durationMs: -30 * 60_000, localDate: DAY };
+    const result = evaluateTimeEntryEditor(
+      { ...createTimeEntryEditorFields(DAY, original), note: "Fix" },
+      { original },
+    );
+    expect(result.canSave).toBe(true);
+    expect(result.values?.durationMs).toBe(-30 * 60_000);
+  });
+});
