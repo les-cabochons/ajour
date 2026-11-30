@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   buildConversationPrompt,
   buildPrompt,
+  buildTimesheetChatPrompt,
+  buildTurnPrompt,
   CORE_TASK_PROMPTS,
 } from "./prompts.ts";
 
@@ -70,5 +72,62 @@ describe("a pull request conversation's prompt (council round 1)", () => {
       "submit_review submits a review with only a summary: approving and requesting changes stay the user's, with Finish review",
     );
     expect(chat).not.toMatch(/\bvote\b|verdict: "approve"/);
+  });
+});
+
+describe("a timesheet chat's prompts (ADR 0025)", () => {
+  it("has the agent write through one edit_entries call, claim only what a tool did, and never touch files", () => {
+    const prompt = buildTimesheetChatPrompt();
+
+    expect(prompt).toContain(
+      "Prefer one edit_entries call for several entries over one edit_entry call each, and use delete_entries for deletions",
+    );
+    expect(prompt).toContain(
+      "- Never say a change was made unless its tool succeeded.",
+    );
+    expect(prompt).toContain(
+      "- When a project or a task the user names could be several, or none, ask which one before you change anything.",
+    );
+    expect(prompt).toContain("- Write durations as h:mm");
+    expect(prompt).toContain(
+      "- Do not run shell commands and do not read or edit files.",
+    );
+    expect(prompt).not.toMatch(/pull request|begin_session|session \{\{/);
+  });
+
+  it("ends with one Follow-ups line, at most 3 suggestions phrased as the user's requests", () => {
+    expect(buildTimesheetChatPrompt()).toContain(
+      "end with exactly one last line `Follow-ups: <first> | <second>`: at most 3, each under 60 characters, each written as the user's next request",
+    );
+  });
+
+  it("adds today, the week the page shows and the selection to the turn, before the user's words", () => {
+    const prompt = buildTurnPrompt("timesheet.chat", "Move these to Acme.", {
+      chat: {
+        today: "2026-11-25",
+        weekOf: "2026-11-23",
+        selectedEntryIds: ["e1", "e2"],
+      },
+    });
+
+    const lines = [
+      "Today is 2026-11-25.",
+      'The page shows the week of Monday 2026-11-23: "this week" means that week unless the user says otherwise.',
+      'The user selected these entries: e1, e2. "These" and "the selected entries" mean them.',
+      CORE_TASK_PROMPTS["timesheet.chat"],
+      "The user's message:\nMove these to Acme.",
+    ].map((line) => prompt.indexOf(line));
+    expect(lines.every((index) => index >= 0)).toBe(true);
+    expect([...lines].sort((a, b) => a - b)).toEqual(lines);
+  });
+
+  it("says nothing of a selection or a week the page didn't send", () => {
+    const prompt = buildTurnPrompt("timesheet.chat", "How much this week?", {
+      chat: {},
+    });
+
+    expect(prompt).not.toContain("selected");
+    expect(prompt).not.toContain("Today is");
+    expect(prompt.startsWith(CORE_TASK_PROMPTS["timesheet.chat"])).toBe(true);
   });
 });

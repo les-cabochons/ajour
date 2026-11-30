@@ -2473,6 +2473,13 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     deckReads,
     deckGuides: deckGuideRuns,
     deckChat,
+    // A timesheet chat's data tool calls go with their turn (ADR 0025).
+    chatTurnOf: (clientId: string) => {
+      const turn = agentRunner.runningTurnOf(clientId);
+      return turn?.task === "timesheet.chat"
+        ? { turnId: turn.id, conversationId: turn.conversationId }
+        : undefined;
+    },
   };
 
   /**
@@ -3364,9 +3371,18 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       const payload = await readRequest(request, agentRunStartRequestSchema);
       try {
         if ("task" in payload) {
-          // A core task: a turn of its pull request's conversation, once the
-          // user allowed its repository (#791).
           unit.set({ agent: { task_id: payload.task } });
+          if (payload.task === "timesheet.chat") {
+            // A message of one of the agent panel's chats: a turn of that
+            // chat's conversation. It needs no Deck consent, and runs with
+            // MCP off (ADR 0025).
+            const turn = await agentRunner.startTurn(payload);
+            unit.set({ agent: { turn_id: turn.id } });
+            writeJson(response, 201, turn);
+            return;
+          }
+          // A Deck task: a turn of its pull request's conversation, once the
+          // user allowed its repository (#791).
           try {
             // A guide turn needs what a regroup's consent covers.
             await deckAsks.requireTurnConsent(

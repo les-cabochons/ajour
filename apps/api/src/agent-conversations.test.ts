@@ -3,6 +3,12 @@ import path from "node:path";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentTurnEvent } from "../../../packages/shared/agent-runs.ts";
+import {
+  readToolInputSchemas,
+  sessionToolInputSchemas,
+  writeToolInputSchemas,
+  type BridgeToolCall,
+} from "../../../packages/shared/agent-tools.ts";
 import { deckPullRequestKey } from "../../../packages/shared/deck.ts";
 import type { AjourEvent } from "../../../packages/wide-events/catalog.ts";
 import { createMcpClient } from "./mcp-clients.ts";
@@ -214,6 +220,39 @@ async function startConversationApi(
         ...PR,
         ...body,
       });
+    },
+    /** A message of the agent panel's chat `chat`, as the window sends it. */
+    chat(chat: string, body: Record<string, unknown> = {}) {
+      return apiRequest(api.baseUrl, "/api/agent-runs", {
+        task: "timesheet.chat",
+        chat,
+        message: "Rename these notes to Review.",
+        ...body,
+      });
+    },
+    /** The tool calls the bridge handed the window, in order. */
+    toolCalls(): BridgeToolCall[] {
+      return stream.events
+        .filter((event) => event.event === "tool-call")
+        .map((event) => event.data as BridgeToolCall);
+    },
+    /** Answers each tool call the bridge hands the window with `output`. */
+    answerToolCalls(output: (call: BridgeToolCall) => unknown) {
+      const answered = new Set<string>();
+      const timer = setInterval(() => {
+        for (const event of stream.events) {
+          if (event.event !== "tool-call") continue;
+          const call = event.data as BridgeToolCall;
+          if (answered.has(call.requestId)) continue;
+          answered.add(call.requestId);
+          void apiRequest(api.baseUrl, "/api/mcp/bridge/results", {
+            requestId: call.requestId,
+            ok: true,
+            output: output(call),
+          });
+        }
+      }, 10);
+      running.push(() => clearInterval(timer));
     },
     startTimesheetTask() {
       return apiRequest(api.baseUrl, "/api/agent-runs", {
@@ -1990,6 +2029,219 @@ describe("a plugin task waiting behind a turn", () => {
   );
 });
 
+describe("a timesheet chat's conversation (ADR 0025)", () => {
+  const CONTEXT = {
+    today: "2026-11-25",
+    weekOf: "2026-11-23",
+    selectedEntryIds: ["entry-1", "entry-2"],
+  };
+
+  it(
+    "runs with MCP off and no Deck consent, with the page's context in its turn",
+    { timeout: 20_000 },
+    async () => {
+      const api = await startConversationApi(() => [
+        ...answer("Done."),
+        { readTurn: true },
+      ]);
+
+      const started = await api.chat("chat-1", { context: CONTEXT });
+
+      expect(started.status).toBe(201);
+      expect(started.body).toMatchObject({
+        task: "timesheet.chat",
+        chat: "chat-1",
+        state: "running",
+      });
+      expect(started.body).not.toHaveProperty("pullRequest");
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === started.body.id && event.outcome === "done",
+      );
+      const [read] = await api.turnsRead();
+      expect(read).toContain("Today is 2026-11-25.");
+      expect(read).toContain("The page shows the week of Monday 2026-11-23");
+      expect(read).toContain(
+        'The user selected these entries: entry-1, entry-2. "These" and "the selected entries" mean them.',
+      );
+      expect(read).toContain("Rename these notes to Review.");
+      // Its own client, which Ajour revokes when the conversation closes.
+      expect((await api.clients()).map((client) => client.name)).toEqual([
+        "Claude Code, timesheet chat",
+      ]);
+    },
+  );
+
+  it(
+    "gives its client every data tool and no session tool, and sends its calls with their turn",
+    { timeout: 20_000 },
+    async () => {
+      const api = await startConversationApi(() => [
+        { readTurn: true },
+        { mcp: { method: "tools/list" } },
+        {
+          mcp: {
+            method: "tools/call",
+            params: { name: "get_running_timer", arguments: {} },
+          },
+        },
+        {
+          mcp: {
+            method: "tools/call",
+            params: {
+              name: "begin_session",
+              arguments: { title: "Rename", estimateMinutes: 5 },
+            },
+          },
+        },
+        { result: true },
+        // A call after its turn ended, which nothing the user asked for runs.
+        { wait: 300 },
+        {
+          mcp: {
+            method: "tools/call",
+            params: { name: "get_running_timer", arguments: {} },
+          },
+        },
+        { readTurn: true },
+      ]);
+      api.answerToolCalls(() => ({ running: null }));
+
+      const turn = (await api.chat("chat-1")).body;
+      await api.waitForTurnEvent("ended", (event) => event.turnId === turn.id);
+      await vi.waitFor(async () =>
+        expect(await api.mcpReplies()).toHaveLength(4),
+      );
+
+      const [list, timer, session, late] = await api.mcpReplies();
+      const names = list!.reply.result.tools.map(
+        (tool: { name: string }) => tool.name,
+      );
+      expect([...names].sort()).toEqual(
+        [
+          ...Object.keys(readToolInputSchemas),
+          ...Object.keys(writeToolInputSchemas),
+        ].sort(),
+      );
+      expect(names).toContain("edit_entries");
+      expect(names).toContain("submit_week");
+      for (const tool of Object.keys(sessionToolInputSchemas)) {
+        expect(names).not.toContain(tool);
+      }
+      expect(timer!.reply.result.structuredContent).toEqual({ running: null });
+      expect(api.toolCalls()).toHaveLength(1);
+      expect(api.toolCalls()[0]).toMatchObject({
+        tool: "get_running_timer",
+        turn: { turnId: turn.id, conversationId: turn.conversationId },
+      });
+      expect(session!.reply.result.isError).toBe(true);
+      expect(session!.reply.result.content[0].text).toBe(
+        "A timesheet chat has no agent session, so Ajour refuses begin_session. Answer in your reply instead: the user reads it in the chat. Use only the tools that tools/list returns.",
+      );
+      expect(late!.reply.result.isError).toBe(true);
+      expect(late!.reply.result.content[0].text).toBe(
+        "This chat's turn has ended, so Ajour refuses get_running_timer. Wait for the user's next message.",
+      );
+      expect(
+        named(api.events, "agent_tool.call").map((event) => [
+          event.agent_tool?.name,
+          event.outcome,
+          event.outcome_reason,
+        ]),
+      ).toEqual([
+        ["get_running_timer", "ok", undefined],
+        ["begin_session", "refused", "outside_chat"],
+        ["get_running_timer", "refused", "chat_turn_ended"],
+      ]);
+    },
+  );
+
+  it(
+    "keeps one conversation per chat: another chat replaces it, and coming back resumes it",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(({ index }) => [
+        { session: `s-${index}` },
+        ...answer(`Answer ${index}`),
+        { readTurn: true },
+      ]);
+
+      const turns = [];
+      for (const chat of ["chat-1", "chat-2", "chat-1"]) {
+        const turn = (await api.chat(chat)).body;
+        await api.waitForTurnEvent(
+          "ended",
+          (event) => event.turnId === turn.id && event.outcome === "done",
+        );
+        turns.push(turn);
+      }
+
+      expect(new Set(turns.map((turn) => turn.conversationId)).size).toBe(3);
+      const launches = await api.launches();
+      expect(launches).toHaveLength(3);
+      expect(launches[1]!.argv).not.toContain("--resume");
+      const resume = launches[2]!.argv.indexOf("--resume");
+      expect(launches[2]!.argv[resume + 1]).toBe("s-0");
+    },
+  );
+
+  it(
+    "replaces a pull request's conversation, which resumes when Deck comes back, and the reverse",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(({ index }) => [
+        { session: `s-${index}` },
+        ...answer(`Answer ${index}`),
+        { readTurn: true },
+      ]);
+
+      const deck = (await api.startTurn()).body;
+      await api.waitForTurnEvent("ended", (event) => event.turnId === deck.id);
+      const chat = (await api.chat("chat-1")).body;
+      expect(await api.waitForTurnEvent("conversation-closed")).toEqual({
+        type: "conversation-closed",
+        conversationId: deck.conversationId,
+        reason: "replaced",
+      });
+      await api.waitForTurnEvent("ended", (event) => event.turnId === chat.id);
+      const back = (await api.startTurn()).body;
+      expect(
+        await api.waitForTurnEvent(
+          "conversation-closed",
+          (event) => event.conversationId === chat.conversationId,
+        ),
+      ).toMatchObject({ reason: "replaced" });
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === back.id && event.outcome === "done",
+      );
+
+      expect(back).toMatchObject({ task: "deck.ask", ...PR });
+      const launches = await api.launches();
+      expect(launches).toHaveLength(3);
+      const resume = launches[2]!.argv.indexOf("--resume");
+      expect(launches[2]!.argv[resume + 1]).toBe("s-0");
+      // Each conversation's client went with it.
+      expect((await api.clients()).map((client) => client.name)).toEqual([
+        "Claude Code, pull request conversation",
+      ]);
+    },
+  );
+
+  it(
+    "refuses a chat id the window can't have made",
+    { timeout: 20_000 },
+    async () => {
+      const api = await startConversationApi(() => []);
+
+      const refused = await api.chat("chat 1/../x");
+
+      expect(refused.status).toBe(400);
+      expect(await api.launches()).toEqual([]);
+    },
+  );
+});
+
 describe("the MCP endpoint with MCP off", () => {
   it(
     "refuses a conversation's own token sent with an Origin, as a page would",
@@ -2015,10 +2267,19 @@ describe("the MCP endpoint with MCP off", () => {
     },
   );
 
-  it(
-    "revokes a conversation client a crash left, which then gets no answer and no agent panel error",
+  it.each([
+    {
+      conversation: "pull request",
+      scope: { pullRequest: { ...PR, cli: "claude-code" as const } },
+    },
+    {
+      conversation: "timesheet chat",
+      scope: { timesheetChat: { chat: "chat-1", cli: "claude-code" as const } },
+    },
+  ])(
+    "revokes a $conversation conversation client a crash left, which then gets no answer and no agent panel error",
     { timeout: 20_000 },
-    async () => {
+    async ({ conversation, scope }) => {
       const root = await mkdtemp(path.join(os.tmpdir(), "ajour-leftover-"));
       running.push(() =>
         rm(root, { recursive: true, force: true, maxRetries: 5 }),
@@ -2026,8 +2287,8 @@ describe("the MCP endpoint with MCP off", () => {
       const statePath = path.join(root, "state.json");
       const leftover = await createMcpClient(
         new AppApiStorage(statePath),
-        "Claude Code, pull request conversation",
-        { pullRequest: { ...PR, cli: "claude-code" } },
+        `Claude Code, ${conversation}`,
+        scope,
       );
 
       const api = await startConversationApi(() => [], { statePath });
