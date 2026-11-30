@@ -97,6 +97,14 @@ export const bridgeToolCallSchema = z.object({
    * claim, whether the call may still run. Absent from an older API.
    */
   claim: z.object({ turnId: z.string().min(1) }).optional(),
+  /**
+   * The conversation turn the call is part of, for a timesheet chat's
+   * client: the window shows the call's write in that chat. Absent from an
+   * older API and for every other client.
+   */
+  turn: z
+    .object({ turnId: z.string().min(1), conversationId: z.string().min(1) })
+    .optional(),
 });
 export type BridgeToolCall = z.infer<typeof bridgeToolCallSchema>;
 
@@ -345,6 +353,25 @@ export const writeToolInputSchemas = {
     taskId: z.string().optional(),
     note: noteSchema.optional(),
     minutes: minutesSchema.optional(),
+  }),
+  /**
+   * Changes several saved entries in one action with one Undo, each as
+   * edit_entry would. Ajour refuses the whole call, changing nothing, when
+   * one of them can't change.
+   */
+  edit_entries: z.object({
+    changes: z
+      .array(
+        z.object({
+          entryId: z.string(),
+          projectId: z.string().optional(),
+          taskId: z.string().optional(),
+          note: noteSchema.optional(),
+          minutes: minutesSchema.optional(),
+        }),
+      )
+      .min(1)
+      .max(500),
   }),
   move_entry: z.object({ entryId: z.string(), date: isoDateSchema }),
   duplicate_entry: z.object({
@@ -747,6 +774,8 @@ export const writeToolResultSchemas = {
   edit_running_entry: z.object({ running: agentRunningTimerSchema }),
   create_entry: agentTimeEntrySchema,
   edit_entry: agentTimeEntrySchema,
+  /** The entries as they are after the change, in the order asked. */
+  edit_entries: z.object({ entries: z.array(agentTimeEntrySchema) }),
   move_entry: agentTimeEntrySchema,
   duplicate_entry: agentTimeEntrySchema,
   /** How many of the listed changes Ajour committed. */
