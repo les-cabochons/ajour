@@ -496,7 +496,7 @@ One message to an agent conversation and the answer it streams back. Only one ag
 _Avoid_: Run, request, ask (an Ask is one kind of turn)
 
 **Timesheet chat**:
-One chat in the agent panel where the user talks to their agent about their timesheet. Each is its own agent conversation, and each message an agent turn. Its agent has the tools a client the user creates has, without agent sessions, and works with MCP off. A change it makes applies at once, as one action with one Undo. See ADR 0025.
+One chat in the agent panel where the user talks to their agent about their timesheet. Each is its own agent conversation, and each message an agent turn, which may carry images, such as a calendar to fill a week from; Ajour keeps them for that turn only. Its agent has the tools a client the user creates has, without agent sessions, and works with MCP off. A change it makes applies at once, as one action with one Undo. See ADR 0025.
 _Avoid_: Assistant, copilot, Deck chat (that is a pull request's)
 
 **Agent indicator**:

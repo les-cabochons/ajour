@@ -753,7 +753,8 @@ text or argument enters its event:
   ends `refused` with `outside_chat`, and no session records it. Its data
   tool call that comes while none of the chat's turns runs, between turns or
   after Stop, ends `refused` with `chat_turn_ended` and never reaches the
-  window. `agent.turn` names the task `timesheet.chat`, never the message.
+  window. `agent.turn` names the task `timesheet.chat`, never the message,
+  and counts its images in `image_count`, never what they show.
 - A JSON-RPC error reply records its code only.
 - A request the transport rejects before any reply, such as one with the
   wrong `jsonrpc` version, ends by its HTTP status: `refused` for a 4xx and
