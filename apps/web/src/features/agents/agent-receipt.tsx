@@ -33,21 +33,27 @@ function weekday(localDate: string) {
   return WEEKDAYS[new Date(Date.UTC(year!, month! - 1, day!)).getUTCDay()]!;
 }
 
-/** A changed part: lit, with what it was for a screen reader and a tooltip. */
+/**
+ * A changed part: lit, with what it was for a screen reader and a tooltip.
+ * A new entry's parts are lit with nothing before them.
+ */
 function Changed({
   lit,
   was,
   children,
 }: {
   lit: boolean;
-  was: string;
+  was: string | undefined;
   children: string;
 }) {
   if (!lit) return <>{children}</>;
   return (
-    <mark className="agent-receipt-changed" title={`Was: ${was}`}>
+    <mark
+      className="agent-receipt-changed"
+      {...(was === undefined ? {} : { title: `Was: ${was}` })}
+    >
       {children}
-      <span className="sr-only"> (was {was})</span>
+      {was === undefined ? null : <span className="sr-only"> (was {was})</span>}
     </mark>
   );
 }
@@ -83,14 +89,20 @@ function ReceiptRow({
             !shown.note && "agent-receipt-empty",
           )}
         >
-          <Changed lit={parts.note} was={before?.note || "No note"}>
+          <Changed
+            lit={parts.note}
+            was={before ? before.note || "No note" : undefined}
+          >
             {shown.note || "No note"}
           </Changed>
         </span>
         {shown.label ? (
           <span className="agent-receipt-label">
             {" · "}
-            <Changed lit={parts.label} was={before?.label || "No project"}>
+            <Changed
+              lit={parts.label}
+              was={before ? before.label || "No project" : undefined}
+            >
               {shown.label}
             </Changed>
           </span>
@@ -99,13 +111,18 @@ function ReceiptRow({
       <Value tone="muted" className="agent-receipt-value">
         <Changed
           lit={parts.minutes}
-          was={formatClockDuration((before?.minutes ?? 0) * MINUTE)}
+          was={
+            before ? formatClockDuration(before.minutes * MINUTE) : undefined
+          }
         >
           {formatClockDuration(shown.minutes * MINUTE)}
         </Changed>
       </Value>
       <Value tone="muted" className="agent-receipt-day">
-        <Changed lit={parts.date} was={before ? weekday(before.date) : ""}>
+        <Changed
+          lit={parts.date}
+          was={before ? weekday(before.date) : undefined}
+        >
           {weekday(shown.date)}
         </Changed>
       </Value>

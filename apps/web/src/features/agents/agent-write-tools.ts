@@ -28,7 +28,7 @@ import {
   NO_PROPERTY_PLUGINS,
   type PropertyPlugins,
 } from "@/domain/projects/plugin-properties";
-import { getWeekDates } from "@/domain/time/local-date";
+import { getWeekDates, isValidLocalDate } from "@/domain/time/local-date";
 import { getDateLockReason } from "@/domain/time/locked-weeks";
 import { findWorkItemTimer } from "@/domain/time/running-entry";
 import {
@@ -220,6 +220,7 @@ export const ENTRY_WRITE_TOOLS = [
   "stop_timer",
   "edit_running_entry",
   "create_entry",
+  "create_entries",
   "edit_entry",
   "edit_entries",
   "move_entry",
@@ -428,6 +429,68 @@ export function runEntryWriteTool(
         action: "Edited an entry",
         objectId: entry._id,
         objectTitle: entryTitle(after, updated),
+        undoSubject: "entry",
+      };
+    }
+
+    case "create_entries": {
+      const input = writeToolInputSchemas.create_entries.parse(rawInput);
+      // Every entry is checked before any write, as create_entry checks
+      // one, so a refusal names its entry and adds nothing.
+      input.entries.forEach((wanted, index) => {
+        try {
+          if (!isValidLocalDate(wanted.date)) {
+            throw new AgentToolRefusal(`${wanted.date} is not a date.`);
+          }
+          const lockReason = getDateLockReason(state, wanted.date);
+          if (lockReason) throw new AgentToolRefusal(lockReason);
+          requireProjectTask(state, wanted.projectId, wanted.taskId);
+          if (wanted.workItemId) {
+            const item = findWorkItemOrRefuse(state, wanted.workItemId);
+            assertAllowed(
+              getBacklogItemActions(
+                item,
+                backlogActionOptions(state, item, now),
+              ),
+              "new-entry",
+            );
+          }
+        } catch (error) {
+          if (!(error instanceof AgentToolRefusal)) throw error;
+          throw new AgentToolRefusal(
+            `Ajour added nothing: entry ${index + 1} (${wanted.date}) can't be added. ${error.message}`,
+          );
+        }
+      });
+      // Each save adds one entry: its id, in the order asked.
+      const addedIds: string[] = [];
+      const { undoToken } = localStore.runWithUndo(() => {
+        for (const wanted of input.entries) {
+          const before = localStore.snapshot();
+          localStore.saveManualTimeEntry({
+            localDate: wanted.date,
+            projectId: wanted.projectId,
+            taskId: wanted.taskId,
+            workItemId: wanted.workItemId,
+            note: wanted.note,
+            durationMs: wanted.minutes * MINUTE,
+          });
+          const entry = addedEntry(before, localStore.snapshot());
+          if (!entry) throw new Error("Ajour did not add an entry.");
+          addedIds.push(entry._id);
+        }
+      });
+      const after = localStore.snapshot();
+      const entries = addedIds.map((entryId) =>
+        toAgentEntry(after, requireEntry(after, entryId)),
+      );
+      const count = formatEntryCount(entries.length);
+      return {
+        output: { entries },
+        undoToken,
+        action: `Added ${count}`,
+        objectId: entries[0]!.entryId,
+        objectTitle: count,
         undoSubject: "entry",
       };
     }

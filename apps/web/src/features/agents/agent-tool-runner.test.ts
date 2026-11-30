@@ -3522,3 +3522,108 @@ describe("a timesheet chat's writes", () => {
     });
   });
 });
+
+describe("create_entries", () => {
+  it("adds every entry in one action with one Undo, in the order asked", async () => {
+    const { call, localStore, project, task } = await setup();
+    offerUndo.mockClear();
+    const result = await call("create_entries", {
+      entries: [
+        {
+          date: "2026-10-14",
+          projectId: project._id,
+          taskId: task("Build")._id,
+          note: "Design review",
+          minutes: 60,
+        },
+        { date: "2026-10-12", projectId: project._id, minutes: 30 },
+      ],
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        entries: [
+          { date: "2026-10-14", note: "Design review", minutes: 60 },
+          { date: "2026-10-12", minutes: 30 },
+        ],
+      },
+      activity: { action: "Added 2 entries", objectTitle: "2 entries" },
+    });
+    expect(offerUndo).toHaveBeenCalledTimes(1);
+    expect(offerUndo.mock.calls[0]![1].title).toBe(
+      "Claude Code: Added 2 entries",
+    );
+    expect(localStore.undo(offerUndo.mock.calls[0]![0] as string)).toBe(
+      "restored",
+    );
+    expect(localStore.snapshot().timesheetEntries).toEqual([]);
+  });
+
+  it("refuses the whole call, naming the entry, when one can't be added", async () => {
+    const { call, localStore, project, task } = await setup();
+    for (const [wanted, reason] of [
+      [{ date: "2026-10-13", projectId: "nope", minutes: 5 }, "No project"],
+      [
+        {
+          date: "2026-10-13",
+          projectId: project._id,
+          taskId: task("Old")._id,
+          minutes: 5,
+        },
+        "",
+      ],
+      [
+        {
+          date: "2026-10-13",
+          projectId: project._id,
+          workItemId: "missing",
+          minutes: 5,
+        },
+        "",
+      ],
+    ] as const) {
+      const result = await call("create_entries", {
+        entries: [
+          { date: "2026-10-12", projectId: project._id, minutes: 30 },
+          wanted,
+        ],
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("Ajour added nothing: entry 2"),
+      });
+      expect((result as { error: string }).error).toContain(reason);
+    }
+    expect(localStore.snapshot().timesheetEntries).toEqual([]);
+  });
+
+  it("sends a chat the new entries as its receipt, by day", async () => {
+    const { localStore, project } = await setup();
+    const { runAgentToolCall } =
+      await import("@/features/agents/agent-tool-runner");
+    const { watchAgentTurn } = await import("@/lib/agent-turns");
+    const events: { action?: { text: string; entries?: unknown[] } }[] = [];
+    watchAgentTurn("turn-create", (event) => events.push(event as never));
+    await runAgentToolCall({
+      requestId: "req-c",
+      tool: "create_entries",
+      input: {
+        entries: [
+          { date: "2026-10-14", projectId: project._id, minutes: 60 },
+          { date: "2026-10-12", projectId: project._id, minutes: 30 },
+        ],
+      },
+      client,
+      turn: { turnId: "turn-create", conversationId: "conv-1" },
+    });
+    expect(localStore.snapshot().timesheetEntries).toHaveLength(2);
+    expect(events[0]!.action).toMatchObject({
+      text: "Added 2 entries",
+      entryCount: 2,
+      entries: [
+        { after: { date: "2026-10-12", minutes: 30, label: "Acme" } },
+        { after: { date: "2026-10-14", minutes: 60 } },
+      ],
+    });
+  });
+});

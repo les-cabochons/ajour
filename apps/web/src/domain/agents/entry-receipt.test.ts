@@ -81,16 +81,16 @@ describe("diffEntriesForReceipt", () => {
     });
   });
 
-  it("names new entries without before and deleted ones without after, last", () => {
-    const gone = entry({ _id: "gone" });
+  it("names new entries without before and deleted ones without after, by day", () => {
+    const gone = entry({ _id: "gone", localDate: "2026-11-23" });
     const added = entry({ _id: "added", note: "" });
     const result = diffEntriesForReceipt(state([gone]), state([added]));
     expect(result.entries.map((change) => change.entryId)).toEqual([
-      "added",
       "gone",
+      "added",
     ]);
-    expect(result.entries[0]!.before).toBeUndefined();
-    expect(result.entries[1]!.after).toBeUndefined();
+    expect(result.entries[1]!.before).toBeUndefined();
+    expect(result.entries[0]!.after).toBeUndefined();
   });
 
   it("leaves out a record whose shown parts didn't change", () => {
@@ -122,7 +122,7 @@ describe("diffEntriesForReceipt", () => {
 });
 
 describe("changedParts", () => {
-  it("lights only what changed, and nothing on a new or deleted entry", () => {
+  it("lights only what changed, all of a new entry, and nothing of a deleted one", () => {
     const was = { date: "2026-11-24", note: "a", label: "X", minutes: 10 };
     expect(
       changedParts({
@@ -132,6 +132,12 @@ describe("changedParts", () => {
       }),
     ).toEqual({ note: false, label: true, minutes: true, date: false });
     expect(changedParts({ entryId: "e", after: was })).toEqual({
+      note: true,
+      label: true,
+      minutes: true,
+      date: true,
+    });
+    expect(changedParts({ entryId: "e", before: was })).toEqual({
       note: false,
       label: false,
       minutes: false,

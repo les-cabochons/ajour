@@ -58,8 +58,8 @@ function sameState(
 }
 
 /**
- * The entries `after` changed from `before`, in the timesheet's order, with
- * the ones it deleted last: at most RECEIPT_ENTRIES_MAX, and how many in all.
+ * The entries `after` changed from `before`, by day: at most
+ * RECEIPT_ENTRIES_MAX, and how many in all.
  * An entry whose stored record changed in a way the receipt doesn't show,
  * such as its committed copy, is left out.
  */
@@ -96,6 +96,10 @@ export function diffEntriesForReceipt(
   for (const old of previous.values()) {
     changes.push({ entryId: old._id, before: entryState(before, old) });
   }
+  // By day, as the Day view reads them; a stable sort keeps each day's order.
+  const dayOf = (change: TimesheetChatEntryChange) =>
+    (change.after ?? change.before)!.date;
+  changes.sort((left, right) => dayOf(left).localeCompare(dayOf(right)));
   return {
     entries: changes.slice(0, RECEIPT_ENTRIES_MAX),
     count: changes.length,
@@ -112,8 +116,10 @@ export interface ChangedParts {
 
 export function changedParts(change: TimesheetChatEntryChange): ChangedParts {
   const { before, after } = change;
-  // A new or deleted entry is new or gone as a whole: no part is lit.
-  if (!before || !after) {
+  // A new entry is new as a whole: every part is lit. A deleted one is
+  // struck through instead.
+  if (!before) return { note: true, label: true, minutes: true, date: true };
+  if (!after) {
     return { note: false, label: false, minutes: false, date: false };
   }
   return {
