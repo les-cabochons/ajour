@@ -231,7 +231,7 @@ function isWorkItemWriteTool(tool: string): tool is WorkItemWriteTool {
  */
 function reportTurnWrite(
   call: BridgeToolCall,
-  outcome: AgentWriteOutcome,
+  outcome: Pick<AgentWriteOutcome, "action" | "undoToken">,
   before: LocalAppState | undefined,
 ) {
   const { turn } = call;
@@ -399,7 +399,16 @@ export async function runAgentToolCall(
       return asAgent(() => addDeckDraftComment(call));
     }
     if (tool === "post_work_item_comment") {
-      return await postCommentForAgent(call, unit);
+      const result = await postCommentForAgent(call, unit);
+      // Its Undo is the toast's alone, so the chat's line has none.
+      if (result.ok && result.activity) {
+        reportTurnWrite(
+          call,
+          { action: result.activity.action, undoToken: null },
+          undefined,
+        );
+      }
+      return result;
     }
     return refuse(`Ajour has no tool named ${tool}.`);
   } catch (error) {

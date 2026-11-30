@@ -1,5 +1,5 @@
 import type { AgentsSnapshot } from "@ajour/shared/agent-tools";
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Chip } from "@/components/ui/chip";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Markdown } from "@/components/markdown";
@@ -77,13 +77,18 @@ function waitingText(reply: Extract<TurnReply, { kind: "waiting" }>) {
     : "Waiting for the agent's other answer to finish";
 }
 
-function Reply({
+/**
+ * Memoized: a reply keeps its identity until its own turn moves it on, so
+ * a streamed piece draws, and parses as Markdown, only the reply it is for.
+ */
+const Reply = memo(function Reply({
   reply,
   last,
   onFollowUp,
 }: {
   reply: TurnReply;
   last: boolean;
+  /** Stable across renders. */
   onFollowUp(text: string): void;
 }) {
   const { text, followUps } = splitFollowUps(replyText(reply), {
@@ -130,7 +135,7 @@ function Reply({
       ) : null}
     </li>
   );
-}
+});
 
 /**
  * A message's images: its thumbnails while the window holds them, each
@@ -211,6 +216,21 @@ export function AgentChatView({
 }) {
   const year = Number(todayIsoDate().slice(0, 4));
   const end = useStickToEnd(chat.entries.length);
+  // The caller's handlers change with each render; the rows get one that
+  // doesn't, so a memoized row stays as it is.
+  const handlers = useRef({ onFollowUp, onUndo });
+  useEffect(() => {
+    handlers.current = { onFollowUp, onUndo };
+  });
+  const followUp = useCallback(
+    (text: string) => handlers.current.onFollowUp(text),
+    [],
+  );
+  const undoAction = useCallback(
+    (actionId: string, undoToken: string) =>
+      handlers.current.onUndo(actionId, undoToken),
+    [],
+  );
   const lastReply = [...chat.entries]
     .reverse()
     .find((entry) => entry.kind === "reply");
@@ -246,13 +266,12 @@ export function AgentChatView({
             );
           }
           if (entry.kind === "action") {
-            const token = entry.action.undoToken;
             return (
               <ChatAction
                 key={entryKey(entry)}
                 action={entry.action}
                 undo={entry.undo}
-                onUndo={() => token && onUndo(entry.action.id, token)}
+                onUndo={undoAction}
               />
             );
           }
@@ -261,7 +280,7 @@ export function AgentChatView({
               key={entryKey(entry)}
               reply={entry.reply}
               last={entry === lastReply && !going}
-              onFollowUp={onFollowUp}
+              onFollowUp={followUp}
             />
           );
         })}

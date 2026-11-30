@@ -3627,3 +3627,45 @@ describe("create_entries", () => {
     });
   });
 });
+
+describe("a timesheet chat's comment on a backlog item", () => {
+  it("shows as the chat's line, with a toast named by the agent alone", async () => {
+    const { localStore } = await setup();
+    const { runAgentToolCall } =
+      await import("@/features/agents/agent-tool-runner");
+    const { watchAgentTurn } = await import("@/lib/agent-turns");
+    const workItemId = importSyncedItem(localStore);
+    fetchPluginsOverview.mockResolvedValue(pluginsOverview("readWrite"));
+    showUndoToast.mockClear();
+    const turn = { turnId: "turn-comment", conversationId: "conv-1" };
+    const events: unknown[] = [];
+    watchAgentTurn(turn.turnId, (event) => events.push(event));
+
+    const result = await runAgentToolCall({
+      requestId: "req-comment",
+      tool: "post_work_item_comment",
+      input: { workItemId, body: "Fixed in 1.2" },
+      client: { id: "chat", name: "Claude Code, timesheet chat" },
+      turn,
+    });
+
+    expect(result).toMatchObject({ ok: true });
+    // Its Undo is the toast's alone, so the chat's line offers none.
+    expect(events).toEqual([
+      {
+        type: "action",
+        ...turn,
+        action: {
+          id: "req-comment",
+          kind: "timesheet",
+          text: "Commented on a backlog item",
+        },
+      },
+    ]);
+    expect(showUndoToast.mock.calls.at(-1)![0].title).toBe(
+      "Claude Code: Commented on a backlog item",
+    );
+    // Dropped, so nothing is left to post after the test.
+    showUndoToast.mock.calls.at(-1)![0].onUndo();
+  });
+});

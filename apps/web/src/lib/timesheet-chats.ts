@@ -13,6 +13,7 @@ import {
 } from "@/domain/agents/chat-images";
 import {
   applyChatTurnEvent,
+  chatContinues,
   chatForStorage,
   chatGoing,
   chatReplyStarted,
@@ -168,8 +169,12 @@ let state: TimesheetChatsState | undefined;
 const listeners = new Set<() => void>();
 /** Stops following each turn, by turn. */
 const watching = new Map<string, () => void>();
-/** The chats whose message waits for its turn to start. */
-const starting = new Set<string>();
+/**
+ * The message, by chat, that waits for its turn to start. Stop forgets it,
+ * so a start that answers late knows whether it is still the one waited
+ * for, or a message the user stopped, even once another was sent.
+ */
+const starting = new Map<string, string>();
 let unwatchClosed: (() => void) | undefined;
 
 function read(): TimesheetChatsState {
@@ -233,6 +238,7 @@ function putChat(chat: TimesheetChat, options?: { persist?: boolean }) {
   const current = getState();
   const others = current.chats.filter((candidate) => candidate.id !== chat.id);
   let chats = [chat, ...others].sort(byNewest);
+  let { sentImages } = current;
   while (chats.length > CHATS_KEPT) {
     const oldest = [...chats]
       .reverse()
@@ -245,8 +251,16 @@ function putChat(chat: TimesheetChat, options?: { persist?: boolean }) {
     if (!oldest) break;
     chats = chats.filter((candidate) => candidate !== oldest);
     forgetTurns(oldest);
+    // Its messages' images go with it.
+    for (const entry of oldest.entries) {
+      const urls = entry.kind === "message" && sentImages[entry.id];
+      if (!urls) continue;
+      urls.forEach((url) => URL.revokeObjectURL(url));
+      const { [entry.id]: _gone, ...kept } = sentImages;
+      sentImages = kept;
+    }
   }
-  publish({ ...current, chats }, options);
+  publish({ ...current, chats, sentImages }, options);
 }
 
 function updateChat(
@@ -418,6 +432,7 @@ export async function sendTimesheetMessage(message: TimesheetMessage) {
   const typed = message.text.trim();
   const text = typed || (images.length ? imageOnlyMessage(images.length) : "");
   const chat = open ?? newChat(crypto.randomUUID(), now);
+  const continues = chatContinues(chat);
   const messageId = crypto.randomUUID();
   const sent = sendChatMessage(chat, {
     id: messageId,
@@ -445,7 +460,7 @@ export async function sendTimesheetMessage(message: TimesheetMessage) {
     { persist: false },
   );
   putChat(sent);
-  starting.add(sent.id);
+  starting.set(sent.id, messageId);
   try {
     const encoded = await Promise.all(
       images.map((image) =>
@@ -459,21 +474,24 @@ export async function sendTimesheetMessage(message: TimesheetMessage) {
       chat: sent.id,
       message: text,
       context: message.context,
+      ...(continues ? { continues: true } : {}),
       ...(encoded.length ? { images: encoded } : {}),
     });
-    const stopped = !starting.has(sent.id);
-    starting.delete(sent.id);
+    const stopped = starting.get(sent.id) !== messageId;
+    if (!stopped) starting.delete(sent.id);
+    // The turn is this message's own, stopped or not: a write it made
+    // before a Stop reached it shows under it.
+    updateChat(sent.id, (chat) =>
+      chatReplyStarted(chat, messageId, turn.id, turn.conversationId),
+    );
+    watch(sent.id, turn.id);
     if (stopped) {
       // Stop came while the message was on its way: the turn goes too.
       void cancelAgentTurn(turn.id).catch(() => undefined);
-      return;
     }
-    updateChat(sent.id, (chat) =>
-      chatReplyStarted(chat, turn.id, turn.conversationId),
-    );
-    watch(sent.id, turn.id);
   } catch (error) {
-    if (!starting.delete(sent.id)) return;
+    if (starting.get(sent.id) !== messageId) return;
+    starting.delete(sent.id);
     updateChat(sent.id, (chat) =>
       failChatReply(
         chat,

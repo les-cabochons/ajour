@@ -57,6 +57,7 @@ import {
 import {
   BridgeCallError,
   type BridgeCallTurn,
+  type BridgeClaim,
   type McpBridge,
 } from "./mcp-bridge.ts";
 import { authenticateMcpRequest } from "./mcp-clients.ts";
@@ -680,6 +681,23 @@ function forwardToRenderer(
         );
       }
     }
+    // A chat's write waits in the window's queue behind its other calls:
+    // the window claims it right before it acts, and the claim is refused
+    // once the turn stopped, so nothing lands after Stop (ADR 0024, 0025).
+    const ofTurn = turn;
+    const claim: BridgeClaim | undefined =
+      ofTurn && access === "write"
+        ? {
+            turnId: ofTurn.turnId,
+            refusal: () =>
+              context.chatTurnOf?.(client.id)?.turnId === ofTurn.turnId
+                ? undefined
+                : {
+                    reason: "chat_turn_ended",
+                    message: `This chat's turn has ended, so Ajour didn't run ${tool}. Wait for the user's next message.`,
+                  },
+          }
+        : undefined;
     const startedAt = Date.now();
     let result;
     try {
@@ -688,7 +706,7 @@ function forwardToRenderer(
         input,
         client,
         call?.unit.traceparent(),
-        undefined,
+        claim,
         turn,
       );
     } catch (error) {

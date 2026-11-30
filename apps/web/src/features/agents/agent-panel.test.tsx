@@ -411,6 +411,68 @@ it("stops a reply, and shows the API's refusal as the reply's failure", async ()
   );
 });
 
+it("keeps a stopped message's turn apart from the next message's", async () => {
+  // Each start answers when the test says: Stop comes before the first does.
+  const starts: ((turnId: string) => void)[] = [];
+  vi.mocked(api.startTimesheetChat).mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        starts.push((turnId) =>
+          resolve({
+            id: turnId,
+            conversationId: "conv-1",
+            task: "timesheet.chat",
+            chat: "chat",
+            state: "running",
+          }),
+        );
+      }),
+  );
+  const panel = await renderPanel();
+  type("Delete Monday");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  await waitFor(() => expect(starts).toHaveLength(1));
+  fireEvent.click(within(panel).getByRole("button", { name: "Stop" }));
+  expect(textOf(panel)).toContain("Stopped.");
+  type("Show Monday");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  await waitFor(() => expect(starts).toHaveLength(2));
+
+  // The stopped message's turn starts late: it is cancelled, and the
+  // message sent after it keeps waiting for its own.
+  await act(async () => starts[0]!("turn-stopped"));
+  await waitFor(() =>
+    expect(api.cancelAgentTurn).toHaveBeenCalledExactlyOnceWith("turn-stopped"),
+  );
+  await act(async () => starts[1]!("turn-next"));
+  send({
+    type: "text",
+    turnId: "turn-stopped",
+    conversationId: "conv-1",
+    index: 0,
+    text: "Deleted Monday.",
+  });
+  send({
+    type: "text",
+    turnId: "turn-next",
+    conversationId: "conv-1",
+    index: 0,
+    text: "Monday has two entries.",
+  });
+  expect(textOf(panel)).toContain("Monday has two entries.");
+  expect(textOf(panel)).not.toContain("Deleted Monday.");
+  expect(api.cancelAgentTurn).toHaveBeenCalledTimes(1);
+
+  // A write the stopped turn made before the Stop reached it still shows.
+  send({
+    type: "action",
+    turnId: "turn-stopped",
+    conversationId: "conv-1",
+    action: { id: "late-write", kind: "timesheet", text: "Deleted 2 entries" },
+  });
+  expect(textOf(panel)).toContain("Deleted 2 entries");
+});
+
 it("opens the slash menu at a slash: a starter fills the request, a plugin task starts its run", async () => {
   vi.mocked(api.startAgentRun).mockResolvedValue({
     id: "run-1",

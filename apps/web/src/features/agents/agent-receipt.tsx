@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { memo, useId, useState } from "react";
 import { RiCheckLine } from "@remixicon/react";
 import type {
   AgentTurnAction,
@@ -152,14 +152,19 @@ function UndoControl({
   );
 }
 
-export function ChatAction({
+/**
+ * Memoized: an action and its Undo state keep their identity while a reply
+ * streams in beside them, so a streamed piece draws no receipt again.
+ */
+export const ChatAction = memo(function ChatAction({
   action,
   undo,
   onUndo,
 }: {
   action: AgentTurnAction;
   undo: ReceiptUndo | undefined;
-  onUndo: () => void;
+  /** Stable across renders. */
+  onUndo(actionId: string, undoToken: string): void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const moreId = useId();
@@ -167,7 +172,10 @@ export function ChatAction({
   const entries = action.entries ?? [];
   const refused = typeof undo === "object" ? undo.refused : undefined;
   const undoControl = action.undoToken ? (
-    <UndoControl undo={undo} onUndo={onUndo} />
+    <UndoControl
+      undo={undo}
+      onUndo={() => action.undoToken && onUndo(action.id, action.undoToken)}
+    />
   ) : null;
 
   if (entries.length === 0) {
@@ -252,4 +260,4 @@ export function ChatAction({
       ) : null}
     </li>
   );
-}
+});

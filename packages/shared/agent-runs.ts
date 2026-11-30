@@ -197,6 +197,12 @@ export const timesheetChatRequestSchema = z.object({
     ),
   message: z.string().trim().min(1).max(AGENT_TURN_MESSAGE_MAX),
   context: timesheetChatContextSchema.optional(),
+  /**
+   * Set when the window shows earlier answers in this chat. When Ajour
+   * holds no conversation to resume for it, as after a restart, the agent
+   * starts over and the turn says so. Absent from an older window.
+   */
+  continues: z.boolean().optional(),
   /** Images sent with the message. Absent from an older window. */
   images: z
     .array(timesheetChatImageSchema)

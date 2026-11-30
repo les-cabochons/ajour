@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -2643,6 +2645,154 @@ describe("the MCP endpoint with MCP off", () => {
             (event.data as { text: string }).text === "After",
         ),
       ).toBe(true);
+    },
+  );
+});
+
+describe("a timesheet chat after Stop, a restart or a crash (ADR 0025)", () => {
+  const claimCall = (
+    api: { baseUrl: string },
+    call: BridgeToolCall,
+  ): Promise<{ status: number; body: any }> =>
+    apiRequest(api.baseUrl, "/api/mcp/bridge/claims", {
+      requestId: call.requestId,
+      turnId: call.claim?.turnId,
+    });
+
+  it(
+    "has the window claim a chat's write, and refuses the claim once the turn stopped",
+    { timeout: 30_000 },
+    async () => {
+      const write = {
+        mcp: {
+          method: "tools/call",
+          params: { name: "stop_timer", arguments: {} },
+        },
+      };
+      const api = await startConversationApi(() => [
+        { readTurn: true },
+        write,
+        write,
+        { result: true },
+      ]);
+
+      const turn = (await api.chat("chat-1")).body;
+      await vi.waitFor(() => expect(api.toolCalls()).toHaveLength(1));
+      const [first] = api.toolCalls();
+      // The write waits for the window's claim, which names its turn.
+      expect(first).toMatchObject({
+        tool: "stop_timer",
+        claim: { turnId: turn.id },
+        turn: { turnId: turn.id },
+      });
+      expect((await claimCall(api, first!)).body).toEqual({ granted: true });
+      await apiRequest(api.baseUrl, "/api/mcp/bridge/results", {
+        requestId: first!.requestId,
+        ok: true,
+        output: { stopped: true, countedMinutes: 5 },
+      });
+
+      // The second write reached the window while its turn ran. The user
+      // presses Stop before the window gets to it: it never runs.
+      await vi.waitFor(() => expect(api.toolCalls()).toHaveLength(2));
+      const second = api.toolCalls()[1]!;
+      expect((await api.cancel(turn.id)).status).toBe(200);
+      expect((await claimCall(api, second)).body).toEqual({
+        granted: false,
+        reason: "chat_turn_ended",
+      });
+      await api.waitForTurnEvent("ended", (event) => event.turnId === turn.id);
+    },
+  );
+
+  it("leaves a chat's reads unclaimed", { timeout: 20_000 }, async () => {
+    const api = await startConversationApi(() => [
+      { readTurn: true },
+      {
+        mcp: {
+          method: "tools/call",
+          params: { name: "get_running_timer", arguments: {} },
+        },
+      },
+      { result: true },
+      { readTurn: true },
+    ]);
+    api.answerToolCalls(() => ({ running: null }));
+
+    const turn = (await api.chat("chat-1")).body;
+    await api.waitForTurnEvent("ended", (event) => event.turnId === turn.id);
+
+    expect(api.toolCalls()).toHaveLength(1);
+    expect(api.toolCalls()[0]).not.toHaveProperty("claim");
+  });
+
+  it(
+    "says the agent starts over when the window's chat continues but no conversation is remembered",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(({ index }) => [
+        { session: `s-${index}` },
+        ...answer(`Answer ${index}`),
+        { readTurn: true },
+      ]);
+
+      // As after a restart: the window shows earlier answers of this chat.
+      const restored = (await api.chat("chat-1", { continues: true })).body;
+      expect(
+        await api.waitForTurnEvent(
+          "ended",
+          (event) => event.turnId === restored.id,
+        ),
+      ).toMatchObject({ outcome: "done", historyLost: true });
+      // The next message continues the conversation Ajour now holds.
+      const next = (await api.chat("chat-1", { continues: true })).body;
+      expect(
+        await api.waitForTurnEvent(
+          "ended",
+          (event) => event.turnId === next.id,
+        ),
+      ).not.toHaveProperty("historyLost");
+      // A chat's first message starts nothing over.
+      const fresh = (await api.chat("chat-2")).body;
+      expect(
+        await api.waitForTurnEvent(
+          "ended",
+          (event) => event.turnId === fresh.id,
+        ),
+      ).not.toHaveProperty("historyLost");
+
+      const [first, second, third] = await api.turnsRead();
+      expect(first).toContain(
+        "Your earlier messages in this conversation could not be restored",
+      );
+      expect(second).not.toContain("could not be restored");
+      expect(third).not.toContain("could not be restored");
+    },
+  );
+
+  it(
+    "removes the work folders a crashed Ajour left, and keeps a running one's",
+    { timeout: 20_000 },
+    async () => {
+      // A process that has ended: its ID names nothing that runs.
+      const ended = spawnSync(process.execPath, ["-e", ""]).pid;
+      const folder = async (owner: string | undefined) => {
+        const made = await mkdtemp(path.join(os.tmpdir(), "conversation-"));
+        running.push(() => rm(made, { recursive: true, force: true }));
+        await mkdir(path.join(made, "images-turn"));
+        await writeFile(path.join(made, "images-turn", "1.png"), "pixels");
+        if (owner) await writeFile(path.join(made, "ajour.pid"), owner);
+        return made;
+      };
+      const crashed = await folder(String(ended));
+      const live = await folder(String(process.pid));
+      const unmarked = await folder(undefined);
+
+      await startConversationApi(() => [{ exit: 0 }]);
+
+      await vi.waitFor(() => expect(existsSync(crashed)).toBe(false));
+      expect(existsSync(live)).toBe(true);
+      expect(existsSync(unmarked)).toBe(true);
     },
   );
 });

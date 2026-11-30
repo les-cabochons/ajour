@@ -8,6 +8,7 @@ import {
 import { showErrorToast, showUndoToast } from "@/components/ui/toast";
 import { findWorkItemOrRefuse } from "@/domain/agents/agent-read-model";
 import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
+import { chatAgentName } from "@/domain/agents/chat-client";
 import {
   isCommentSourceOf,
   isOwnComment,
@@ -152,6 +153,8 @@ export async function postCommentForAgent(
   const source = await requireAgentCommentAccess(item, "readWrite");
   assertCommentFits(source, input.body);
 
+  // A chat's comment is named by its agent alone, as its other writes are.
+  const clientName = chatAgentName(call.client);
   const id = crypto.randomUUID();
   queueAgentComment({
     id,
@@ -160,14 +163,14 @@ export async function postCommentForAgent(
     connectionId: source.connectionId,
     sourceId: source.sourceId,
     body: input.body,
-    clientName: call.client.name,
+    clientName,
     at: Date.now(),
   });
   const action = "Commented on a backlog item";
   unit?.set({ agent_tool: { undo_offered: true } });
   let undone = false;
   showUndoToast({
-    title: `${call.client.name}: ${action}`,
+    title: `${clientName}: ${action}`,
     onUndo: () => {
       undone = true;
       takeAgentComment(id);

@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import path from "node:path";
 import type {
   AgentCliId,
@@ -65,6 +72,23 @@ export const DEFAULT_TURN_STALL_MS = 10 * 60_000;
 const INTERRUPT_GRACE_MS = 5000;
 /** Pull requests and chats whose provider conversation Ajour remembers, to resume it. */
 const REMEMBERED_SESSIONS = 20;
+
+/** A conversation's work folder, in the temp root. */
+const WORK_FOLDER_PREFIX = "conversation-";
+/** Holds the ID of the process that made the work folder. */
+const OWNER_FILE = "ajour.pid";
+
+/** Whether a process with this ID still runs. */
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // No such process. Any other failure, such as no permission to signal
+    // it, means it exists.
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
 
 export interface AgentConversationsOptions {
   slot: TurnSlot;
@@ -365,6 +389,30 @@ export class AgentConversations {
 
   constructor(options: AgentConversationsOptions) {
     this.options = options;
+    void this.removeLeftoverFolders().catch(() => undefined);
+  }
+
+  /**
+   * Removes the work folders an Ajour that crashed left in the temp root:
+   * a turn's images may still sit in one (ADR 0025). A folder names the
+   * process that made it, and only one whose process is gone is removed,
+   * so another running Ajour keeps its own.
+   */
+  private async removeLeftoverFolders() {
+    const { tempRoot } = this.options;
+    for (const entry of await readdir(tempRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith(WORK_FOLDER_PREFIX)) {
+        continue;
+      }
+      const folder = path.join(tempRoot, entry.name);
+      const owner = Number(
+        await readFile(path.join(folder, OWNER_FILE), "utf8").catch(() => ""),
+      );
+      if (!Number.isInteger(owner) || owner <= 0 || processAlive(owner)) {
+        continue;
+      }
+      await rm(folder, { recursive: true, force: true }).catch(() => undefined);
+    }
   }
 
   /**
@@ -629,6 +677,15 @@ export class AgentConversations {
           : {}),
       },
     });
+    // The window shows earlier answers of this chat, but Ajour holds no
+    // conversation to resume for it, as after a restart or once other
+    // chats took its place: the agent starts over, and the turn says so.
+    const startsOver =
+      request.task === "timesheet.chat" &&
+      request.continues === true &&
+      conversation.providerSession === undefined &&
+      conversation.turnCount === 0;
+    if (startsOver) unit.set({ agent: { history_lost: true } });
     let finish!: (ending: TurnEnding) => void;
     const ended = new Promise<TurnEnding>((resolve) => {
       finish = resolve;
@@ -653,7 +710,7 @@ export class AgentConversations {
       textPieces: 0,
       toolCalls: 0,
       interrupting: false,
-      historyLost: false,
+      historyLost: startsOver,
       ended,
       settled: false,
       finish: (ending) => {
@@ -959,7 +1016,12 @@ export class AgentConversations {
     if (!conversation.workDirectory) {
       reached("create_work_folder");
       conversation.workDirectory = await mkdtemp(
-        path.join(this.options.tempRoot, "conversation-"),
+        path.join(this.options.tempRoot, WORK_FOLDER_PREFIX),
+      );
+      // Says whose folder it is, for the sweep after a crash.
+      await writeFile(
+        path.join(conversation.workDirectory, OWNER_FILE),
+        String(process.pid),
       );
     }
 

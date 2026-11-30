@@ -137,7 +137,7 @@ export function sendChatMessage(
         ...shown,
         ...(images > 0 ? { images } : {}),
       },
-      { kind: "reply", id: `${id}:reply`, at: now, reply: startReply() },
+      { kind: "reply", id: replyIdOf(id), at: now, reply: startReply() },
     ],
   };
 }
@@ -163,17 +163,38 @@ function withGoingReply(
   };
 }
 
-/** The reply's turn started: its events are now the reply's. */
+/** The reply entry a message gets, by the message's id. */
+export const replyIdOf = (messageId: string) => `${messageId}:reply`;
+
+/**
+ * The turn of message `messageId` started: its events are now that
+ * message's reply's, and no other's. A reply the user stopped before its
+ * turn started keeps its turn too, stopped as it is, so a write that turn
+ * made before the Stop reached it still shows.
+ */
 export function chatReplyStarted(
   chat: TimesheetChat,
+  messageId: string,
   turnId: string,
   conversationId: string,
 ): TimesheetChat {
+  const replyId = replyIdOf(messageId);
   return {
-    ...withGoingReply(chat, (reply) => reply, turnId),
+    ...chat,
     conversationId,
+    entries: chat.entries.map((entry) =>
+      entry.kind === "reply" && entry.id === replyId
+        ? { ...entry, turnId }
+        : entry,
+    ),
   };
 }
+
+/** Whether the chat holds an answer the agent finished, so a message continues it. */
+export const chatContinues = (chat: TimesheetChat) =>
+  chat.entries.some(
+    (entry) => entry.kind === "reply" && entry.reply.kind === "done",
+  );
 
 /** The reply's turn couldn't start. */
 export function failChatReply(

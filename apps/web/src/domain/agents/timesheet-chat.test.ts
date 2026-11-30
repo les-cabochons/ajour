@@ -28,7 +28,7 @@ function sent(text = "Call these “Daily standup”") {
   return chat;
 }
 
-const started = () => chatReplyStarted(sent(), "t1", "c1");
+const started = () => chatReplyStarted(sent(), "m1", "t1", "c1");
 
 const action: AgentTurnAction = {
   id: "req-1",
