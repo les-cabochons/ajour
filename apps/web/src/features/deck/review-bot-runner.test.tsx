@@ -29,7 +29,7 @@ const pullRequest = (number: number) => ({
   },
 });
 vi.mock("@/lib/local-hooks", () => ({
-  useLocalState: () => ({
+  useReviewBotState: () => ({
     pullRequests: [pullRequest(2), pullRequest(1)],
     deckDraftReviews: [],
     deckReviewPolicy: [],
