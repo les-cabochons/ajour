@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import {
   answerAgentQuestion,
   asPoll,
@@ -14,10 +14,19 @@ import {
   useAgentBridgeState,
 } from "@/features/agents/agent-bridge-state";
 import { useAgentPanelAvailable } from "@/features/agents/agent-indicator";
-import { AgentPanel } from "@/features/agents/agent-panel";
 import type { SessionActions } from "@/features/agents/agent-session-cards";
 import { refreshAgentRunner, useAgentRunner } from "@/lib/agent-runner";
 import { useShortcut } from "@/lib/shortcut-handlers";
+
+/**
+ * The panel and its chat load the first time the panel opens, so the shell
+ * never loads them for a window that doesn't open it.
+ */
+const AgentPanel = lazy(() =>
+  import("@/features/agents/agent-panel").then((module) => ({
+    default: module.AgentPanel,
+  })),
+);
 
 /** How often the host asks the API whether the run is still going. */
 const RUN_POLL_MS = 5000;
@@ -79,6 +88,10 @@ export function AgentPanelHost({ shownDate }: { shownDate: string }) {
     return () => clearInterval(timer);
   }, [runnerSessionKey, currentRunId]);
 
+  // Once opened, the panel stays mounted, so the narrow sheet can close.
+  const [opened, setOpened] = useState(panelOpen);
+  if (panelOpen && !opened) setOpened(true);
+
   const actions: SessionActions = {
     onAnswer: answer,
     onDismiss: dismiss,
@@ -89,14 +102,20 @@ export function AgentPanelHost({ shownDate }: { shownDate: string }) {
   return (
     <>
       {available ? <AgentPanelShortcut /> : null}
-      <AgentPanel
-        snapshot={snapshot}
-        open={panelOpen}
-        onOpenChange={(open) => (open ? openAgentPanel() : closeAgentPanel())}
-        actions={actions}
-        onSeen={markSeen}
-        shownDate={shownDate}
-      />
+      {opened ? (
+        <Suspense fallback={null}>
+          <AgentPanel
+            snapshot={snapshot}
+            open={panelOpen}
+            onOpenChange={(open) =>
+              open ? openAgentPanel() : closeAgentPanel()
+            }
+            actions={actions}
+            onSeen={markSeen}
+            shownDate={shownDate}
+          />
+        </Suspense>
+      ) : null}
     </>
   );
 }

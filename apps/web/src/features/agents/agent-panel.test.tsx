@@ -67,8 +67,10 @@ vi.mock("@/lib/chat-image-encode", () => ({
 }));
 
 let urls = 0;
-beforeAll(() => {
+beforeAll(async () => {
   installDomShims();
+  // The host loads the panel on first open; load it once before the tests.
+  await import("@/features/agents/agent-panel");
   URL.createObjectURL = vi.fn(() => `blob:image-${(urls += 1)}`);
   URL.revokeObjectURL = vi.fn();
 });
@@ -233,7 +235,7 @@ it("opens on the shown week with what it needs, and a suggestion fills the compo
   expect(textOf(panel)).toContain("Tidy the “standup” entries");
   // The plugin's task sits with them, with its estimate.
   expect(textOf(panel)).toContain("Workday plugin · about 4 min");
-  expect(document.activeElement).toBe(composer());
+  await waitFor(() => expect(document.activeElement).toBe(composer()));
 
   fireEvent.click(
     within(panel).getByRole("button", { name: /Tidy the “standup” entries/ }),
