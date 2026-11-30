@@ -46,7 +46,12 @@ function syncQuestionToasts(snapshot: AgentsSnapshot) {
   }
 }
 
-/** Keeps the window bridge open for agents and handoffs. Mount once in the app shell. */
+/**
+ * Keeps the window bridge open for agents, handoffs and the agent panel's
+ * chats. With MCP off it subscribes to the handoff route, which still
+ * carries the chat's turn events and its client's tool calls, and runs them.
+ * Mount once in the app shell.
+ */
 export function AgentBridgeHost() {
   const settings = useMcpSettings();
   const { snapshot, panelOpen } = useAgentBridgeState();
@@ -60,8 +65,10 @@ export function AgentBridgeHost() {
     return connectMcpBridge(
       {
         runToolCall: runAgentToolCall,
+        // The status is the stream's either way: with MCP off it still
+        // carries the agent panel chat's tool calls and replies.
         onStatus: (status) => {
-          setAgentBridgeStatus(enabled ? status : "off");
+          setAgentBridgeStatus(status);
           if (status === "connected")
             void setHandoffVisibility(
               document.visibilityState !== "hidden",

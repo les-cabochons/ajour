@@ -24,6 +24,8 @@ import {
   weekNeedsPluginNames,
 } from "@/domain/agents/agent-read-model";
 import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
+import { diffEntriesForReceipt } from "@/domain/agents/entry-receipt";
+import type { LocalAppState } from "@/domain/local-state";
 import { draftOnOtherHead } from "@/domain/deck/draft-review";
 import { getWeekDates } from "@/domain/time/local-date";
 import { LockedWeekError } from "@/domain/time/locked-weeks";
@@ -53,10 +55,13 @@ import {
   sendPendingSourceWrites,
 } from "@/features/backlog/backlog-source-writes";
 import { offerUndo } from "@/features/feedback/undo-toast";
+import { chatAgentName } from "@/domain/agents/chat-client";
+import { receiveAgentTurnEvent } from "@/lib/agent-turns";
 import { getUncheckedChangeIds } from "@/lib/commit-selection";
 import { localStore } from "@/lib/local-store";
 import { StaleWindowError } from "@/lib/stale-window-error";
 import { getIsoWeekDates, todayIsoDate } from "@/lib/utils";
+import { AGENT_TURN_ACTION_TEXT_MAX } from "@ajour/shared/agent-runs";
 import type { AjourCatalog } from "@ajour/wide-events/catalog.ts";
 import type { Unit } from "@ajour/wide-events";
 import { reentry } from "@/lib/wide-events";
@@ -219,20 +224,55 @@ function isWorkItemWriteTool(tool: string): tool is WorkItemWriteTool {
 }
 
 /**
+ * A write a timesheet chat's turn made (the agent panel): the window tells
+ * the chat itself, as one action of the turn. An entry write carries its
+ * receipt, the entries it changed from `before`, and its Undo; any other
+ * write is its line alone.
+ */
+function reportTurnWrite(
+  call: BridgeToolCall,
+  outcome: Pick<AgentWriteOutcome, "action" | "undoToken">,
+  before: LocalAppState | undefined,
+) {
+  const { turn } = call;
+  if (!turn) return;
+  const receipt = before
+    ? diffEntriesForReceipt(before, localStore.snapshot())
+    : { entries: [], count: 0 };
+  receiveAgentTurnEvent({
+    type: "action",
+    turnId: turn.turnId,
+    conversationId: turn.conversationId,
+    action: {
+      id: call.requestId,
+      kind: "timesheet",
+      text: outcome.action.slice(0, AGENT_TURN_ACTION_TEXT_MAX),
+      ...(receipt.count > 0
+        ? { entries: receipt.entries, entryCount: receipt.count }
+        : {}),
+      ...(outcome.undoToken ? { undoToken: outcome.undoToken } : {}),
+    },
+  });
+}
+
+/**
  * Shows the Undo toast with the client's name and builds the result, whose
- * output carries the toast's token for the undo tool.
+ * output carries the toast's token for the undo tool. A timesheet chat's
+ * write also shows in its chat, with the entries it changed since `before`.
  */
 function finishWrite(
   call: BridgeToolCall,
   outcome: AgentWriteOutcome,
   unit: AgentToolUnit | undefined,
+  before?: LocalAppState,
 ): BridgeToolResult {
   const sourceWriteIds = outcome.sourceWriteIds ?? [];
   const settleComments = outcome.settleComments ?? [];
   unit?.set({ agent_tool: { undo_offered: outcome.undoToken !== null } });
   rememberAgentWrite(outcome, call.client.id);
   offerUndo(outcome.undoToken, {
-    title: `${call.client.name}: ${outcome.action}`,
+    // A chat's write is named by its agent alone: "Claude Code: Edited 5 entries".
+    title: `${chatAgentName(call.client)}: ${outcome.action}`,
     subject: outcome.undoSubject,
     onWindowClosed:
       sourceWriteIds.length > 0 || settleComments.length > 0
@@ -245,6 +285,7 @@ function finishWrite(
           }
         : undefined,
   });
+  reportTurnWrite(call, outcome, before);
   return {
     requestId: call.requestId,
     ok: true,
@@ -332,11 +373,14 @@ export async function runAgentToolCall(
         tool === "submit_week" || tool === "mark_entries_committed"
           ? await loadPropertyPlugins()
           : NO_PROPERTY_PLUGINS;
+      // Read only for a chat's turn, which shows the entries it changed.
+      const before = call.turn ? localStore.snapshot() : undefined;
       return asAgent(() =>
         finishWrite(
           call,
           runEntryWriteTool(tool, call.input, { propertyPlugins }),
           unit,
+          before,
         ),
       );
     }
@@ -355,7 +399,16 @@ export async function runAgentToolCall(
       return asAgent(() => addDeckDraftComment(call));
     }
     if (tool === "post_work_item_comment") {
-      return await postCommentForAgent(call, unit);
+      const result = await postCommentForAgent(call, unit);
+      // Its Undo is the toast's alone, so the chat's line has none.
+      if (result.ok && result.activity) {
+        reportTurnWrite(
+          call,
+          { action: result.activity.action, undoToken: null },
+          undefined,
+        );
+      }
+      return result;
     }
     return refuse(`Ajour has no tool named ${tool}.`);
   } catch (error) {

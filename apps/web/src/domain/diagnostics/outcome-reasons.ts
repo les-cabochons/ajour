@@ -203,6 +203,8 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
   other_project: "The task to merge into belongs to another project.",
   output_limit: "The command printed more output than the plugin may read.",
   output_mismatch: "The tool's answer didn't match the shape it declares.",
+  outside_chat:
+    "A timesheet chat's agent called a tool its chat has no use for, such as starting a session, so Ajour refused it.",
   outside_pull_request:
     "The pull request's agent called a tool outside its pull request, so the call was refused.",
   package_change:

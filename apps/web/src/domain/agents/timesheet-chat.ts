@@ -1,0 +1,290 @@
+import type { AgentTurnAction, AgentTurnEvent } from "@ajour/shared/agent-runs";
+import {
+  applyReplyEvent,
+  failReply,
+  replyGoing,
+  startReply,
+  stopReply,
+  type TurnReply,
+} from "./turn-reply";
+
+/*
+ * One chat of the agent panel, about the user's timesheet. The user's
+ * messages and the agent's replies alternate, one turn at a time: nothing
+ * is sent while a reply is still coming. A message carries what the page
+ * showed, the selected entries and the week, which its chips name.
+ *
+ * Each write the turn made comes in once as an action, before the reply's
+ * text. An entry write carries its receipt: the entries it changed and its
+ * one Undo, which the user can press from the chat.
+ */
+
+/** What a message carried from the page, as its chip names it. */
+export interface ChatMessageContext {
+  /** How many selected entries went with it. */
+  selected?: number;
+  /** The Monday of the week the page showed. */
+  weekOf?: string;
+}
+
+/** What Undo on a receipt did: going, done, or why it was refused. */
+export type ReceiptUndo = "undoing" | "undone" | { refused: string };
+
+export type TimesheetChatEntry =
+  | {
+      kind: "message";
+      id: string;
+      at: number;
+      text: string;
+      context?: ChatMessageContext;
+      /**
+       * How many images went with it. Their pixels stay in the window's
+       * memory for the session; a restored chat names them only.
+       */
+      images?: number;
+    }
+  | {
+      kind: "reply";
+      id: string;
+      at: number;
+      /** Set once the turn started. */
+      turnId?: string;
+      reply: TurnReply;
+    }
+  | {
+      kind: "action";
+      at: number;
+      action: AgentTurnAction;
+      undo?: ReceiptUndo;
+    };
+
+export interface TimesheetChat {
+  /** The chat's own id, which the local API keys its conversation by. */
+  id: string;
+  /** From the first message. */
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  entries: TimesheetChatEntry[];
+  /** The conversation the chat's turns run in, once one started. */
+  conversationId?: string;
+}
+
+/** The longest title, from the first message's first line. */
+export const CHAT_TITLE_MAX = 60;
+
+export function chatTitle(text: string): string {
+  const line = text.trim().split(/\r?\n/, 1)[0]!.trim();
+  return line.length > CHAT_TITLE_MAX
+    ? `${line.slice(0, CHAT_TITLE_MAX - 1).trimEnd()}…`
+    : line;
+}
+
+export function newChat(id: string, now: number): TimesheetChat {
+  return { id, title: "", createdAt: now, updatedAt: now, entries: [] };
+}
+
+/** The reply still coming, if any: only one at a time. */
+function goingReply(chat: TimesheetChat) {
+  for (let index = chat.entries.length - 1; index >= 0; index -= 1) {
+    const entry = chat.entries[index]!;
+    if (entry.kind === "reply") return replyGoing(entry.reply) ? entry : null;
+  }
+  return null;
+}
+
+/** Whether a reply is still coming, so nothing else is sent and Stop shows. */
+export const chatGoing = (chat: TimesheetChat) => goingReply(chat) !== null;
+
+/** The turn of the reply still coming, once it started. */
+export const goingTurnId = (chat: TimesheetChat) => goingReply(chat)?.turnId;
+
+/**
+ * Sends `text` as message `id`: the reply is on its way. Undefined for
+ * blank words, or while a reply is still coming.
+ */
+export function sendChatMessage(
+  chat: TimesheetChat,
+  {
+    id,
+    text,
+    context,
+    now,
+    images = 0,
+  }: {
+    id: string;
+    text: string;
+    context?: ChatMessageContext;
+    images?: number;
+    now: number;
+  },
+): TimesheetChat | undefined {
+  const message = text.trim();
+  if (!message || chatGoing(chat)) return undefined;
+  const shown =
+    context && (context.selected || context.weekOf) ? { context } : {};
+  return {
+    ...chat,
+    title: chat.title || chatTitle(message),
+    updatedAt: now,
+    entries: [
+      ...chat.entries,
+      {
+        kind: "message",
+        id,
+        at: now,
+        text: message,
+        ...shown,
+        ...(images > 0 ? { images } : {}),
+      },
+      { kind: "reply", id: replyIdOf(id), at: now, reply: startReply() },
+    ],
+  };
+}
+
+function withGoingReply(
+  chat: TimesheetChat,
+  change: (reply: TurnReply) => TurnReply,
+  turnId?: string,
+): TimesheetChat {
+  const going = goingReply(chat);
+  if (!going) return chat;
+  return {
+    ...chat,
+    entries: chat.entries.map((entry) =>
+      entry === going
+        ? {
+            ...going,
+            ...(turnId ? { turnId } : {}),
+            reply: change(going.reply),
+          }
+        : entry,
+    ),
+  };
+}
+
+/** The reply entry a message gets, by the message's id. */
+export const replyIdOf = (messageId: string) => `${messageId}:reply`;
+
+/**
+ * The turn of message `messageId` started: its events are now that
+ * message's reply's, and no other's. A reply the user stopped before its
+ * turn started keeps its turn too, stopped as it is, so a write that turn
+ * made before the Stop reached it still shows.
+ */
+export function chatReplyStarted(
+  chat: TimesheetChat,
+  messageId: string,
+  turnId: string,
+  conversationId: string,
+): TimesheetChat {
+  const replyId = replyIdOf(messageId);
+  return {
+    ...chat,
+    conversationId,
+    entries: chat.entries.map((entry) =>
+      entry.kind === "reply" && entry.id === replyId
+        ? { ...entry, turnId }
+        : entry,
+    ),
+  };
+}
+
+/** Whether the chat holds an answer the agent finished, so a message continues it. */
+export const chatContinues = (chat: TimesheetChat) =>
+  chat.entries.some(
+    (entry) => entry.kind === "reply" && entry.reply.kind === "done",
+  );
+
+/** The reply's turn couldn't start. */
+export function failChatReply(
+  chat: TimesheetChat,
+  message: string,
+): TimesheetChat {
+  return withGoingReply(chat, (reply) => failReply(reply, message));
+}
+
+/** The reply stopped, as when its conversation closed under it. */
+export function stopChatReply(chat: TimesheetChat): TimesheetChat {
+  return withGoingReply(chat, stopReply);
+}
+
+/**
+ * Moves the chat on with one event of one of its turns: a reply's text or
+ * end, or a write it made, shown once as an action before that reply.
+ */
+export function applyChatTurnEvent(
+  chat: TimesheetChat,
+  event: AgentTurnEvent,
+  now: number,
+): TimesheetChat {
+  if (event.type === "conversation-closed") return chat;
+  const at = chat.entries.findIndex(
+    (entry) => entry.kind === "reply" && entry.turnId === event.turnId,
+  );
+  const target = chat.entries[at];
+  if (target?.kind !== "reply") return chat;
+  if (event.type === "action") {
+    const shown = chat.entries.some(
+      (entry) => entry.kind === "action" && entry.action.id === event.action.id,
+    );
+    if (shown) return chat;
+    return {
+      ...chat,
+      updatedAt: now,
+      entries: [
+        ...chat.entries.slice(0, at),
+        { kind: "action", at: now, action: event.action },
+        ...chat.entries.slice(at),
+      ],
+    };
+  }
+  const reply = applyReplyEvent(target.reply, event);
+  if (reply === target.reply) return chat;
+  return {
+    ...chat,
+    updatedAt: replyGoing(reply) ? chat.updatedAt : now,
+    entries: chat.entries.map((entry) =>
+      entry === target ? { ...target, reply } : entry,
+    ),
+  };
+}
+
+/** What Undo on the receipt of `actionId` did. */
+export function markReceiptUndo(
+  chat: TimesheetChat,
+  actionId: string,
+  undo: ReceiptUndo,
+): TimesheetChat {
+  return {
+    ...chat,
+    entries: chat.entries.map((entry) =>
+      entry.kind === "action" && entry.action.id === actionId
+        ? { ...entry, undo }
+        : entry,
+    ),
+  };
+}
+
+/**
+ * A chat as this device keeps it between launches: its last entries, with
+ * a reply that was still coming kept as stopped, since its turn's events
+ * are gone with the window.
+ */
+export function chatForStorage(
+  chat: TimesheetChat,
+  entriesMax: number,
+): TimesheetChat {
+  const entries = chat.entries.slice(-entriesMax).map((entry) => {
+    if (entry.kind === "reply" && replyGoing(entry.reply)) {
+      return { ...entry, reply: stopReply(entry.reply) };
+    }
+    if (entry.kind === "action" && entry.undo === "undoing") {
+      const { undo: _undo, ...rest } = entry;
+      return rest;
+    }
+    return entry;
+  });
+  const { conversationId: _conversation, ...rest } = chat;
+  return { ...rest, entries };
+}

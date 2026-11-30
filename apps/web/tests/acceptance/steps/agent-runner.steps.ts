@@ -418,12 +418,12 @@ Then(
 Then(
   "the agent panel shows {string} with Stop",
   async ({ page }, title: string) => {
-    const panel = page.getByRole("complementary", { name: "Agents" });
-    // Starting a run opens the panel. Open it from the indicator otherwise.
-    if ((await panel.count()) === 0) {
-      await page.getByRole("button", { name: /^Agents:/ }).click();
-    }
-    await expect(panel.getByRole("button", { name: title })).toBeVisible();
+    // Starting a run opens the panel, which loads on its first open.
+    const panel = page.getByRole("complementary", { name: "Agent" });
+    await expect(panel).toBeVisible();
+    await expect(
+      panel.getByRole("region", { name: title, exact: true }),
+    ).toBeVisible();
     await expect(
       panel.getByRole("button", { name: "Stop", exact: true }),
     ).toBeVisible();

@@ -27,7 +27,7 @@ Feature: Agents through MCP
     When I open the app
     Then the bridge received a refusal naming the "Work" connection
 
-  Scenario: The indicator stays hidden while MCP is off
+  Scenario: The indicator stays hidden while MCP is off and no agent is picked
     Given MCP is off
     When I open the app
     Then the agent indicator is absent
@@ -41,17 +41,15 @@ Feature: Agents through MCP
     Then the answer "Acme" is sent for that question
     And the question toast is gone
 
-  Scenario: I read a session's chat beside the page and answer its question
+  Scenario: I follow sessions beside the page and answer a question
     Given MCP is on and "Claude Code" runs "Fill Workday" asking "Which project gets the 2 hours?" and "Check Jira" saying "Found 3 tickets"
     When I open the app
     And I open the agent panel
-    Then the session "Fill Workday" lists "Claude Code", "active" and "1 h 30 min left"
-    And the chat shows "Reading the week"
-    When I select the session "Check Jira"
-    Then the chat shows "Found 3 tickets"
+    Then the session "Fill Workday" reads "Claude Code · Working · 1 h 30 min left"
+    And the session "Fill Workday" shows "Reading the week"
+    And the session "Check Jira" shows "Found 3 tickets"
     And the page stays usable beside the panel
-    When I select the session "Fill Workday"
-    And I choose "Globex" in the chat
+    When I choose "Globex" in the panel
     Then the answer "Globex" is sent for that question
 
   Scenario: I dismiss a stalled session

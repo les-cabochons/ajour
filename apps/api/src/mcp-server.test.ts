@@ -1138,10 +1138,12 @@ describe("MCP endpoint", () => {
     const agent = await connectAgent(baseUrl, token);
 
     const { tools } = await agent.listTools();
-    expect(tools).toHaveLength(39);
+    expect(tools).toHaveLength(41);
     expect(tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         "start_timer",
+        "create_entries",
+        "edit_entries",
         "delete_entries",
         "discard_timer",
         "undo",

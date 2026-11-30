@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import {
   answerAgentQuestion,
   asPoll,
@@ -10,10 +10,23 @@ import {
   closeAgentPanel,
   openAgentPanel,
   setAgentsSnapshot,
+  toggleAgentPanel,
   useAgentBridgeState,
 } from "@/features/agents/agent-bridge-state";
-import { AgentPanel } from "@/features/agents/agent-panel";
+import { useAgentPanelAvailable } from "@/features/agents/agent-indicator";
+import type { SessionActions } from "@/features/agents/agent-session-cards";
 import { refreshAgentRunner, useAgentRunner } from "@/lib/agent-runner";
+import { useShortcut } from "@/lib/shortcut-handlers";
+
+/**
+ * The panel and its chat load the first time the panel opens, so the shell
+ * never loads them for a window that doesn't open it.
+ */
+const AgentPanel = lazy(() =>
+  import("@/features/agents/agent-panel").then((module) => ({
+    default: module.AgentPanel,
+  })),
+);
 
 /** How often the host asks the API whether the run is still going. */
 const RUN_POLL_MS = 5000;
@@ -37,14 +50,22 @@ function markSeen() {
     .catch(() => undefined);
 }
 
+/** Cmd/Ctrl+J, registered only while the panel has something to offer. */
+function AgentPanelShortcut() {
+  useShortcut("app.agent-panel", toggleAgentPanel, "app");
+  return null;
+}
+
 /**
  * Wires the agent panel to the MCP bridge's snapshot and the local API's
- * answer, dismiss, stop and seen routes. Mount once in the app shell, beside the page, where
- * the wide window docks the panel.
+ * answer, dismiss, stop and seen routes. Mount once in the app shell, beside
+ * the page, where the wide window docks the panel. `shownDate` is the day
+ * the page shows, whose week the chat's composer names.
  */
-export function AgentPanelHost() {
+export function AgentPanelHost({ shownDate }: { shownDate: string }) {
   const { snapshot, panelOpen } = useAgentBridgeState();
   const runner = useAgentRunner();
+  const available = useAgentPanelAvailable();
   const currentRunId =
     runner.kind === "ready" ? (runner.overview.currentRun?.id ?? null) : null;
 
@@ -67,16 +88,34 @@ export function AgentPanelHost() {
     return () => clearInterval(timer);
   }, [runnerSessionKey, currentRunId]);
 
+  // Once opened, the panel stays mounted, so the narrow sheet can close.
+  const [opened, setOpened] = useState(panelOpen);
+  if (panelOpen && !opened) setOpened(true);
+
+  const actions: SessionActions = {
+    onAnswer: answer,
+    onDismiss: dismiss,
+    onStop: stop,
+    currentRunId,
+  };
+
   return (
-    <AgentPanel
-      snapshot={snapshot}
-      open={panelOpen}
-      onOpenChange={(open) => (open ? openAgentPanel() : closeAgentPanel())}
-      onAnswer={answer}
-      onDismiss={dismiss}
-      onStop={stop}
-      currentRunId={currentRunId}
-      onSeen={markSeen}
-    />
+    <>
+      {available ? <AgentPanelShortcut /> : null}
+      {opened ? (
+        <Suspense fallback={null}>
+          <AgentPanel
+            snapshot={snapshot}
+            open={panelOpen}
+            onOpenChange={(open) =>
+              open ? openAgentPanel() : closeAgentPanel()
+            }
+            actions={actions}
+            onSeen={markSeen}
+            shownDate={shownDate}
+          />
+        </Suspense>
+      ) : null}
+    </>
   );
 }

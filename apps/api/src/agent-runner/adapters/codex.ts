@@ -84,6 +84,8 @@ const codexConversation: ConversationAdapter = {
   mode: "per-turn",
   // Codex reads files only through its shell, which stays off.
   readsFiles: false,
+  // `exec` and `exec resume` attach them to the turn's prompt (0.172.0).
+  images: "files",
 
   buildInvocation(input) {
     return {
@@ -94,6 +96,8 @@ const codexConversation: ConversationAdapter = {
         "never",
         "exec",
         ...(input.resume ? ["resume"] : []),
+        // Each before another flag: `exec`'s --image takes several values.
+        ...(input.imageFiles ?? []).flatMap((file) => ["--image", file]),
         "--ignore-user-config",
         "--ignore-rules",
         "--skip-git-repo-check",

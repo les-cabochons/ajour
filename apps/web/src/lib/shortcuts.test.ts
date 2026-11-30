@@ -85,6 +85,7 @@ describe("shortcut registry", () => {
       "⌘,",
       "⌘B",
       "⌘K",
+      "⌘J",
       "?",
       "1 to 0",
       "⇧1 to ⇧0",
@@ -302,6 +303,7 @@ describe("shortcut registry", () => {
       "app.settings",
       "app.toggle-sidebar",
       "app.command-palette",
+      "app.agent-panel",
       "deck.add-to-review",
       "item.duplicate",
     ]);

@@ -54,9 +54,18 @@ import {
   INVALID_LOG_QUERY,
   type LocalLogReader,
 } from "./local-log-reader.ts";
-import { BridgeCallError, type McpBridge } from "./mcp-bridge.ts";
+import {
+  BridgeCallError,
+  type BridgeCallTurn,
+  type BridgeClaim,
+  type McpBridge,
+} from "./mcp-bridge.ts";
 import { authenticateMcpRequest } from "./mcp-clients.ts";
-import type { AppApiStorage, StoredMcpClient } from "./storage.ts";
+import {
+  isConversationClient,
+  type AppApiStorage,
+  type StoredMcpClient,
+} from "./storage.ts";
 
 /**
  * Ajour's MCP endpoint, /mcp/ajour, over Streamable HTTP. Each request gets
@@ -94,6 +103,13 @@ export interface McpRequestContext {
    * in a chat turn (#796). Without them it has no such tools.
    */
   deckChat?: DeckChatWrites;
+  /**
+   * The turn running now in the timesheet chat conversation whose client
+   * is `clientId` (ADR 0025), which its data tool calls are part of.
+   * Without it, as in a test of the endpoint alone, such a client's data
+   * tool calls are refused, since no turn runs.
+   */
+  chatTurnOf?: (clientId: string) => BridgeCallTurn | undefined;
   /**
    * The request's event, which the request seam opened. MCP names it
    * `mcp.request`, or `agent_tool.call` once the body is a tool call.
@@ -206,14 +222,19 @@ function calledTool(message: unknown): string {
  * The tools a client may use. A client the user created has every data tool;
  * an agent task run's client has only those its task declares (#396). The
  * session tools are theirs too: they act on the client's own sessions only.
- * A conversation's client is bound to one pull request at one head (#778):
- * it has none of the user's data, and no session tool.
+ * A pull request conversation's client is bound to one pull request at one
+ * head (#778): it has none of the user's data, and no session tool. A
+ * timesheet chat conversation's client has every data tool and the log
+ * tools, as a client the user created does, but no session tool: a chat
+ * turn has no agent session (ADR 0025).
  */
 interface ToolScope {
   mayUse: (tool: AgentTaskMcpTool) => boolean;
   sessionTools: boolean;
-  /** Set for a conversation's client. */
+  /** Set for a pull request conversation's client. */
   pullRequest?: StoredMcpClient["pullRequest"];
+  /** Set for a timesheet chat conversation's client. */
+  timesheetChat?: StoredMcpClient["timesheetChat"];
 }
 
 function toolScope(client: StoredMcpClient): ToolScope {
@@ -222,6 +243,13 @@ function toolScope(client: StoredMcpClient): ToolScope {
       mayUse: () => false,
       sessionTools: false,
       pullRequest: client.pullRequest,
+    };
+  }
+  if (client.timesheetChat) {
+    return {
+      mayUse: () => true,
+      sessionTools: false,
+      timesheetChat: client.timesheetChat,
     };
   }
   const declared =
@@ -306,6 +334,17 @@ function refuseUndeclaredCall(
       id,
       result: errorResult(
         `This conversation is bound to pull request ${deckPullRequestLabel(scope.pullRequest.pullRequest)} at head ${scope.pullRequest.head}. Ajour refuses ${tool}, which is outside it. Use only the tools that tools/list returns.`,
+      ),
+    };
+  }
+  if (scope.timesheetChat) {
+    // Nor does a chat's turn: the user reads the reply in the chat.
+    call.unit.refuse("outside_chat");
+    return {
+      jsonrpc: "2.0" as const,
+      id,
+      result: errorResult(
+        `A timesheet chat has no agent session, so Ajour refuses ${tool}. Answer in your reply instead: the user reads it in the chat. Use only the tools that tools/list returns.`,
       ),
     };
   }
@@ -433,6 +472,16 @@ const AJOUR_INSTRUCTIONS = [
   "A submitted week is read-only: Ajour refuses writes to its entries until the user reopens it.",
 ].join("\n");
 
+/**
+ * What a timesheet chat conversation's agent reads first: Ajour's own lines,
+ * without the session tools it doesn't have (ADR 0025).
+ */
+const TIMESHEET_CHAT_INSTRUCTIONS = [
+  AJOUR_INSTRUCTIONS,
+  "This client belongs to the user's timesheet chat in Ajour's agent panel. It has no agent session: answer in the chat, and Ajour refuses the session tools.",
+  "Change several entries with one edit_entries call, and delete with one delete_entries call: each is one action with one Undo, which the chat shows.",
+].join("\n");
+
 /** What a pull request conversation's agent reads first. */
 const PULL_REQUEST_INSTRUCTIONS = [
   "Ajour's tools for one pull request at one head commit, which this conversation is bound to.",
@@ -506,8 +555,12 @@ const TOOL_DESCRIPTIONS: Record<
     "Changes the running entry's project, task or note, or corrects its counted minutes. It keeps running.",
   create_entry:
     "Adds a saved entry of `minutes` on a date. Refused on a submitted week.",
+  create_entries:
+    "Adds saved entries, 1 to 200, in one action with one Undo, each as create_entry does: its date, project, optional task or backlog item, note and minutes. Returns the new entries in the order asked. Refuses the whole call, adding nothing, when one of them can't be added, such as one in a submitted week or on an unknown project or task. Prefer it to several create_entry calls, such as for a week filled from a calendar.",
   edit_entry:
     "Changes a saved entry. A committed entry then shows as an updated change, as in Ajour. Refused on a submitted week.",
+  edit_entries:
+    "Changes saved entries, 1 to 500, in one action with one Undo: each change sets an entry's project and task, note or minutes, as edit_entry does. Returns the entries as they are after it, in the order asked. Refuses the whole call, changing nothing, when one of them can't change: the running entry, an entry in a submitted week, or an unknown project or task. Prefer it to several edit_entry calls.",
   move_entry: "Moves an entry to another date. Refused on a submitted week.",
   duplicate_entry:
     "Copies an entry, to the same date or another one. Refused on a submitted week.",
@@ -602,17 +655,49 @@ async function withToolEvent(
 
 /**
  * Sends a data tool to the renderer. Its output must match the tool's output
- * schema. A mismatch is a bug in Ajour, so the indicator shows it.
+ * schema. A mismatch is a bug in Ajour, so the indicator shows it. A
+ * timesheet chat's call goes with the turn it is part of, so the window
+ * shows its write in that chat, and only while that turn runs.
  */
 function forwardToRenderer(
   tool: AgentTaskMcpTool,
   input: unknown,
   client: AgentClientRef,
+  scope: ToolScope,
   context: McpRequestContext,
   call: ToolCall | undefined,
 ): Promise<ToolResult> {
   const access = Object.hasOwn(writeToolInputSchemas, tool) ? "write" : "read";
   return withToolEvent(tool, access, client, context, call, async () => {
+    let turn: BridgeCallTurn | undefined;
+    if (scope.timesheetChat) {
+      turn = context.chatTurnOf?.(client.id);
+      if (!turn) {
+        // Between turns, or once the user stopped it: nothing the user
+        // asked for runs now.
+        call?.unit.refuse("chat_turn_ended");
+        return errorResult(
+          `This chat's turn has ended, so Ajour refuses ${tool}. Wait for the user's next message.`,
+        );
+      }
+    }
+    // A chat's write waits in the window's queue behind its other calls:
+    // the window claims it right before it acts, and the claim is refused
+    // once the turn stopped, so nothing lands after Stop (ADR 0024, 0025).
+    const ofTurn = turn;
+    const claim: BridgeClaim | undefined =
+      ofTurn && access === "write"
+        ? {
+            turnId: ofTurn.turnId,
+            refusal: () =>
+              context.chatTurnOf?.(client.id)?.turnId === ofTurn.turnId
+                ? undefined
+                : {
+                    reason: "chat_turn_ended",
+                    message: `This chat's turn has ended, so Ajour didn't run ${tool}. Wait for the user's next message.`,
+                  },
+          }
+        : undefined;
     const startedAt = Date.now();
     let result;
     try {
@@ -621,6 +706,8 @@ function forwardToRenderer(
         input,
         client,
         call?.unit.traceparent(),
+        claim,
+        turn,
       );
     } catch (error) {
       if (!(error instanceof BridgeCallError)) throw error;
@@ -745,7 +832,7 @@ function registerTools(
       // bridge only forwards it, so `unknown` is enough (and the union of
       // schemas in this loop gives the SDK nothing to infer from).
       async (input: unknown, extra: { requestId: unknown }) =>
-        forwardToRenderer(name, input, client, context, callOf(extra)),
+        forwardToRenderer(name, input, client, scope, context, callOf(extra)),
     );
   }
   for (const name of Object.keys(writeToolInputSchemas) as WriteToolName[]) {
@@ -758,7 +845,7 @@ function registerTools(
         outputSchema: dataToolOutputSchemas[name].shape,
       },
       async (input: unknown, extra: { requestId: unknown }) =>
-        forwardToRenderer(name, input, client, context, callOf(extra)),
+        forwardToRenderer(name, input, client, scope, context, callOf(extra)),
     );
   }
 
@@ -766,7 +853,43 @@ function registerTools(
     registerDeckReads(server, client, scope.pullRequest, context, callOf);
     return;
   }
-  // Session tools run in the API: sessions live here, not in the renderer.
+  if (scope.sessionTools) registerSessionTools(server, client, context, callOf);
+
+  // The local log holds every plugin's and connection's events, so only a
+  // client the user created, or a timesheet chat's, which has their tools,
+  // reads it, never an agent task's.
+  const { localLogs } = context;
+  if (!userClient || !localLogs) return;
+  const logToolConfig = (name: LogToolName) => ({
+    description: TOOL_DESCRIPTIONS[name],
+    inputSchema: logToolInputSchemas[name].shape,
+    outputSchema: logToolOutputSchemas[name].shape,
+  });
+  server.registerTool(
+    "find_log_events",
+    logToolConfig("find_log_events"),
+    async (input: LogInput<"find_log_events">, extra: { requestId: unknown }) =>
+      runLogTool("find_log_events", client, context, callOf(extra), () =>
+        findLogEvents(localLogs, input),
+      ),
+  );
+  server.registerTool(
+    "get_log_trace",
+    logToolConfig("get_log_trace"),
+    async (input: LogInput<"get_log_trace">, extra: { requestId: unknown }) =>
+      runLogTool("get_log_trace", client, context, callOf(extra), () =>
+        getLogTrace(localLogs, input.traceId),
+      ),
+  );
+}
+
+/** The session tools, which run in the API: sessions live here, not in the renderer. */
+function registerSessionTools(
+  server: McpServer,
+  client: AgentClientRef,
+  context: McpRequestContext,
+  callOf: (extra: { requestId: unknown }) => ToolCall | undefined,
+) {
   const { sessions } = context;
   // The SDK has already parsed each input against its schema, but it does not
   // infer the type from `.shape` here, so each handler names it.
@@ -837,32 +960,6 @@ function registerTools(
           input.questionId,
           Math.min(context.waitForAnswerMs, MAX_WAIT_FOR_ANSWER_MS),
         ),
-      ),
-  );
-
-  // The local log holds every plugin's and connection's events, so only a
-  // client the user created reads it, never an agent task's.
-  const { localLogs } = context;
-  if (!userClient || !localLogs) return;
-  const logToolConfig = (name: LogToolName) => ({
-    description: TOOL_DESCRIPTIONS[name],
-    inputSchema: logToolInputSchemas[name].shape,
-    outputSchema: logToolOutputSchemas[name].shape,
-  });
-  server.registerTool(
-    "find_log_events",
-    logToolConfig("find_log_events"),
-    async (input: LogInput<"find_log_events">, extra: { requestId: unknown }) =>
-      runLogTool("find_log_events", client, context, callOf(extra), () =>
-        findLogEvents(localLogs, input),
-      ),
-  );
-  server.registerTool(
-    "get_log_trace",
-    logToolConfig("get_log_trace"),
-    async (input: LogInput<"get_log_trace">, extra: { requestId: unknown }) =>
-      runLogTool("get_log_trace", client, context, callOf(extra), () =>
-        getLogTrace(localLogs, input.traceId),
       ),
   );
 }
@@ -1005,8 +1102,8 @@ export async function handleMcpRequest(
   context: McpRequestContext,
 ): Promise<Settlement | undefined> {
   let settlement: Settlement | undefined;
-  // Only /mcp/ajour is a route. While MCP is off, it is absent too,
-  // whoever asks.
+  // Only /mcp/ajour is a route. While MCP is off, it is absent too, for
+  // anyone but a conversation's own client.
   if (pathname !== "/mcp/ajour") {
     context.unit.refuse("no_route");
     writeError(response, 404, "Not found.");
@@ -1029,17 +1126,19 @@ export async function handleMcpRequest(
     context.storage,
     request.headers.authorization,
     Date.now(),
-    (client) => mcpEnabled || client.pullRequest !== undefined,
+    (client) => mcpEnabled || isConversationClient(client),
   );
-  // While MCP is off, only a pull request conversation's client finds the
-  // endpoint, since it sees none of the user's data (ADR 0021). Anyone
-  // else, a browser included, finds nothing.
+  // While MCP is off, only a conversation's own client finds the endpoint:
+  // a pull request conversation's, which sees none of the user's data (ADR
+  // 0021), and a timesheet chat's, which Ajour creates for the chat the
+  // user started and revokes when it closes (ADR 0025). Anyone else, a
+  // browser included, finds nothing.
   if (
     !mcpEnabled &&
     (request.headers.origin ||
       authentication.kind === "missing" ||
       authentication.kind === "unknown" ||
-      !authentication.client.pullRequest)
+      !isConversationClient(authentication.client))
   ) {
     unit.refuse("mcp_off");
     writeError(response, 404, "Not found.");
@@ -1049,7 +1148,7 @@ export async function handleMcpRequest(
     if (authentication.kind === "revoked") {
       // A closed conversation's client is revoked by design, not an error
       // the agent panel shows.
-      if (!authentication.client.pullRequest) {
+      if (!isConversationClient(authentication.client)) {
         context.sessions.recordError(
           `${authentication.client.name}: its token was revoked.`,
           { id: authentication.client.id, name: authentication.client.name },
@@ -1072,7 +1171,9 @@ export async function handleMcpRequest(
     {
       instructions: authentication.client.pullRequest
         ? PULL_REQUEST_INSTRUCTIONS
-        : AJOUR_INSTRUCTIONS,
+        : authentication.client.timesheetChat
+          ? TIMESHEET_CHAT_INSTRUCTIONS
+          : AJOUR_INSTRUCTIONS,
     },
   );
   const body =

@@ -17,7 +17,7 @@ import type {
   AgentTurn,
   AgentTurnEvent,
   CoreAgentTask,
-  CoreTaskRunRequest,
+  DeckAgentTask,
   PluginTaskRunRequest,
 } from "../../../../packages/shared/agent-runs.ts";
 import {
@@ -56,8 +56,15 @@ import {
 import { buildPrompt } from "./prompts.ts";
 import { editableValues } from "../connection-credentials.ts";
 import { AgentRunError, childEnv, versionOnly } from "./launch.ts";
-import { AgentConversations, type TurnOptions } from "./conversations.ts";
-import type { McpClientPullRequestBinding } from "../storage.ts";
+import {
+  AgentConversations,
+  type ConversationTurnRequest,
+  type TurnOptions,
+} from "./conversations.ts";
+import type {
+  McpClientPullRequestBinding,
+  McpClientTimesheetChatBinding,
+} from "../storage.ts";
 import { TurnSlot, TurnSlotAbortedError, type TurnLease } from "./turn-slot.ts";
 
 export { AgentRunError, DEFAULT_KILL_GRACE_MS };
@@ -91,13 +98,15 @@ interface RunnerStorage {
   getAgentTaskSecretFields?(pluginId: string): Promise<SecretFieldSummary[]>;
   /**
    * `tools`, when given, limits the client to those data tools.
-   * `pullRequest` binds a conversation's client to one pull request.
+   * `pullRequest` binds a conversation's client to one pull request, and
+   * `timesheetChat` to one of the agent panel's chats.
    */
   createMcpClient(
     name: string,
     scope?:
       | { tools: readonly AgentTaskMcpTool[] }
-      | { pullRequest: McpClientPullRequestBinding },
+      | { pullRequest: McpClientPullRequestBinding }
+      | { timesheetChat: McpClientTimesheetChatBinding },
   ): Promise<McpClientCreateResponse>;
   /** Binds a conversation's client to its pull request's new head. */
   rebindMcpClient(
@@ -155,12 +164,13 @@ export interface AgentRunnerOptions {
   /**
    * Whether the user allows a pull request's repository with an agent, for
    * what a turn of `task` sends, asked before each turn is sent to it.
-   * Without it, no turn is sent.
+   * Without it, no pull request turn is sent. A timesheet chat's turn needs
+   * no consent.
    */
   admitsTurn?: (
     pullRequest: string,
     cli: AgentCliId,
-    task: CoreAgentTask,
+    task: DeckAgentTask,
   ) => Promise<boolean>;
   /**
    * Why a turn its CLI ended as done failed all the same, such as a guide
@@ -291,11 +301,12 @@ export class AgentRunner {
   }
 
   /**
-   * Starts a turn of a core task in its pull request's conversation. It
-   * runs, or waits for the slot; its events go to `publishTurnEvent`.
+   * Starts a turn of a core task in its pull request's or its timesheet
+   * chat's conversation. It runs, or waits for the slot; its events go to
+   * `publishTurnEvent`.
    */
   startTurn(
-    request: CoreTaskRunRequest,
+    request: ConversationTurnRequest,
     options?: TurnOptions,
   ): Promise<AgentTurn> {
     return this.conversations.startTurn(request, options);
@@ -392,6 +403,7 @@ export class AgentRunner {
             label: cli.label,
             supported: adapter !== undefined,
             installed: executable !== null,
+            images: adapter?.conversation.images !== undefined,
             ...(version ? { version } : {}),
             ...(refusalReason ? { refusalReason } : {}),
           };

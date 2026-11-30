@@ -1,6 +1,6 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { opencodeAdapter } from "./opencode.ts";
+import { OPENCODE_NO_IMAGES, opencodeAdapter } from "./opencode.ts";
 
 const TOKEN = "ajour_secret-token-value";
 const input = {
@@ -304,6 +304,54 @@ describe("OpenCode conversation", () => {
     expect(read(answer(last().id, { stopReason: "max_tokens" }))).toEqual([
       { kind: "turn-done" },
     ]);
+  });
+
+  it("sends a turn's images as ACP image blocks before its text, once the agent advertises them", () => {
+    expect(conversation.images).toBe("message");
+    const { codec, write, read, last } = acp();
+    write(
+      codec.sendTurn("Fill my week.", [
+        { mediaType: "image/png", data: "iVBORw0KGgo=" },
+      ]),
+    );
+    read(
+      answer(last().id, {
+        protocolVersion: 1,
+        agentCapabilities: { promptCapabilities: { image: true } },
+      }),
+    );
+    read(answer(last().id, { sessionId: "ses_1" }));
+    expect(codec.refusesImages?.()).toBeUndefined();
+    expect(last()).toMatchObject({
+      method: "session/prompt",
+      params: {
+        prompt: [
+          { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
+          { type: "text", text: "Fill my week." },
+        ],
+      },
+    });
+  });
+
+  it("fails a held turn with images, and refuses the next, when the agent doesn't advertise them", () => {
+    const { codec, write, read, written, last } = acp();
+    write(
+      codec.sendTurn("Fill my week.", [
+        { mediaType: "image/png", data: "iVBORw0KGgo=" },
+      ]),
+    );
+    read(answer(last().id, { protocolVersion: 1 }));
+    expect(read(answer(last().id, { sessionId: "ses_1" }))).toEqual([
+      { kind: "session", id: "ses_1" },
+      { kind: "turn-failed", message: OPENCODE_NO_IMAGES },
+    ]);
+    expect(written.some((message) => message.method === "session/prompt")).toBe(
+      false,
+    );
+    expect(codec.refusesImages?.()).toBe(OPENCODE_NO_IMAGES);
+    // A turn without images still goes.
+    write(codec.sendTurn("How much this week?"));
+    expect(last()).toMatchObject({ method: "session/prompt" });
   });
 
   it("cancels a turn with session/cancel and ends it as interrupted", () => {

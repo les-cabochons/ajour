@@ -523,7 +523,7 @@ Decided in [Keyboard model and command palette](https://github.com/les-cabochons
 
 ### Style
 
-Frequent in-app actions use single keys. They only work when focus is not in a text field or a dialog, and not while an entry editor is open, even once focus left the Time page's side panel for the page: a key there acted on the page under the open draft, such as S stopping the timer from a Grid cell (usability testing, 2026-11-06). The same holds for a focused row: its letter keys (S, B, E, M, F, P, Shift+S, "." and the rest) do nothing behind an open entry editor, so E on a sidebar row never opens Settle over an unsaved entry. Arrows, Enter, Delete and the modifier chords still work on a row. Escape closes the editor first. Modifier shortcuts are kept for OS conventions and app-wide commands: Cmd+K, Cmd+B, Cmd+Z, Cmd+, and Cmd+Enter. Cmd means Ctrl on Windows. The web build uses the same keys.
+Frequent in-app actions use single keys. They only work when focus is not in a text field or a dialog, and not while an entry editor is open, even once focus left the Time page's side panel for the page: a key there acted on the page under the open draft, such as S stopping the timer from a Grid cell (usability testing, 2026-11-06). The same holds for a focused row: its letter keys (S, B, E, M, F, P, Shift+S, "." and the rest) do nothing behind an open entry editor, so E on a sidebar row never opens Settle over an unsaved entry. Arrows, Enter, Delete and the modifier chords still work on a row. Escape closes the editor first. Modifier shortcuts are kept for OS conventions and app-wide commands: Cmd+K, Cmd+B, Cmd+J, Cmd+Z, Cmd+, and Cmd+Enter. Cmd means Ctrl on Windows. The web build uses the same keys.
 
 ### Global shortcuts
 
@@ -542,6 +542,7 @@ Frequent in-app actions use single keys. They only work when focus is not in a t
 | Cmd+Z              | Undo: press the visible Undo toast, or undo the action before it, newest first                                     |
 | Cmd+,              | Settings                                                                                                           |
 | Cmd+K              | Command palette, or close it when it is open                                                                       |
+| Cmd+J              | Open or close the agent panel                                                                                      |
 | ?                  | Keyboard shortcuts                                                                                                 |
 
 ### Pinned tasks
@@ -905,6 +906,62 @@ An agent's write is the user's action, through the same action sets, with the sa
 - `discard_timer` does what Discard does: an entry started from nothing disappears, and a continued entry keeps its saved time and loses the time since it last started. With nothing running it is refused with "Nothing is running".
 - `delete_entries` deletes saved entries in one action with one Undo, as Delete on a selection does. A committed entry leaves its deleted change on the Commit page. The whole call is refused, deleting nothing, when one id is the running entry ("Stop the running entry first") or in a submitted week (the lock's reason).
 - `undo` presses the Undo of the agent's own last write, as its toast would. Only the newest action can be undone this way, and only while its toast shows: Cmd+Z in the window goes further back, an agent does not. Ajour refuses with "That change can't be undone any more." once a later action replaced it, its toast closed, or another client asks, and with "Can't undo. The entry changed after that action." when the record changed since. Undoing closes the toast.
+- `edit_entries` changes several saved entries in one action with one Undo, as `edit_entry` would change each: "Edited 5 entries". Every change is checked first, so the whole call is refused, changing nothing, when one entry is the running entry, is in a submitted week, or names an unknown entry, project or task, or a task of another project; the refusal names that entry. A change of project without a task drops the entry's old task. An entry listed twice is refused.
+- `create_entries` adds several saved entries in one action with one Undo, as `create_entry` would add each, such as a week filled from a calendar: "Added 12 entries". Every entry is checked first, so the whole call is refused, adding nothing, when one is in a submitted week or names an unknown project, task or backlog item, or a task of another project; the refusal names that entry by its place and day.
+
+## Agent panel
+
+The chat about the timesheet, and everything agents do on their own (the timesheet chat, see ADR 0025). The user picked it from two rounds of mockups in the 2026-11-29 session: a home that knows the week, a composer that sees the selection, and one timeline with a slash menu.
+
+### Opening it
+
+- The agent indicator shows whenever MCP is on, or Settings › Agents picks an agent that is installed. Idle, it reads "Agent". Clicking it, Cmd+J (Ctrl+J on Windows), or the command palette's "Open or close the agent panel" opens the panel, and again closes it; so do Close and Escape. Turning MCP off no longer closes or hides it: the chat works without MCP.
+- In a wide window the panel docks beside the page as a side panel, 380px by default and resizable, and the page stays usable. While it is open the indicator steps aside, so it never covers the composer, and toasts show left of the panel. In the narrow view the panel is a full-height sheet over the page.
+- Its 44px header holds the open chat's title, from its first message, or "Agent" on the home. The title opens the recent chats, with New chat; New chat also has its own button. Closing the panel keeps the open chat and a reply still coming; opening it again shows it as it was. The composer takes the focus as the panel opens and on each new chat.
+
+### The home
+
+With no chat open, or after New chat, the panel shows the week the page shows:
+
+- The week's saved total as the lead figure, "32:15 of 40:00 this week", with a bar that fills with the logged part; a running entry counts once it is saved. With no target it reads "32:15 this week" and has no bar.
+- One line of what the week still needs, joined by " · ", each only when true: a working day already over that is under its target ("Friday is 2h short", or "3 days are short"), entries without a note ("2 entries have no note"), and, once the week's last working day has come, "not submitted yet". A submitted week shows none.
+- **Suggested**: "Fill the week from your calendar · Paste a screenshot", then rows found from the week: "Write notes for 2 entries" (their days, and their project and task when they share one), "Tidy the “Daily standup” entries" when one note is spelled more than one way ("5 named 3 ways, on 2 projects"), "Fill Friday's 2h" for the last short day, and each plugin's agent task with its plugin and estimate ("Workday plugin · about 4 min"). A request row puts its request in the composer, to edit or send; a task row starts the task's run for the shown week, as its button on the Commit page does, or says why it can't ("An agent task is already running."). A submitted week suggests only its plugin tasks.
+- **Recent**: the last five chats, by their last change. One opens it.
+- Then what needs the user now, open questions and running runs, and the timeline of what agents did.
+
+### What agents do on their own
+
+One timeline replaces the old Sessions and Activity tabs. Open questions and running runs show at the top of the home and of an open chat; the rest shows on the home, newest first, under day separators ("Today", "Yesterday", "Nov 26").
+
+- A plugin task's run is a card: its title, its latest update, its agent, its state and time left ("Claude Code · Working · 3 min left"), and Stop while it goes, or while the API still reports its run, since the CLI can outlive its session. An ended run shows its link. An external agent's session is the same card without Stop; a stalled one, or one with an open question, has Dismiss. A card's messages open under it ("2 messages"), so a session's history stays reachable.
+- A question is an amber card, "Claude Code asks", with its choices as buttons and an answer field; Enter or Send answers.
+- Each write and refusal of an agent client is a quiet line with its time ("10:42 Claude Code: Started an entry · Atlas · Dev"), and each error a red one. A chat's own writes show once, as receipts in the chat, not here.
+
+### Chatting
+
+- The composer is quick and headerless: the page's context as chips, the field ("Ask, or say what to change…"; "Reply, or say what to change…" in a chat), Attach image, the agent's name and Send. Enter sends, Shift+Enter starts a new line. While a reply comes, Send is Stop and nothing else is sent. With no installed agent picked, a line under the body says "Pick an installed agent in Settings › Agents to chat."
+- The entries selected on the page are an accent chip, "5 selected", and the week the page shows a quiet one, "Week of Nov 24". Both go with the next message, as ids and the week's Monday, so "these" and "this week" mean what the user sees; each chip's × leaves it out until the selection or the week changes. The message keeps its selection as a chip, "5 entries".
+- The reply streams in as Markdown: "Thinking…" first, "Waiting for the agent task to finish" while a plugin task's run holds the agent, "Stopped." when stopped, and Ajour's or the agent's reason when it fails, such as "Pick an installed agent in Settings > Agents." A reply may end with suggested next messages; they show as pills under the last answer, and a pill sends its words.
+- Each chat is its own conversation, which the agent resumes when the user comes back to it. Ajour remembers a conversation until it quits, for the last twenty: after a restart, or once others took its place, the agent starts over, and the next answer ends with "The agent couldn't pick up this chat where it left off, so it started over without the earlier messages." Ajour holds one conversation at a time: going to another chat, or to Deck's, closes the one before, and a reply still coming there stops. The last twenty chats are kept on this device with their last sixty entries, outside the local data, so they are never exported or synced.
+- The chat's agent gets every data tool an agent client gets, with MCP off too, and never begins a session or asks a question of its own: it asks in its reply.
+
+### Receipts
+
+- Each write the chat makes shows once, before the reply. An entry write is a receipt: "✓ Edited 5 entries · 2:05" with **Undo**, then the entries it changed as the Day view draws them, by day: the project's mark, the note, " · Project / Task", the time and the day. Only the changed parts are tinted with the accent, and the old value is read out and shown on hover ("Was: standup"). A new entry has no tint, since its receipt says "Added", and a deleted one is struck through. The first three show; "2 more · Thu, Fri" opens the rest. "Added 12 entries · 31:30" reads the same. The chat stays at its latest line while a reply, a receipt or the follow-ups come in; scrolling up lets go of it until the next message.
+- The write's one Undo undoes all of it, as its toast would, which closes. The line then says "Undone", or why it can't: "That change can't be undone any more." or "Can't undo. The entry changed after that action." The toast shows as for any agent write, named by the agent alone: "Claude Code: Edited 5 entries".
+- Any other write is a quiet line with its own Undo when it has one, such as "✓ Stopped the entry". A comment posted on a backlog item is one too, "✓ Commented on a backlog item", with no Undo of its own: only its toast's Undo drops it before it goes to the source.
+- **Stop** stops the reply and what the agent was about to do: a write that had not started yet doesn't land, even one already waiting in the window. A write that landed before Stop keeps its receipt and its Undo.
+
+### Images
+
+- A screenshot or an image file joins the message by pasting it in the composer (Cmd+V, from the OS clipboard too), dropping it anywhere on the panel, which shows "Drop images to send them with your message" while one is dragged over, or **Attach image**. PNG, JPEG, WebP and GIF, up to four per message: each shows at once as a 48px tile above the words, with its × ("Remove image 1"). A fifth says "Up to 4 images per message." under the composer, and another file says "notes.pdf isn't an image Ajour can send. Use PNG, JPEG, WebP or GIF."
+- An image pasted into an empty composer offers "Fill the week from this", which puts the calendar request in the composer: "Fill the week of Nov 24 from this calendar screenshot. Pick each project and task from what I entered for the same meetings in previous weeks, and ask me about the ones you can't match." Images with no words send "See the attached image."
+- The window scales each image to 1568px on its longest edge, and to the size a message allows, before it sends it, as PNG, or JPEG when PNG is too large; a GIF goes as its first frame. Images live in the window's memory for the session only: a message shows its thumbnails, which open larger in a dialog, and a chat restored after a restart shows a quiet "Image" chip instead. No event or log holds them.
+- When the agent can't read images, Attach image says so instead ("Codex can't read images. Pick another agent in Settings > Agents."), and a message the API refuses for it fails with its reason and puts its images and words back in the composer to send again.
+
+### Slash menu
+
+"/" at the start of the composer opens a list above it, narrowed by what follows the slash: **Starters** put an editable request in the composer (/rename "Rename entries", /move "Move entries to a project", /split "Split an entry", /gaps "Fill the week's gaps", /calendar "Fill the week from a calendar screenshot", /notes "Write missing notes"), then **Plugin tasks**, each plugin's agent task with its estimate, which start its run for the shown week, or show why they can't and do nothing. ↑ and ↓ move, Enter or Tab chooses, Escape closes the list and leaves the panel open. The field keeps the focus throughout.
 
 ## Terminal
 

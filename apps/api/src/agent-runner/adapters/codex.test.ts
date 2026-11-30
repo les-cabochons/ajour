@@ -177,6 +177,34 @@ describe("Codex conversation", () => {
     expect(args.slice(-2)).toEqual(["019a-thread", "-"]);
   });
 
+  it("attaches a turn's image files with --image, each before another flag, new or resumed", () => {
+    expect(conversation.images).toBe("files");
+    const imageFiles = [
+      "/tmp/conversation 1/images-t1/1.png",
+      "/tmp/conversation 1/images-t1/2.jpg",
+    ];
+    for (const resume of [undefined, "019a-thread"]) {
+      const { args } = conversation.buildInvocation({
+        ...conversationInput,
+        ...(resume ? { resume } : {}),
+        imageFiles,
+      });
+      const first = args.indexOf("--image");
+      expect(args.slice(first, first + 5)).toEqual([
+        "--image",
+        imageFiles[0],
+        "--image",
+        imageFiles[1],
+        "--ignore-user-config",
+      ]);
+      expect(args[first - 1]).toBe(resume ? "resume" : "exec");
+      expect(args.at(-1)).toBe("-");
+    }
+    expect(conversation.buildInvocation(conversationInput).args).not.toContain(
+      "--image",
+    );
+  });
+
   it("sends the turn as stdin text and has no interrupt but ending the process", () => {
     const codec = conversation.createCodec(conversationInput);
     expect(codec.open()).toEqual([]);

@@ -142,9 +142,11 @@ import {
 import {
   agentRunnerOverviewSchema,
   agentRunSchema,
+  agentTurnSchema,
   type AgentCliId,
   type AgentRunnerSettings,
   type PluginTaskRunRequest,
+  type TimesheetChatRequest,
 } from "@ajour/shared/agent-runs";
 import {
   APP_API_CLIENT,
@@ -2650,6 +2652,26 @@ export async function startAgentRun(request: PluginTaskRunRequest) {
     "/api/agent-runs",
     { method: "POST", body: JSON.stringify(request) },
     agentRunSchema,
+  );
+}
+
+/**
+ * Sends one message of an agent panel chat about the timesheet: a
+ * `timesheet.chat` turn of the chat's own conversation, whose `agent-turn`
+ * events stream the reply. It starts as a plugin task's run does, so it
+ * shares that call's event. Refused with Ajour's sentence when no agent is
+ * picked in Settings › Agents, or another turn can't be queued.
+ */
+export async function startTimesheetChat(request: TimesheetChatRequest) {
+  return appApiRequest(
+    "startAgentRun",
+    "/api/agent-runs",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    },
+    agentTurnSchema,
   );
 }
 

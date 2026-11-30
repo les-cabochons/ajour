@@ -24,6 +24,10 @@ import {
  * window hears of late, or after its turn stopped while the stream was
  * down, does nothing. A granted call waits for its answer as long as
  * `BRIDGE_CLAIMED_CALL_TIMEOUT_MS`: the window acts on it at once.
+ *
+ * A call sent with a turn, a timesheet chat's (ADR 0025), names the
+ * conversation turn it is part of, so the window shows its write in that
+ * chat. It needs no MCP, so turning MCP off leaves it waiting.
  */
 
 export { BRIDGE_TIMEOUT_MESSAGE, BRIDGE_UNAVAILABLE_MESSAGE };
@@ -57,6 +61,12 @@ export interface BridgeClaimRefusal {
   message: string;
 }
 
+/** The conversation turn a timesheet chat's call is part of. */
+export interface BridgeCallTurn {
+  turnId: string;
+  conversationId: string;
+}
+
 /** What the window must claim before it acts on a call. */
 export interface BridgeClaim {
   turnId: string;
@@ -73,6 +83,8 @@ interface PendingCall {
   timer: NodeJS.Timeout;
   claim?: BridgeClaim;
   claimed: boolean;
+  /** A conversation turn's call, which needs no MCP. */
+  turn?: BridgeCallTurn;
 }
 
 export class McpBridge {
@@ -135,6 +147,8 @@ export class McpBridge {
     traceparent?: string,
     /** Set when the window must claim the call before it acts. */
     claim?: BridgeClaim,
+    /** Set for a timesheet chat's call: the turn it is part of. */
+    turn?: BridgeCallTurn,
   ): Promise<BridgeToolResult> {
     if (!this.connected) {
       return Promise.reject(
@@ -150,6 +164,7 @@ export class McpBridge {
         timer: this.timeOut(requestId, this.timeoutMs),
         ...(claim ? { claim } : {}),
         claimed: false,
+        ...(turn ? { turn } : {}),
       });
       this.send("tool-call", {
         requestId,
@@ -158,6 +173,14 @@ export class McpBridge {
         client,
         ...(traceparent ? { traceparent } : {}),
         ...(claim ? { claim: { turnId: claim.turnId } } : {}),
+        ...(turn
+          ? {
+              turn: {
+                turnId: turn.turnId,
+                conversationId: turn.conversationId,
+              },
+            }
+          : {}),
       });
       this.onStreamCall?.();
     });
@@ -207,17 +230,19 @@ export class McpBridge {
   /** Ends the stream and fails pending calls, when the API stops. */
   close() {
     this.detach();
-    this.failPendingCalls();
+    this.failPendingCalls({ turnCalls: true });
   }
 
   /**
    * Fails the tool calls the window hasn't answered, when MCP turns off. The
    * stream stays: it also carries handoffs and agent turns, which need no MCP.
-   * A call the window claimed keeps waiting: the window is acting on it.
+   * A call the window claimed keeps waiting: the window is acting on it. So
+   * does a timesheet chat's call, which needs no MCP (ADR 0025), unless
+   * `turnCalls` says the API stops.
    */
-  failPendingCalls() {
+  failPendingCalls({ turnCalls = false }: { turnCalls?: boolean } = {}) {
     for (const [requestId, pending] of this.pending) {
-      if (pending.claimed) continue;
+      if (pending.claimed || (pending.turn && !turnCalls)) continue;
       clearTimeout(pending.timer);
       this.pending.delete(requestId);
       pending.reject(

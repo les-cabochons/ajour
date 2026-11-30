@@ -88,12 +88,15 @@ export class DeckChatRefused extends Error {
  */
 export type DraftCommentClaimCheck = BridgeClaim["refusal"];
 
-/** The running turn a call of a client's tools is part of. */
+/**
+ * The running turn a call of a client's tools is part of. A timesheet
+ * chat's turn has no pull request or head, so no chat write matches it.
+ */
 export interface RunningTurn {
   id: string;
   task: CoreAgentTask;
-  pullRequest: string;
-  head: string;
+  pullRequest?: string;
+  head?: string;
   conversationId: string;
 }
 
