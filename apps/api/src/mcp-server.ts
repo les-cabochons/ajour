@@ -554,6 +554,8 @@ const TOOL_DESCRIPTIONS: Record<
     "Changes the running entry's project, task or note, or corrects its counted minutes. It keeps running.",
   create_entry:
     "Adds a saved entry of `minutes` on a date. Refused on a submitted week.",
+  create_entries:
+    "Adds saved entries, 1 to 200, in one action with one Undo, each as create_entry does: its date, project, optional task or backlog item, note and minutes. Returns the new entries in the order asked. Refuses the whole call, adding nothing, when one of them can't be added, such as one in a submitted week or on an unknown project or task. Prefer it to several create_entry calls, such as for a week filled from a calendar.",
   edit_entry:
     "Changes a saved entry. A committed entry then shows as an updated change, as in Ajour. Refused on a submitted week.",
   edit_entries:

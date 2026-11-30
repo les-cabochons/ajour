@@ -131,6 +131,7 @@ export type PluginManifest = {
               | "stop_timer"
               | "edit_running_entry"
               | "create_entry"
+              | "create_entries"
               | "edit_entry"
               | "edit_entries"
               | "move_entry"
