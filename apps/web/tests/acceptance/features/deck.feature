@@ -310,3 +310,10 @@ Feature: Deck lists the pull requests on your plate
     Then the stack strip folds to Stack 2/3 and the page fits the viewport
     When I unfold the stack strip
     Then the full stack lists its layers in merge order
+
+  Scenario: The corner controls stay clear of the review page's dock
+    Given MCP is on, so the agent indicator shows
+    When I open Deck
+    And I open the requested pull request summary
+    And I hide the sidebar with the keyboard
+    Then the timer dock and the agent indicator sit above the review page's dock

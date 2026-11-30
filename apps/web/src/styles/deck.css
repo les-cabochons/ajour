@@ -1536,13 +1536,18 @@
    * title, then the Overview and Changes tabs, whose content scrolls on its
    * own beside the side panel, then the dock along the bottom. Overview and
    * Changes each scroll in their own column, so the dock and the panel stay
-   * in place.
+   * in place. Clip, not hidden: a hidden box still scrolls when focus or
+   * scrollIntoView reaches past an inner scroller, which slid the title
+   * and tabs off the top and left a gap under the dock. Clip never
+   * scrolls, and the container holds what is placed inside it.
    */
   .page-container:has(> .deck-review-page) {
+    position: relative;
     height: 100%;
     max-width: none;
     margin: 0;
     padding: 0;
+    overflow: clip;
   }
 
   .deck-review-page {
@@ -1550,7 +1555,7 @@
     height: 100%;
     min-height: 0;
     flex-direction: column;
-    overflow: hidden;
+    overflow: clip;
   }
 
   .deck-review-top {
@@ -2116,7 +2121,9 @@
    */
   @variant narrow {
     .page-container:has(> .deck-review-page) {
+      position: static;
       height: auto;
+      overflow: visible;
     }
 
     .deck-review-page {
