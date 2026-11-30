@@ -749,6 +749,11 @@ text or argument enters its event:
   never reaches the window. The event names the tool and its `access`, and the
   refusal reaches the agent as an error result that names the tool. The tool
   is not registered for that client, so `tools/list` doesn't show it either.
+- A timesheet chat's client (ADR 0025) has no session tool: a call to one
+  ends `refused` with `outside_chat`, and no session records it. Its data
+  tool call that comes while none of the chat's turns runs, between turns or
+  after Stop, ends `refused` with `chat_turn_ended` and never reaches the
+  window. `agent.turn` names the task `timesheet.chat`, never the message.
 - A JSON-RPC error reply records its code only.
 - A request the transport rejects before any reply, such as one with the
   wrong `jsonrpc` version, ends by its HTTP status: `refused` for a 4xx and
