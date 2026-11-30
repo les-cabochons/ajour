@@ -4,6 +4,7 @@ import type { AgentTaskMcpTool } from "../../../packages/shared/plugin-api-4.ts"
 import type {
   AppApiStorage,
   McpClientPullRequestBinding,
+  McpClientTimesheetChatBinding,
   StoredMcpClient,
 } from "./storage.ts";
 
@@ -26,7 +27,8 @@ function hashMcpToken(token: string) {
  * Creates a client. `tools` limits it to those data tools, as an agent task
  * run's client is limited to its task's. Without it, the client has every
  * tool. `pullRequest` binds a conversation's client to one pull request at
- * one head, with no data tool.
+ * one head, with no data tool. `timesheetChat` makes a timesheet chat
+ * conversation's client: every data tool and the log tools, no session tool.
  */
 export async function createMcpClient(
   storage: AppApiStorage,
@@ -35,12 +37,17 @@ export async function createMcpClient(
     now = Date.now(),
     tools,
     pullRequest,
+    timesheetChat,
   }: {
     now?: number;
     tools?: readonly AgentTaskMcpTool[];
     pullRequest?: McpClientPullRequestBinding;
+    timesheetChat?: McpClientTimesheetChatBinding;
   } = {},
 ): Promise<McpClientCreateResponse> {
+  if (pullRequest && timesheetChat) {
+    throw new Error("A client belongs to one conversation.");
+  }
   const token = `ajour_${randomBytes(32).toString("base64url")}`;
   const client: StoredMcpClient = {
     id: randomUUID(),
@@ -56,6 +63,11 @@ export async function createMcpClient(
             head: pullRequest.head,
             cli: pullRequest.cli,
           },
+        }
+      : {}),
+    ...(timesheetChat
+      ? {
+          timesheetChat: { chat: timesheetChat.chat, cli: timesheetChat.cli },
         }
       : {}),
   };
