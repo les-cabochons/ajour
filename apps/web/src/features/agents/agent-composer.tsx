@@ -7,7 +7,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { RiArrowUpLine, RiCloseLine, RiStopFill } from "@remixicon/react";
+import {
+  RiArrowUpLine,
+  RiCloseLine,
+  RiImageAddLine,
+  RiStopFill,
+} from "@remixicon/react";
 import {
   AGENT_TURN_MESSAGE_MAX,
   TIMESHEET_CHAT_SELECTION_MAX,
@@ -23,8 +28,11 @@ import {
   describeTaskEstimate,
   slashMenuItems,
   slashQuery,
+  WEEK_TOKEN,
   type SlashMenuItem,
 } from "@/domain/agents/chat-slash-menu";
+import { CHAT_IMAGE_ACCEPT, calendarPrompt } from "@/domain/agents/chat-images";
+import type { ChatAttachment } from "@/lib/timesheet-chats";
 import { formatShortLocalDate } from "@/domain/time/local-date";
 import { useShownEntrySelection } from "@/lib/shown-entry-selection";
 import { cn, todayIsoDate } from "@/lib/utils";
@@ -60,6 +68,16 @@ export interface AgentComposerProps {
   /** The agent Settings › Agents picks, as the composer names it. */
   agentLabel?: string;
   placeholder: string;
+  /** The images the message takes, shown as tiles above the words. */
+  attachments: readonly ChatAttachment[];
+  /** Pasted, dropped or picked files; the panel says why any stay out. */
+  onAttach(files: File[]): void;
+  onRemoveImage(id: string): void;
+  /** Why the agent can't take images, which Attach image says instead. */
+  imagesBlocked?: string;
+  /** A note about the images, such as the limit, under the composer. */
+  notice?: string;
+  onNotice(text: string): void;
 }
 
 const currentYear = () => Number(todayIsoDate().slice(0, 4));
@@ -78,10 +96,28 @@ export const AgentComposer = forwardRef<ComposerHandle, AgentComposerProps>(
       onStartTask,
       agentLabel,
       placeholder,
+      attachments,
+      onAttach,
+      onRemoveImage,
+      imagesBlocked,
+      notice,
+      onNotice,
     },
     ref,
   ) {
     const field = useRef<HTMLTextAreaElement>(null);
+    const picker = useRef<HTMLInputElement>(null);
+    const weekName = `the week of ${formatShortLocalDate(weekOf, currentYear())}`;
+    const fillDraft = (text: string) => {
+      onDraftChange(text);
+      // The caret goes after the request, for the user to finish it.
+      requestAnimationFrame(() => {
+        const element = field.current;
+        if (!element) return;
+        element.focus();
+        element.setSelectionRange(text.length, text.length);
+      });
+    };
     const box = useRef<HTMLDivElement>(null);
     useImperativeHandle(ref, () => ({ focus: () => field.current?.focus() }));
 
@@ -120,14 +156,7 @@ export const AgentComposer = forwardRef<ComposerHandle, AgentComposerProps>(
     const choose = (item: SlashMenuItem) => {
       if (blockerOf(item)) return;
       if (item.kind === "starter") {
-        onDraftChange(item.prompt);
-        // The caret goes after the request, for the user to finish it.
-        requestAnimationFrame(() => {
-          const element = field.current;
-          if (!element) return;
-          element.focus();
-          element.setSelectionRange(item.prompt.length, item.prompt.length);
-        });
+        fillDraft(item.prompt.replaceAll(WEEK_TOKEN, weekName));
         return;
       }
       onDraftChange("");
@@ -136,7 +165,7 @@ export const AgentComposer = forwardRef<ComposerHandle, AgentComposerProps>(
 
     const send = () => {
       const text = draft.trim();
-      if (!text || going) return;
+      if ((!text && attachments.length === 0) || going) return;
       const context: TimesheetChatContext = {
         today: todayIsoDate(),
         ...(showsWeek ? { weekOf } : {}),
@@ -197,6 +226,37 @@ export const AgentComposer = forwardRef<ComposerHandle, AgentComposerProps>(
               ) : null}
             </div>
           ) : null}
+          {attachments.length > 0 ? (
+            <ul className="agent-composer-images" aria-label="Images">
+              {attachments.map((image, index) => (
+                <li key={image.id} className="agent-composer-image">
+                  <img src={image.url} alt={`Image ${index + 1}`} />
+                  <button
+                    type="button"
+                    className="agent-composer-image-remove"
+                    aria-label={`Remove image ${index + 1}`}
+                    onClick={() => {
+                      onRemoveImage(image.id);
+                      field.current?.focus();
+                    }}
+                  >
+                    <RiCloseLine aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {attachments.length > 0 && !draft.trim() ? (
+            <div className="agent-follow-ups">
+              <button
+                type="button"
+                className="agent-follow-up"
+                onClick={() => fillDraft(calendarPrompt(weekName))}
+              >
+                Fill the week from this
+              </button>
+            </div>
+          ) : null}
           <Textarea
             ref={field}
             role="combobox"
@@ -213,6 +273,15 @@ export const AgentComposer = forwardRef<ComposerHandle, AgentComposerProps>(
             value={draft}
             maxLength={AGENT_TURN_MESSAGE_MAX}
             onChange={(event) => onDraftChange(event.target.value)}
+            onPaste={(event) => {
+              // A screenshot or an image file from the clipboard joins the
+              // message; text pastes as text.
+              const files = [...event.clipboardData.files];
+              if (files.length === 0) return;
+              event.preventDefault();
+              if (imagesBlocked) onNotice(imagesBlocked);
+              else onAttach(files);
+            }}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
               if (menuOpen) {
@@ -245,6 +314,39 @@ export const AgentComposer = forwardRef<ComposerHandle, AgentComposerProps>(
             }}
           />
           <div className="agent-composer-row">
+            <input
+              ref={picker}
+              type="file"
+              accept={CHAT_IMAGE_ACCEPT}
+              multiple
+              tabIndex={-1}
+              aria-hidden="true"
+              className="sr-only"
+              onChange={(event) => {
+                const files = [...(event.target.files ?? [])];
+                event.target.value = "";
+                if (files.length > 0) onAttach(files);
+              }}
+            />
+            <TooltipButton
+              label={imagesBlocked ?? "Attach image"}
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Attach image"
+                  aria-disabled={imagesBlocked ? true : undefined}
+                  onClick={() =>
+                    imagesBlocked
+                      ? onNotice(imagesBlocked)
+                      : picker.current?.click()
+                  }
+                />
+              }
+            >
+              <RiImageAddLine />
+            </TooltipButton>
             {agentLabel ? (
               <span className="agent-composer-agent">{agentLabel}</span>
             ) : null}
@@ -272,7 +374,7 @@ export const AgentComposer = forwardRef<ComposerHandle, AgentComposerProps>(
                     type="submit"
                     size="icon"
                     className="agent-composer-send rounded-[var(--radius-lg)]"
-                    disabled={!draft.trim()}
+                    disabled={!draft.trim() && attachments.length === 0}
                   />
                 }
               >
@@ -281,6 +383,11 @@ export const AgentComposer = forwardRef<ComposerHandle, AgentComposerProps>(
             )}
           </div>
         </div>
+        {notice ? (
+          <p role="status" className="agent-composer-notice">
+            {notice}
+          </p>
+        ) : null}
         <Popover
           open={menuOpen}
           onOpenChange={(open) => {

@@ -12,6 +12,7 @@ import {
 import { formatShortLocalDate, getWeekDates } from "@/domain/time/local-date";
 import { getDayTargetMs } from "@/domain/time/week-pace";
 import { isNonWorkingDay } from "@/domain/time/working-days";
+import { calendarPrompt } from "./chat-images";
 import { describeTaskEstimate } from "./chat-slash-menu";
 
 /*
@@ -24,7 +25,7 @@ import { describeTaskEstimate } from "./chat-slash-menu";
 export type ChatSuggestion =
   | {
       kind: "prompt";
-      id: "notes" | "fill" | "tidy";
+      id: "calendar" | "notes" | "fill" | "tidy";
       title: string;
       detail: string;
       /** The request the composer gets. */
@@ -72,7 +73,7 @@ export interface WeekBriefInput {
 }
 
 /** The most rows the home suggests. */
-export const SUGGESTIONS_MAX = 5;
+export const SUGGESTIONS_MAX = 6;
 
 const WEEKDAY_NAMES = [
   "Monday",
@@ -210,6 +211,15 @@ export function briefWeek(input: WeekBriefInput): WeekBrief {
 
   const weekName = `the week of ${formatShortLocalDate(input.weekOf, currentYear)}`;
   const suggestions: ChatSuggestion[] = [];
+  if (!input.submitted) {
+    suggestions.push({
+      kind: "prompt",
+      id: "calendar",
+      title: "Fill the week from your calendar",
+      detail: "Paste a screenshot",
+      prompt: calendarPrompt(weekName),
+    });
+  }
   if (!input.submitted && unnoted.length > 0) {
     const days = [
       ...new Set(

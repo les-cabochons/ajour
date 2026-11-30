@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import {
   RiArrowRightSLine,
   RiBrushLine,
+  RiCalendarLine,
   RiPencilLine,
   RiPieChartLine,
   RiPlayFill,
@@ -32,6 +33,7 @@ import {
  */
 
 const ICONS = {
+  calendar: RiCalendarLine,
   notes: RiPencilLine,
   tidy: RiBrushLine,
   fill: RiPieChartLine,

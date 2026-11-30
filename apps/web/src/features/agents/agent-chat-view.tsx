@@ -1,5 +1,7 @@
 import type { AgentsSnapshot } from "@ajour/shared/agent-tools";
+import { useState } from "react";
 import { Chip } from "@/components/ui/chip";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Markdown } from "@/components/markdown";
 import { splitFollowUps } from "@/domain/agents/chat-follow-ups";
 import type {
@@ -83,11 +85,71 @@ function Reply({
   );
 }
 
+/**
+ * A message's images: its thumbnails while the window holds them, each
+ * opening larger in a dialog; after a restart, only a quiet chip that names
+ * them, since their pixels were never kept.
+ */
+function MessageImages({
+  urls,
+  count,
+}: {
+  urls: readonly string[] | undefined;
+  count: number;
+}) {
+  const [shown, setShown] = useState<number | null>(null);
+  if (count === 0) return null;
+  if (!urls) {
+    return (
+      <span className="agent-chat-message-context">
+        <Chip>{count === 1 ? "Image" : `${count} images`}</Chip>
+      </span>
+    );
+  }
+  return (
+    <>
+      <span className="agent-chat-message-images">
+        {urls.map((url, index) => (
+          <button
+            key={url}
+            type="button"
+            className="agent-chat-message-image"
+            aria-label={`Show image ${index + 1}`}
+            onClick={() => setShown(index)}
+          >
+            <img src={url} alt="" />
+          </button>
+        ))}
+      </span>
+      <Dialog
+        open={shown !== null}
+        onOpenChange={(open) => {
+          if (!open) setShown(null);
+        }}
+      >
+        <DialogContent className="agent-image-dialog sm:max-w-[min(90vw,72rem)]">
+          <DialogTitle className="sr-only">
+            Image {(shown ?? 0) + 1}
+          </DialogTitle>
+          {shown !== null ? (
+            <img
+              src={urls[shown]}
+              alt={`Image ${shown + 1}`}
+              className="agent-image-full"
+            />
+          ) : null}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
 export function AgentChatView({
   chat,
   snapshot,
   actions,
   going,
+  sentImages,
   onFollowUp,
   onUndo,
 }: {
@@ -95,6 +157,8 @@ export function AgentChatView({
   snapshot: AgentsSnapshot | null;
   actions: SessionActions;
   going: boolean;
+  /** The images each message sent this session, by message id. */
+  sentImages: Readonly<Record<string, readonly string[]>>;
   onFollowUp(text: string): void;
   onUndo(actionId: string, undoToken: string): void;
 }) {
@@ -119,6 +183,10 @@ export function AgentChatView({
                     </Chip>
                   </span>
                 ) : null}
+                <MessageImages
+                  urls={sentImages[entry.id]}
+                  count={entry.images ?? 0}
+                />
                 <p>{entry.text}</p>
                 {entry.context?.weekOf && !entry.context.selected ? (
                   <span className="sr-only">

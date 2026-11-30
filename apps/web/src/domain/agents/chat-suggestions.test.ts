@@ -117,11 +117,15 @@ describe("briefWeek", () => {
     expect(result.suggestions).toEqual([]);
   });
 
-  it("suggests notes, the short day, then each plugin task", () => {
+  it("suggests the calendar, notes, the short day, then each plugin task", () => {
     const result = brief({ entries: week(), tasks: [workday] });
     expect(
       result.suggestions.map(({ title, detail }) => ({ title, detail })),
     ).toEqual([
+      {
+        title: "Fill the week from your calendar",
+        detail: "Paste a screenshot",
+      },
       {
         title: "Write notes for 2 entries",
         detail: "Thu and Fri, Atlas / Dev",
@@ -132,7 +136,7 @@ describe("briefWeek", () => {
         detail: "Workday plugin · about 4 min",
       },
     ]);
-    expect(result.suggestions[0]).toMatchObject({
+    expect(result.suggestions[1]).toMatchObject({
       kind: "prompt",
       prompt: expect.stringContaining("the week of Nov 23"),
     });
@@ -185,7 +189,8 @@ describe("briefWeek", () => {
     ) as unknown as WeeklyCapacityTargets;
     const result = brief({ capacityTargets: none });
     expect(result).toMatchObject({ totalMs: 0, targetMs: 0, findings: [] });
-    expect(result.suggestions).toEqual([]);
+    // Only the calendar, which needs nothing from the week.
+    expect(result.suggestions.map((row) => row.id)).toEqual(["calendar"]);
   });
 
   it("names a single missing note in the singular", () => {

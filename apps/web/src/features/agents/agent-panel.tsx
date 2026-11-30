@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type ReactNode,
+} from "react";
 import { RiArrowDownSLine, RiCloseLine, RiEditBoxLine } from "@remixicon/react";
 import type { AgentTaskStatus } from "@ajour/shared/agent-runs";
 import type { AgentsSnapshot } from "@ajour/shared/agent-tools";
@@ -24,7 +30,9 @@ import { startAgentRun } from "@/lib/app-api";
 import { localStore } from "@/lib/local-store";
 import {
   HOME_DRAFT,
+  attachTimesheetImages,
   editTimesheetDraft,
+  removeTimesheetImage,
   markTimesheetReceiptUndo,
   openTimesheetChat,
   sendTimesheetMessage,
@@ -166,7 +174,11 @@ function PanelContent({
   onClose(): void;
   renderTitle(children: ReactNode): ReactNode;
 }) {
-  const { chats, openId, drafts } = useTimesheetChats();
+  const { chats, openId, drafts, attachments, sentImages } =
+    useTimesheetChats();
+  const [notice, setNotice] = useState<string>();
+  const [dropping, setDropping] = useState(false);
+  const dragDepth = useRef(0);
   const runner = useAgentRunner();
   const composer = useRef<ComposerHandle>(null);
   const [taskError, setTaskError] = useState<string | null>(null);
@@ -185,6 +197,23 @@ function PanelContent({
     (candidate) => candidate.id === overview.settings.cli,
   );
   const noAgent = overview !== undefined && (!cli || !cli.installed);
+  // An older API doesn't say; its refusal then says it as the reply's failure.
+  const imagesBlocked =
+    cli?.installed && cli.images === false
+      ? `${cli.label} can't read images. Pick another agent in Settings > Agents.`
+      : undefined;
+  const held = attachments[draftKey] ?? [];
+
+  const attach = (files: File[]) => {
+    if (imagesBlocked) {
+      setNotice(imagesBlocked);
+      return;
+    }
+    setNotice(attachTimesheetImages(draftKey, files));
+    composer.current?.focus();
+  };
+  const hasFiles = (event: DragEvent) =>
+    event.dataTransfer.types.includes("Files");
 
   // The composer takes the focus as the panel opens and on each new chat.
   useEffect(() => {
@@ -220,7 +249,39 @@ function PanelContent({
   };
 
   return (
-    <div className="agent-panel">
+    // Images dropped anywhere on the panel join the message.
+    <div
+      className="agent-panel"
+      data-dropping={dropping || undefined}
+      onDragEnter={(event) => {
+        if (!hasFiles(event)) return;
+        event.preventDefault();
+        dragDepth.current += 1;
+        setDropping(true);
+      }}
+      onDragOver={(event) => {
+        if (!hasFiles(event)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+      }}
+      onDragLeave={(event) => {
+        if (!hasFiles(event)) return;
+        dragDepth.current = Math.max(0, dragDepth.current - 1);
+        if (dragDepth.current === 0) setDropping(false);
+      }}
+      onDrop={(event) => {
+        if (!hasFiles(event)) return;
+        event.preventDefault();
+        dragDepth.current = 0;
+        setDropping(false);
+        attach([...event.dataTransfer.files]);
+      }}
+    >
+      {dropping ? (
+        <div className="agent-panel-drop" aria-hidden="true">
+          Drop images to send them with your message
+        </div>
+      ) : null}
       <PanelHeader
         title={chat?.title || "Agent"}
         renderTitle={renderTitle}
@@ -236,6 +297,7 @@ function PanelContent({
             snapshot={snapshot}
             actions={actions}
             going={going}
+            sentImages={sentImages}
             onFollowUp={(text) =>
               void sendTimesheetMessage({
                 text,
@@ -276,7 +338,10 @@ function PanelContent({
         ref={composer}
         draft={drafts[draftKey] ?? ""}
         onDraftChange={(text) => editTimesheetDraft(draftKey, text)}
-        onSend={(text, context) => void sendTimesheetMessage({ text, context })}
+        onSend={(text, context) => {
+          setNotice(undefined);
+          void sendTimesheetMessage({ text, context });
+        }}
         going={going}
         onStop={() => chat && stopTimesheetChat(chat.id)}
         weekOf={weekOf}
@@ -287,6 +352,15 @@ function PanelContent({
         placeholder={
           chat ? "Reply, or say what to change…" : "Ask, or say what to change…"
         }
+        attachments={held}
+        onAttach={attach}
+        onRemoveImage={(id) => {
+          removeTimesheetImage(draftKey, id);
+          setNotice(undefined);
+        }}
+        {...(imagesBlocked ? { imagesBlocked } : {})}
+        {...(notice ? { notice } : {})}
+        onNotice={setNotice}
       />
     </div>
   );

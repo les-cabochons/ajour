@@ -4,7 +4,13 @@ import {
   agentTurnActionSchema,
   agentTurnBlockerSchema,
   type TimesheetChatContext,
+  type TimesheetChatImage,
 } from "@ajour/shared/agent-runs";
+import {
+  admitImages,
+  imageOnlyMessage,
+  unreadableImageMessage,
+} from "@/domain/agents/chat-images";
 import {
   applyChatTurnEvent,
   chatForStorage,
@@ -22,6 +28,7 @@ import {
 } from "@/domain/agents/timesheet-chat";
 import { watchAgentTurn, watchClosedConversations } from "@/lib/agent-turns";
 import { cancelAgentTurn, startTimesheetChat } from "@/lib/app-api";
+import { encodeChatImage } from "@/lib/chat-image-encode";
 
 /*
  * The agent panel's chats about the timesheet (see "Agent panel" in
@@ -51,6 +58,26 @@ export interface TimesheetChatsState {
   openId: string | null;
   /** The composer's words, by chat id, and HOME_DRAFT for a new chat. */
   drafts: Readonly<Record<string, string>>;
+  /** The images in the composer, by the same keys as `drafts`. */
+  attachments: Readonly<Record<string, readonly ChatAttachment[]>>;
+  /**
+   * The images each message sent this session, as object URLs, by message
+   * id. Never stored: a restored chat's message only counts them.
+   */
+  sentImages: Readonly<Record<string, readonly string[]>>;
+}
+
+/**
+ * An image in the composer: shown at once from its object URL, while it is
+ * made ready to send (`lib/chat-image-encode.ts`).
+ */
+export interface ChatAttachment {
+  id: string;
+  name: string;
+  file: Blob;
+  /** An object URL of the file as the user gave it. */
+  url: string;
+  ready: Promise<TimesheetChatImage>;
 }
 
 const replySchema = z.discriminatedUnion("kind", [
@@ -82,6 +109,7 @@ const storedChatSchema = z.object({
         id: z.string(),
         at: z.number(),
         text: z.string(),
+        images: z.number().int().positive().optional(),
         context: z
           .object({
             selected: z.number().int().nonnegative().optional(),
@@ -153,7 +181,13 @@ function read(): TimesheetChatsState {
   } catch {
     // Storage can be unavailable: the chats then last for this session.
   }
-  return { chats: chats.sort(byNewest), openId: null, drafts: {} };
+  return {
+    chats: chats.sort(byNewest),
+    openId: null,
+    drafts: {},
+    attachments: {},
+    sentImages: {},
+  };
 }
 
 function getState() {
@@ -261,7 +295,13 @@ function subscribe(listener: () => void) {
   };
 }
 
-const EMPTY: TimesheetChatsState = { chats: [], openId: null, drafts: {} };
+const EMPTY: TimesheetChatsState = {
+  chats: [],
+  openId: null,
+  drafts: {},
+  attachments: {},
+  sentImages: {},
+};
 
 /** The chats, the open one and the drafts, as the panel shows them. */
 export function useTimesheetChats(): TimesheetChatsState {
@@ -306,34 +346,120 @@ function shownContext(context: TimesheetChatContext): ChatMessageContext {
   };
 }
 
+function setAttachments(key: string, list: readonly ChatAttachment[]) {
+  const current = getState();
+  const { [key]: _old, ...rest } = current.attachments;
+  publish(
+    {
+      ...current,
+      attachments: list.length > 0 ? { ...rest, [key]: list } : rest,
+    },
+    { persist: false },
+  );
+}
+
+/**
+ * Puts images in the composer of `key`, as they are pasted, dropped or
+ * picked. Each shows at once and is made ready to send meanwhile. Returns
+ * why any file stayed out: not an image, or past the message's limit.
+ */
+export function attachTimesheetImages(
+  key: string,
+  files: readonly File[],
+): string | undefined {
+  const held = getState().attachments[key] ?? [];
+  const { admitted, refusal } = admitImages(held.length, files);
+  if (admitted.length > 0) {
+    setAttachments(key, [
+      ...held,
+      ...admitted.map((file) => {
+        const ready = encodeChatImage(file);
+        // Sending reads the failure; nothing else waits for it.
+        ready.catch(() => undefined);
+        return {
+          id: crypto.randomUUID(),
+          name: file.name,
+          file,
+          url: URL.createObjectURL(file),
+          ready,
+        };
+      }),
+    ]);
+  }
+  return refusal;
+}
+
+/** Removes one image from the composer, as its × does. */
+export function removeTimesheetImage(key: string, id: string) {
+  const held = getState().attachments[key] ?? [];
+  const image = held.find((candidate) => candidate.id === id);
+  if (!image) return;
+  URL.revokeObjectURL(image.url);
+  setAttachments(
+    key,
+    held.filter((candidate) => candidate !== image),
+  );
+}
+
 /**
  * Sends a message in the open chat, or starts a chat with it from the
- * home. The composer empties at once and the reply is on its way; a
- * refusal, such as no agent picked, shows as the reply's failure.
+ * home, with the composer's images; images alone send "See the attached
+ * image." The composer empties at once and the reply is on its way. A
+ * refusal, such as no agent picked or an agent that can't read images,
+ * shows as the reply's failure and puts the message's images and words
+ * back in the composer, to send again.
  */
 export async function sendTimesheetMessage(message: TimesheetMessage) {
   const current = getState();
   const now = Date.now();
   const open = current.chats.find((chat) => chat.id === current.openId);
   const draftKey = open?.id ?? HOME_DRAFT;
+  const images = current.attachments[draftKey] ?? [];
+  const typed = message.text.trim();
+  const text = typed || (images.length ? imageOnlyMessage(images.length) : "");
   const chat = open ?? newChat(crypto.randomUUID(), now);
+  const messageId = crypto.randomUUID();
   const sent = sendChatMessage(chat, {
-    id: crypto.randomUUID(),
-    text: message.text,
+    id: messageId,
+    text,
     context: shownContext(message.context),
+    images: images.length,
     now,
   });
   if (!sent) return;
-  const { [draftKey]: _sent, ...drafts } = current.drafts;
-  publish({ ...current, openId: sent.id, drafts }, { persist: false });
+  const { [draftKey]: _words, ...drafts } = current.drafts;
+  const { [draftKey]: _images, ...attachments } = current.attachments;
+  publish(
+    {
+      ...current,
+      openId: sent.id,
+      drafts,
+      attachments,
+      sentImages: images.length
+        ? {
+            ...current.sentImages,
+            [messageId]: images.map((image) => image.url),
+          }
+        : current.sentImages,
+    },
+    { persist: false },
+  );
   putChat(sent);
   starting.add(sent.id);
   try {
+    const encoded = await Promise.all(
+      images.map((image) =>
+        image.ready.catch(() => {
+          throw new Error(unreadableImageMessage(image.name));
+        }),
+      ),
+    );
     const turn = await startTimesheetChat({
       task: "timesheet.chat",
       chat: sent.id,
-      message: message.text.trim(),
+      message: text,
       context: message.context,
+      ...(encoded.length ? { images: encoded } : {}),
     });
     const stopped = !starting.has(sent.id);
     starting.delete(sent.id);
@@ -356,6 +482,20 @@ export async function sendTimesheetMessage(message: TimesheetMessage) {
           : "Ajour couldn't send the message.",
       ),
     );
+    if (images.length > 0) {
+      // The bubble keeps showing them; the composer holds them to resend.
+      setAttachments(
+        sent.id,
+        images.map((image) => ({
+          ...image,
+          id: crypto.randomUUID(),
+          url: URL.createObjectURL(image.file),
+        })),
+      );
+      if (typed && !getState().drafts[sent.id]) {
+        editTimesheetDraft(sent.id, message.text);
+      }
+    }
   }
 }
 
@@ -385,6 +525,12 @@ export function markTimesheetReceiptUndo(
 
 /** Forgets every chat and stops following their turns, so a test starts again. */
 export function resetTimesheetChatsForTests() {
+  for (const list of Object.values(state?.attachments ?? {})) {
+    for (const image of list) URL.revokeObjectURL(image.url);
+  }
+  for (const urls of Object.values(state?.sentImages ?? {})) {
+    for (const url of urls) URL.revokeObjectURL(url);
+  }
   watching.forEach((unwatch) => unwatch());
   watching.clear();
   starting.clear();

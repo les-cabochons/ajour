@@ -59,7 +59,19 @@ vi.mock("@/lib/app-api", async (importOriginal) => ({
   markAgentsSeen: vi.fn(),
 }));
 
-beforeAll(installDomShims);
+vi.mock("@/lib/chat-image-encode", () => ({
+  encodeChatImage: vi.fn(async (blob: Blob) => ({
+    mediaType: blob.type,
+    data: "aGk=",
+  })),
+}));
+
+let urls = 0;
+beforeAll(() => {
+  installDomShims();
+  URL.createObjectURL = vi.fn(() => `blob:image-${(urls += 1)}`);
+  URL.revokeObjectURL = vi.fn();
+});
 
 const MINUTE = 60_000;
 const SHOWN = "2026-11-25";
@@ -417,6 +429,7 @@ it("opens the slash menu at a slash: a starter fills the request, a plugin task 
     "/moveMove entries to a project",
     "/splitSplit an entry",
     "/gapsFill the week's gaps",
+    "/calendarFill the week from a calendar screenshot",
     "/notesWrite missing notes",
     "/enter-in-workdayEnter in Workdayabout 4 min",
   ]);
@@ -595,4 +608,128 @@ it("is a full-height sheet in the narrow view", async () => {
   act(openAgentPanel);
   const sheet = await screen.findByRole("dialog", { name: "Agent" });
   expect(within(sheet).getByRole("combobox", { name: "Message" })).toBeTruthy();
+});
+
+const png = (name = "calendar.png") =>
+  new File([new Uint8Array([1, 2, 3])], name, { type: "image/png" });
+
+function paste(files: File[]) {
+  fireEvent.paste(composer(), { clipboardData: { files, types: ["Files"] } });
+}
+
+it("takes a pasted screenshot, offers the calendar request, and sends the image with the message", async () => {
+  const panel = await renderPanel();
+  paste([png()]);
+  const tiles = within(panel).getByRole("list", { name: "Images" });
+  expect(within(tiles).getByRole("img", { name: "Image 1" })).toBeTruthy();
+  fireEvent.click(
+    within(panel).getByRole("button", { name: "Fill the week from this" }),
+  );
+  expect(valueOf(composer())).toMatch(
+    /^Fill the week of Nov 23 from this calendar screenshot\./,
+  );
+  fireEvent.keyDown(composer(), { key: "Enter" });
+
+  await waitFor(() =>
+    expect(api.startTimesheetChat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringMatching(/^Fill the week of Nov 23/),
+        images: [{ mediaType: "image/png", data: "aGk=" }],
+      }),
+    ),
+  );
+  // The composer is empty again; the message shows its image.
+  expect(within(panel).queryByRole("list", { name: "Images" })).toBeNull();
+  const log = within(panel).getByRole("log");
+  expect(
+    within(log).getByRole("button", { name: "Show image 1" }),
+  ).toBeTruthy();
+});
+
+it("sends images alone, takes four at most, and says why a file stays out", async () => {
+  const panel = await renderPanel();
+  paste([png("1.png"), png("2.png"), png("3.png")]);
+  paste([png("4.png"), png("5.png")]);
+  expect(
+    within(panel).getAllByRole("button", { name: /^Remove image/ }),
+  ).toHaveLength(4);
+  expect(textOf(within(panel).getByRole("status"))).toBe(
+    "Up to 4 images per message.",
+  );
+  fireEvent.click(
+    within(panel).getByRole("button", { name: "Remove image 4" }),
+  );
+  paste([new File(["x"], "notes.pdf", { type: "application/pdf" })]);
+  expect(textOf(within(panel).getByRole("status"))).toBe(
+    "notes.pdf isn't an image Ajour can send. Use PNG, JPEG, WebP or GIF.",
+  );
+
+  fireEvent.click(within(panel).getByRole("button", { name: "Send" }));
+  await waitFor(() =>
+    expect(api.startTimesheetChat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: "See the attached images.",
+        images: expect.arrayContaining([expect.anything()]),
+      }),
+    ),
+  );
+  expect(
+    vi.mocked(api.startTimesheetChat).mock.calls[0]![0].images,
+  ).toHaveLength(3);
+});
+
+it("takes images dropped on the panel", async () => {
+  const panel = await renderPanel();
+  const dataTransfer = { types: ["Files"], files: [png()], dropEffect: "" };
+  fireEvent.dragEnter(panel.querySelector(".agent-panel")!, { dataTransfer });
+  expect(panel.querySelector("[data-dropping]")).toBeTruthy();
+  fireEvent.drop(panel.querySelector(".agent-panel")!, { dataTransfer });
+  expect(panel.querySelector("[data-dropping]")).toBeNull();
+  expect(
+    within(panel).getByRole("button", { name: "Remove image 1" }),
+  ).toBeTruthy();
+});
+
+it("keeps the images to send again when the agent can't read them", async () => {
+  vi.mocked(api.startTimesheetChat).mockRejectedValueOnce(
+    new Error(
+      "Codex can't read images. Pick another agent in Settings > Agents, or send the message without the image.",
+    ),
+  );
+  const panel = await renderPanel();
+  paste([png()]);
+  type("Fill my week");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  expect(textOf(await within(panel).findByRole("alert"))).toContain(
+    "Codex can't read images.",
+  );
+  expect(
+    within(panel).getByRole("button", { name: "Remove image 1" }),
+  ).toBeTruthy();
+  expect(valueOf(composer())).toBe("Fill my week");
+});
+
+it("keeps no image in the recent chats it stores, and names it after a restart", async () => {
+  const panel = await renderPanel();
+  paste([png()]);
+  type("Fill it");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  await waitFor(() => expect(api.startTimesheetChat).toHaveBeenCalled());
+  send({ type: "ended", ...ids, outcome: "done" });
+  const stored = window.localStorage.getItem(TIMESHEET_CHATS_STORAGE_KEY)!;
+  expect(stored).toContain('"images":1');
+  expect(stored).not.toContain("aGk=");
+  expect(stored).not.toContain("blob:");
+
+  act(closeAgentPanel);
+  cleanup();
+  resetTimesheetChatsForTests();
+  const again = await renderPanel();
+  fireEvent.click(within(again).getByRole("button", { name: /Fill it/ }));
+  const log = within(again).getByRole("log");
+  expect(within(log).getByText("Image")).toBeTruthy();
+  expect(
+    within(log).queryByRole("button", { name: "Show image 1" }),
+  ).toBeNull();
+  expect(panel.isConnected).toBe(false);
 });

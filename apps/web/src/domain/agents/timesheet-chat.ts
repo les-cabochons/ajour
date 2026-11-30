@@ -37,6 +37,11 @@ export type TimesheetChatEntry =
       at: number;
       text: string;
       context?: ChatMessageContext;
+      /**
+       * How many images went with it. Their pixels stay in the window's
+       * memory for the session; a restored chat names them only.
+       */
+      images?: number;
     }
   | {
       kind: "reply";
@@ -105,7 +110,14 @@ export function sendChatMessage(
     text,
     context,
     now,
-  }: { id: string; text: string; context?: ChatMessageContext; now: number },
+    images = 0,
+  }: {
+    id: string;
+    text: string;
+    context?: ChatMessageContext;
+    images?: number;
+    now: number;
+  },
 ): TimesheetChat | undefined {
   const message = text.trim();
   if (!message || chatGoing(chat)) return undefined;
@@ -117,7 +129,14 @@ export function sendChatMessage(
     updatedAt: now,
     entries: [
       ...chat.entries,
-      { kind: "message", id, at: now, text: message, ...shown },
+      {
+        kind: "message",
+        id,
+        at: now,
+        text: message,
+        ...shown,
+        ...(images > 0 ? { images } : {}),
+      },
       { kind: "reply", id: `${id}:reply`, at: now, reply: startReply() },
     ],
   };

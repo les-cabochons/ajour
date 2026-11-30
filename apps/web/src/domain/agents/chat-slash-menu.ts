@@ -1,4 +1,8 @@
 import type { AgentTaskStatus } from "@ajour/shared/agent-runs";
+import { calendarPrompt } from "./chat-images";
+
+/** Where a starter's request names the shown week, as "the week of Nov 23". */
+export const WEEK_TOKEN = "{week}";
 
 /*
  * The composer's slash menu (the agent panel): "/" at the start of an
@@ -50,6 +54,12 @@ export const CHAT_STARTERS: readonly ChatStarter[] = [
     label: "Fill the week's gaps",
     prompt:
       "Find the days of this week that are short of their target and suggest entries to fill them from my backlog and the week's other entries. Ask me before adding anything.",
+  },
+  {
+    kind: "starter",
+    command: "/calendar",
+    label: "Fill the week from a calendar screenshot",
+    prompt: calendarPrompt(WEEK_TOKEN),
   },
   {
     kind: "starter",

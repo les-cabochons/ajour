@@ -775,4 +775,99 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+
+  /* Images: tiles in the composer, thumbnails on a message, the drop state. */
+  .agent-composer-images {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .agent-composer-image {
+    position: relative;
+    width: 48px;
+    height: 48px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+  }
+
+  .agent-composer-image img,
+  .agent-chat-message-image img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .agent-composer-image-remove {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    display: grid;
+    width: 16px;
+    height: 16px;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--popover);
+    color: var(--foreground);
+  }
+
+  .agent-composer-image-remove svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  .agent-composer-image-remove:focus-visible,
+  .agent-chat-message-image:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+  }
+
+  .agent-composer-notice {
+    margin: 0.375rem 0 0;
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+  }
+
+  .agent-chat-message-images {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+  }
+
+  .agent-chat-message-image {
+    width: 64px;
+    height: 64px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+  }
+
+  .agent-image-full {
+    max-width: 100%;
+    max-height: 80vh;
+    margin: 0 auto;
+    object-fit: contain;
+  }
+
+  .agent-panel {
+    position: relative;
+  }
+
+  .agent-panel-drop {
+    position: absolute;
+    inset: 0.5rem;
+    z-index: 10;
+    display: grid;
+    place-items: center;
+    border: 2px dashed var(--primary);
+    border-radius: var(--radius-lg);
+    background: color-mix(in srgb, var(--surface-low) 92%, transparent);
+    font-size: var(--text-sm);
+    color: var(--primary);
+    pointer-events: none;
+  }
 }
