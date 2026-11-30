@@ -347,6 +347,26 @@ export const writeToolInputSchemas = {
     note: noteSchema.optional(),
     minutes: minutesSchema,
   }),
+  /**
+   * Adds several saved entries in one action with one Undo, each as
+   * create_entry would, such as a week filled from a calendar. Ajour
+   * refuses the whole call, adding nothing, when one of them can't be added.
+   */
+  create_entries: z.object({
+    entries: z
+      .array(
+        z.object({
+          date: isoDateSchema,
+          projectId: z.string(),
+          taskId: z.string().optional(),
+          workItemId: z.string().optional(),
+          note: noteSchema.optional(),
+          minutes: minutesSchema,
+        }),
+      )
+      .min(1)
+      .max(200),
+  }),
   edit_entry: z.object({
     entryId: z.string(),
     projectId: z.string().optional(),
@@ -773,6 +793,8 @@ export const writeToolResultSchemas = {
   }),
   edit_running_entry: z.object({ running: agentRunningTimerSchema }),
   create_entry: agentTimeEntrySchema,
+  /** The new entries, in the order asked. */
+  create_entries: z.object({ entries: z.array(agentTimeEntrySchema) }),
   edit_entry: agentTimeEntrySchema,
   /** The entries as they are after the change, in the order asked. */
   edit_entries: z.object({ entries: z.array(agentTimeEntrySchema) }),

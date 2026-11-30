@@ -151,6 +151,33 @@ export const timesheetChatContextSchema = z.object({
 });
 export type TimesheetChatContext = z.infer<typeof timesheetChatContextSchema>;
 
+/** The most images one timesheet chat message carries. */
+export const TIMESHEET_CHAT_IMAGES_MAX = 4;
+/**
+ * The longest one image is, as base64 characters: about 2.2 MB of image.
+ * The window scales a larger one down before it sends it.
+ */
+export const TIMESHEET_CHAT_IMAGE_BASE64_MAX = 3_000_000;
+/** The longest edge, in pixels, the window scales an image down to. */
+export const TIMESHEET_CHAT_IMAGE_EDGE_MAX = 1568;
+
+/**
+ * An image the user pasted or dropped into a timesheet chat message, such
+ * as a screenshot of their calendar. It goes to the agent with the message
+ * and nowhere else: Ajour keeps it for the turn only, and no event or log
+ * holds it.
+ */
+export const timesheetChatImageSchema = z.object({
+  mediaType: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]),
+  /** The image's bytes as base64, with no `data:` prefix. */
+  data: z
+    .string()
+    .min(1)
+    .max(TIMESHEET_CHAT_IMAGE_BASE64_MAX)
+    .regex(/^[A-Za-z0-9+/]+={0,2}$/, "An image is base64."),
+});
+export type TimesheetChatImage = z.infer<typeof timesheetChatImageSchema>;
+
 /**
  * One message of an agent panel chat about the user's timesheet. Each chat
  * is its own conversation, keyed by `chat`, which the window makes up.
@@ -165,6 +192,11 @@ export const timesheetChatRequestSchema = z.object({
     ),
   message: z.string().trim().min(1).max(AGENT_TURN_MESSAGE_MAX),
   context: timesheetChatContextSchema.optional(),
+  /** Images sent with the message. Absent from an older window. */
+  images: z
+    .array(timesheetChatImageSchema)
+    .max(TIMESHEET_CHAT_IMAGES_MAX)
+    .optional(),
 });
 export type TimesheetChatRequest = z.infer<typeof timesheetChatRequestSchema>;
 
