@@ -855,7 +855,7 @@ export function CommitPage({
                 setChangesChecked(weekOf, [entryId], checked)
               }
             />
-            {summary.local.durationMs > 0 ? (
+            {summary.local.items.length > 0 ? (
               <p className="commit-local-time">
                 Not sent: {formatNotSentNames(summary.local)}{" "}
                 <Value>{formatClockDuration(summary.local.durationMs)}</Value>

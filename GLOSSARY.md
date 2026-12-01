@@ -226,6 +226,10 @@ _Avoid_: Patch, fix-up, proposal
 Time spent on a task on one day, with an optional note.
 _Avoid_: Log, time log, session, record
 
+**Negative entry**:
+A time entry whose hours are below zero, typed with a leading "-" while the Negative entries setting is on. It corrects its day: it lowers the day's, week's and task's totals. It never runs and never goes through time sync.
+_Avoid_: Credit, refund, adjustment (a task's budget adjustment is something else)
+
 **Running**:
 The state of the one time entry the clock is currently counting. At most one time entry is running, and it is always on today's date.
 _Avoid_: Open, active, timer (as a separate thing the user sees)

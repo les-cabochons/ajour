@@ -83,10 +83,14 @@ export function padStart(text: string, width: number): string {
   return " ".repeat(Math.max(0, width - displayWidth(text))) + text;
 }
 
-/** Minutes as "1:24", the way Ajour shows a duration. */
+/**
+ * Minutes as "1:24", the way Ajour shows a duration. A negative entry, a
+ * correction, keeps its sign: "-1:30".
+ */
 export function formatClock(minutes: number): string {
-  const total = Math.max(0, Math.round(minutes));
-  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+  const total = Math.round(Math.abs(minutes));
+  const sign = minutes < 0 && total > 0 ? "-" : "";
+  return `${sign}${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
 /** Seconds as "1:24:07", the way the timer dock shows the running entry. */

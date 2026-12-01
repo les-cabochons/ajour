@@ -3252,3 +3252,20 @@ describe("reading stored time syncs back", () => {
     ).toEqual(stored.c1);
   });
 });
+
+describe("a negative entry", () => {
+  it("is never sent", () => {
+    const state = stateWith([entry("e1", { durationMs: -30 * MINUTE })]);
+    expect(plan(state).request.changes).toEqual([]);
+  });
+
+  it("leaves the copy of an entry sent before it turned negative as it was there", () => {
+    const synced = runRound(stateWith([entry("e1")])).state;
+    const corrected = {
+      ...synced,
+      timesheetEntries: [entry("e1", { durationMs: -30 * MINUTE })],
+    };
+    expect(plan(corrected).request.changes).toEqual([]);
+    expect(recordIn(corrected).copies).toHaveProperty("e1");
+  });
+});

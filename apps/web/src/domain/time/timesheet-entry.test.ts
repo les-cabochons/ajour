@@ -304,6 +304,22 @@ describe("timesheet entry lifecycle", () => {
     });
   });
 
+  it("keeps a negative entry's exact time through a reload", () => {
+    const entry = normalizeTimesheetEntry({
+      _id: "entry-1",
+      localDate: "2026-07-30",
+      label: "",
+      durationMs: -15 * 60_000,
+      exactDurationMs: -7 * 60_000,
+      sourceBlockIds: [],
+      committedAt: 1,
+    } as never);
+    expect(entry).toMatchObject({
+      durationMs: -15 * 60_000,
+      exactDurationMs: -7 * 60_000,
+    });
+  });
+
   it("gives an entry stored as submitted a committed copy of its values", () => {
     const entry = normalizeTimesheetEntry({
       _id: "entry-1",

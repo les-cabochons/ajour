@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { NEGATIVE_ENTRY_OFF_ERROR } from "@/domain/time/duration";
 import type { LocalTimesheetEntry } from "@/domain/local-state";
 import { commitWeekGridCellText } from "@/domain/time/week-grid-cell";
 
@@ -121,7 +122,7 @@ describe("typing negative hours in a Week Grid cell", () => {
   it("keeps the cell editing with a message while they are off", () => {
     expect(commitWeekGridCellText({ text: "-1:30", row, localDate })).toEqual({
       kind: "invalid",
-      error: "Negative hours are off. Turn on Negative entries in Settings.",
+      error: NEGATIVE_ENTRY_OFF_ERROR,
     });
   });
 

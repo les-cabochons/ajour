@@ -278,7 +278,8 @@ export function saveTimer<State extends TimerState>(
  * Continues a time entry's work. Today's entry resumes: the timer links to it, its
  * saved time carries over, and it keeps the entry's time sync key. Another day's entry
  * is left as is, and a new running entry starts today with the same work item, task
- * and note.
+ * and note. So is a negative entry, a correction: the running entry never counts
+ * from below zero.
  */
 export function continueTimesheetEntry(
   state: LocalAppState,
@@ -297,7 +298,7 @@ export function continueTimesheetEntry(
     taskId: entry.taskId,
     note: entry.note,
   };
-  if (entry.localDate !== today) {
+  if (entry.localDate !== today || getExactDuration(entry) < 0) {
     return startTimer(state, sharedFields, today, factories);
   }
 

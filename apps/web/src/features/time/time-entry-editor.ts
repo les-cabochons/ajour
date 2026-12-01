@@ -209,7 +209,7 @@ export function evaluateTimeEntryEditor(
 export type TimeEntryPrimaryAction =
   | { kind: "start"; label: "Start" | "Start today" }
   | { kind: "create"; label: "Create entry" }
-  | { kind: "continue"; label: "Continue" | "Start today" }
+  | { kind: "continue"; label: "Continue" | "Start" | "Start today" }
   | { kind: "save"; label: "Save" };
 
 /**
@@ -230,9 +230,15 @@ export function getTimeEntryPrimaryAction(
       ? { kind: "start", label: onAnotherDay ? "Start today" : "Start" }
       : { kind: "create", label: "Create entry" };
   }
-  return editor.hasChanges
-    ? { kind: "save", label: "Save" }
-    : { kind: "continue", label: onAnotherDay ? "Start today" : "Continue" };
+  if (editor.hasChanges) {
+    return { kind: "save", label: "Save" };
+  }
+  // A negative entry, a correction, is left as is: a new entry starts.
+  const negative = editor.durationMs !== null && editor.durationMs < 0;
+  return {
+    kind: "continue",
+    label: onAnotherDay ? "Start today" : negative ? "Start" : "Continue",
+  };
 }
 
 /**

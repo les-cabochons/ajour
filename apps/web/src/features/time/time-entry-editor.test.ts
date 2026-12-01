@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { NEGATIVE_ENTRY_OFF_ERROR } from "@/domain/time/duration";
 import { lockedWeekMessage } from "@/domain/time/locked-weeks";
 import {
   commitTimeEntryDraft,
@@ -418,6 +419,15 @@ describe("time-entry editor", () => {
       });
     }
 
+    it("reads Start on a negative entry, which a new entry follows instead of continuing it", () => {
+      const correction = { ...saved, localDate: TODAY, durationMs: -1_800_000 };
+      expect(
+        primaryFor(createTimeEntryEditorFields(TODAY, correction), {
+          original: correction,
+        }),
+      ).toEqual({ kind: "continue", label: "Start" });
+    });
+
     it("starts a new entry with no hours, and says it starts today from another day", () => {
       expect(primaryFor(createTimeEntryEditorFields(TODAY))).toEqual({
         kind: "start",
@@ -537,9 +547,7 @@ describe("negative entries in the entry editor", () => {
     };
     const off = evaluateTimeEntryEditor(fields, { allowEmptyDuration: true });
     expect(off.canSave).toBe(false);
-    expect(off.durationError).toBe(
-      "Negative hours are off. Turn on Negative entries in Settings.",
-    );
+    expect(off.durationError).toBe(NEGATIVE_ENTRY_OFF_ERROR);
     const running = evaluateTimeEntryEditor(
       {
         ...createTimeEntryEditorFields(DAY, { durationMs: 0 }),
