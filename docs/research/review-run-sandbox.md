@@ -492,12 +492,31 @@ Apache-2.0. The repository moved to
 
 **How it changes the handoff**
 
-- **The run is Ajour's own.** It is a headless `claude -p` or `codex exec`
-  in the container, as the agent runner starts runs. It is no longer a
-  thread in the user's Claude Code, Codex or T3 Code app. Open becomes a
-  terminal that attaches to the container, or the transcript.
-- **T3 Code, VS Code and Copilot can't run in a container this way,** so
-  they keep reads-only reviews.
+- **Claude Code and Codex run headless.** It is `claude -p` or
+  `codex exec` in the container, as the agent runner starts runs. Open
+  becomes a terminal that attaches to the container, or the transcript.
+- **T3 Code can keep its thread, through a T3 server inside the
+  container.** T3 Code has no container feature: its source at `76c86612`
+  (2026-12-01) has no devcontainer, Docker or Podman support beyond its own
+  development setup. But it drives T3 servers elsewhere: over SSH
+  (`apps/desktop/src/ssh/DesktopSshEnvironment.ts`, which can download a
+  self-contained ~70 MB server onto the host), and by pairing (`t3 pair` on
+  the server, `t3 environment link <address> --pairing-code <code>` on the
+  client, "so agents here can work there",
+  `apps/server/src/cli/environment.ts`). Inside the container, `t3 thread`
+  talks to the container's own server. The flow, unverified end to end:
+  1. The image includes `t3`.
+  2. The container runs `t3 serve`, with its port published on the host's
+     `127.0.0.1` only.
+  3. Ajour pairs the user's T3 Code with it.
+  4. `podman exec <container> t3 thread start /work - …` starts the review
+     there.
+  5. Ajour unlinks the environment when the review ends.
+
+  Every connection goes from the host into the container, so the container
+  still has no way out to the host. Each review adds an environment to the
+  user's T3 Code for the length of the review. VS Code and Copilot keep
+  reads-only reviews.
 - **The broker starts `podman`.** It would be core code, like Deck's git,
   not a plugin command: Ajour owns the boundary (ADR 0022 is the
   precedent). It needs an ADR.
@@ -509,6 +528,27 @@ Apache-2.0. The repository moved to
      container. That needs the tool to honor a base-URL override, which is
      unverified.
   3. Copying the user's own sign-in, which the author's code could steal.
+
+  **Alex chose 3 on 2026-12-02.** The settings page must say plainly that
+  a pull request's code can read the copied sign-in, and how to revoke it.
+  Codex keeps its sign-in in `~/.codex/auth.json`. Claude Code keeps it in
+  the macOS keychain or a credentials file, so a long-lived token from
+  `claude setup-token`, passed as `CLAUDE_CODE_OAUTH_TOKEN`, may be easier
+  to copy. Both are unverified.
+- **The image is built per repository by an agent (Alex, 2026-12-02).**
+  1. A prepare step reads the repository's manifests (`package.json`,
+     `*.csproj`, `pyproject.toml`, `rust-toolchain.toml`…) and writes a
+     Containerfile from Ajour's base image.
+  2. `podman build` builds it inside the locked machine, behind the same
+     proxy. It never builds on the host, and never from the repository's
+     own Dockerfile or `devcontainer.json`.
+
+  The recipe comes from files the author controls, so the image is as
+  untrusted as the code. That is acceptable, since it only ever runs in
+  the sandbox. Cache images by the recipe's hash, so a pull request that
+  changes the recipe gets its own image and can't poison the image of a
+  pull request that doesn't. Whether `podman build` can be held to an
+  internal network and the proxy is unverified.
 
 **Pros**
 
@@ -532,18 +572,28 @@ Apache-2.0. The repository moved to
 - Intel Macs drop out.
 - Reaching Ajour's MCP from the Windows machine without user-mode
   networking (global) or mirrored mode (global) needs a design of its own.
-  One idea: a relay process Ajour starts inside the machine and talks to
-  over its stdio, bridged to the proxy container through a Unix socket, so
-  no network path to the host exists at all.
+  Two ways to avoid both:
+  - A relay process Ajour starts inside the machine and talks to over its
+    stdio, bridged to the proxy container through a Unix socket.
+  - An MCP relay in the proxy container that Ajour connects into, through
+    a port published on the host's `127.0.0.1`. It is the same direction
+    as T3's pairing: the host calls the container, and the container never
+    calls the host.
 
-**Prototype first, before a spec:**
+**Prototype first, before a spec** (Alex, 2026-12-02), on a
+`prototype/review-containers` branch:
 
 1. A locked Podman machine on Windows Home: does `podman run` still work
    with automount, interop and sudo off?
-2. The MCP path from a container to Ajour's API, through the proxy only.
-3. Claude Code and Codex headless in the image: signed in with an API key,
-   reaching only allowed hosts, reviewing through MCP.
-4. `npm ci` and `npm test`, `dotnet test` and `pytest` on a real pull
+2. The MCP path from a container to Ajour's API, through the proxy or a
+   relay only.
+3. Claude Code and Codex headless in the image, with a copied sign-in,
+   reaching only allowed hosts and reviewing through MCP.
+4. T3 Code: `t3 serve` in the container, paired from the host, and a
+   thread started with `podman exec`.
+5. The prepare step: an agent writes a Containerfile for a real
+   repository, and `podman build` builds it behind the proxy.
+6. `npm ci` and `npm test`, `dotnet test` and `pytest` on a real pull
    request: start time, install time, and what breaks under the hardened
    flags.
 
