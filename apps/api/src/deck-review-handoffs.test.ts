@@ -178,6 +178,7 @@ async function startReviewApi({
   const root = await mkdtemp(path.join(os.tmpdir(), "ajour-deck-review-"));
   stops.push(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
   const report = path.join(root, "starts.jsonl");
+  const events: Record<string, unknown>[] = [];
   const server = await startAppApiServer({
     port: 0,
     statePath: path.join(root, "data", "state.json"),
@@ -185,7 +186,9 @@ async function startReviewApi({
     projectDataShapePluginDirectories: [],
     allowedOrigins: [TEST_ORIGIN],
     windowToken: TEST_WINDOW_TOKEN,
-    eventSink: { emit: () => undefined },
+    eventSink: {
+      emit: (event) => void events.push(event as Record<string, unknown>),
+    },
     pluginRuntime: new InProcessPluginRuntime(),
     vault: new MemorySecretVault(),
     allowDevelopmentPlugins: true,
@@ -220,6 +223,7 @@ async function startReviewApi({
     baseUrl,
     server,
     pullRequest,
+    events,
     /** Ajour's own clones' folder in its data folder (#1005). */
     reviewClones: path.join(root, "data", "deck-repos"),
     async chooseClone() {
@@ -340,6 +344,20 @@ describe("a review handoff", () => {
         capBytes: 10 * 1024 ** 3,
       });
       expect(storage.body.reviewClones.sizeBytes).toBeGreaterThan(0);
+
+      // Cloned, then reused: their size, never a path, name or address.
+      const cloneEvents = api.events.filter(
+        (event) => event.name === "deck.review_clone",
+      );
+      expect(cloneEvents).toEqual([
+        expect.objectContaining({
+          deck: expect.objectContaining({ review_clone: "cloned" }),
+        }),
+        expect.objectContaining({
+          deck: expect.objectContaining({ review_clone: "reused" }),
+        }),
+      ]);
+      expect(JSON.stringify(cloneEvents)).not.toMatch(/acme|deck-repos/);
     },
   );
 

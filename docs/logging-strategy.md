@@ -1159,7 +1159,6 @@ channel to read the event each emits.
 | `deck.clone_choose`                  | command, request, ipc                   | route, IPC channel, client call                  |
 | `deck.clone_forget`                  | command, request                        | route, client call                               |
 | `deck.clone_kept`                    | job                                     | local API                                        |
-| `deck.review_clone`                  | job                                     | local API                                        |
 | `deck.clone_suggestions`             | command, request                        | route, client call                               |
 | `deck.clones`                        | command, request                        | route, client call                               |
 | `deck.comment_submission_prepare`    | command                                 | store command                                    |
@@ -1179,6 +1178,9 @@ channel to read the event each emits.
 | `deck.preload`                       | request, job                            | route, client call, renderer                     |
 | `deck.regroup`                       | command, request                        | route, client call                               |
 | `deck.review_bots_update`            | command                                 | store command                                    |
+| `deck.review_clone`                  | job                                     | local API                                        |
+| `deck.review_clones_clear`           | request, command                        | route, client call                               |
+| `deck.review_clones_open`            | request, command                        | route, client call                               |
 | `deck.review_facts`                  | command, job, request                   | route, client call                               |
 | `deck.review_head`                   | job, request                            | route, client call                               |
 | `deck.review_policy_update`          | command                                 | store command                                    |
@@ -1187,8 +1189,6 @@ channel to read the event each emits.
 | `deck.since_review`                  | command, request                        | route, client call                               |
 | `deck.storage_clear`                 | request, command                        | route, client call                               |
 | `deck.storage_open_kept`             | request, command                        | route, client call                               |
-| `deck.review_clones_clear`           | request, command                        | route, client call                               |
-| `deck.review_clones_open`            | request, command                        | route, client call                               |
 | `deck.storage_read`                  | request, command                        | route, client call                               |
 | `deck.storage_update`                | request, command                        | route, client call                               |
 | `deck.viewed_files_adopt`            | command                                 | store command                                    |
