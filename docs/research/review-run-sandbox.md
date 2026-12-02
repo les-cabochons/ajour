@@ -16,35 +16,48 @@ Windows 11 Home 25H2, build 26200.10075, with WSL 3.0.5.
 
 ## Recommendation
 
-1. **Fail closed first.** A run builds or runs the pull request's code only
-   when Ajour knows a sandbox encloses it. Without one, it reads only, and a
-   prompt instruction doesn't count as a sandbox. In "reads only", Claude
-   Code starts with `--tools Read,Grep,Glob`, as Deck's asks already do. It
-   has no Bash, so nothing runs, whatever the pull request's text says. Codex
-   starts in its `read-only` sandbox with approval policy `never`. T3 Code,
-   OpenCode, Copilot and VS Code read only, or the bot doesn't offer them.
-   This needs no new infrastructure, and it ships with #998, which already
-   adds the per-run launch arguments.
-2. **Then use each tool's own sandbox, through agent-handoff's declared
-   commands.** This works where the sandbox is real: Codex on Windows (MXC
-   or its elevated mode), macOS and Linux/WSL2, and Claude Code on macOS and
-   WSL2. The sandbox settings are literals in the manifest, so Access review
-   shows them and asks again. A few settings fix the known holes: deny reads
-   of the home folder, allow the worktree and the toolchain, refuse
-   unsandboxed retries, keep a strict domain allowlist, refuse to run when
-   the sandbox is unavailable, and ignore the repository's own agent
-   settings and MCP files.
-3. **Revisit an Ajour-owned boundary later.** In that design, the broker
-   starts the whole tool inside MXC on Windows, Seatbelt on macOS, or
-   bubblewrap on Linux, behind Ajour's own egress proxy. It is worth
-   building when Claude Code on Windows matters before Anthropic ships its
-   announced MXC support, or when Ajour wants one policy across every tool.
-   It is the largest build and needs its own ADR.
+Alex asked for one sandbox that works the same everywhere, such as
+containers, and asked about Podman. This recommendation follows that
+direction (2026-12-02).
 
-A dedicated WSL distribution, or Docker Sandboxes (`sbx`), gives a stronger
-wall on Windows Home today. Each costs the user a setup they have to choose:
-the tools signed in inside the distribution or VM, and its own toolchains.
-Offer one as an opt-in, not as the default.
+1. **The floor: reads only, until a container is ready.** A run builds or
+   runs the pull request's code only inside a review container that Ajour
+   started. Without one, it reads only, and a prompt instruction doesn't
+   count as a sandbox:
+   - Claude Code starts with `--tools Read,Grep,Glob`, as Deck's asks
+     already do. It has no Bash, so nothing runs, whatever the pull
+     request's text says.
+   - Codex starts in its `read-only` sandbox with approval policy `never`.
+   - A review the user starts asks each time between "Read only" (the
+     default) and "Build and test as you", which says plainly that the
+     author's code runs with the user's rights.
+
+   This ships with #998, which already adds the per-run launch arguments.
+2. **The target: review containers on Podman** (option E below). It is one
+   recipe on Windows, macOS and Linux:
+   - Ajour keeps its own Podman machine, which is a VM.
+   - The pull request's code is copied in. The user's clone is never
+     mounted.
+   - The tool runs inside, from an image Ajour chooses, never the
+     repository's Dockerfile or `devcontainer.json`.
+   - The container sits on an internal network whose only way out is
+     Ajour's proxy. The proxy allows the shipped registries, the code host,
+     the model API and Ajour's MCP.
+
+   Podman is free (Apache-2.0), rootless and daemonless. It installs per
+   user on Windows 11 Home over WSL, with no admin rights. Its internal
+   networks are stricter than Docker's: no gateway, and no outside DNS.
+   Docker can come later, with the same `run` flags plus a rule for its
+   gateway.
+3. **Don't build on the tools' own sandboxes or the OS jails** (options B
+   and C). Each OS has its own mechanism: MXC on Windows, Seatbelt on macOS
+   and bubblewrap on Linux. Claude Code has none on native Windows. They
+   stay useful inside the container, as a second layer where a tool
+   supports one.
+
+What the container route costs, and what needs a prototype, is under option
+E. The biggest open point is how a container on Windows reaches Ajour's
+`127.0.0.1` without opening every localhost port to every WSL distribution.
 
 ## What runs today
 
@@ -356,7 +369,7 @@ run without a sandbox does no harm, though it may build nothing.
 - **Cons:** reviews find less without tests, and on Windows that covers
   every Claude Code run.
 
-### B. The tools' own sandboxes, through agent-handoff (recommended next)
+### B. The tools' own sandboxes, through agent-handoff
 
 - **What:** declared review commands with fixed sandbox literals:
   - Claude Code: `--settings` with
@@ -409,7 +422,7 @@ run without a sandbox does no harm, though it may build nothing.
   - Windows Home support for MXC is unverified.
   - It needs a new ADR.
 
-### D. A Linux box: a dedicated WSL distribution or Docker Sandboxes (opt-in)
+### D. A dedicated WSL distribution, or Docker Sandboxes
 
 - **What:** Ajour provisions an "Ajour review" distribution with
   `wsl --import`, automount and interop off, an unprivileged user, and the
@@ -427,6 +440,112 @@ run without a sandbox does no harm, though it may build nothing.
   - agent-handoff would need `wsl.exe` or `sbx` commands, and thread
     tracking would change.
   - macOS needs a different answer anyway.
+
+### E. Review containers on Podman (recommended)
+
+Sources: Podman 6.2.1 (2026-11-24), Podman Desktop 1.31.0, both
+Apache-2.0. The repository moved to
+[podman-container-tools/podman](https://github.com/podman-container-tools/podman):
+- [podman-machine(1)](https://github.com/podman-container-tools/podman/blob/main/docs/source/markdown/podman-machine.1.md)
+- [Windows tutorial](https://github.com/podman-container-tools/podman/blob/main/docs/tutorials/podman-for-windows.md)
+- [v6.0.0 notes](https://github.com/podman-container-tools/podman/releases/tag/v6.0.0)
+- [`--internal`](https://github.com/podman-container-tools/podman/blob/main/docs/source/markdown/options/internal.md)
+- [`--network`](https://github.com/podman-container-tools/podman/blob/main/docs/source/markdown/options/network.md)
+- [WSL machine settings](https://github.com/podman-container-tools/podman/blob/main/pkg/machine/wsl/declares.go)
+- [gvproxy config](https://github.com/containers/gvisor-tap-vsock/blob/main/cmd/gvproxy/config.go)
+- [containers.conf(5)](https://github.com/containers/container-libs/blob/main/common/docs/containers.conf.5.md)
+
+**What Podman gives, per platform**
+
+| | Windows 11 (Home too) | macOS | Linux |
+|---|---|---|---|
+| Where containers run | A Podman machine, which is a WSL distribution in the shared WSL VM. Hyper-V isn't available on Home | A libkrun VM (the default since 6.0). Apple silicon only: 6.0 dropped Intel Macs | Natively, rootless |
+| Install | Per user, no admin. Needs Windows 11 and WSL 2.5.1+ (2.7.5 recommended) | Installer, then `podman machine init` | Distribution package |
+| What the machine sees by default | **All Windows drives at `/mnt/c`, Windows programs runnable, passwordless `sudo`** | **`/Users`, `/private` and `/var/folders` mounted** | — |
+| Reaching the host's `127.0.0.1` | Default WSL networking: no. User-mode networking: all of `127.0.0.1`, and it changes networking for every WSL distribution | gvproxy maps `host.containers.internal` to all of the host's `127.0.0.1` | `--network pasta:-T,<port>` forwards exactly one port |
+| Network allowlist | Not built in. `--internal` networks have no route out, and their DNS answers only container names | Same | Same |
+
+**So Ajour can't use the default machine as the wall.** It needs:
+
+- **Its own machine, locked down.** On Windows: `automount` and `interop`
+  off, and no passwordless `sudo`. On macOS: no volumes. Whether Podman
+  still works with those off is the first thing a prototype must prove.
+- **The code copied in, not mounted.** On the host, Ajour runs
+  `git archive <head>` from the Deck fetch and loads it into a fresh
+  container volume. No `.git` of the user's clone enters, so no hook or
+  config can be planted. Copying also avoids the slow `/mnt/c` file
+  access. Reviews still read the diff through MCP.
+- **An internal network and Ajour's proxy.** The review container joins
+  only an `--internal` network. A small proxy container, Ajour's own, joins
+  that network and the outside one. It allows the shipped registries per
+  ecosystem, the code host and the model API, and forwards Ajour's MCP and
+  nothing else on the host. Docker's internal networks leave the gateway
+  reachable, which is one reason to start with Podman.
+- **Hardened run flags:** `--cap-drop=all`,
+  `--security-opt=no-new-privileges`, `--read-only` with a writable work
+  volume, `--userns=auto`, `--pids-limit`, `--memory`, and Podman 6.0 or
+  later, which fixed CVE-2026-57231 (an image could read host environment
+  variables).
+- **An image Ajour chooses:** a base with the tools' CLIs and common
+  toolchains, or one the user picks per repository. Never the repository's
+  Dockerfile or `devcontainer.json`.
+
+**How it changes the handoff**
+
+- **The run is Ajour's own.** It is a headless `claude -p` or `codex exec`
+  in the container, as the agent runner starts runs. It is no longer a
+  thread in the user's Claude Code, Codex or T3 Code app. Open becomes a
+  terminal that attaches to the container, or the transcript.
+- **T3 Code, VS Code and Copilot can't run in a container this way,** so
+  they keep reads-only reviews.
+- **The broker starts `podman`.** It would be core code, like Deck's git,
+  not a plugin command: Ajour owns the boundary (ADR 0022 is the
+  precedent). It needs an ADR.
+- **The tool has to sign in inside the container.** Anything inside can be
+  read by the author's code, and Anthropic's devcontainer page warns about
+  exactly this. The choices are:
+  1. A separate API key for reviews, with a spend limit.
+  2. Ajour's proxy adds the key to each request, so it never enters the
+     container. That needs the tool to honor a base-URL override, which is
+     unverified.
+  3. Copying the user's own sign-in, which the author's code could steal.
+
+**Pros**
+
+- It is the same design on every platform.
+- It is a VM boundary on Windows and macOS, and a namespace boundary inside
+  it.
+- No secret of the user's is inside, nor Ajour's data folder, and no other
+  loopback port is reachable.
+- The network allowlist is enforced by construction, not by proxy
+  variables.
+- It is free, with no Docker Desktop license.
+
+**Cons**
+
+- It is a large build: the machine setup, the proxy, the image and a new
+  run path.
+- The user installs Podman, and the first image download is large.
+- Each run starts a container, and dependencies install every time unless
+  Ajour keeps a cache volume per repository. A shared cache can carry one
+  pull request's poison into the next.
+- Intel Macs drop out.
+- Reaching Ajour's MCP from the Windows machine without user-mode
+  networking (global) or mirrored mode (global) needs a design of its own.
+  One idea: a relay process Ajour starts inside the machine and talks to
+  over its stdio, bridged to the proxy container through a Unix socket, so
+  no network path to the host exists at all.
+
+**Prototype first, before a spec:**
+
+1. A locked Podman machine on Windows Home: does `podman run` still work
+   with automount, interop and sudo off?
+2. The MCP path from a container to Ajour's API, through the proxy only.
+3. Claude Code and Codex headless in the image: signed in with an API key,
+   reaching only allowed hosts, reviewing through MCP.
+4. `npm ci` and `npm test`, `dotnet test` and `pytest` on a real pull
+   request: start time, install time, and what breaks under the hardened
+   flags.
 
 ## Open questions and what wasn't verified
 
@@ -449,3 +568,11 @@ run without a sandbox does no harm, though it may build nothing.
   environment. Sandboxed commands inherit the environment. Codex leaves
   `*TOKEN*` variables out by default, but Claude Code needs
   `sandbox.credentials.envVars` to do the same.
+- Podman: whether it still works with automount, interop and sudo off in
+  its WSL machine. Whether gvproxy's host mapping can be limited to one
+  port. Whether `--internal` behaves the same inside the WSL and libkrun
+  machines. Container start times, and whether `--userns=auto` breaks
+  writes to the work volume. Whether Claude Code and Codex honor
+  `HTTPS_PROXY` and a base-URL override, for option E's key injection.
+  WSL's own `wslc` containers may be a lighter alternative on Windows,
+  and are unexplored.
