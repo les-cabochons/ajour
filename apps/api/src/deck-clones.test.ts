@@ -104,17 +104,19 @@ const entry = (overrides: Partial<DeckCloneEntry> = {}): DeckCloneEntry => ({
   ...overrides,
 });
 
+// The fixture runs real git several times: on a busy Windows runner, as
+// other git-heavy files run beside it, it can take longer than 10 seconds.
 beforeEach(async () => {
   restoreGit = await useHermeticGit();
   fixture = await deckCloneFixture();
   saved = [];
   kept = [];
-});
+}, 60_000);
 
 afterEach(async () => {
   await fixture.remove();
   await restoreGit();
-});
+}, 60_000);
 
 describe("choosing a clone", { timeout: 30_000 }, () => {
   it("keeps the folder and the remote whose address names the repository", async () => {
