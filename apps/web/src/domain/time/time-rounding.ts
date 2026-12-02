@@ -174,6 +174,16 @@ export function getExactDuration(
   return entry.exactDurationMs ?? entry.durationMs;
 }
 
+/**
+ * A negative entry, a correction: Continue starts a new entry from it rather
+ * than counting on, so its actions read Start.
+ */
+export function isNegativeEntry(
+  entry: Pick<LocalTimesheetEntry, "durationMs" | "exactDurationMs">,
+): boolean {
+  return getExactDuration(entry) < 0;
+}
+
 /** What rounding reads: the user's preferences and the projects' rules. */
 export type TimeRoundingState = {
   userPreferences?: Pick<UserPreferences, "timeRounding">;

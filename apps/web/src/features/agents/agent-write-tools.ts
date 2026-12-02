@@ -31,6 +31,7 @@ import {
 import { getWeekDates } from "@/domain/time/local-date";
 import { getDateLockReason } from "@/domain/time/locked-weeks";
 import { findWorkItemTimer } from "@/domain/time/running-entry";
+import { isNegativeEntry } from "@/domain/time/time-rounding";
 import {
   getLocalProjectDisplayName,
   type LocalAppState,
@@ -168,7 +169,10 @@ export function requireEntry(state: LocalAppState, entryId: string) {
 function entryActions(state: LocalAppState, entry: LocalTimesheetEntry) {
   return getTimeEntryActions(
     getTimeEntryActionState({ isRunning: isEntryRunning(state, entry) }),
-    { lockedReason: getDateLockReason(state, entry.localDate) },
+    {
+      lockedReason: getDateLockReason(state, entry.localDate),
+      isNegative: isNegativeEntry(entry),
+    },
   );
 }
 

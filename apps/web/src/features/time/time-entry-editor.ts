@@ -1,6 +1,7 @@
 import { isValidLocalDate } from "@/domain/time/local-date";
 import {
   formatDurationHoursInput,
+  NEGATIVE_ENTRY_OFF_ERROR,
   readEntryDurationInput,
 } from "@/domain/time/duration";
 
@@ -71,6 +72,9 @@ export const START_OR_ENTER_HOURS_HINT = "Enter hours, or press Start";
 export const START_STOPS_RUNNING_HINT =
   "Enter hours, or press Start. Start stops the running entry.";
 const NON_POSITIVE_DURATION_ERROR = "Enter a positive duration";
+/** Negative entries are on, but the running entry counts up from what it shows. */
+export const RUNNING_ENTRY_NEGATIVE_ERROR =
+  "A running entry can't go below 0:00. Stop it, then add a negative entry.";
 
 /** Seeds the draft shared by every entry editor host. */
 export function createTimeEntryEditorFields(
@@ -187,12 +191,12 @@ export function evaluateTimeEntryEditor(
     isTimerMode: !original && durationMs === 0,
     durationError:
       typedDuration && !typedDuration.ok
-        ? typedDuration.error
-        : original &&
-            !isRunning &&
-            !unchangedDuration &&
-            durationMs !== null &&
-            (durationMs === 0 || (durationMs < 0 && !allowNegative))
+        ? isRunning &&
+          options.allowNegative === true &&
+          typedDuration.error === NEGATIVE_ENTRY_OFF_ERROR
+          ? RUNNING_ENTRY_NEGATIVE_ERROR
+          : typedDuration.error
+        : original && !isRunning && !unchangedDuration && durationMs === 0
           ? NON_POSITIVE_DURATION_ERROR
           : null,
     dateError,

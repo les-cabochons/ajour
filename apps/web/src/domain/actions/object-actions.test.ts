@@ -48,6 +48,14 @@ describe("time entry actions", () => {
     expect(actions.at(-1)).toMatchObject({ id: "delete", destructive: true });
   });
 
+  it("reads Start on a negative entry, which Continue doesn't count on", () => {
+    const actions = getTimeEntryActions("saved", { isNegative: true });
+
+    expect(actions.find((action) => action.id === "continue")?.label).toBe(
+      "Start",
+    );
+  });
+
   it("swaps Continue for Stop and Delete for Discard on a running entry", () => {
     const actions = getTimeEntryActions("running");
 

@@ -24,6 +24,7 @@ import {
   isSubtaskWorkItem,
 } from "@/domain/backlog/work-item-hierarchy";
 import { getDateLockReason } from "@/domain/time/locked-weeks";
+import { isNegativeEntry } from "@/domain/time/time-rounding";
 import { isTimesheetEntryCommitted } from "@/domain/time/timesheet-commit";
 import {
   getLocalProjectDisplayName,
@@ -520,7 +521,7 @@ function focusedSection(input: PaletteInput): PaletteSection | null {
               getTimeEntryActionState({
                 isCommitted: isTimesheetEntryCommitted(entry),
               }),
-              { lockedReason },
+              { lockedReason, isNegative: isNegativeEntry(entry) },
             ),
             (actionId) => ({
               kind: "time-entry",

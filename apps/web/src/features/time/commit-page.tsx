@@ -551,7 +551,8 @@ export function CommitPage({
   const [paceCheckOpen, setPaceCheckOpen] = useState(false);
   const progress =
     summary.targetMs > 0
-      ? Math.min(100, (summary.totalMs / summary.targetMs) * 100)
+      ? // A week of corrections can total below zero: the bar stays empty.
+        Math.max(0, Math.min(100, (summary.totalMs / summary.targetMs) * 100))
       : 100;
 
   function markCommitted() {

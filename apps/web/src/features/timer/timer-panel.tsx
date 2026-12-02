@@ -35,6 +35,7 @@ import {
   type TimeEntryActionId,
 } from "@/domain/actions/object-actions";
 import { formatClockDuration } from "@/domain/time/duration";
+import { isNegativeEntry } from "@/domain/time/time-rounding";
 import { getDateLockReason, isDateLocked } from "@/domain/time/locked-weeks";
 import { isTimesheetEntryCommitted } from "@/domain/time/timesheet-commit";
 import { placeRunningRow } from "@/domain/time/timesheet-entry";
@@ -783,11 +784,9 @@ export function TimerPanel({
                         </TooltipButton>
                       ) : (
                         <TooltipButton
-                          label={
-                            currentTimer
-                              ? "Continue and stop the running entry"
-                              : "Continue"
-                          }
+                          label={`${isNegativeEntry(entry) ? "Start" : "Continue"}${
+                            currentTimer ? " and stop the running entry" : ""
+                          }`}
                           shortcut="entry.continue"
                           data-no-entry-drag="true"
                           render={

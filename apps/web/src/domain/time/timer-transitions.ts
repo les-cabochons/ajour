@@ -14,6 +14,7 @@ import {
 import { formatLocalDateFromTimestamp } from "@/domain/time/duration";
 import {
   getExactDuration,
+  isNegativeEntry,
   roundEntryTime,
   withEntryTime,
 } from "@/domain/time/time-rounding";
@@ -298,7 +299,7 @@ export function continueTimesheetEntry(
     taskId: entry.taskId,
     note: entry.note,
   };
-  if (entry.localDate !== today || getExactDuration(entry) < 0) {
+  if (entry.localDate !== today || isNegativeEntry(entry)) {
     return startTimer(state, sharedFields, today, factories);
   }
 

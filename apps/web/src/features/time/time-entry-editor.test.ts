@@ -5,6 +5,7 @@ import {
   commitTimeEntryDraft,
   createTimeEntryEditorFields,
   enterPressesPrimaryAction,
+  RUNNING_ENTRY_NEGATIVE_ERROR,
   evaluateTimeEntryEditor,
   getTimeEntryPrimaryAction,
 } from "./time-entry-editor";
@@ -560,6 +561,8 @@ describe("negative entries in the entry editor", () => {
       },
     );
     expect(running.canSave).toBe(false);
+    // The setting is on, so the message doesn't send the user to Settings.
+    expect(running.durationError).toBe(RUNNING_ENTRY_NEGATIVE_ERROR);
   });
 
   it("keeps a saved negative entry's hours when only its note changes", () => {
