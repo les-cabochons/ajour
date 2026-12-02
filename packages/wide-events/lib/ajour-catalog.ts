@@ -3625,7 +3625,7 @@ export const catalog = defineCatalog({
           >(),
           clone_failure: operational<DeckCloneFact>(),
           size_bytes: operational<number>(),
-          duration_ms: operational<number>(),
+          clone_ms: operational<number>(),
         },
       },
     },

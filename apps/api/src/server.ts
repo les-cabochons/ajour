@@ -2069,7 +2069,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             ...("failure" in event ? { clone_failure: event.failure } : {}),
             ...("sizeBytes" in event ? { size_bytes: event.sizeBytes } : {}),
             ...("durationMs" in event && event.durationMs !== undefined
-              ? { duration_ms: event.durationMs }
+              ? { clone_ms: event.durationMs }
               : {}),
           },
         })
