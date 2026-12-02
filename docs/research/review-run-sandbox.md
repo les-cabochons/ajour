@@ -486,9 +486,10 @@ Apache-2.0. The repository moved to
   volume, `--userns=auto`, `--pids-limit`, `--memory`, and Podman 6.0 or
   later, which fixed CVE-2026-57231 (an image could read host environment
   variables).
-- **An image Ajour chooses:** a base with the tools' CLIs and common
-  toolchains, or one the user picks per repository. Never the repository's
-  Dockerfile or `devcontainer.json`.
+- **One base image, owned by Ajour:** Debian, the usual build
+  dependencies, the tools' CLIs (`claude`, `codex`, `t3`) and `mise`. Never
+  the repository's Dockerfile or `devcontainer.json`. See "Toolchains per
+  repository" below.
 
 **How it changes the handoff**
 
@@ -535,20 +536,31 @@ Apache-2.0. The repository moved to
   the macOS keychain or a credentials file, so a long-lived token from
   `claude setup-token`, passed as `CLAUDE_CODE_OAUTH_TOKEN`, may be easier
   to copy. Both are unverified.
-- **The image is built per repository by an agent (Alex, 2026-12-02).**
-  1. A prepare step reads the repository's manifests (`package.json`,
-     `*.csproj`, `pyproject.toml`, `rust-toolchain.toml`…) and writes a
-     Containerfile from Ajour's base image.
-  2. `podman build` builds it inside the locked machine, behind the same
-     proxy. It never builds on the host, and never from the repository's
-     own Dockerfile or `devcontainer.json`.
+- **Toolchains per repository, installed when the container starts
+  (agreed with Alex, 2026-12-02).** Alex first proposed that an agent
+  build an image per repository. We agreed instead on no separate image
+  step:
+  1. Ajour reads the versions the repository declares, with no agent:
+     `.nvmrc`, `.node-version`, `.python-version`, `.tool-versions`,
+     `global.json`, `rust-toolchain.toml`, and `packageManager` in
+     `package.json`. `mise` installs them in the container.
+  2. The review agent installs anything still missing, such as a system
+     library or an unusual SDK, inside the running container. It has a
+     shell there, sandboxed behind the allowlist.
+  3. Downloaded toolchains are cached by their exact versions. Each review
+     container starts fresh, so one pull request leaves nothing for the
+     next except a toolchain whose version is fixed.
 
-  The recipe comes from files the author controls, so the image is as
-  untrusted as the code. That is acceptable, since it only ever runs in
-  the sandbox. Cache images by the recipe's hash, so a pull request that
-  changes the recipe gets its own image and can't poison the image of a
-  pull request that doesn't. Whether `podman build` can be held to an
-  internal network and the proxy is unverified.
+  An agent writing a Containerfile was rejected for these reasons:
+  - It adds a model turn and an image build and is less repeatable, while
+    the container is already the boundary.
+  - It gives an injection in the repository's files a recipe to steer.
+  - Its output changes from run to run, so caching it does little.
+
+  The allowlist needs the hosts toolchains download from: the Node,
+  Python and .NET download sites and GitHub releases. The pull request
+  chooses which versions get installed, which is acceptable, since they
+  only ever run in the sandbox.
 
 **Pros**
 
@@ -591,8 +603,9 @@ Apache-2.0. The repository moved to
    reaching only allowed hosts and reviewing through MCP.
 4. T3 Code: `t3 serve` in the container, paired from the host, and a
    thread started with `podman exec`.
-5. The prepare step: an agent writes a Containerfile for a real
-   repository, and `podman build` builds it behind the proxy.
+5. Toolchains: a real repository on the base image, with `mise`
+   installing the versions it declares and the agent installing what's
+   missing, all behind the proxy.
 6. `npm ci` and `npm test`, `dotnet test` and `pytest` on a real pull
    request: start time, install time, and what breaks under the hardened
    flags.
