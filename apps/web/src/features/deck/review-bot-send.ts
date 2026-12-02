@@ -26,7 +26,7 @@ import { localStore } from "@/lib/local-store";
 import { mayAlreadyBeThere, writeFailure } from "./finish-review";
 
 /*
- * The review bot's send (#988, ADR 0026): once its thread ended, Ajour
+ * The review bot's send (#988, ADR 0028): once its thread ended, Ajour
  * reads the pull request's facts and its head from the code host, checks the
  * draft review, has the guard read exactly what would go, then checks the
  * draft is unchanged and names the submission in one synchronous step:

@@ -1629,6 +1629,9 @@ describe("agent tools on submitted weeks", () => {
       });
     }
     expect(localStore.snapshot().timers).toEqual([]);
+    expect(
+      await call("edit_entries", { changes: [{ entryId, minutes: 30 }] }),
+    ).toMatchObject({ ok: false, error: expect.stringContaining(reason) });
     // One entry in a submitted week refuses the whole call.
     const created = (await call("create_entry", {
       date: "2026-10-20",
@@ -3285,5 +3288,384 @@ it("bounds task totals and exclusions to selected days before grouping", async (
       nonWorkingDays: { hours: 0, days: [] },
       running: null,
     },
+  });
+});
+
+describe("edit_entries", () => {
+  /** Three saved entries on Acme · Build, on Monday to Wednesday. */
+  async function threeEntries() {
+    const context = await setup();
+    for (const [localDate, note] of [
+      ["2026-10-12", "standup"],
+      ["2026-10-13", "Stand-up"],
+      ["2026-10-14", "daily standup"],
+    ] as const) {
+      context.localStore.saveManualTimeEntry({
+        localDate,
+        projectId: context.project._id,
+        taskId: context.task("Build")._id,
+        note,
+        durationMs: 25 * 60_000,
+      });
+    }
+    context.localStore.addProject({
+      name: "Office",
+      color: "#654321",
+      tasks: [{ name: "Meetings" }],
+    });
+    const internal = context.localStore
+      .snapshot()
+      .projects.find((candidate) => candidate.name === "Office")!;
+    const ids = context.localStore
+      .snapshot()
+      .timesheetEntries.map((entry) => entry._id);
+    return { ...context, internal, ids };
+  }
+
+  it("changes every entry in one action with one Undo", async () => {
+    const { call, localStore, internal, ids } = await threeEntries();
+    offerUndo.mockClear();
+
+    const result = await call("edit_entries", {
+      changes: ids.map((entryId) => ({
+        entryId,
+        note: "Daily standup",
+        projectId: internal._id,
+        taskId: internal.tasks[0]!._id,
+      })),
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        entries: ids.map((entryId) => ({
+          entryId,
+          note: "Daily standup",
+          projectName: "Office",
+          taskName: "Meetings",
+        })),
+      },
+      activity: { action: "Edited 3 entries", objectTitle: "3 entries" },
+    });
+    expect(offerUndo).toHaveBeenCalledTimes(1);
+    expect(offerUndo.mock.calls[0]![1].title).toBe(
+      "Claude Code: Edited 3 entries",
+    );
+    const token = offerUndo.mock.calls[0]![0] as string;
+    expect(localStore.undo(token)).toBe("restored");
+    expect(
+      localStore.snapshot().timesheetEntries.map((entry) => entry.note),
+    ).toEqual(["standup", "Stand-up", "daily standup"]);
+  });
+
+  it("drops the old task when a change moves an entry to another project", async () => {
+    const { call, localStore, internal, ids } = await threeEntries();
+    expect(
+      await call("edit_entries", {
+        changes: [{ entryId: ids[0], projectId: internal._id }],
+      }),
+    ).toMatchObject({ ok: true });
+    const moved = localStore
+      .snapshot()
+      .timesheetEntries.find((entry) => entry._id === ids[0])!;
+    expect(moved).toMatchObject({ projectId: internal._id });
+    expect(moved.taskId).toBeUndefined();
+  });
+
+  it("refuses the whole call, naming the entry, when one change can't apply", async () => {
+    const { call, localStore, project, internal, ids } = await threeEntries();
+    const before = localStore.snapshot().timesheetEntries;
+    for (const [change, reason] of [
+      [{ entryId: "missing", note: "x" }, "No entry has the id missing"],
+      [{ entryId: ids[1]!, projectId: "nope" }, "No project has the id nope"],
+      [
+        {
+          entryId: ids[1]!,
+          taskId: project.tasks[0]!._id,
+          projectId: internal._id,
+        },
+        "has no task with the id",
+      ],
+    ] as const) {
+      const result = await call("edit_entries", {
+        changes: [{ entryId: ids[0], note: "First" }, change],
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(reason),
+      });
+      expect((result as { error: string }).error).toContain(
+        `entry ${change.entryId} can't change`,
+      );
+    }
+    expect(localStore.snapshot().timesheetEntries).toEqual(before);
+  });
+
+  it("refuses the running entry and an entry listed twice", async () => {
+    const { call, localStore, ids } = await threeEntries();
+    expect(
+      await call("edit_entries", {
+        changes: [
+          { entryId: ids[0], note: "a" },
+          { entryId: ids[0], note: "b" },
+        ],
+      }),
+    ).toMatchObject({ ok: false, error: expect.stringContaining("once") });
+    const { todayIsoDate } = await import("@/lib/utils");
+    localStore.saveManualTimeEntry({
+      localDate: todayIsoDate(),
+      durationMs: 60_000,
+    });
+    const today = localStore
+      .snapshot()
+      .timesheetEntries.find((entry) => !ids.includes(entry._id))!;
+    localStore.continueTimesheetEntry(today._id);
+    expect(
+      await call("edit_entries", {
+        changes: [{ entryId: today._id, note: "x" }],
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("Use edit_running_entry"),
+    });
+  });
+});
+
+describe("a timesheet chat's writes", () => {
+  const turn = { turnId: "turn-1", conversationId: "conv-1" };
+
+  it("sends the chat a receipt of the entries a write changed, with its Undo", async () => {
+    const { localStore, project, task } = await setup();
+    const { runAgentToolCall } =
+      await import("@/features/agents/agent-tool-runner");
+    const { watchAgentTurn } = await import("@/lib/agent-turns");
+    for (const note of ["standup", "Planning"]) {
+      localStore.saveManualTimeEntry({
+        localDate: "2026-10-13",
+        projectId: project._id,
+        taskId: task("Build")._id,
+        note,
+        durationMs: 25 * 60_000,
+      });
+    }
+    const first = localStore
+      .snapshot()
+      .timesheetEntries.find((entry) => entry.note === "standup")!;
+    const events: unknown[] = [];
+    watchAgentTurn("turn-1", (event) => events.push(event));
+
+    const result = await runAgentToolCall({
+      requestId: "req-7",
+      tool: "edit_entries",
+      input: { changes: [{ entryId: first._id, note: "Daily standup" }] },
+      client,
+      turn,
+    });
+
+    expect(result).toMatchObject({ ok: true });
+    expect(events).toEqual([
+      {
+        type: "action",
+        ...turn,
+        action: {
+          id: "req-7",
+          kind: "timesheet",
+          text: "Edited 1 entry",
+          entryCount: 1,
+          entries: [
+            {
+              entryId: first._id,
+              before: {
+                date: "2026-10-13",
+                note: "standup",
+                label: "Acme / Build",
+                minutes: 25,
+              },
+              after: {
+                date: "2026-10-13",
+                note: "Daily standup",
+                label: "Acme / Build",
+                minutes: 25,
+              },
+            },
+          ],
+          undoToken: (result as { output: { undoToken: string } }).output
+            .undoToken,
+        },
+      },
+    ]);
+  });
+
+  it("gives another write its line alone, and tells no chat of a call without a turn", async () => {
+    const { call, localStore } = await setup();
+    const { runAgentToolCall } =
+      await import("@/features/agents/agent-tool-runner");
+    const { watchAgentTurn } = await import("@/lib/agent-turns");
+    const events: { action?: unknown }[] = [];
+    watchAgentTurn("turn-1", (event) => events.push(event as never));
+
+    await call("start_timer", {});
+    expect(events).toEqual([]);
+    await runAgentToolCall({
+      requestId: "req-8",
+      tool: "discard_timer",
+      input: {},
+      client,
+      turn,
+    });
+    expect(localStore.snapshot().timers).toEqual([]);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.action).toMatchObject({
+      id: "req-8",
+      kind: "timesheet",
+      text: "Discarded the running entry",
+    });
+  });
+});
+
+describe("create_entries", () => {
+  it("adds every entry in one action with one Undo, in the order asked", async () => {
+    const { call, localStore, project, task } = await setup();
+    offerUndo.mockClear();
+    const result = await call("create_entries", {
+      entries: [
+        {
+          date: "2026-10-14",
+          projectId: project._id,
+          taskId: task("Build")._id,
+          note: "Design review",
+          minutes: 60,
+        },
+        { date: "2026-10-12", projectId: project._id, minutes: 30 },
+      ],
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        entries: [
+          { date: "2026-10-14", note: "Design review", minutes: 60 },
+          { date: "2026-10-12", minutes: 30 },
+        ],
+      },
+      activity: { action: "Added 2 entries", objectTitle: "2 entries" },
+    });
+    expect(offerUndo).toHaveBeenCalledTimes(1);
+    expect(offerUndo.mock.calls[0]![1].title).toBe(
+      "Claude Code: Added 2 entries",
+    );
+    expect(localStore.undo(offerUndo.mock.calls[0]![0] as string)).toBe(
+      "restored",
+    );
+    expect(localStore.snapshot().timesheetEntries).toEqual([]);
+  });
+
+  it("refuses the whole call, naming the entry, when one can't be added", async () => {
+    const { call, localStore, project, task } = await setup();
+    for (const [wanted, reason] of [
+      [{ date: "2026-10-13", projectId: "nope", minutes: 5 }, "No project"],
+      [
+        {
+          date: "2026-10-13",
+          projectId: project._id,
+          taskId: task("Old")._id,
+          minutes: 5,
+        },
+        "",
+      ],
+      [
+        {
+          date: "2026-10-13",
+          projectId: project._id,
+          workItemId: "missing",
+          minutes: 5,
+        },
+        "",
+      ],
+    ] as const) {
+      const result = await call("create_entries", {
+        entries: [
+          { date: "2026-10-12", projectId: project._id, minutes: 30 },
+          wanted,
+        ],
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("Ajour added nothing: entry 2"),
+      });
+      expect((result as { error: string }).error).toContain(reason);
+    }
+    expect(localStore.snapshot().timesheetEntries).toEqual([]);
+  });
+
+  it("sends a chat the new entries as its receipt, by day", async () => {
+    const { localStore, project } = await setup();
+    const { runAgentToolCall } =
+      await import("@/features/agents/agent-tool-runner");
+    const { watchAgentTurn } = await import("@/lib/agent-turns");
+    const events: { action?: { text: string; entries?: unknown[] } }[] = [];
+    watchAgentTurn("turn-create", (event) => events.push(event as never));
+    await runAgentToolCall({
+      requestId: "req-c",
+      tool: "create_entries",
+      input: {
+        entries: [
+          { date: "2026-10-14", projectId: project._id, minutes: 60 },
+          { date: "2026-10-12", projectId: project._id, minutes: 30 },
+        ],
+      },
+      client,
+      turn: { turnId: "turn-create", conversationId: "conv-1" },
+    });
+    expect(localStore.snapshot().timesheetEntries).toHaveLength(2);
+    expect(events[0]!.action).toMatchObject({
+      text: "Added 2 entries",
+      entryCount: 2,
+      entries: [
+        { after: { date: "2026-10-12", minutes: 30, label: "Acme" } },
+        { after: { date: "2026-10-14", minutes: 60 } },
+      ],
+    });
+  });
+});
+
+describe("a timesheet chat's comment on a backlog item", () => {
+  it("shows as the chat's line, with a toast named by the agent alone", async () => {
+    const { localStore } = await setup();
+    const { runAgentToolCall } =
+      await import("@/features/agents/agent-tool-runner");
+    const { watchAgentTurn } = await import("@/lib/agent-turns");
+    const workItemId = importSyncedItem(localStore);
+    fetchPluginsOverview.mockResolvedValue(pluginsOverview("readWrite"));
+    showUndoToast.mockClear();
+    const turn = { turnId: "turn-comment", conversationId: "conv-1" };
+    const events: unknown[] = [];
+    watchAgentTurn(turn.turnId, (event) => events.push(event));
+
+    const result = await runAgentToolCall({
+      requestId: "req-comment",
+      tool: "post_work_item_comment",
+      input: { workItemId, body: "Fixed in 1.2" },
+      client: { id: "chat", name: "Claude Code, timesheet chat" },
+      turn,
+    });
+
+    expect(result).toMatchObject({ ok: true });
+    // Its Undo is the toast's alone, so the chat's line offers none.
+    expect(events).toEqual([
+      {
+        type: "action",
+        ...turn,
+        action: {
+          id: "req-comment",
+          kind: "timesheet",
+          text: "Commented on a backlog item",
+        },
+      },
+    ]);
+    expect(showUndoToast.mock.calls.at(-1)![0].title).toBe(
+      "Claude Code: Commented on a backlog item",
+    );
+    // Dropped, so nothing is left to post after the test.
+    showUndoToast.mock.calls.at(-1)![0].onUndo();
   });
 });

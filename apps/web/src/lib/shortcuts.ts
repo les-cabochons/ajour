@@ -72,6 +72,7 @@ export type ShortcutActionId =
   | "app.settings"
   | "app.toggle-sidebar"
   | "app.command-palette"
+  | "app.agent-panel"
   | "app.shortcuts"
   | "pinned.new-entry"
   | "pinned.start"
@@ -216,6 +217,14 @@ export const SHORTCUTS: readonly ShortcutDefinition[] = [
     label: "Command palette",
     scope: "global",
     keys: [{ key: "k", mod: true }],
+  },
+  // The agent panel's chat about the timesheet. No app or browser key the
+  // web build needs takes Mod+J.
+  {
+    id: "app.agent-panel",
+    label: "Open or close the agent panel",
+    scope: "global",
+    keys: [{ key: "j", mod: true }],
   },
   {
     id: "app.shortcuts",

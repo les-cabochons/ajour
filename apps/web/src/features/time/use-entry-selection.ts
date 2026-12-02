@@ -55,6 +55,7 @@ import { FOCUS_ITEM_SELECTOR } from "@/lib/item-keys";
 import { useLocalProjects, useLocalState } from "@/lib/local-hooks";
 import { isNarrowView } from "@/lib/use-narrow-view";
 import { localStore } from "@/lib/local-store";
+import { publishShownEntrySelection } from "@/lib/shown-entry-selection";
 import { traceCarrier } from "@/lib/wide-events";
 
 const ARROW_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
@@ -169,6 +170,12 @@ export function useEntrySelection({
   function getSelectedEntries() {
     return selectedEntries;
   }
+
+  // The agent panel's composer names the selection in its chip.
+  useEffect(() => {
+    publishShownEntrySelection(selectedEntries.map((entry) => entry._id));
+  }, [selectedEntries]);
+  useEffect(() => () => publishShownEntrySelection([]), []);
 
   /**
    * The entries a drag that starts on `entryId` carries, in reading order: the

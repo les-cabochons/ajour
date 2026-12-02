@@ -249,4 +249,54 @@ describe("a claimed call (#796)", () => {
     ).toBe(true);
     await expect(pending).resolves.toMatchObject({ ok: true });
   });
+
+  it("sends a timesheet chat's call with its turn, and keeps it when MCP turns off (ADR 0025)", async () => {
+    const bridge = new McpBridge();
+    const renderer = fakeStream();
+    bridge.attach(renderer.response);
+    const turn = { turnId: "turn-1", conversationId: "conversation-1" };
+    const chatCall = bridge.call(
+      "edit_entries",
+      { changes: [{ entryId: "e1", note: "Review" }] },
+      client,
+      undefined,
+      undefined,
+      turn,
+    );
+    const userCall = bridge.call("list_projects", {}, client);
+    const [chatId] = renderer.requestIds();
+    const sent = renderer.written
+      .filter((chunk) => chunk.startsWith("event: tool-call"))
+      .map((chunk) => JSON.parse(chunk.split("data: ")[1]!));
+    expect(sent[0]).toMatchObject({ tool: "edit_entries", turn });
+    expect(sent[1]).not.toHaveProperty("turn");
+
+    bridge.failPendingCalls();
+
+    await expect(userCall).rejects.toThrow(BRIDGE_UNAVAILABLE_MESSAGE);
+    expect(
+      bridge.resolve({ requestId: chatId!, ok: true, output: { entries: [] } }),
+    ).toBe(true);
+    await expect(chatCall).resolves.toMatchObject({ ok: true });
+  });
+
+  it("fails a timesheet chat's call when the API stops", async () => {
+    const bridge = new McpBridge();
+    bridge.attach(fakeStream().response);
+    const chatCall = bridge.call(
+      "list_projects",
+      {},
+      client,
+      undefined,
+      undefined,
+      {
+        turnId: "turn-1",
+        conversationId: "conversation-1",
+      },
+    );
+
+    bridge.close();
+
+    await expect(chatCall).rejects.toThrow(BRIDGE_UNAVAILABLE_MESSAGE);
+  });
 });

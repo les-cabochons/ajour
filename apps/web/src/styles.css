@@ -10,6 +10,7 @@
 @import "./styles/settings.css";
 @import "./styles/composer.css";
 @import "./styles/deck.css";
+@import "./styles/agents.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -1994,11 +1995,12 @@
   padding-left: 5rem;
 }
 
-/* The timer dock on one line while the sidebar is off screen. */
+/* The timer dock on one line while the sidebar is off screen, above a
+   page's bottom bar such as the review page's dock. */
 .ajour-floating-dock-desktop {
   position: fixed;
   left: 1rem;
-  bottom: 1rem;
+  bottom: calc(1rem + var(--page-bar-clearance, 0px));
   z-index: 40;
 }
 @media (max-width: 1040px) {

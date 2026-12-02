@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import path from "node:path";
 import type {
   AgentCliId,
@@ -9,6 +16,9 @@ import type {
   AgentTurnEvent,
   CoreAgentTask,
   CoreTaskRunRequest,
+  DeckAgentTask,
+  TimesheetChatContext,
+  TimesheetChatRequest,
 } from "../../../../packages/shared/agent-runs.ts";
 import type { McpClientCreateResponse } from "../../../../packages/shared/agent-tools.ts";
 import type { AjourCatalog } from "../../../../packages/wide-events/catalog.ts";
@@ -17,18 +27,26 @@ import {
   type Unit,
 } from "../../../../packages/wide-events/index.ts";
 import type { ApiEvents } from "../events.ts";
-import type { McpClientPullRequestBinding } from "../storage.ts";
+import type {
+  McpClientPullRequestBinding,
+  McpClientTimesheetChatBinding,
+} from "../storage.ts";
 import type {
   AgentCliAdapter,
   ConversationAdapter,
   ConversationCodec,
   ConversationEvent,
   ConversationInput,
+  TurnImage,
 } from "./adapter.ts";
 import { defaultReadVersion } from "./cli-path.ts";
 import { startCliProcess, type CliProcess } from "./cli-process.ts";
 import { AgentRunError, childEnv, versionOnly } from "./launch.ts";
-import { buildConversationPrompt, buildTurnPrompt } from "./prompts.ts";
+import {
+  buildConversationPrompt,
+  buildTimesheetChatPrompt,
+  buildTurnPrompt,
+} from "./prompts.ts";
 import {
   TurnSlotAbortedError,
   type TurnLease,
@@ -36,13 +54,14 @@ import {
 } from "./turn-slot.ts";
 
 /**
- * The pull request's conversation (#778): one at a time, for one pull
- * request. Its turns run one after another, each holding the app's one agent
- * slot only while it runs, and stream their text to the window. A turn for
- * another pull request replaces the conversation, and so does idleness;
- * coming back continues the provider's conversation. A new head keeps it:
- * the next turn rebinds its tools to that head and tells the agent. See
- * #643, ADR 0021 and docs/research/agent-sessions-for-deck.md.
+ * The agent's conversations (#778): one at a time, about one pull request or
+ * one of the agent panel's timesheet chats. Its turns run one after another,
+ * each holding the app's one agent slot only while it runs, and stream their
+ * text to the window. A turn for another pull request or chat replaces the
+ * conversation, and so does idleness; coming back continues the provider's
+ * conversation. A new head keeps a pull request's: the next turn rebinds its
+ * tools to that head and tells the agent. See #643, ADR 0021, ADR 0025 and
+ * docs/research/agent-sessions-for-deck.md.
  */
 
 /** A conversation with no turn for this long closes. Provisional (#643). */
@@ -51,8 +70,25 @@ export const DEFAULT_CONVERSATION_IDLE_MS = 5 * 60_000;
 export const DEFAULT_TURN_STALL_MS = 10 * 60_000;
 /** How long an interrupted turn has to end before its process is ended. */
 const INTERRUPT_GRACE_MS = 5000;
-/** Pull requests whose provider conversation Ajour remembers, to resume it. */
+/** Pull requests and chats whose provider conversation Ajour remembers, to resume it. */
 const REMEMBERED_SESSIONS = 20;
+
+/** A conversation's work folder, in the temp root. */
+const WORK_FOLDER_PREFIX = "conversation-";
+/** Holds the ID of the process that made the work folder. */
+const OWNER_FILE = "ajour.pid";
+
+/** Whether a process with this ID still runs. */
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // No such process. Any other failure, such as no permission to signal
+    // it, means it exists.
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
 
 export interface AgentConversationsOptions {
   slot: TurnSlot;
@@ -60,7 +96,9 @@ export interface AgentConversationsOptions {
     getAgentRunnerSettings(): Promise<AgentRunnerSettings>;
     createMcpClient(
       name: string,
-      scope: { pullRequest: McpClientPullRequestBinding },
+      scope:
+        | { pullRequest: McpClientPullRequestBinding }
+        | { timesheetChat: McpClientTimesheetChatBinding },
     ): Promise<McpClientCreateResponse>;
     /** Binds a conversation's client to the pull request's new head. */
     rebindMcpClient(
@@ -87,11 +125,12 @@ export interface AgentConversationsOptions {
    * sent, so nothing reaches an agent the user took the repository back
    * from (#791), and a regroup's description and tickets reach only the
    * agent the turn goes to, whichever was picked when it was asked for.
+   * Never asked for a timesheet chat's turn, which needs no Deck consent.
    */
   admits: (
     pullRequest: string,
     cli: AgentCliId,
-    task: CoreAgentTask,
+    task: DeckAgentTask,
   ) => Promise<boolean>;
   /**
    * Why a turn the CLI ended as done failed all the same, or undefined:
@@ -162,8 +201,20 @@ interface Turn {
   id: string;
   task: CoreAgentTask;
   message?: string;
-  /** The head the turn is about. The conversation rebinds to it when it starts. */
-  head: string;
+  /**
+   * The head a pull request turn is about. The conversation rebinds to it
+   * when it starts. A timesheet chat's turn has none.
+   */
+  head?: string;
+  /** What the page showed with a timesheet chat message. */
+  chatContext?: TimesheetChatContext;
+  /**
+   * The images a timesheet chat message carries, held for the turn only:
+   * a resend after a lost history sends them again, and its end drops them.
+   */
+  images?: readonly TurnImage[];
+  /** The folder its images were written to, for a CLI that reads them as files. */
+  imageFolder?: string;
   /** The head the conversation was bound to before this turn, when it changed. */
   headChangedFrom?: string;
   /** The worktree of the user's clone the turn may read, when one is prepared (#795). */
@@ -232,12 +283,70 @@ export interface TurnOptions {
   queued?: (turnId: string) => void;
 }
 
+/**
+ * What a conversation is about: a pull request, its tools bound to one head
+ * at a time, or one of the agent panel's timesheet chats.
+ */
+type ConversationSubject =
+  | { kind: "pull-request"; binding: McpClientPullRequestBinding }
+  | { kind: "timesheet-chat"; binding: McpClientTimesheetChatBinding };
+
+/** A conversation turn's request: a Deck task's, or a timesheet chat message. */
+export type ConversationTurnRequest = CoreTaskRunRequest | TimesheetChatRequest;
+
+/**
+ * The turn running in a conversation, as a call of its client's tools reads
+ * it: a pull request turn with its pull request and head, or a timesheet
+ * chat's with its chat.
+ */
+export type RunningConversationTurn =
+  | {
+      id: string;
+      task: DeckAgentTask;
+      conversationId: string;
+      pullRequest: string;
+      head: string;
+      chat?: undefined;
+    }
+  | {
+      id: string;
+      task: "timesheet.chat";
+      conversationId: string;
+      chat: string;
+      pullRequest?: undefined;
+      head?: undefined;
+    };
+
+/** A file name's extension for each image type a timesheet chat sends. */
+const IMAGE_EXTENSIONS: Readonly<Record<string, string>> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+};
+
+/** Why a turn with images is refused on an agent that can't read them. */
+export function noImagesMessage(label: string) {
+  return `${label} can't read images. Pick another agent in Settings > Agents, or send the message without the image.`;
+}
+
+/** A timesheet chat conversation's key, which no pull request's key can be. */
+function timesheetChatKey(chat: string) {
+  return `timesheet:${chat}`;
+}
+
 interface Conversation {
   id: string;
-  /** Its pull request. A new head keeps the conversation. */
+  /**
+   * Its pull request, or `timesheet:<chat>`. A new head keeps a pull
+   * request's conversation.
+   */
   key: string;
-  /** The pull request, the head its tools are bound to now, and its agent. */
-  binding: McpClientPullRequestBinding;
+  /**
+   * The pull request, the head its tools are bound to now, and its agent; or
+   * its chat and agent.
+   */
+  subject: ConversationSubject;
   adapter: AgentCliAdapter;
   protocol: ConversationAdapter;
   model: string;
@@ -269,26 +378,50 @@ export class AgentConversations {
     { conversation: Conversation; turn: Turn }
   >();
   /**
-   * The provider's conversation per pull request, newest last, with the
-   * head it was last about.
+   * The provider's conversation per pull request or chat, newest last, with
+   * the head a pull request's was last about.
    */
   private readonly sessions = new Map<
     string,
-    { cli: AgentCliId; id: string; head: string }
+    { cli: AgentCliId; id: string; head?: string }
   >();
   private stopping = false;
 
   constructor(options: AgentConversationsOptions) {
     this.options = options;
+    void this.removeLeftoverFolders().catch(() => undefined);
   }
 
   /**
-   * Starts a turn in the pull request's conversation, opening it, or
-   * replacing another pull request's, as needed. Answers at once: the turn
-   * runs, or waits for the slot, and its events stream to the window.
+   * Removes the work folders an Ajour that crashed left in the temp root:
+   * a turn's images may still sit in one (ADR 0025). A folder names the
+   * process that made it, and only one whose process is gone is removed,
+   * so another running Ajour keeps its own.
+   */
+  private async removeLeftoverFolders() {
+    const { tempRoot } = this.options;
+    for (const entry of await readdir(tempRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith(WORK_FOLDER_PREFIX)) {
+        continue;
+      }
+      const folder = path.join(tempRoot, entry.name);
+      const owner = Number(
+        await readFile(path.join(folder, OWNER_FILE), "utf8").catch(() => ""),
+      );
+      if (!Number.isInteger(owner) || owner <= 0 || processAlive(owner)) {
+        continue;
+      }
+      await rm(folder, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Starts a turn in the pull request's or the chat's conversation, opening
+   * it, or replacing another one, as needed. Answers at once: the turn runs,
+   * or waits for the slot, and its events stream to the window.
    */
   async startTurn(
-    request: CoreTaskRunRequest,
+    request: ConversationTurnRequest,
     options: TurnOptions = {},
   ): Promise<AgentTurn> {
     if (this.stopping) {
@@ -304,6 +437,14 @@ export class AgentConversations {
         400,
       );
     }
+    // Refused rather than sent without them: the user asked about them.
+    if (
+      request.task === "timesheet.chat" &&
+      (request.images?.length ?? 0) > 0 &&
+      !adapter.conversation.images
+    ) {
+      throw new AgentRunError(noImagesMessage(adapter.label), 400);
+    }
     const pathValue = await this.options.loginShellPath();
     if (
       !(await this.options.findExecutable(adapter.executableName, pathValue))
@@ -316,9 +457,27 @@ export class AgentConversations {
 
     // No await from here on: the conversation and its turn queue change in
     // one go, so two starts can't both open a conversation.
-    const key = request.pullRequest;
+    const subject: ConversationSubject =
+      request.task === "timesheet.chat"
+        ? {
+            kind: "timesheet-chat",
+            binding: { chat: request.chat, cli: adapter.id },
+          }
+        : {
+            kind: "pull-request",
+            binding: {
+              pullRequest: request.pullRequest,
+              head: request.head,
+              cli: adapter.id,
+            },
+          };
+    const key =
+      request.task === "timesheet.chat"
+        ? timesheetChatKey(request.chat)
+        : request.pullRequest;
     let conversation = this.conversation;
-    // Another pull request, CLI or model replaces it; a new head doesn't.
+    // Another pull request or chat, CLI or model replaces it; a new head
+    // doesn't.
     if (
       conversation &&
       (conversation.key !== key ||
@@ -329,7 +488,8 @@ export class AgentConversations {
       conversation = null;
     }
     conversation ??= this.open(
-      { pullRequest: request.pullRequest, head: request.head, cli: adapter.id },
+      key,
+      subject,
       adapter,
       adapter.conversation,
       settings,
@@ -348,8 +508,9 @@ export class AgentConversations {
       id: turn.id,
       conversationId: conversation.id,
       task: request.task,
-      pullRequest: request.pullRequest,
-      head: request.head,
+      ...(request.task === "timesheet.chat"
+        ? { chat: request.chat }
+        : { pullRequest: request.pullRequest, head: request.head }),
       state: free ? "running" : "waiting",
     };
   }
@@ -371,15 +532,7 @@ export class AgentConversations {
    * of. Undefined between turns, once the turn is being stopped, and for
    * any other client.
    */
-  runningTurnOf(clientId: string):
-    | {
-        id: string;
-        task: CoreAgentTask;
-        pullRequest: string;
-        head: string;
-        conversationId: string;
-      }
-    | undefined {
+  runningTurnOf(clientId: string): RunningConversationTurn | undefined {
     const { conversation } = this;
     if (!conversation || conversation.closing) return undefined;
     if (conversation.client?.id !== clientId) return undefined;
@@ -389,11 +542,22 @@ export class AgentConversations {
     // CLI ends: its calls aren't part of it any more. A completed one still
     // is, so a guide turn's late call hears its guide is saved.
     if (turn.stopReason && turn.stopReason !== "completed") return undefined;
+    const { subject } = conversation;
+    if (subject.kind === "timesheet-chat") {
+      if (turn.task !== "timesheet.chat") return undefined;
+      return {
+        id: turn.id,
+        task: turn.task,
+        conversationId: conversation.id,
+        chat: subject.binding.chat,
+      };
+    }
+    if (turn.task === "timesheet.chat") return undefined;
     return {
       id: turn.id,
       task: turn.task,
-      pullRequest: conversation.key,
-      head: conversation.binding.head,
+      pullRequest: subject.binding.pullRequest,
+      head: subject.binding.head,
       conversationId: conversation.id,
     };
   }
@@ -413,11 +577,18 @@ export class AgentConversations {
   /**
    * Closes the conversation when its pull request is one of `pullRequest`'s:
    * its running turn and those queued behind it stop, and its client is
-   * revoked. Revoking a repository does this (#791).
+   * revoked. Revoking a repository does this (#791). A timesheet chat's
+   * conversation is never one.
    */
   closeWhere(pullRequest: (key: string) => boolean): boolean {
     const { conversation } = this;
-    if (!conversation || !pullRequest(conversation.key)) return false;
+    if (
+      !conversation ||
+      conversation.subject.kind !== "pull-request" ||
+      !pullRequest(conversation.key)
+    ) {
+      return false;
+    }
     this.close(conversation, "revoked");
     return true;
   }
@@ -430,7 +601,8 @@ export class AgentConversations {
   }
 
   private open(
-    binding: McpClientPullRequestBinding,
+    key: string,
+    subject: ConversationSubject,
     adapter: AgentCliAdapter,
     protocol: ConversationAdapter,
     settings: AgentRunnerSettings,
@@ -448,7 +620,6 @@ export class AgentConversations {
         conversation_mode: protocol.mode,
       },
     });
-    const key = binding.pullRequest;
     const remembered = this.sessions.get(key);
     const resumes = remembered?.cli === adapter.id;
     const conversation: Conversation = {
@@ -456,7 +627,15 @@ export class AgentConversations {
       key,
       // A resumed conversation starts at the head it was about, so its
       // first turn rebinds it and tells the agent when the head moved.
-      binding: resumes ? { ...binding, head: remembered.head } : binding,
+      subject:
+        resumes &&
+        subject.kind === "pull-request" &&
+        remembered.head !== undefined
+          ? {
+              kind: "pull-request",
+              binding: { ...subject.binding, head: remembered.head },
+            }
+          : subject,
       adapter,
       protocol,
       model: settings.model,
@@ -474,7 +653,7 @@ export class AgentConversations {
 
   private addTurn(
     conversation: Conversation,
-    request: CoreTaskRunRequest,
+    request: ConversationTurnRequest,
     options: TurnOptions,
   ) {
     clearTimeout(conversation.idleTimer);
@@ -492,8 +671,21 @@ export class AgentConversations {
         conversation_id: conversation.id,
         task: request.task,
         cli: conversation.adapter.id,
+        // How many, never what they show.
+        ...(request.task === "timesheet.chat" && request.images?.length
+          ? { image_count: request.images.length }
+          : {}),
       },
     });
+    // The window shows earlier answers of this chat, but Ajour holds no
+    // conversation to resume for it, as after a restart or once other
+    // chats took its place: the agent starts over, and the turn says so.
+    const startsOver =
+      request.task === "timesheet.chat" &&
+      request.continues === true &&
+      conversation.providerSession === undefined &&
+      conversation.turnCount === 0;
+    if (startsOver) unit.set({ agent: { history_lost: true } });
     let finish!: (ending: TurnEnding) => void;
     const ended = new Promise<TurnEnding>((resolve) => {
       finish = resolve;
@@ -502,7 +694,12 @@ export class AgentConversations {
       id,
       task: request.task,
       ...(request.message === undefined ? {} : { message: request.message }),
-      head: request.head,
+      ...(request.task === "timesheet.chat"
+        ? {
+            ...(request.context ? { chatContext: request.context } : {}),
+            ...(request.images?.length ? { images: request.images } : {}),
+          }
+        : { head: request.head }),
       ...(options.readRoot && conversation.protocol.readsFiles
         ? { readRoot: options.readRoot }
         : {}),
@@ -513,7 +710,7 @@ export class AgentConversations {
       textPieces: 0,
       toolCalls: 0,
       interrupting: false,
-      historyLost: false,
+      historyLost: startsOver,
       ended,
       settled: false,
       finish: (ending) => {
@@ -610,9 +807,12 @@ export class AgentConversations {
   /**
    * Whether the user still allows the pull request's repository with the
    * conversation's agent. Not allowed, the turn fails and the conversation
-   * closes, so no turn queued behind it is sent either.
+   * closes, so no turn queued behind it is sent either. A timesheet chat's
+   * turn needs no Deck consent: it reaches what a client the user creates
+   * does (ADR 0025).
    */
   private async admitted(conversation: Conversation, turn: Turn) {
+    if (turn.task === "timesheet.chat") return true;
     if (
       await this.options.admits(
         conversation.key,
@@ -643,9 +843,14 @@ export class AgentConversations {
     let step: LaunchStep = "find_executable";
     try {
       if (!(await this.admitted(conversation, turn)) || turn.settled) return;
-      if (turn.head !== conversation.binding.head) {
+      const { subject } = conversation;
+      if (
+        subject.kind === "pull-request" &&
+        turn.head !== undefined &&
+        turn.head !== subject.binding.head
+      ) {
         step = "rebind_client";
-        await this.rebind(conversation, turn);
+        await this.rebind(conversation, subject, turn.head, turn);
       }
       const running = conversation.process;
       if (running && !running.ending && running.readRoot !== turn.readRoot) {
@@ -668,7 +873,7 @@ export class AgentConversations {
           (next) => {
             step = next;
           },
-          turn.readRoot,
+          turn,
         );
         // The turn was stopped while the process started. A closing
         // conversation ends it, and so does a per-turn process, which would
@@ -690,20 +895,33 @@ export class AgentConversations {
       const { process: cli } = conversation;
       if (!cli || turn.settled || conversation.closing) return;
       turn.process = cli;
+      const refusal = turn.images?.length
+        ? cli.codec.refusesImages?.()
+        : undefined;
+      if (refusal) {
+        turn.finish({
+          outcome: "failed",
+          message: refusal,
+          reason: "cli_failed",
+        });
+        return;
+      }
       cli.proc.write(
         cli.codec.sendTurn(
           buildTurnPrompt(turn.task, turn.message, {
-            ...(turn.headChangedFrom
-              ? {
-                  headChange: {
-                    from: turn.headChangedFrom,
-                    to: conversation.binding.head,
-                  },
-                }
+            ...(turn.headChangedFrom && turn.head
+              ? { headChange: { from: turn.headChangedFrom, to: turn.head } }
               : {}),
             ...(turn.historyLost ? { historyLost: true } : {}),
             ...(turn.readRoot ? { readRoot: turn.readRoot } : {}),
+            ...(turn.task === "timesheet.chat"
+              ? {
+                  chat: turn.chatContext ?? {},
+                  imageCount: turn.images?.length ?? 0,
+                }
+              : {}),
           }),
+          conversation.protocol.images === "message" ? turn.images : undefined,
         ),
       );
       if (conversation.protocol.mode === "per-turn") cli.proc.endInput();
@@ -719,12 +937,17 @@ export class AgentConversations {
     }
   }
 
-  /** Binds the conversation, and its client, to the turn's head. */
-  private async rebind(conversation: Conversation, turn: Turn) {
-    const binding = { ...conversation.binding, head: turn.head };
-    turn.headChangedFrom = conversation.binding.head;
+  /** Binds a pull request's conversation, and its client, to the turn's head. */
+  private async rebind(
+    conversation: Conversation,
+    subject: Extract<ConversationSubject, { kind: "pull-request" }>,
+    head: string,
+    turn: Turn,
+  ) {
+    const binding = { ...subject.binding, head };
+    turn.headChangedFrom = subject.binding.head;
     // The binding changes first: a client created later gets the new head.
-    conversation.binding = binding;
+    conversation.subject = { kind: "pull-request", binding };
     conversation.headChangeCount += 1;
     const remembered = this.sessions.get(conversation.key);
     if (remembered) remembered.head = binding.head;
@@ -737,12 +960,17 @@ export class AgentConversations {
     }
   }
 
-  /** Starts the conversation's process, and its client and folder the first time. */
+  /**
+   * Starts the conversation's process for `turn`, and its client and folder
+   * the first time. A CLI that reads a turn's images as files gets them in
+   * a folder of the turn's own.
+   */
   private async launch(
     conversation: Conversation,
     reached: (step: LaunchStep) => void,
-    readRoot: string | undefined,
+    turn: Turn,
   ): Promise<ConversationProcess> {
+    const { readRoot } = turn;
     const { adapter, protocol } = conversation;
     const pathValue = await this.options.loginShellPath();
     const executable = await this.options.findExecutable(
@@ -771,11 +999,16 @@ export class AgentConversations {
         )
         .catch(() => undefined);
     }
+    const { subject } = conversation;
     if (!conversation.client) {
       reached("create_client");
       const created = await this.options.storage.createMcpClient(
-        `${adapter.label}, pull request conversation`,
-        { pullRequest: conversation.binding },
+        subject.kind === "pull-request"
+          ? `${adapter.label}, pull request conversation`
+          : `${adapter.label}, timesheet chat`,
+        subject.kind === "pull-request"
+          ? { pullRequest: subject.binding }
+          : { timesheetChat: subject.binding },
       );
       conversation.client = { id: created.client.id, token: created.token };
       conversation.unit.set({ agent: { client_id: created.client.id } });
@@ -783,8 +1016,32 @@ export class AgentConversations {
     if (!conversation.workDirectory) {
       reached("create_work_folder");
       conversation.workDirectory = await mkdtemp(
-        path.join(this.options.tempRoot, "conversation-"),
+        path.join(this.options.tempRoot, WORK_FOLDER_PREFIX),
       );
+      // Says whose folder it is, for the sweep after a crash.
+      await writeFile(
+        path.join(conversation.workDirectory, OWNER_FILE),
+        String(process.pid),
+      );
+    }
+
+    let imageFiles: string[] | undefined;
+    if (turn.images?.length && protocol.images === "files") {
+      reached("write_files");
+      const folder = path.join(conversation.workDirectory, `images-${turn.id}`);
+      turn.imageFolder = folder;
+      await mkdir(folder, { recursive: true });
+      imageFiles = [];
+      for (const [index, image] of turn.images.entries()) {
+        const file = path.join(
+          folder,
+          `${index + 1}.${IMAGE_EXTENSIONS[image.mediaType] ?? "png"}`,
+        );
+        await writeFile(file, Buffer.from(image.data, "base64"), {
+          mode: 0o600,
+        });
+        imageFiles.push(file);
+      }
     }
 
     reached("build_invocation");
@@ -792,13 +1049,17 @@ export class AgentConversations {
     const input: ConversationInput = {
       executable,
       workDirectory: conversation.workDirectory,
-      prompt: buildConversationPrompt(conversation.binding),
+      prompt:
+        subject.kind === "pull-request"
+          ? buildConversationPrompt(subject.binding)
+          : buildTimesheetChatPrompt(),
       ajourMcpUrl: this.options.ajourMcpUrl,
       model: conversation.model,
       baseEnv: { ...childEnv(process.env), PATH: pathValue },
       token: conversation.client.token,
       ...(resume ? { resume } : {}),
       ...(readRoot ? { readRoot } : {}),
+      ...(imageFiles ? { imageFiles } : {}),
     };
     const invocation = protocol.buildInvocation(input);
 
@@ -1047,10 +1308,13 @@ export class AgentConversations {
 
   private rememberSession(conversation: Conversation, id: string) {
     this.sessions.delete(conversation.key);
+    const { subject } = conversation;
     this.sessions.set(conversation.key, {
       cli: conversation.adapter.id,
       id,
-      head: conversation.binding.head,
+      ...(subject.kind === "pull-request"
+        ? { head: subject.binding.head }
+        : {}),
     });
     if (this.sessions.size > REMEMBERED_SESSIONS) {
       this.sessions.delete(this.sessions.keys().next().value!);
@@ -1109,6 +1373,15 @@ export class AgentConversations {
     reported: TurnEnding,
   ) {
     this.turns.delete(turn.id);
+    // Its images go with it: nothing keeps them past the turn.
+    turn.images = undefined;
+    if (turn.imageFolder) {
+      void rm(turn.imageFolder, {
+        recursive: true,
+        force: true,
+        maxRetries: 3,
+      }).catch(() => undefined);
+    }
     // Ended by Ajour once its task's result was in: done, however it stopped.
     const done: TurnEnding =
       turn.stopReason === "completed" && reported.outcome === "cancelled"

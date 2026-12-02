@@ -24,20 +24,20 @@ const indicator = (
   snapshot: AgentsSnapshot,
   bridgeStatus:
     "connected" | "connecting" | "reconnecting" | "disconnected" = "connected",
-) => getAgentIndicator({ mcpEnabled: true, bridgeStatus, snapshot }).state;
+) => getAgentIndicator({ available: true, bridgeStatus, snapshot }).state;
 
 describe("agent indicator", () => {
-  it("is hidden while MCP is off", () => {
+  it("is hidden while neither MCP nor an agent for the chat is on", () => {
     expect(
       getAgentIndicator({
-        mcpEnabled: false,
+        available: false,
         bridgeStatus: "off",
         snapshot: empty,
       }).state,
     ).toBe("hidden");
   });
 
-  it("is idle when MCP is on and nothing runs", () => {
+  it("is idle when available and nothing runs", () => {
     expect(indicator(empty)).toBe("idle");
   });
 

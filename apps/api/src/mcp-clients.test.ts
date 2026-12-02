@@ -162,6 +162,38 @@ describe("a conversation's client", () => {
     expect((await authenticate(user.token)).kind).toBe("ok");
   });
 
+  it("drops a timesheet chat's client whose chat can't be read, or that names a pull request too (ADR 0025)", async () => {
+    const statePath = await tempStatePath();
+    const chat = { chat: "chat-1", cli: "claude-code" } as const;
+    const create = () =>
+      createMcpClient(
+        new AppApiStorage(statePath),
+        "Claude Code, timesheet chat",
+        {
+          timesheetChat: chat,
+        },
+      );
+    const bound = await create();
+    const damaged = await create();
+    const both = await create();
+    const state = JSON.parse(await readFile(statePath, "utf8"));
+    state.mcp.clients[1].timesheetChat = { chat: 1 };
+    state.mcp.clients[2].pullRequest = binding;
+    await writeFile(statePath, JSON.stringify(state));
+
+    const authenticate = async (token: string) =>
+      authenticateMcpRequest(new AppApiStorage(statePath), `Bearer ${token}`);
+    // Revoked on load, as every conversation client a crash left is.
+    const found = await authenticate(bound.token);
+    expect(found).toMatchObject({
+      kind: "revoked",
+      client: { timesheetChat: chat },
+    });
+    expect(found.kind === "revoked" && found.client.tools).toBeUndefined();
+    expect((await authenticate(damaged.token)).kind).toBe("unknown");
+    expect((await authenticate(both.token)).kind).toBe("unknown");
+  });
+
   it("rebinds to a new head of its own pull request and agent only", async () => {
     const storage = new AppApiStorage(await tempStatePath());
     const created = await createMcpClient(storage, "Claude Code", {

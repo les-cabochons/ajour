@@ -8,13 +8,14 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Handoff } from "@ajour/shared/handoffs";
+import { watchAgentTurn } from "@/lib/agent-turns";
 import { setHandoffs, useHandoffs } from "@/lib/handoffs";
 import { useAgentBridgeState } from "./agent-bridge-state";
 import { AgentBridgeHost } from "./agent-bridge-host";
 
 const { settings, runToolCall, postResult, setVisibility } = vi.hoisted(() => ({
   settings: { enabled: true },
-  runToolCall: vi.fn(async () => ({
+  runToolCall: vi.fn(async (_call: unknown) => ({
     requestId: "call-1",
     ok: true,
     output: null,
@@ -71,7 +72,7 @@ afterEach(() => {
 });
 
 it.each([true, false])(
-  "receives handoffs with MCP enabled=%s and uses the MCP tool route only when enabled",
+  "runs tool calls and hands over turn events with MCP enabled=%s, on the MCP tool route only when enabled",
   async (enabled) => {
     settings.enabled = enabled;
     vi.stubGlobal("EventSource", FakeEventSource);
@@ -88,27 +89,41 @@ it.each([true, false])(
       stream.send("handoffs", [handoff]);
     });
     expect(records.result.current).toEqual([handoff]);
-    expect(bridge.result.current.status).toBe(enabled ? "connected" : "off");
+    expect(bridge.result.current.status).toBe("connected");
     expect(setVisibility).toHaveBeenCalledWith(true);
-    if (enabled) {
-      act(() =>
-        stream.send("tool-call", {
-          requestId: "call-1",
-          tool: "start_timer",
-          input: {},
-          client: { id: "c", name: "Agent" },
-        }),
-      );
-      await waitFor(() =>
-        expect(postResult).toHaveBeenCalledWith({
-          requestId: "call-1",
-          ok: true,
-          output: null,
-        }),
-      );
-      expect(runToolCall).toHaveBeenCalledOnce();
-    } else {
-      expect(runToolCall).not.toHaveBeenCalled();
-    }
+    // A timesheet chat's turn and its client's tool call reach the window
+    // with MCP off too (the agent panel's chat).
+    const turnId = `turn-${enabled}`;
+    const turnEvents: unknown[] = [];
+    const unwatch = watchAgentTurn(turnId, (event) => turnEvents.push(event));
+    act(() => {
+      stream.send("agent-turn", {
+        type: "started",
+        turnId,
+        conversationId: "conv-1",
+      });
+      stream.send("tool-call", {
+        requestId: "call-1",
+        tool: "edit_entries",
+        input: { changes: [{ entryId: "e1", note: "Daily standup" }] },
+        client: { id: "c", name: "Claude Code, timesheet chat" },
+        turn: { turnId, conversationId: "conv-1" },
+      });
+    });
+    unwatch();
+    expect(turnEvents).toEqual([
+      { type: "started", turnId, conversationId: "conv-1" },
+    ]);
+    await waitFor(() =>
+      expect(postResult).toHaveBeenCalledWith({
+        requestId: "call-1",
+        ok: true,
+        output: null,
+      }),
+    );
+    expect(runToolCall).toHaveBeenCalledOnce();
+    expect(runToolCall.mock.calls[0]![0]).toMatchObject({
+      turn: { turnId },
+    });
   },
 );

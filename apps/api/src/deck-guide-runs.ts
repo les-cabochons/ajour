@@ -99,7 +99,7 @@ export interface DeckGuideRunsOptions {
   runningTurnOf(
     clientId: string,
   ):
-    | { id: string; task: CoreAgentTask; pullRequest: string; head: string }
+    | { id: string; task: CoreAgentTask; pullRequest?: string; head?: string }
     | undefined;
   startTurn(request: CoreTaskRunRequest): Promise<AgentTurn>;
   /** Ends a running turn as done once its guide is saved. */

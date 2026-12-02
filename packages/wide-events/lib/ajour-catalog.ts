@@ -451,6 +451,8 @@ export const catalog = defineCatalog({
         "tool_not_declared",
         /** A pull request conversation's client called a tool outside its pull request. */
         "outside_pull_request",
+        /** A timesheet chat's client called a session tool: a chat turn has none (ADR 0025). */
+        "outside_chat",
         /** A pull request conversation's agent asked to merge: Ajour has no such tool (#796). */
         "merge_refused",
         /** In the renderer: the local API refused the window's claim of the call (#796). */
@@ -674,7 +676,11 @@ export const catalog = defineCatalog({
           turn_id: operational(),
           conversation_id: operational(),
           task: operational<
-            "deck.guide" | "deck.ask" | "deck.chat" | "deck.guard"
+            | "deck.guide"
+            | "deck.ask"
+            | "deck.chat"
+            | "deck.guard"
+            | "timesheet.chat"
           >(),
           cli: operational(),
           /** What it waited for, when the slot was busy. */
@@ -686,6 +692,8 @@ export const catalog = defineCatalog({
           history_lost: operational<boolean>(),
           /** Set when the turn rebound the conversation to a new head. */
           head_changed: operational<boolean>(),
+          /** How many images a timesheet chat message carried, never what they show (ADR 0025). */
+          image_count: operational<number>(),
           text_piece_count: operational<number>(),
           tool_call_count: operational<number>(),
           stop_reason: operational<

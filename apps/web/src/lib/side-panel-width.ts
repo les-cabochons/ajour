@@ -27,8 +27,8 @@ function isSidePanelWidthKey(key: string): key is SidePanelWidthKey {
 
 export const SIDE_PANEL_WIDTHS_STORAGE_KEY = "ajour.side-panel-widths";
 export const SIDE_PANEL_DEFAULT_WIDTH = 340;
-/** Pages whose panel starts wider: Deck's chat is 360px (#796). */
-const SIDE_PANEL_DEFAULT_WIDTHS: SidePanelWidths = { deck: 360 };
+/** Pages whose panel starts wider: Deck's chat is 360px (#796), the agent panel 380px. */
+const SIDE_PANEL_DEFAULT_WIDTHS: SidePanelWidths = { agents: 380, deck: 360 };
 
 /** The width a page's panel has until the user drags it. */
 export const defaultSidePanelWidth = (key: SidePanelWidthKey) =>

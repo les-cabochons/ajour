@@ -213,7 +213,7 @@ The user's unsent comments on one pull request, kept by Ajour until the user sub
 _Avoid_: Pending review, unsent comments
 
 **Bot draft**:
-A comment of the draft review that an MCP client added, such as a coding tool reviewing the pull request. It shows the client's name until the user sends it, and is then the user's comment like any other. See ADR 0025.
+A comment of the draft review that an MCP client added, such as a coding tool reviewing the pull request. It shows the client's name until the user sends it, and is then the user's comment like any other. See ADR 0027.
 _Avoid_: Bot comment, AI comment, suggestion (a suggested change is another thing)
 
 **Review handoff**:
@@ -225,7 +225,7 @@ A repository's automatic review handoff: when a review request arrives, Ajour ha
 _Avoid_: Auto-reviewer, reviewer bot
 
 **Review policy**:
-The user's ordered rules that decide what the review bot may send. Ajour enforces each rule's checks and outcome (MAY approve, MUST NOT approve, MUST NOT request changes, MUST NOT send); the bot reads each matching rule's instructions. See ADR 0026.
+The user's ordered rules that decide what the review bot may send. Ajour enforces each rule's checks and outcome (MAY approve, MUST NOT approve, MUST NOT request changes, MUST NOT send); the bot reads each matching rule's instructions. See ADR 0028.
 _Avoid_: Approval rules, branch policy (a code host's own)
 
 **Viewed mark**:
@@ -479,7 +479,7 @@ A program driven by an LLM that uses Ajour through MCP, such as Claude Code or C
 One configured connection for an agent, with its own name and token, such as "Claude Code on this Mac".
 
 **MCP endpoint**:
-The one address on the user's machine through which agents reach Ajour. It answers only agent clients. Until the user turns MCP on, it answers only an agent conversation's own client, which reaches none of the user's data.
+The one address on the user's machine through which agents reach Ajour. It answers only agent clients. Until the user turns MCP on, it answers only an agent conversation's own client: a pull request conversation's, which reaches none of the user's data, or a timesheet chat's, which Ajour creates for the chat the user started (ADR 0025).
 _Avoid_: MCP server (in user-facing text), API
 
 **Agent tool**:
@@ -500,22 +500,26 @@ A task for an agent. A plugin task is one a plugin declares, such as "Enter in W
 One agent task Ajour started: a coding agent CLI with Ajour's and the task's prompts, its own agent client and agent session. Ajour ends the session and revokes the client when the CLI exits.
 
 **Core task**:
-An agent task Ajour itself defines, not a plugin, such as Deck's guide, ask and chat. It runs as an agent turn, without the timesheet rules.
+An agent task Ajour itself defines, not a plugin, such as Deck's guide, ask and chat, or a timesheet chat's message. It runs as an agent turn, without the timesheet rules an agent run follows.
 _Avoid_: Built-in task, Deck run
 
 **Agent conversation**:
-The agent's conversation about one pull request, which its core tasks share one turn after another. Its tools answer for one head at a time: a turn about a new head keeps the conversation and tells the agent the head changed. Ajour holds one at a time, and closes it when a turn comes for another pull request, when the agent or its model changes, or when it is idle. Coming back resumes it.
+The agent's conversation about one pull request, or one timesheet chat, which its core tasks share one turn after another. A pull request's tools answer for one head at a time: a turn about a new head keeps the conversation and tells the agent the head changed. Ajour holds one at a time, and closes it when a turn comes for another pull request or chat, when the agent or its model changes, or when it is idle. Coming back resumes it.
 _Avoid_: Agent session (that is the timesheet's), chat, thread
 
 **Agent turn**:
 One message to an agent conversation and the answer it streams back. Only one agent turn or agent run goes at a time across Ajour; a turn that has to wait says what it waits for, another turn or an agent run, and any turn can be stopped.
 _Avoid_: Run, request, ask (an Ask is one kind of turn)
 
+**Timesheet chat**:
+One chat in the agent panel where the user talks to their agent about their timesheet. Each is its own agent conversation, and each message an agent turn, which may carry images, such as a calendar to fill a week from; Ajour keeps them for that turn only. Its agent has the tools a client the user creates has, without agent sessions, and works with MCP off. A change it makes applies at once, as one action with one Undo. See ADR 0025.
+_Avoid_: Assistant, copilot, Deck chat (that is a pull request's)
+
 **Agent indicator**:
 The corner control that shows whether agents are idle, active, waiting for the user, failed or in error.
 
 **Agent panel**:
-The chat the agent indicator opens, with the agent sessions, their questions and the activity list.
+The panel the agent indicator opens, with the timesheet chats, the agent sessions, their questions and the activity list.
 
 **Repository folder**:
 A folder on this computer that the user associates with an Ajour project. A project can have several. Its stable id resolves to an absolute path in the local API. Paths and the last-used choice never sync with a team. Removing it forgets the association and its worktrees, and leaves files in place.

@@ -1,10 +1,20 @@
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentTurnEvent } from "../../../packages/shared/agent-runs.ts";
+import {
+  readToolInputSchemas,
+  sessionToolInputSchemas,
+  writeToolInputSchemas,
+  type BridgeToolCall,
+} from "../../../packages/shared/agent-tools.ts";
 import { deckPullRequestKey } from "../../../packages/shared/deck.ts";
 import type { AjourEvent } from "../../../packages/wide-events/catalog.ts";
+import type { AgentCliAdapter } from "./agent-runner/adapter.ts";
+import { OPENCODE_NO_IMAGES } from "./agent-runner/adapters/opencode.ts";
 import { createMcpClient } from "./mcp-clients.ts";
 import { AppApiStorage } from "./storage.ts";
 import { windowTokenHeader } from "./test-support/window-token.ts";
@@ -136,6 +146,8 @@ async function startConversationApi(
     killGraceMs?: number;
     cli?: "claude-code" | "codex" | "opencode";
     statePath?: string;
+    /** Claude Code as an adapter that can't take a turn's images. */
+    withoutImages?: boolean;
   } = {},
 ) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ajour-conversation-"));
@@ -156,11 +168,14 @@ async function startConversationApi(
     allowDevelopmentPlugins: true,
     agentCliPath: bin,
     agentCliAdapters: [
-      fakeCliAdapter(
-        options.timesheet ?? [{ exit: 0 }],
-        report,
-        () => mcpUrl,
-        conversation,
+      withoutImages(
+        fakeCliAdapter(
+          options.timesheet ?? [{ exit: 0 }],
+          report,
+          () => mcpUrl,
+          conversation,
+        ),
+        options.withoutImages === true,
       ),
       fakeCodexAdapter(report, () => mcpUrl, conversation),
       fakeOpencodeAdapter(report, () => mcpUrl, conversation),
@@ -215,6 +230,39 @@ async function startConversationApi(
         ...body,
       });
     },
+    /** A message of the agent panel's chat `chat`, as the window sends it. */
+    chat(chat: string, body: Record<string, unknown> = {}) {
+      return apiRequest(api.baseUrl, "/api/agent-runs", {
+        task: "timesheet.chat",
+        chat,
+        message: "Rename these notes to Review.",
+        ...body,
+      });
+    },
+    /** The tool calls the bridge handed the window, in order. */
+    toolCalls(): BridgeToolCall[] {
+      return stream.events
+        .filter((event) => event.event === "tool-call")
+        .map((event) => event.data as BridgeToolCall);
+    },
+    /** Answers each tool call the bridge hands the window with `output`. */
+    answerToolCalls(output: (call: BridgeToolCall) => unknown) {
+      const answered = new Set<string>();
+      const timer = setInterval(() => {
+        for (const event of stream.events) {
+          if (event.event !== "tool-call") continue;
+          const call = event.data as BridgeToolCall;
+          if (answered.has(call.requestId)) continue;
+          answered.add(call.requestId);
+          void apiRequest(api.baseUrl, "/api/mcp/bridge/results", {
+            requestId: call.requestId,
+            ok: true,
+            output: output(call),
+          });
+        }
+      }, 10);
+      running.push(() => clearInterval(timer));
+    },
     startTimesheetTask() {
       return apiRequest(api.baseUrl, "/api/agent-runs", {
         pluginId: "ajp-workday-agent",
@@ -252,11 +300,38 @@ async function startConversationApi(
         (line): line is Launch => typeof line.pid === "number",
       );
     },
-    /** Each turn the fake CLI read on stdin, in order. */
+    /** Each turn the fake CLI read on stdin, in order: its text. */
     async turnsRead(): Promise<string[]> {
       return (await reportLines())
         .filter((line) => line.stdin?.type === "user")
-        .map((line) => String(line.stdin.message.content));
+        .map((line) => {
+          const { content } = line.stdin.message;
+          return Array.isArray(content)
+            ? content
+                .filter((block: { type: string }) => block.type === "text")
+                .map((block: { text: string }) => block.text)
+                .join("")
+            : String(content);
+        });
+    },
+    /** The image blocks of each turn the fake CLI read on stdin, in order. */
+    async imagesRead(): Promise<unknown[][]> {
+      return (await reportLines())
+        .filter((line) => line.stdin?.type === "user")
+        .map((line) => {
+          const { content } = line.stdin.message;
+          return Array.isArray(content)
+            ? content.filter(
+                (block: { type: string }) => block.type === "image",
+              )
+            : [];
+        });
+    },
+    /** What the fake CLI reported under `key`, in order. */
+    async reported(key: string): Promise<unknown[]> {
+      return (await reportLines()).flatMap((line) =>
+        line[key] === undefined ? [] : [line[key]],
+      );
     },
     /** Each turn a Codex process read on stdin, in order. */
     async codexTurnsRead(): Promise<string[]> {
@@ -292,6 +367,13 @@ async function startConversationApi(
       );
     },
   };
+}
+
+/** The adapter, or one whose conversation can't take a turn's images. */
+function withoutImages(adapter: AgentCliAdapter, strip: boolean) {
+  if (!strip) return adapter;
+  const { images: _images, ...conversation } = adapter.conversation;
+  return { ...adapter, conversation };
 }
 
 const named = (events: AjourEvent[], name: string) =>
@@ -1990,6 +2072,467 @@ describe("a plugin task waiting behind a turn", () => {
   );
 });
 
+describe("a timesheet chat's conversation (ADR 0025)", () => {
+  const CONTEXT = {
+    today: "2026-11-25",
+    weekOf: "2026-11-23",
+    selectedEntryIds: ["entry-1", "entry-2"],
+  };
+
+  it(
+    "runs with MCP off and no Deck consent, with the page's context in its turn",
+    { timeout: 20_000 },
+    async () => {
+      const api = await startConversationApi(() => [
+        ...answer("Done."),
+        { readTurn: true },
+      ]);
+
+      const started = await api.chat("chat-1", { context: CONTEXT });
+
+      expect(started.status).toBe(201);
+      expect(started.body).toMatchObject({
+        task: "timesheet.chat",
+        chat: "chat-1",
+        state: "running",
+      });
+      expect(started.body).not.toHaveProperty("pullRequest");
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === started.body.id && event.outcome === "done",
+      );
+      const [read] = await api.turnsRead();
+      expect(read).toContain("Today is 2026-11-25.");
+      expect(read).toContain("The page shows the week of Monday 2026-11-23");
+      expect(read).toContain(
+        'The user selected these entries: entry-1, entry-2. "These" and "the selected entries" mean them.',
+      );
+      expect(read).toContain("Rename these notes to Review.");
+      // Its own client, which Ajour revokes when the conversation closes.
+      expect((await api.clients()).map((client) => client.name)).toEqual([
+        "Claude Code, timesheet chat",
+      ]);
+    },
+  );
+
+  it(
+    "gives its client every data tool and no session tool, and sends its calls with their turn",
+    { timeout: 20_000 },
+    async () => {
+      const api = await startConversationApi(() => [
+        { readTurn: true },
+        { mcp: { method: "tools/list" } },
+        {
+          mcp: {
+            method: "tools/call",
+            params: { name: "get_running_timer", arguments: {} },
+          },
+        },
+        {
+          mcp: {
+            method: "tools/call",
+            params: {
+              name: "begin_session",
+              arguments: { title: "Rename", estimateMinutes: 5 },
+            },
+          },
+        },
+        { result: true },
+        // A call after its turn ended, which nothing the user asked for runs.
+        { wait: 300 },
+        {
+          mcp: {
+            method: "tools/call",
+            params: { name: "get_running_timer", arguments: {} },
+          },
+        },
+        { readTurn: true },
+      ]);
+      api.answerToolCalls(() => ({ running: null }));
+
+      const turn = (await api.chat("chat-1")).body;
+      await api.waitForTurnEvent("ended", (event) => event.turnId === turn.id);
+      await vi.waitFor(async () =>
+        expect(await api.mcpReplies()).toHaveLength(4),
+      );
+
+      const [list, timer, session, late] = await api.mcpReplies();
+      const names = list!.reply.result.tools.map(
+        (tool: { name: string }) => tool.name,
+      );
+      expect([...names].sort()).toEqual(
+        [
+          ...Object.keys(readToolInputSchemas),
+          ...Object.keys(writeToolInputSchemas),
+        ].sort(),
+      );
+      expect(names).toContain("edit_entries");
+      expect(names).toContain("submit_week");
+      for (const tool of Object.keys(sessionToolInputSchemas)) {
+        expect(names).not.toContain(tool);
+      }
+      expect(timer!.reply.result.structuredContent).toEqual({ running: null });
+      expect(api.toolCalls()).toHaveLength(1);
+      expect(api.toolCalls()[0]).toMatchObject({
+        tool: "get_running_timer",
+        turn: { turnId: turn.id, conversationId: turn.conversationId },
+      });
+      expect(session!.reply.result.isError).toBe(true);
+      expect(session!.reply.result.content[0].text).toBe(
+        "A timesheet chat has no agent session, so Ajour refuses begin_session. Answer in your reply instead: the user reads it in the chat. Use only the tools that tools/list returns.",
+      );
+      expect(late!.reply.result.isError).toBe(true);
+      expect(late!.reply.result.content[0].text).toBe(
+        "This chat's turn has ended, so Ajour refuses get_running_timer. Wait for the user's next message.",
+      );
+      expect(
+        named(api.events, "agent_tool.call").map((event) => [
+          event.agent_tool?.name,
+          event.outcome,
+          event.outcome_reason,
+        ]),
+      ).toEqual([
+        ["get_running_timer", "ok", undefined],
+        ["begin_session", "refused", "outside_chat"],
+        ["get_running_timer", "refused", "chat_turn_ended"],
+      ]);
+    },
+  );
+
+  it(
+    "keeps one conversation per chat: another chat replaces it, and coming back resumes it",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(({ index }) => [
+        { session: `s-${index}` },
+        ...answer(`Answer ${index}`),
+        { readTurn: true },
+      ]);
+
+      const turns = [];
+      for (const chat of ["chat-1", "chat-2", "chat-1"]) {
+        const turn = (await api.chat(chat)).body;
+        await api.waitForTurnEvent(
+          "ended",
+          (event) => event.turnId === turn.id && event.outcome === "done",
+        );
+        turns.push(turn);
+      }
+
+      expect(new Set(turns.map((turn) => turn.conversationId)).size).toBe(3);
+      const launches = await api.launches();
+      expect(launches).toHaveLength(3);
+      expect(launches[1]!.argv).not.toContain("--resume");
+      const resume = launches[2]!.argv.indexOf("--resume");
+      expect(launches[2]!.argv[resume + 1]).toBe("s-0");
+    },
+  );
+
+  it(
+    "replaces a pull request's conversation, which resumes when Deck comes back, and the reverse",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(({ index }) => [
+        { session: `s-${index}` },
+        ...answer(`Answer ${index}`),
+        { readTurn: true },
+      ]);
+
+      const deck = (await api.startTurn()).body;
+      await api.waitForTurnEvent("ended", (event) => event.turnId === deck.id);
+      const chat = (await api.chat("chat-1")).body;
+      expect(await api.waitForTurnEvent("conversation-closed")).toEqual({
+        type: "conversation-closed",
+        conversationId: deck.conversationId,
+        reason: "replaced",
+      });
+      await api.waitForTurnEvent("ended", (event) => event.turnId === chat.id);
+      const back = (await api.startTurn()).body;
+      expect(
+        await api.waitForTurnEvent(
+          "conversation-closed",
+          (event) => event.conversationId === chat.conversationId,
+        ),
+      ).toMatchObject({ reason: "replaced" });
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === back.id && event.outcome === "done",
+      );
+
+      expect(back).toMatchObject({ task: "deck.ask", ...PR });
+      const launches = await api.launches();
+      expect(launches).toHaveLength(3);
+      const resume = launches[2]!.argv.indexOf("--resume");
+      expect(launches[2]!.argv[resume + 1]).toBe("s-0");
+      // Each conversation's client went with it.
+      expect((await api.clients()).map((client) => client.name)).toEqual([
+        "Claude Code, pull request conversation",
+      ]);
+    },
+  );
+
+  it(
+    "refuses a chat id the window can't have made",
+    { timeout: 20_000 },
+    async () => {
+      const api = await startConversationApi(() => []);
+
+      const refused = await api.chat("chat 1/../x");
+
+      expect(refused.status).toBe(400);
+      expect(await api.launches()).toEqual([]);
+    },
+  );
+});
+
+describe("a timesheet chat message's images (ADR 0025)", () => {
+  /** A 1x1 PNG, and a JPEG's first bytes: what the agent must get as sent. */
+  const PNG = { mediaType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAE=" };
+  const JPEG = { mediaType: "image/jpeg", data: "/9j/4AAQSkZJRgABAQ==" };
+
+  /** No wide event and no turn event holds an image's bytes. */
+  function expectNoImageData(api: {
+    events: AjourEvent[];
+    turnEvents: () => AgentTurnEvent[];
+  }) {
+    const held = JSON.stringify([api.events, api.turnEvents()]);
+    expect(held).not.toContain(PNG.data);
+    expect(held).not.toContain(JPEG.data);
+  }
+
+  it(
+    "sends them to Claude Code as image blocks before the text, and counts them only",
+    { timeout: 20_000 },
+    async () => {
+      const api = await startConversationApi(() => [
+        ...answer("Filled."),
+        { readTurn: true },
+      ]);
+
+      const started = await api.chat("chat-1", {
+        message: "Fill my week from my calendar.",
+        images: [PNG, JPEG],
+      });
+
+      expect(started.status).toBe(201);
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === started.body.id && event.outcome === "done",
+      );
+      expect(await api.imagesRead()).toEqual([
+        [
+          {
+            type: "image",
+            source: { type: "base64", media_type: "image/png", data: PNG.data },
+          },
+          {
+            type: "image",
+            source: {
+              type: "base64",
+              media_type: "image/jpeg",
+              data: JPEG.data,
+            },
+          },
+        ],
+      ]);
+      const [read] = await api.turnsRead();
+      expect(read).toContain("The user attached 2 images to this message.");
+      expect(read).toContain("Fill my week from my calendar.");
+      await vi.waitFor(() =>
+        expect(named(api.events, "agent.turn")).toHaveLength(1),
+      );
+      expect(named(api.events, "agent.turn")[0]!.agent).toMatchObject({
+        task: "timesheet.chat",
+        image_count: 2,
+      });
+      expectNoImageData(api);
+    },
+  );
+
+  it(
+    "sends them again with the turn when the resumed conversation is gone",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(
+        ({ index }) =>
+          index === 1
+            ? [{ resumeFails: true }]
+            : index === 0
+              ? [{ session: "s-0" }, ...answer("First"), { readTurn: true }]
+              : [{ session: "s-2" }, ...answer("Fresh"), { readTurn: true }],
+        { idleMs: 300 },
+      );
+      const first = (await api.chat("chat-1")).body;
+      await api.waitForTurnEvent("ended", (event) => event.turnId === first.id);
+      await api.waitForTurnEvent("conversation-closed");
+
+      const retried = (await api.chat("chat-1", { images: [PNG] })).body;
+
+      expect(
+        await api.waitForTurnEvent(
+          "ended",
+          (event) => event.turnId === retried.id,
+        ),
+      ).toMatchObject({ outcome: "done", historyLost: true });
+      const images = await api.imagesRead();
+      expect(images.at(-1)).toEqual([
+        {
+          type: "image",
+          source: { type: "base64", media_type: "image/png", data: PNG.data },
+        },
+      ]);
+      expect((await api.turnsRead()).at(-1)).toContain(
+        "The user attached 1 image to this message.",
+      );
+      expectNoImageData(api);
+    },
+  );
+
+  it(
+    "gives them to Codex as --image files in the work folder, removed when the turn ends",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(
+        () => [
+          { codexThread: "t-1" },
+          { codexReadTurn: true },
+          { codexMessage: "Filled." },
+          { codexDone: true },
+        ],
+        { cli: "codex" },
+      );
+
+      const turn = (await api.chat("chat-1", { images: [PNG, JPEG] })).body;
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === turn.id && event.outcome === "done",
+      );
+
+      expect(await api.reported("codexImages")).toEqual([
+        [PNG.data, JPEG.data],
+      ]);
+      const [launch] = await api.launches();
+      const files = launch!.argv.flatMap((value, index) =>
+        launch!.argv[index - 1] === "--image" ? [value] : [],
+      );
+      expect(files.map((file) => path.basename(file))).toEqual([
+        "1.png",
+        "2.jpg",
+      ]);
+      expect(path.basename(path.dirname(files[0]!))).toBe(`images-${turn.id}`);
+      await vi.waitFor(async () => {
+        for (const file of files) {
+          await expect(readFile(file)).rejects.toMatchObject({
+            code: "ENOENT",
+          });
+        }
+      });
+      expect((await api.codexTurnsRead())[0]).toContain(
+        "The user attached 2 images to this message.",
+      );
+      expectNoImageData(api);
+    },
+  );
+
+  it(
+    "sends them to OpenCode as ACP image blocks, and fails the turn when its agent can't read them",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(
+        ({ index }) =>
+          index === 0
+            ? [{ acpReadTurn: true }, { acpDone: true }, { acpReadTurn: true }]
+            : [{ acpNoImages: true }, { acpReadTurn: true }],
+        { cli: "opencode" },
+      );
+
+      const first = (await api.chat("chat-1", { images: [PNG] })).body;
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === first.id && event.outcome === "done",
+      );
+      expect(await api.reported("acpImages")).toEqual([
+        [{ type: "image", mimeType: "image/png", data: PNG.data }],
+      ]);
+
+      // Another chat's process, whose agent doesn't advertise images.
+      const second = (await api.chat("chat-2", { images: [PNG] })).body;
+      expect(
+        await api.waitForTurnEvent(
+          "ended",
+          (event) => event.turnId === second.id,
+        ),
+      ).toMatchObject({ outcome: "failed", error: OPENCODE_NO_IMAGES });
+      expect(await api.reported("acpImages")).toHaveLength(1);
+      expectNoImageData(api);
+    },
+  );
+
+  it(
+    "takes the most images a message may carry, and answers a larger body as too large",
+    { timeout: 60_000 },
+    async () => {
+      const api = await startConversationApi(() => [
+        ...answer("Read them."),
+        { readTurn: true },
+      ]);
+      const largest = { mediaType: "image/png", data: "A".repeat(3_000_000) };
+
+      const taken = await api.chat("chat-1", {
+        images: [largest, largest, largest, largest],
+      });
+      expect(taken.status).toBe(201);
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === taken.body.id && event.outcome === "done",
+      );
+
+      const tooLarge = await api.chat("chat-1", {
+        images: [largest, largest, largest, largest],
+        message: "x".repeat(8000),
+        padding: "A".repeat(5_000_000),
+      });
+      expect(tooLarge).toMatchObject({
+        status: 400,
+        body: { error: "JSON request body exceeds 16777216 bytes." },
+      });
+    },
+  );
+
+  it(
+    "refuses a message with images for an agent that can't read them, before anything starts",
+    { timeout: 20_000 },
+    async () => {
+      const api = await startConversationApi(() => [], {
+        withoutImages: true,
+      });
+
+      const refused = await api.chat("chat-1", { images: [PNG] });
+
+      expect(refused).toMatchObject({
+        status: 400,
+        body: {
+          error:
+            "Claude Code can't read images. Pick another agent in Settings > Agents, or send the message without the image.",
+        },
+      });
+      expect(await api.launches()).toEqual([]);
+      // The window reads it from the overview.
+      const overview = await apiRequest(api.baseUrl, "/api/agents");
+      expect(
+        overview.body.clis.map((cli: { id: string; images?: boolean }) => [
+          cli.id,
+          cli.images,
+        ]),
+      ).toEqual([
+        ["claude-code", false],
+        ["codex", true],
+        ["opencode", true],
+      ]);
+    },
+  );
+});
+
 describe("the MCP endpoint with MCP off", () => {
   it(
     "refuses a conversation's own token sent with an Origin, as a page would",
@@ -2015,10 +2558,19 @@ describe("the MCP endpoint with MCP off", () => {
     },
   );
 
-  it(
-    "revokes a conversation client a crash left, which then gets no answer and no agent panel error",
+  it.each([
+    {
+      conversation: "pull request",
+      scope: { pullRequest: { ...PR, cli: "claude-code" as const } },
+    },
+    {
+      conversation: "timesheet chat",
+      scope: { timesheetChat: { chat: "chat-1", cli: "claude-code" as const } },
+    },
+  ])(
+    "revokes a $conversation conversation client a crash left, which then gets no answer and no agent panel error",
     { timeout: 20_000 },
-    async () => {
+    async ({ conversation, scope }) => {
       const root = await mkdtemp(path.join(os.tmpdir(), "ajour-leftover-"));
       running.push(() =>
         rm(root, { recursive: true, force: true, maxRetries: 5 }),
@@ -2026,8 +2578,8 @@ describe("the MCP endpoint with MCP off", () => {
       const statePath = path.join(root, "state.json");
       const leftover = await createMcpClient(
         new AppApiStorage(statePath),
-        "Claude Code, pull request conversation",
-        { pullRequest: { ...PR, cli: "claude-code" } },
+        `Claude Code, ${conversation}`,
+        scope,
       );
 
       const api = await startConversationApi(() => [], { statePath });
@@ -2093,6 +2645,154 @@ describe("the MCP endpoint with MCP off", () => {
             (event.data as { text: string }).text === "After",
         ),
       ).toBe(true);
+    },
+  );
+});
+
+describe("a timesheet chat after Stop, a restart or a crash (ADR 0025)", () => {
+  const claimCall = (
+    api: { baseUrl: string },
+    call: BridgeToolCall,
+  ): Promise<{ status: number; body: any }> =>
+    apiRequest(api.baseUrl, "/api/mcp/bridge/claims", {
+      requestId: call.requestId,
+      turnId: call.claim?.turnId,
+    });
+
+  it(
+    "has the window claim a chat's write, and refuses the claim once the turn stopped",
+    { timeout: 30_000 },
+    async () => {
+      const write = {
+        mcp: {
+          method: "tools/call",
+          params: { name: "stop_timer", arguments: {} },
+        },
+      };
+      const api = await startConversationApi(() => [
+        { readTurn: true },
+        write,
+        write,
+        { result: true },
+      ]);
+
+      const turn = (await api.chat("chat-1")).body;
+      await vi.waitFor(() => expect(api.toolCalls()).toHaveLength(1));
+      const [first] = api.toolCalls();
+      // The write waits for the window's claim, which names its turn.
+      expect(first).toMatchObject({
+        tool: "stop_timer",
+        claim: { turnId: turn.id },
+        turn: { turnId: turn.id },
+      });
+      expect((await claimCall(api, first!)).body).toEqual({ granted: true });
+      await apiRequest(api.baseUrl, "/api/mcp/bridge/results", {
+        requestId: first!.requestId,
+        ok: true,
+        output: { stopped: true, countedMinutes: 5 },
+      });
+
+      // The second write reached the window while its turn ran. The user
+      // presses Stop before the window gets to it: it never runs.
+      await vi.waitFor(() => expect(api.toolCalls()).toHaveLength(2));
+      const second = api.toolCalls()[1]!;
+      expect((await api.cancel(turn.id)).status).toBe(200);
+      expect((await claimCall(api, second)).body).toEqual({
+        granted: false,
+        reason: "chat_turn_ended",
+      });
+      await api.waitForTurnEvent("ended", (event) => event.turnId === turn.id);
+    },
+  );
+
+  it("leaves a chat's reads unclaimed", { timeout: 20_000 }, async () => {
+    const api = await startConversationApi(() => [
+      { readTurn: true },
+      {
+        mcp: {
+          method: "tools/call",
+          params: { name: "get_running_timer", arguments: {} },
+        },
+      },
+      { result: true },
+      { readTurn: true },
+    ]);
+    api.answerToolCalls(() => ({ running: null }));
+
+    const turn = (await api.chat("chat-1")).body;
+    await api.waitForTurnEvent("ended", (event) => event.turnId === turn.id);
+
+    expect(api.toolCalls()).toHaveLength(1);
+    expect(api.toolCalls()[0]).not.toHaveProperty("claim");
+  });
+
+  it(
+    "says the agent starts over when the window's chat continues but no conversation is remembered",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(({ index }) => [
+        { session: `s-${index}` },
+        ...answer(`Answer ${index}`),
+        { readTurn: true },
+      ]);
+
+      // As after a restart: the window shows earlier answers of this chat.
+      const restored = (await api.chat("chat-1", { continues: true })).body;
+      expect(
+        await api.waitForTurnEvent(
+          "ended",
+          (event) => event.turnId === restored.id,
+        ),
+      ).toMatchObject({ outcome: "done", historyLost: true });
+      // The next message continues the conversation Ajour now holds.
+      const next = (await api.chat("chat-1", { continues: true })).body;
+      expect(
+        await api.waitForTurnEvent(
+          "ended",
+          (event) => event.turnId === next.id,
+        ),
+      ).not.toHaveProperty("historyLost");
+      // A chat's first message starts nothing over.
+      const fresh = (await api.chat("chat-2")).body;
+      expect(
+        await api.waitForTurnEvent(
+          "ended",
+          (event) => event.turnId === fresh.id,
+        ),
+      ).not.toHaveProperty("historyLost");
+
+      const [first, second, third] = await api.turnsRead();
+      expect(first).toContain(
+        "Your earlier messages in this conversation could not be restored",
+      );
+      expect(second).not.toContain("could not be restored");
+      expect(third).not.toContain("could not be restored");
+    },
+  );
+
+  it(
+    "removes the work folders a crashed Ajour left, and keeps a running one's",
+    { timeout: 20_000 },
+    async () => {
+      // A process that has ended: its ID names nothing that runs.
+      const ended = spawnSync(process.execPath, ["-e", ""]).pid;
+      const folder = async (owner: string | undefined) => {
+        const made = await mkdtemp(path.join(os.tmpdir(), "conversation-"));
+        running.push(() => rm(made, { recursive: true, force: true }));
+        await mkdir(path.join(made, "images-turn"));
+        await writeFile(path.join(made, "images-turn", "1.png"), "pixels");
+        if (owner) await writeFile(path.join(made, "ajour.pid"), owner);
+        return made;
+      };
+      const crashed = await folder(String(ended));
+      const live = await folder(String(process.pid));
+      const unmarked = await folder(undefined);
+
+      await startConversationApi(() => [{ exit: 0 }]);
+
+      await vi.waitFor(() => expect(existsSync(crashed)).toBe(false));
+      expect(existsSync(live)).toBe(true);
+      expect(existsSync(unmarked)).toBe(true);
     },
   );
 });

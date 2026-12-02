@@ -465,6 +465,29 @@ export interface StoredMcpClient {
    * MCP while MCP is off.
    */
   pullRequest?: McpClientPullRequestBinding;
+  /**
+   * The agent panel chat a timesheet chat conversation's client belongs to.
+   * Such a client has every data tool and the log tools, as a client the
+   * user creates does, but no session tool, and it may use MCP while MCP is
+   * off (ADR 0025).
+   */
+  timesheetChat?: McpClientTimesheetChatBinding;
+}
+
+export interface McpClientTimesheetChatBinding {
+  /** The chat's id, which the window made up. */
+  chat: string;
+  /** The agent the conversation runs, set when its client is created. */
+  cli: AgentCliId;
+}
+
+/**
+ * Whether the client is a conversation's own, which Ajour creates for one
+ * conversation and revokes when it closes, and which may use MCP while MCP
+ * is off.
+ */
+export function isConversationClient(client: StoredMcpClient): boolean {
+  return client.pullRequest !== undefined || client.timesheetChat !== undefined;
 }
 
 export interface McpClientPullRequestBinding {
@@ -509,7 +532,7 @@ function withLeftoverConversationClientsRevoked(
   at: number,
 ): AppApiState {
   const leftover = (client: StoredMcpClient) =>
-    client.pullRequest !== undefined && client.revokedAt === undefined;
+    isConversationClient(client) && client.revokedAt === undefined;
   if (!state.mcp.clients.some(leftover)) return state;
   return {
     ...state,
@@ -523,11 +546,20 @@ function withLeftoverConversationClientsRevoked(
 }
 
 /**
- * A client whose pull request binding can't be read is dropped, never kept
- * without it: that would give it every tool.
+ * A client whose pull request or timesheet chat binding can't be read is
+ * dropped, never kept without it: that would give it every tool, and the
+ * session tools, as a client the user created. So is one with both.
  */
 function hasValidBinding(client: StoredMcpClient): boolean {
-  if (!Object.hasOwn(client, "pullRequest")) return true;
+  const boundToPullRequest = Object.hasOwn(client, "pullRequest");
+  const boundToChat = Object.hasOwn(client, "timesheetChat");
+  if (boundToPullRequest && boundToChat) return false;
+  if (boundToChat) {
+    const binding = (client as { timesheetChat: unknown }).timesheetChat as
+      Partial<McpClientTimesheetChatBinding> | null | undefined;
+    return typeof binding?.chat === "string";
+  }
+  if (!boundToPullRequest) return true;
   const binding = (client as { pullRequest: unknown }).pullRequest as
     Partial<McpClientPullRequestBinding> | null | undefined;
   return (

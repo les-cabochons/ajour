@@ -30,7 +30,8 @@
 // Codex's per-turn process speaks `exec --json`: { "codexThread": "<id>" }
 // prints thread.started with that ID, or the one `exec resume` names;
 // { "codexReadTurn": true } reads stdin to its end and reports it as
-// { codexTurn }; { "codexMessage": "<text>" } prints a completed agent
+// { codexTurn }, with the base64 of each `--image` file it was started with
+// as { codexImages }; { "codexMessage": "<text>" } prints a completed agent
 // message; { "codexDone": true } completes the turn, and
 // { "codexDone": "<message>" } fails it.
 //
@@ -41,11 +42,13 @@
 // fails session/new, and { "acpHoldSession": true } answers neither, as a
 // session that takes long to open. { "acpReadTurn": true }
 // waits for the next session/prompt and reports its text as { acpTurn }, and
+// its image blocks as { acpImages }, and
 // exits 0 once stdin ends; { "acpStream": ["Hel", "lo"] } sends each piece as
 // a message chunk; { "acpToolCall": true } sends a tool call;
 // { "acpWaitForCancel": true } waits for session/cancel; { "acpDone": true }
 // answers the prompt, as cancelled after a cancel, and
-// { "acpDone": "<message>" } fails it.
+// { "acpDone": "<message>" } fails it. Its initialize answer advertises image
+// prompts unless a step is { "acpNoImages": true }.
 import { spawn } from "node:child_process";
 import { appendFileSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -132,7 +135,13 @@ function answerAcpSetup(message) {
   const opening =
     message?.method === "session/new" || message?.method === "session/load";
   if (message?.method === "initialize") {
-    answer({ protocolVersion: 1, agentCapabilities: { loadSession: true } });
+    answer({
+      protocolVersion: 1,
+      agentCapabilities: {
+        loadSession: true,
+        promptCapabilities: { image: !acpStep("acpNoImages") },
+      },
+    });
   } else if (opening && acpStep("acpHoldSession")) {
     // Never answered.
   } else if (message?.method === "session/new" && acpStep("acpNewFails")) {
@@ -249,6 +258,16 @@ for (const step of steps) {
       lines.push(typeof line === "string" ? line : JSON.stringify(line));
     }
     report({ codexTurn: lines.join("\n") });
+    const images = argv.flatMap((value, index) =>
+      argv[index - 1] === "--image" ? [value] : [],
+    );
+    if (images.length > 0) {
+      report({
+        codexImages: images.map((file) =>
+          readFileSync(file).toString("base64"),
+        ),
+      });
+    }
     print({ type: "turn.started" });
   }
   if (step.codexMessage !== undefined) {
@@ -276,7 +295,14 @@ for (const step of steps) {
     }
     if (line === null) process.exit(0);
     acpPromptId = line.id;
-    report({ acpTurn: line.params.prompt.map((block) => block.text).join("") });
+    report({
+      acpTurn: line.params.prompt
+        .filter((block) => block.type === "text")
+        .map((block) => block.text)
+        .join(""),
+    });
+    const images = line.params.prompt.filter((block) => block.type === "image");
+    if (images.length > 0) report({ acpImages: images });
   }
   for (const text of step.acpStream ?? []) acpChunk(text);
   if (step.acpToolCall) {

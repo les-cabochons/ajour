@@ -142,7 +142,7 @@ export type ReviewBotSendPlan =
   | { kind: "keep"; outcome: "kept" | "head_moved"; reasons: string[] };
 
 /**
- * What the review bot sends once its thread ended (#988, ADR 0026): the
+ * What the review bot sends once its thread ended (#988, ADR 0028): the
  * verdict the bot proposed, as far as the review policy allows it, else a
  * comment; nothing when Then keeps the drafts, a MUST NOT send rule
  * matches, the user wrote in the draft review too, or the head moved

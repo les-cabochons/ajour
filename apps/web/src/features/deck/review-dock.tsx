@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import {
   RiArrowRightDoubleLine as Collapse,
   RiChat3Line as ChatIcon,
@@ -29,6 +29,7 @@ import {
   type DeckViewsCommand,
   type DeckViewsState,
 } from "@/domain/deck/review-views";
+import { useIsNarrowView } from "@/lib/use-narrow-view";
 import { cn } from "@/lib/utils";
 import { RequirementMark } from "./status-view";
 
@@ -205,6 +206,37 @@ function DockRequirement({ requirement }: { requirement: MergeRequirement }) {
   );
 }
 
+/**
+ * While the dock shows in a full window, the controls floating in the
+ * window's bottom corners (the timer dock, the agent indicator, the toasts)
+ * rise above it: `--page-bar-clearance` is how far its top sits from the
+ * window's bottom. In the narrow view the dock scrolls with the page.
+ */
+function usePageBarClearance(dock: RefObject<HTMLElement | null>) {
+  const narrow = useIsNarrowView();
+  useEffect(() => {
+    const element = dock.current;
+    if (narrow || !element) return;
+    const root = document.documentElement;
+    const measure = () => {
+      const clearance = window.innerHeight - element.getBoundingClientRect().top;
+      root.style.setProperty(
+        "--page-bar-clearance",
+        `${Math.max(0, Math.round(clearance))}px`,
+      );
+    };
+    measure();
+    const resized = new ResizeObserver(measure);
+    resized.observe(element);
+    window.addEventListener("resize", measure);
+    return () => {
+      resized.disconnect();
+      window.removeEventListener("resize", measure);
+      root.style.removeProperty("--page-bar-clearance");
+    };
+  }, [dock, narrow]);
+}
+
 export function ReviewDock({
   control,
   readiness,
@@ -233,8 +265,15 @@ export function ReviewDock({
         (requirement) => requirement.key !== "stack",
       )
     : [];
+  const dock = useRef<HTMLDivElement>(null);
+  usePageBarClearance(dock);
   return (
-    <div className="deck-dock" role="toolbar" aria-label="Pull request">
+    <div
+      ref={dock}
+      className="deck-dock"
+      role="toolbar"
+      aria-label="Pull request"
+    >
       <Launcher
         view="status"
         control={control}

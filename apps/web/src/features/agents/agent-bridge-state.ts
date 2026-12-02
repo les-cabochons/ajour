@@ -21,10 +21,13 @@ function update(patch: Partial<AgentBridgeState>) {
   listeners.forEach((listener) => listener());
 }
 
-/** Turning MCP off also closes the panel, which has nothing left to show. */
+/**
+ * The window bridge's status. The panel stays as it is: with MCP off it
+ * still holds the chat.
+ */
 export function setAgentBridgeStatus(status: AgentBridgeStatus) {
   if (state.status === status) return;
-  update(status === "off" ? { status, panelOpen: false } : { status });
+  update({ status });
 }
 
 export function setAgentsSnapshot(snapshot: AgentsSnapshot) {
@@ -37,6 +40,11 @@ export function openAgentPanel() {
 
 export function closeAgentPanel() {
   update({ panelOpen: false });
+}
+
+/** The agent panel's shortcut: opens it, or closes it while open. */
+export function toggleAgentPanel() {
+  update({ panelOpen: !state.panelOpen });
 }
 
 export function useAgentBridgeState(): AgentBridgeState {

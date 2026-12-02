@@ -48,6 +48,11 @@ export const agentCliStatusSchema = z.object({
   installed: z.boolean(),
   version: z.string().optional(),
   refusalReason: z.string().optional(),
+  /**
+   * Whether Ajour can send it a timesheet chat message's images. Absent
+   * from an older API, and false for a CLI Ajour has no adapter for.
+   */
+  images: z.boolean().optional(),
 });
 export type AgentCliStatus = z.infer<typeof agentCliStatusSchema>;
 
@@ -97,8 +102,10 @@ export const pluginTaskRunRequestSchema = z.object({
 export type PluginTaskRunRequest = z.infer<typeof pluginTaskRunRequestSchema>;
 
 /**
- * Ajour's own agent tasks, about one pull request at one head. They run as
- * turns of the pull request's conversation, without the timesheet rules.
+ * Ajour's own agent tasks. Deck's are about one pull request at one head and
+ * run as turns of the pull request's conversation, without the timesheet
+ * rules. `timesheet.chat` is a turn of one of the agent panel's chats, about
+ * the user's own timesheet.
  */
 export const coreAgentTaskSchema = z.enum([
   "deck.guide",
@@ -106,14 +113,21 @@ export const coreAgentTaskSchema = z.enum([
   "deck.chat",
   // The review bot's guard model (#997 review): reads what a bot wrote, writes nothing.
   "deck.guard",
+  "timesheet.chat",
 ]);
 export type CoreAgentTask = z.infer<typeof coreAgentTaskSchema>;
+
+/** The core tasks about one pull request at one head. */
+export const deckAgentTaskSchema = coreAgentTaskSchema.exclude([
+  "timesheet.chat",
+]);
+export type DeckAgentTask = z.infer<typeof deckAgentTaskSchema>;
 
 /** The longest message one turn carries, such as a typed question. */
 export const AGENT_TURN_MESSAGE_MAX = 8000;
 
 export const coreTaskRunRequestSchema = z.object({
-  task: coreAgentTaskSchema,
+  task: deckAgentTaskSchema,
   /** The pull request's Ajour ID. */
   pullRequest: z.string().trim().min(1).max(512),
   /** The head commit the turn is about. */
@@ -123,23 +137,102 @@ export const coreTaskRunRequestSchema = z.object({
 });
 export type CoreTaskRunRequest = z.infer<typeof coreTaskRunRequestSchema>;
 
+/** The most entries a timesheet chat message names as the user's selection. */
+export const TIMESHEET_CHAT_SELECTION_MAX = 500;
+
+/**
+ * What the page showed when the user sent a timesheet chat message, so
+ * "these" and "this week" mean what the user sees. Ids only: the agent
+ * reads the entries through its tools.
+ */
+export const timesheetChatContextSchema = z.object({
+  /** The entries selected on the page, when any. */
+  selectedEntryIds: z
+    .array(z.string().min(1).max(200))
+    .max(TIMESHEET_CHAT_SELECTION_MAX)
+    .optional(),
+  /** The Monday of the week the page shows. */
+  weekOf: isoDateSchema.optional(),
+  /** The user's today, as the window reads it. */
+  today: isoDateSchema.optional(),
+});
+export type TimesheetChatContext = z.infer<typeof timesheetChatContextSchema>;
+
+/** The most images one timesheet chat message carries. */
+export const TIMESHEET_CHAT_IMAGES_MAX = 4;
+/**
+ * The longest one image is, as base64 characters: about 2.2 MB of image.
+ * The window scales a larger one down before it sends it.
+ */
+export const TIMESHEET_CHAT_IMAGE_BASE64_MAX = 3_000_000;
+/** The longest edge, in pixels, the window scales an image down to. */
+export const TIMESHEET_CHAT_IMAGE_EDGE_MAX = 1568;
+
+/**
+ * An image the user pasted or dropped into a timesheet chat message, such
+ * as a screenshot of their calendar. It goes to the agent with the message
+ * and nowhere else: Ajour keeps it for the turn only, and no event or log
+ * holds it.
+ */
+export const timesheetChatImageSchema = z.object({
+  mediaType: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]),
+  /** The image's bytes as base64, with no `data:` prefix. */
+  data: z
+    .string()
+    .min(1)
+    .max(TIMESHEET_CHAT_IMAGE_BASE64_MAX)
+    .regex(/^[A-Za-z0-9+/]+={0,2}$/, "An image is base64."),
+});
+export type TimesheetChatImage = z.infer<typeof timesheetChatImageSchema>;
+
+/**
+ * One message of an agent panel chat about the user's timesheet. Each chat
+ * is its own conversation, keyed by `chat`, which the window makes up.
+ */
+export const timesheetChatRequestSchema = z.object({
+  task: z.literal("timesheet.chat"),
+  chat: z
+    .string()
+    .regex(
+      /^[A-Za-z0-9_-]{1,64}$/,
+      "A chat id is 1 to 64 letters, digits, - or _.",
+    ),
+  message: z.string().trim().min(1).max(AGENT_TURN_MESSAGE_MAX),
+  context: timesheetChatContextSchema.optional(),
+  /**
+   * Set when the window shows earlier answers in this chat. When Ajour
+   * holds no conversation to resume for it, as after a restart, the agent
+   * starts over and the turn says so. Absent from an older window.
+   */
+  continues: z.boolean().optional(),
+  /** Images sent with the message. Absent from an older window. */
+  images: z
+    .array(timesheetChatImageSchema)
+    .max(TIMESHEET_CHAT_IMAGES_MAX)
+    .optional(),
+});
+export type TimesheetChatRequest = z.infer<typeof timesheetChatRequestSchema>;
+
 /** A plugin task's run, or a turn of a core task. */
 export const agentRunStartRequestSchema = z.union([
+  timesheetChatRequestSchema,
   coreTaskRunRequestSchema,
   pluginTaskRunRequestSchema,
 ]);
 export type AgentRunStartRequest = z.infer<typeof agentRunStartRequestSchema>;
 
 /**
- * One turn of a pull request's conversation, as its start answers: running,
- * or waiting for the one active turn the app allows.
+ * One turn of a conversation, as its start answers: running, or waiting for
+ * the one active turn the app allows. A Deck turn names its pull request and
+ * head; a timesheet chat's turn names its chat.
  */
 export const agentTurnSchema = z.object({
   id: z.string(),
   conversationId: z.string(),
   task: coreAgentTaskSchema,
-  pullRequest: z.string(),
-  head: z.string(),
+  pullRequest: z.string().optional(),
+  head: z.string().optional(),
+  chat: z.string().optional(),
   state: z.enum(["waiting", "running"]),
 });
 export type AgentTurn = z.infer<typeof agentTurnSchema>;
@@ -147,6 +240,28 @@ export type AgentTurn = z.infer<typeof agentTurnSchema>;
 /** What a waiting turn waits for: a plugin task's agent run, or another turn. */
 export const agentTurnBlockerSchema = z.enum(["agent-run", "turn"]);
 export type AgentTurnBlocker = z.infer<typeof agentTurnBlockerSchema>;
+
+/** One entry as a timesheet chat's write found it, and as it left it. */
+export const timesheetChatEntryStateSchema = z.object({
+  date: isoDateSchema,
+  note: z.string(),
+  /** "Project / Task", or the project alone. */
+  label: z.string(),
+  minutes: z.number(),
+});
+export type TimesheetChatEntryState = z.infer<
+  typeof timesheetChatEntryStateSchema
+>;
+
+/** Absent `before` is a new entry; absent `after` a deleted one. */
+export const timesheetChatEntryChangeSchema = z.object({
+  entryId: z.string().min(1),
+  before: timesheetChatEntryStateSchema.optional(),
+  after: timesheetChatEntryStateSchema.optional(),
+});
+export type TimesheetChatEntryChange = z.infer<
+  typeof timesheetChatEntryChangeSchema
+>;
 
 /** The longest action line: a writer shortens what it names to fit. */
 export const AGENT_TURN_ACTION_TEXT_MAX = 500;
@@ -170,6 +285,7 @@ export const agentTurnActionSchema = z.object({
     "draft",
     "ready",
     "regroup",
+    "timesheet",
   ]),
   /** The line as the chat shows it, such as "Commented on src/api.ts:12". */
   text: z.string().min(1).max(AGENT_TURN_ACTION_TEXT_MAX),
@@ -190,6 +306,15 @@ export const agentTurnActionSchema = z.object({
   edited: z
     .object({ title: z.string().min(1).max(1_000), draft: z.boolean() })
     .optional(),
+  /**
+   * A timesheet chat's write (`timesheet`): the entries it changed, each as
+   * it was and as it is, and the Undo token of its one action. The window
+   * makes these lines itself, from the tool calls it ran for the turn.
+   */
+  entries: z.array(timesheetChatEntryChangeSchema).max(500).optional(),
+  /** How many entries the write changed in all, when `entries` holds fewer. */
+  entryCount: z.number().int().nonnegative().optional(),
+  undoToken: z.string().min(1).optional(),
   /** What Delete removes: a comment or reply it posted, or a draft comment it added. */
   posted: z
     .discriminatedUnion("kind", [

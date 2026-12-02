@@ -1,6 +1,6 @@
 # Deck's agent tasks don't require MCP to be on
 
-This amends [ADR 0004](0004-mcp-sends-local-data-to-the-clients-model.md) for Ajour's own agent tasks only. Everything else there stands.
+This amends [ADR 0004](0004-mcp-sends-local-data-to-the-clients-model.md) for Ajour's own agent tasks only. Everything else there stands. [ADR 0025](0025-timesheet-chats-are-conversations-with-the-users-tools.md) adds the agent panel's timesheet chat: its conversations share the one this ADR describes, and its client is the other one MCP answers while off.
 
 ADR 0004 made turning MCP on, and creating a named client, the user's opt-in to sending local data to an agent's model provider. An agent client reaches the user's timers, time entries, projects and backlog, so every agent run needed MCP on, plugin tasks included. Deck's agent tasks are different (#597, #643, #774). Explaining a selection, giving more detail on a concern, regrouping the guide and the chat are core tasks of the agent runner, `deck.ask`, `deck.guide` and `deck.chat`, and they run as turns of one conversation about one pull request, whose tools are bound to one head at a time. The conversation's agent client is bound to that pull request and head (`StoredMcpClient.pullRequest`, #778). It lists none of the user's data tools and no session tool, and Ajour refuses a call to any of them as `outside_pull_request`, whatever the CLI is told. What it can reach is the pull request's own content, and Deck asks for each repository's consent before the first turn sends any of it (#791).
 

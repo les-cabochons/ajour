@@ -471,31 +471,27 @@ Then(
 );
 
 const agentPanel = (page: Page) =>
-  page.getByRole("complementary", { name: "Agents" });
+  page.getByRole("complementary", { name: "Agent" });
+
+/** A session's card in the agent panel. */
+const sessionCard = (page: Page, title: string) =>
+  agentPanel(page).getByRole("region", { name: title, exact: true });
 
 Then(
-  "the session {string} lists {string}, {string} and {string}",
-  async (
-    { page },
-    title: string,
-    client: string,
-    state: string,
-    left: string,
-  ) => {
-    const row = agentPanel(page).getByRole("button", { name: title });
-    await expect(row).toContainText(`${client} · ${state} · ${left}`);
+  "the session {string} reads {string}",
+  async ({ page }, title: string, meta: string) => {
+    await expect(sessionCard(page, title)).toContainText(meta);
   },
 );
 
-Then("the chat shows {string}", async ({ page }, text: string) => {
-  await expect(agentPanel(page).getByText(text)).toBeVisible();
-});
+Then(
+  "the session {string} shows {string}",
+  async ({ page }, title: string, text: string) => {
+    await expect(sessionCard(page, title)).toContainText(text);
+  },
+);
 
-When("I select the session {string}", async ({ page }, title: string) => {
-  await agentPanel(page).getByRole("button", { name: title }).click();
-});
-
-When("I choose {string} in the chat", async ({ page }, choice: string) => {
+When("I choose {string} in the panel", async ({ page }, choice: string) => {
   await agentPanel(page)
     .getByRole("button", { name: choice, exact: true })
     .click();
@@ -523,9 +519,7 @@ Then(
 Then(
   "the session {string} can no longer be dismissed",
   async ({ page }, title: string) => {
-    await expect(
-      agentPanel(page).getByRole("button", { name: title }),
-    ).toContainText("cancelled");
+    await expect(sessionCard(page, title)).toContainText("Stopped");
     await expect(
       agentPanel(page).getByRole("button", { name: "Dismiss", exact: true }),
     ).toHaveCount(0);
@@ -539,7 +533,7 @@ Then("the page stays usable beside the panel", async ({ page }) => {
 });
 
 Then("the agent panel is an overlay", async ({ page }) => {
-  await expect(page.getByRole("dialog", { name: "Agents" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Agent" })).toBeVisible();
   await expect(agentPanel(page)).toHaveCount(0);
 });
 

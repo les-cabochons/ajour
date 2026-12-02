@@ -18,21 +18,26 @@ export interface AgentIndicator {
 /**
  * The bridge's status. `connecting` is the first attempt, `reconnecting` a
  * failed attempt the browser retries, `disconnected` a closed stream waiting
- * for a retry, and `off` means MCP is off.
+ * for a retry, and `off` means the window has no bridge, as before the
+ * settings load.
  */
 export type AgentBridgeStatus =
   "off" | "connecting" | "connected" | "reconnecting" | "disconnected";
 
 export function getAgentIndicator({
-  mcpEnabled,
+  available,
   bridgeStatus,
   snapshot,
 }: {
-  mcpEnabled: boolean;
+  /**
+   * MCP is on, or an installed agent is picked in Settings › Agents, so the
+   * agent panel's chat works.
+   */
+  available: boolean;
   bridgeStatus: AgentBridgeStatus;
   snapshot: AgentsSnapshot | null;
 }): AgentIndicator {
-  if (!mcpEnabled) return { state: "hidden", label: "" };
+  if (!available) return { state: "hidden", label: "" };
 
   const questions = snapshot?.openQuestions.length ?? 0;
   if (questions > 0) {
@@ -72,5 +77,5 @@ export function getAgentIndicator({
       label: active === 1 ? "Working" : `${active} working`,
     };
   }
-  return { state: "idle", label: "Agents idle" };
+  return { state: "idle", label: "Agent" };
 }

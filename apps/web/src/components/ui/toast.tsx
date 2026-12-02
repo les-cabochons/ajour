@@ -285,7 +285,10 @@ function ToastList() {
  * Renders the app's toasts: bottom right in a full window, bottom center in the
  * narrow view (the `narrow` variant from `lib/breakpoints.ts`). At most three
  * show, newest on top. While the agent indicator shows in a full window, the
- * viewport sits above it (`--agent-indicator-clearance`). In the narrow view
+ * viewport sits above it (`--agent-indicator-clearance`) and above a page's
+ * bottom bar, as the review page's dock (`--page-bar-clearance`), and while the
+ * agent panel is docked, left of it (`--agent-panel-clearance`), so a toast
+ * never covers its composer. In the narrow view
  * the indicator sits beside the navigation toggle, below the toasts. Mount it
  * once at the app root.
  */
@@ -295,7 +298,7 @@ export function Toaster() {
       <ToastPrimitive.Portal container={usePortalContainer()}>
         <ToastPrimitive.Viewport
           className={cn(
-            "fixed right-4 bottom-[calc(1rem+var(--agent-indicator-clearance,0px))] z-[60] flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2 outline-none",
+            "fixed right-[calc(1rem+var(--agent-panel-clearance,0px))] bottom-[calc(1rem+var(--page-bar-clearance,0px)+var(--agent-indicator-clearance,0px))] z-[60] flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2 outline-none",
             "narrow:right-auto narrow:bottom-[var(--narrow-nav-clearance)] narrow:left-1/2 narrow:-translate-x-1/2",
           )}
         >

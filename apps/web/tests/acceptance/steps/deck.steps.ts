@@ -666,3 +666,37 @@ Then("a code host sync runs automatically", async ({ page }) => {
 function narrowSwitcher(page: Page) {
   return page.getByRole("navigation", { name: "Primary navigation" });
 }
+
+Given("MCP is on, so the agent indicator shows", async ({ page }) => {
+  await page.route(`${apiUrl}/api/mcp/settings`, (route) =>
+    route.fulfill({
+      json: { enabled: true, clients: [] },
+      headers: { "access-control-allow-origin": "*" },
+    }),
+  );
+});
+
+Then(
+  "the timer dock and the agent indicator sit above the review page's dock",
+  async ({ page }) => {
+    const dock = page.getByRole("toolbar", { name: "Pull request" });
+    // While the sidebar is off screen, "+" and Start float at the bottom left.
+    const timer = page.locator(".ajour-floating-dock-desktop");
+    const agents = page.getByRole("button", { name: /^Agents:/ });
+    await expect(timer).toBeVisible();
+    await expect(agents).toBeVisible();
+    // The dock measures itself after it shows: the controls rise once.
+    await expect
+      .poll(async () => {
+        const top = (await dock.boundingBox())?.y ?? 0;
+        const bottoms = await Promise.all(
+          [timer, agents].map(async (control) => {
+            const box = await control.boundingBox();
+            return box ? box.y + box.height : Infinity;
+          }),
+        );
+        return bottoms.every((bottom) => bottom <= top);
+      })
+      .toBe(true);
+  },
+);

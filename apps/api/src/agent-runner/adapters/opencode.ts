@@ -5,6 +5,7 @@ import type {
   ConversationCodec,
   ConversationEvent,
   RunnerEvent,
+  TurnImage,
 } from "../adapter.ts";
 
 /** OPENCODE_ variables that carry the user's login, not their config. */
@@ -125,6 +126,8 @@ function readOnlyIn(root: string) {
 const opencodeConversation: ConversationAdapter = {
   mode: "warm",
   readsFiles: true,
+  // When its initialize answer says so: OpenCode 1.19.6 does.
+  images: "message",
 
   buildInvocation(input) {
     return {
@@ -218,6 +221,10 @@ const said = (...events: ConversationEvent[]): Read => ({ events, reply: [] });
  * so it ends; a failed load names no session instead, so the runner starts
  * the turn over on a new one.
  */
+/** Why an ACP agent that doesn't advertise images gets no turn with them. */
+export const OPENCODE_NO_IMAGES =
+  "OpenCode can't read images with this model. Pick another agent in Settings > Agents, or send the message without the image.";
+
 function createAcpCodec(
   workDirectory: string,
   resume: string | undefined,
@@ -226,8 +233,10 @@ function createAcpCodec(
   let initializeId: number | undefined;
   let sessionRequestId: number | undefined;
   let sessionId: string | undefined;
+  /** Whether the agent takes images in a prompt, once initialize answered. */
+  let readsImages: boolean | undefined;
   /** The turn sent before the session was ready. */
-  let held: string | undefined;
+  let held: { text: string; images: readonly TurnImage[] } | undefined;
   let promptId: number | undefined;
   /** Set when a provider error ended the turn and the codec cancelled its prompt. */
   let failure: string | undefined;
@@ -239,11 +248,18 @@ function createAcpCodec(
       line: JSON.stringify({ jsonrpc: "2.0", id: nextId, method, params }),
     };
   };
-  const prompt = (text: string) => {
+  const prompt = (text: string, images: readonly TurnImage[]) => {
     failure = undefined;
     const sent = request("session/prompt", {
       sessionId,
-      prompt: [{ type: "text", text }],
+      prompt: [
+        ...images.map((image) => ({
+          type: "image",
+          mimeType: image.mediaType,
+          data: image.data,
+        })),
+        { type: "text", text },
+      ],
     });
     promptId = sent.id;
     return [sent.line];
@@ -306,6 +322,13 @@ function createAcpCodec(
     if (message.error) {
       return said({ kind: "cli-failed", message: errorMessage(message.error) });
     }
+    // ACP's prompt capabilities default to false.
+    const capabilities = (
+      message.result as
+        | { agentCapabilities?: { promptCapabilities?: { image?: unknown } } }
+        | undefined
+    )?.agentCapabilities?.promptCapabilities;
+    readsImages = capabilities?.image === true;
     const sent = resume
       ? request("session/load", {
           sessionId: resume,
@@ -331,9 +354,19 @@ function createAcpCodec(
         : said({ kind: "cli-failed", message: failed });
     }
     sessionId = opened;
-    const reply = held === undefined ? [] : prompt(held);
+    const turn = held;
     held = undefined;
-    return { events: [{ kind: "session", id: opened }], reply };
+    const session: ConversationEvent = { kind: "session", id: opened };
+    if (turn && turn.images.length > 0 && !readsImages) {
+      return said(session, {
+        kind: "turn-failed",
+        message: OPENCODE_NO_IMAGES,
+      });
+    }
+    return {
+      events: [session],
+      reply: turn ? prompt(turn.text, turn.images) : [],
+    };
   };
 
   const readAnswered = (message: JsonRpcMessage): Read => {
@@ -372,13 +405,16 @@ function createAcpCodec(
       return [sent.line];
     },
 
-    sendTurn(text) {
+    sendTurn(text, images = []) {
       if (sessionId === undefined) {
-        held = text;
+        held = { text, images };
         return [];
       }
-      return prompt(text);
+      return prompt(text, images);
     },
+
+    refusesImages: () =>
+      readsImages === false ? OPENCODE_NO_IMAGES : undefined,
 
     // Before the session is ready there is nothing to cancel: the runner ends the process.
     interrupt: () => (promptId === undefined ? [] : cancel()),
