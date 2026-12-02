@@ -443,7 +443,15 @@ export function createDeckClones(options: DeckClonesOptions) {
   /** Prepared worktrees by cache entry key. */
   const prepared = new Map<string, Prepared>();
   /** The preparations under way, by cache entry key, which a release waits for. */
-  const preparing = new Map<string, Promise<unknown>>();
+  const preparing = new Map<string, Set<Promise<unknown>>>();
+  /**
+   * Every preparation under way of the entry: an ask and a review of the
+   * same entry can overlap (#1005), and a release waits for both.
+   */
+  const settled = (key: string) =>
+    Promise.all(
+      [...(preparing.get(key) ?? [])].map((run) => run.catch(() => undefined)),
+    );
   /**
    * The clones whose earlier runs' worktrees are swept, by `cloneKey`: only
    * once the sweep finished, so a removal that comes meanwhile waits for it.
@@ -707,7 +715,9 @@ export function createDeckClones(options: DeckClonesOptions) {
     if (!clone) return;
     // What the preparations under way make goes too.
     await Promise.all(
-      [...preparing.values()].map((run) => run.catch(() => undefined)),
+      [...preparing.values()]
+        .flatMap((runs) => [...runs])
+        .map((run) => run.catch(() => undefined)),
     );
     const mine = [...prepared].filter(([, kept]) =>
       sameKey(kept.clone, repository),
@@ -1238,9 +1248,13 @@ export function createDeckClones(options: DeckClonesOptions) {
       if (read.state !== "read") return read;
       return { ...read, ajours: { cloned } };
     }
-    preparing.set(entry.key, run);
+    const runs = preparing.get(entry.key) ?? new Set<Promise<unknown>>();
+    runs.add(run);
+    preparing.set(entry.key, runs);
     return run.finally(() => {
-      if (preparing.get(entry.key) === run) preparing.delete(entry.key);
+      runs.delete(run);
+      if (!runs.size && preparing.get(entry.key) === runs)
+        preparing.delete(entry.key);
     });
   }
 
@@ -1501,7 +1515,7 @@ export function createDeckClones(options: DeckClonesOptions) {
    * its repository, the worktree an earlier run made goes as well.
    */
   async function release(key: string, repository?: DeckCloneRepository) {
-    await preparing.get(key)?.catch(() => undefined);
+    await settled(key);
     await releaseNow(key, repository);
   }
 
