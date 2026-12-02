@@ -210,10 +210,17 @@ export function createDeckReviewClones(options: DeckReviewClonesOptions) {
     }
   }
 
-  /** Deletes a clone of Ajour's; false when it stays. */
-  async function remove(clone: DeckReviewClone): Promise<boolean> {
+  /**
+   * Deletes a clone of Ajour's; false when it stays. `ownHold`: the caller
+   * holds it itself, and only that hold may be on it.
+   */
+  async function remove(
+    clone: DeckReviewClone,
+    ownHold = false,
+  ): Promise<boolean> {
     const key = keyOf(clone);
-    if (holds.has(key) || !(await ownFolder(clone))) return false;
+    if ((holds.get(key) ?? 0) > (ownHold ? 1 : 0)) return false;
+    if (!(await ownFolder(clone))) return false;
     const present = await fs.lstat(clone.path).then(
       () => true,
       () => false,
@@ -260,8 +267,15 @@ export function createDeckReviewClones(options: DeckReviewClonesOptions) {
     return removed;
   }
 
-  /** A clone of the repository Ajour already has, if its git still opens. */
-  async function existing(repository: DeckCloneRepository) {
+  /**
+   * A clone of the repository Ajour already has, if its git still opens;
+   * none when there is none, or the broken one went; `busy` when a broken
+   * one can't go now, as while another review holds it: nothing is cloned
+   * over it.
+   */
+  async function existing(
+    repository: DeckCloneRepository,
+  ): Promise<DeckReviewClone | undefined | "busy"> {
     const clone = (await options.storage.getDeckReviewClones()).find((other) =>
       sameRepository(other, repository),
     );
@@ -276,8 +290,7 @@ export function createDeckReviewClones(options: DeckReviewClonesOptions) {
     } catch {
       // Gone: cloned again.
     }
-    await remove(clone);
-    return undefined;
+    return (await remove(clone, true)) ? undefined : "busy";
   }
 
   /** Clones the repository into its folder, from the first address that works. */
@@ -305,7 +318,7 @@ export function createDeckReviewClones(options: DeckReviewClonesOptions) {
     for (const address of addresses) {
       if (signal?.aborted) return "cancelled";
       if (!(await clearDestination())) return "clone_failed";
-      // Stop rejects: the attempt's folder goes, and the review stops.
+      // Git rejects when stopped or when it can't run: the attempt's folder goes.
       const result = await git
         .run(
           [
@@ -337,7 +350,7 @@ export function createDeckReviewClones(options: DeckReviewClonesOptions) {
         .catch(() => undefined);
       if (!result) {
         await clearDestination().catch(() => undefined);
-        return "cancelled";
+        return signal?.aborted ? "cancelled" : "clone_failed";
       }
       if (result.code === 0 && !result.timedOut) {
         const sizeBytes = await sizeOf(folder);
@@ -403,6 +416,14 @@ export function createDeckReviewClones(options: DeckReviewClonesOptions) {
       const startedAt = now();
       return serial(async () => {
         const found = await existing(entry);
+        if (found === "busy") {
+          options.onEvent?.({
+            outcome: "failed",
+            failure: "clone_failed",
+            durationMs: now() - startedAt,
+          });
+          return { failure: "clone_failed" as const };
+        }
         if (found) {
           const used = { ...found, usedAt: now() };
           await options.storage.saveDeckReviewClone(used);

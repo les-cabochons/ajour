@@ -2076,7 +2076,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         .end(),
   });
   /** Worktrees a review handoff is starting in, before its record is kept (#1005). */
-  const startingReviewRoots = new Set<string>();
+  const startingReviewRoots = new Map<string, number>();
   const deckClones = createDeckClones({
     storage,
     worktreesFolder: deckWorktreesFolder,
@@ -2089,7 +2089,9 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           ? path.resolve(left).toLowerCase() ===
             path.resolve(right).toLowerCase()
           : path.resolve(left) === path.resolve(right);
-      if ([...startingReviewRoots].some((starting) => same(starting, root)))
+      if (
+        [...startingReviewRoots.keys()].some((starting) => same(starting, root))
+      )
         return true;
       return (await storage.listHandoffs()).some(
         (handoff) =>
@@ -3273,7 +3275,11 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             { orAjours: true },
           );
           if (prepared.state === "read") {
-            startingReviewRoots.add(prepared.root);
+            // Counted: two starts can share one worktree.
+            startingReviewRoots.set(
+              prepared.root,
+              (startingReviewRoots.get(prepared.root) ?? 0) + 1,
+            );
             reserved.push(prepared.root);
             unit.set({
               handoff: {
@@ -3422,7 +3428,11 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           }
         })();
       } finally {
-        for (const root of reserved) startingReviewRoots.delete(root);
+        for (const root of reserved) {
+          const left = (startingReviewRoots.get(root) ?? 1) - 1;
+          if (left > 0) startingReviewRoots.set(root, left);
+          else startingReviewRoots.delete(root);
+        }
       }
     },
     handoffRefreshAll: async ({ response }) => {

@@ -3,6 +3,7 @@ import {
   mkdir,
   readdir,
   readFile,
+  rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -227,6 +228,21 @@ describe("Ajour's own clone for a review", { timeout: 60_000 }, () => {
         }),
       ),
     ).toEqual({ failure: "no_clone_address" });
+  });
+
+  it("never clones over a clone another review holds, even when its git doesn't answer", async () => {
+    const { ajours } = setUp();
+    const first = await ajours.ensure(entry());
+    if (!("held" in first)) throw new Error("Not cloned.");
+    const made = first.held.clone;
+    // Its git can't open it now, while the first review holds it.
+    await rm(path.join(made.path, ".git", "HEAD"));
+
+    expect(await ajours.ensure(entry({ key: "second" }))).toEqual({
+      failure: "clone_failed",
+    });
+    expect(await exists(path.join(made.path, ".git"))).toBe(true);
+    await first.held.done();
   });
 
   it("deletes a clone larger than its own limit, and says so", async () => {
