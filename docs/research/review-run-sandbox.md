@@ -631,6 +631,13 @@ synced. It holds:
 | **A dump file** | Ajour starts a throwaway database and loads the user's dump into it before the review. The dump may hold data, and what it holds is the user's choice. | A throwaway copy of the dump's contents |
 | **A data source** | The review connects to the database the data source points to, on the user's computer or in the cloud. | **The live database**, with the data source's rights |
 
+**Recreating is the default (Alex, 2026-12-02).** A repository whose
+review environment names no database gets "Recreate from the repository".
+The Review prompt tells the agent so: when the tests need a database, ask
+for a throwaway one and build its schema from the repository. A dump file
+or a data source is something the user chooses. Ajour never connects to a
+live database unless the user picked it.
+
 **Recreating from the repository** uses the project's own schema step,
 whichever it is:
 - migrations (EF Core, Prisma, Flyway, Liquibase, Alembic, Rails, Knex,
