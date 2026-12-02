@@ -15,8 +15,10 @@ import {
 import {
   deckAgentConsentSchema,
   deckCloneSchema,
+  deckReviewCloneSchema,
   type DeckAgentConsent,
   type DeckClone,
+  type DeckReviewClone,
 } from "../../../packages/shared/deck.ts";
 
 /** Which of a holder's values the vault holds. See `connection-credentials.ts`. */
@@ -57,6 +59,12 @@ export interface StoredAgentRunnerState {
    * before: none.
    */
   deckClones: DeckClone[];
+  /**
+   * Ajour's own clones for reviews of repositories the user picked no clone
+   * of (#1005), in its data folder. Machine-local: never synced. Absent
+   * from a file saved before: none.
+   */
+  deckReviewClones: DeckReviewClone[];
 }
 
 export function defaultAgentRunnerSettings(): AgentRunnerSettings {
@@ -173,11 +181,18 @@ export function normalizeAgentRunnerState(
         return parsed.success ? [parsed.data] : [];
       })
     : [];
+  const deckReviewClones = Array.isArray(record.deckReviewClones)
+    ? record.deckReviewClones.flatMap((clone) => {
+        const parsed = deckReviewCloneSchema.safeParse(clone);
+        return parsed.success ? [parsed.data] : [];
+      })
+    : [];
   return {
     settings: settings.success ? settings.data : defaultAgentRunnerSettings(),
     pluginValues,
     pluginSecrets,
     deckConsents,
     deckClones,
+    deckReviewClones,
   };
 }

@@ -6,9 +6,12 @@ import { OptionSelect } from "@/components/ui/option-select";
 import { showErrorToast, showToast } from "@/components/ui/toast";
 import {
   clearDeckCache,
+  clearDeckReviewClones,
   getDeckCacheStorage,
+  openDeckReviewClonesFolder,
   openKeptDeckCloneFolders,
   saveDeckCacheCap,
+  saveDeckReviewClonesCap,
 } from "@/lib/app-api";
 import { formatBytes } from "./diagnostics-settings-model";
 
@@ -29,6 +32,23 @@ const capLabel = (capBytes: number) =>
   CAP_CHOICES.find((choice) => choice.value === capBytes)?.label ??
   formatBytes(capBytes);
 
+/** The review clones' size limits (#1005). 10 GB is the default. */
+const CLONE_CAP_CHOICES = [
+  { value: 5 * GB, label: "5 GB" },
+  { value: 10 * GB, label: "10 GB" },
+  { value: 20 * GB, label: "20 GB" },
+  { value: 50 * GB, label: "50 GB" },
+] as const;
+
+const cloneCapLabel = (capBytes: number) =>
+  CLONE_CAP_CHOICES.find((choice) => choice.value === capBytes)?.label ??
+  formatBytes(capBytes);
+
+const describeClones = (count: number) =>
+  count === 0
+    ? "No clones."
+    : `${count} ${count === 1 ? "repository" : "repositories"} cloned for reviews.`;
+
 const describeEntries = (count: number) =>
   count === 0
     ? "Nothing cached."
@@ -40,8 +60,9 @@ const describeKept = (count: number) =>
 /**
  * Settings › Storage (#781): Deck's content cache on this computer, its size
  * and its cap, with Clear cache, and the local clone checkouts Deck kept
- * (ADR 0023), with Open folder. The local API owns the cache; the page
- * never learns where it is on disk.
+ * (ADR 0023), with Open folder. Then Ajour's own review clones (#1005,
+ * ADR 0029), with their own size limit, Open folder and Delete clones. The
+ * local API owns both; the page never learns where they are on disk.
  */
 export function SettingsStoragePage() {
   const [storage, setStorage] = useState<DeckCacheStorage | null>(null);
@@ -111,6 +132,65 @@ export function SettingsStoragePage() {
 
   const openKept = () =>
     openKeptDeckCloneFolders().catch(() =>
+      showErrorToast({
+        title: "Couldn't open the folder",
+        description: "Ajour shows it from the desktop app.",
+      }),
+    );
+
+  const cloneOptions: { value: string; label: string }[] =
+    CLONE_CAP_CHOICES.map(({ value, label }) => ({
+      value: String(value),
+      label,
+    }));
+  const cloneCap = storage?.reviewClones.capBytes;
+  if (
+    cloneCap !== undefined &&
+    !CLONE_CAP_CHOICES.some(({ value }) => value === cloneCap)
+  ) {
+    cloneOptions.push({
+      value: String(cloneCap),
+      label: cloneCapLabel(cloneCap),
+    });
+  }
+
+  const saveCloneCap = (next: string) => {
+    const capBytes = Number(next);
+    if (!storage || busy || capBytes === storage.reviewClones.capBytes) return;
+    setBusy(true);
+    saveDeckReviewClonesCap(capBytes)
+      .then(setStorage, () =>
+        showErrorToast({
+          title: "Couldn't save the size limit",
+          description: "The size limit stays as it was.",
+        }),
+      )
+      .finally(() => setBusy(false));
+  };
+
+  const clearClones = () => {
+    setBusy(true);
+    clearDeckReviewClones()
+      .then(
+        (cleared) => {
+          setStorage(cleared);
+          showToast(
+            cleared.reviewClones.count === 0
+              ? "Clones deleted"
+              : "Clones deleted, but those a review reads now",
+          );
+        },
+        () =>
+          showErrorToast({
+            title: "Couldn't delete the clones",
+            description: "Some clones may remain.",
+          }),
+      )
+      .finally(() => setBusy(false));
+  };
+
+  const openClones = () =>
+    openDeckReviewClonesFolder().catch(() =>
       showErrorToast({
         title: "Couldn't open the folder",
         description: "Ajour shows it from the desktop app.",
@@ -189,6 +269,60 @@ export function SettingsStoragePage() {
               </Button>
             </SettingRow>
           ) : null}
+        </AppPanel>
+      </section>
+      <section className="settings-section">
+        <h2 className="settings-section-title">Review clones</h2>
+        <p className="settings-section-desc">
+          When you review a pull request of a repository you have no clone of,
+          Ajour clones it here, with your Git sign-in, and reuses it for the
+          next review. A clone unused for 14 days goes. Your own clones aren't
+          part of it.
+        </p>
+        <AppPanel>
+          <SettingRow
+            label="On disk"
+            description={
+              <>
+                <span className="block tabular-nums">
+                  {storage
+                    ? `${formatBytes(storage.reviewClones.sizeBytes)} of ${cloneCapLabel(storage.reviewClones.capBytes)}`
+                    : "—"}
+                </span>
+                <span className="block">
+                  {storage ? describeClones(storage.reviewClones.count) : " "}
+                </span>
+              </>
+            }
+          >
+            <div className="flex gap-2">
+              <Button variant="outline" size="sm" onClick={openClones}>
+                Open clones folder
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={locked || storage.reviewClones.count === 0}
+                onClick={clearClones}
+              >
+                Delete clones
+              </Button>
+            </div>
+          </SettingRow>
+          <SettingRow
+            label="Size limit"
+            labelFor="deck-review-clones-cap"
+            description="Past it, the clones reviewed longest ago go first. A clone a review reads stays."
+          >
+            <OptionSelect
+              id="deck-review-clones-cap"
+              label="Review clones size limit"
+              value={storage ? String(storage.reviewClones.capBytes) : ""}
+              options={storage ? cloneOptions : [{ value: "", label: "—" }]}
+              disabled={locked}
+              onChange={saveCloneCap}
+            />
+          </SettingRow>
         </AppPanel>
       </section>
     </div>

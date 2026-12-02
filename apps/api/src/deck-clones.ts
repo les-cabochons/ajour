@@ -93,10 +93,44 @@ export type DeckCloneFailure =
   | "fetch_timeout"
   | "head_not_found"
   | "checkout_failed"
+  | "cancelled"
+  | DeckReviewCloneOutcome;
+
+/**
+ * Why Ajour's own clone for a review (#1005) wasn't made: git failed or
+ * took too long, it passes the review clones' size limit alone, the code
+ * host gave no HTTPS or SSH address, no git, or the review stopped.
+ */
+export type DeckReviewCloneOutcome =
+  | "clone_failed"
+  | "clone_timeout"
+  | "clone_too_large"
+  | "no_clone_address"
+  | "no_git"
   | "cancelled";
 
+/** Ajour's own clones for reviews, as `deck-review-clones.ts` keeps them. */
+export interface DeckReviewCloneSource {
+  list(): Promise<DeckClone[]>;
+  ensure(
+    entry: DeckCloneEntry,
+    signal?: AbortSignal,
+  ): Promise<
+    | {
+        held: { clone: DeckClone; done(): Promise<void> };
+        cloned: boolean;
+      }
+    | { failure: DeckReviewCloneOutcome }
+  >;
+}
+
 export type DeckClonePrepared =
-  | { state: "read"; root: string }
+  | {
+      state: "read";
+      root: string;
+      /** Read in Ajour's own clone (#1005), and whether it was cloned now. */
+      ajours?: { cloned: boolean };
+    }
   | { state: "unavailable"; failure: DeckCloneFailure; reason: string }
   | { state: "not_chosen" };
 
@@ -170,6 +204,11 @@ export interface DeckClonesOptions {
    * start removes it once nothing uses it.
    */
   inUse?: (root: string) => Promise<boolean>;
+  /**
+   * Ajour's own clones (#1005): a review of a repository the user picked no
+   * clone of clones it there. Their worktrees follow the same rules.
+   */
+  reviewClones?: DeckReviewCloneSource;
   /** Cleanup left a worktree folder where it was: never a path. */
   onKept?: (kept: {
     reason: DeckCloneKept;
@@ -183,7 +222,7 @@ export interface DeckCloneLive extends DeckCloneRepository {
 }
 
 /** Git on this computer, as hand-off worktrees run it (ADR 0022). */
-async function defaultNativeGit(cwd: string): Promise<Git | undefined> {
+export async function defaultNativeGit(cwd: string): Promise<Git | undefined> {
   const userPath = await resolveLoginShellPath();
   const executable = await findExecutable("git", userPath);
   if (!executable) return undefined;
@@ -244,7 +283,7 @@ function checkedBranch(branch: string): string {
 const FULL_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 
 /** Git as Deck runs it in a clone. */
-interface DeckGit {
+export interface DeckGit {
   run(args: readonly string[], timeoutMs: number): Promise<GitResult>;
   read(args: readonly string[], timeoutMs: number): Promise<string>;
 }
@@ -254,7 +293,11 @@ interface DeckGit {
  * file system monitor, and no background maintenance or garbage collection.
  * Every call stops when `signal` aborts.
  */
-function quietGit(git: Git, hooksPath: string, signal?: AbortSignal): DeckGit {
+export function quietGit(
+  git: Git,
+  hooksPath: string,
+  signal?: AbortSignal,
+): DeckGit {
   const settings = [
     "-c",
     `core.hooksPath=${hooksPath}`,
@@ -354,6 +397,40 @@ const unavailable = (
 ): DeckClonePrepared => ({ state: "unavailable", failure, reason });
 
 const CANCELLED = unavailable("cancelled", "The ask was stopped.");
+
+/** Why Ajour's own clone for a review couldn't be made (#1005). */
+function reviewCloneFailed(
+  failure: DeckReviewCloneOutcome,
+  entry: DeckCloneEntry,
+): DeckClonePrepared {
+  const name = entry.repository;
+  switch (failure) {
+    case "cancelled":
+      return CANCELLED;
+    case "no_git":
+      return unavailable(
+        failure,
+        "Git isn't installed, so Ajour can't clone this repository.",
+      );
+    case "no_clone_address":
+      return unavailable(
+        failure,
+        `The code host gave no HTTPS or SSH address to clone ${name} from.`,
+      );
+    case "clone_too_large":
+      return unavailable(
+        failure,
+        `${name} is larger than the review clones' size limit. Raise it in Settings › Storage, or choose your own clone.`,
+      );
+    case "clone_timeout":
+      return unavailable(failure, `Cloning ${name} took too long.`);
+    case "clone_failed":
+      return unavailable(
+        failure,
+        `Ajour couldn't clone ${name}. Check that git can sign in to this code host, or choose your own clone.`,
+      );
+  }
+}
 
 export function createDeckClones(options: DeckClonesOptions) {
   const timeouts = { ...DEFAULT_TIMEOUTS, ...options.timeouts };
@@ -1106,17 +1183,34 @@ export function createDeckClones(options: DeckClonesOptions) {
    * The worktree of the entry's pull request at its head, prepared now
    * unless it already is. `signal` stops it, and git with it.
    */
+  /**
+   * Reads the user's clone at the entry's head. With `orAjours`, a review
+   * (#1005): without the user's clone, Ajour's own, cloned now if needed.
+   */
   function prepare(
     entry: DeckCloneEntry,
     signal?: AbortSignal,
+    { orAjours = false }: { orAjours?: boolean } = {},
   ): Promise<DeckClonePrepared> {
     // Known at once, so a release that comes before the first await waits.
     const run = (async (): Promise<DeckClonePrepared> => {
       const clone = (await options.storage.getDeckClones()).find((candidate) =>
         sameKey(candidate, entry),
       );
-      if (!clone) return { state: "not_chosen" };
-      return locked(clone, () => prepareIn(clone, entry, signal));
+      if (clone) return locked(clone, () => prepareIn(clone, entry, signal));
+      if (!orAjours || !options.reviewClones) return { state: "not_chosen" };
+      const ensured = await options.reviewClones.ensure(entry, signal);
+      if ("failure" in ensured)
+        return reviewCloneFailed(ensured.failure, entry);
+      const { held, cloned } = ensured;
+      try {
+        const read = await locked(held.clone, () =>
+          prepareIn(held.clone, entry, signal, true),
+        );
+        return read.state === "read" ? { ...read, ajours: { cloned } } : read;
+      } finally {
+        await held.done();
+      }
     })();
     preparing.set(entry.key, run);
     return run.finally(() => {
@@ -1128,11 +1222,15 @@ export function createDeckClones(options: DeckClonesOptions) {
     clone: DeckClone,
     entry: DeckCloneEntry,
     signal?: AbortSignal,
+    /** Ajour's own clone (#1005): its sentences don't send the user to theirs. */
+    ajours = false,
   ): Promise<DeckClonePrepared> {
     if (signal?.aborted) return CANCELLED;
     const missing = unavailable(
       "clone_missing",
-      `Ajour can't find your clone of ${entry.repository} any more. Choose it again in Settings › Agents.`,
+      ajours
+        ? `Ajour's clone of ${entry.repository} is gone. Review again to clone it anew.`
+        : `Ajour can't find your clone of ${entry.repository} any more. Choose it again in Settings › Agents.`,
     );
     const opened = await open(clone.environment, clone.path, signal);
     if (opened === "cancelled") return CANCELLED;
@@ -1218,7 +1316,15 @@ export function createDeckClones(options: DeckClonesOptions) {
     }
     const notFound = unavailable(
       "head_not_found",
-      `Your clone's remote doesn't have this pull request's head commit, ${entry.head.slice(0, 7)}.`,
+      ajours
+        ? `The code host doesn't have this pull request's head commit, ${entry.head.slice(0, 7)}.`
+        : `Your clone's remote doesn't have this pull request's head commit, ${entry.head.slice(0, 7)}.`,
+    );
+    const fetchFailed = unavailable(
+      "fetch_failed",
+      ajours
+        ? "Ajour couldn't fetch this pull request into its clone. Check that git can sign in to this code host."
+        : "Ajour couldn't fetch this pull request into your clone. Check that git fetch works there.",
     );
     const failed = async (outcome: DeckClonePrepared) => {
       await dropRef(git, ref);
@@ -1236,42 +1342,36 @@ export function createDeckClones(options: DeckClonesOptions) {
         if (failure === "no_fork_remote") {
           return unavailable(
             failure,
-            "Your clone has no remote for the fork this pull request comes from.",
+            ajours
+              ? "Ajour can't fetch the fork this pull request comes from."
+              : "Your clone has no remote for the fork this pull request comes from.",
           );
         }
         if (failure === "fetch_timeout") {
           return failed(
             unavailable(
               failure,
-              "Fetching this pull request into your clone took too long.",
+              ajours
+                ? "Fetching this pull request took too long."
+                : "Fetching this pull request into your clone took too long.",
             ),
           );
         }
-        if (failure) {
-          return failed(
-            unavailable(
-              "fetch_failed",
-              "Ajour couldn't fetch this pull request into your clone. Check that git fetch works there.",
-            ),
-          );
-        }
+        if (failure) return failed(fetchFailed);
         // The fetched tip may be a newer push: the head must be the exact commit.
         if (!(await hasCommit(git, entry.head))) return failed(notFound);
       }
       // The ref names the head itself, so git keeps the commit while Deck reads it.
       await git.read(["update-ref", "--", ref, entry.head], timeouts.localMs);
     } catch {
-      return failed(
-        unavailable(
-          "fetch_failed",
-          "Ajour couldn't fetch this pull request into your clone. Check that git fetch works there.",
-        ),
-      );
+      return failed(fetchFailed);
     }
 
     const checkoutFailed = unavailable(
       "checkout_failed",
-      "Ajour couldn't check out this pull request's head from your clone.",
+      ajours
+        ? "Ajour couldn't check out this pull request's head."
+        : "Ajour couldn't check out this pull request's head from your clone.",
     );
     // A folder Deck kept, or anything else at the entry's name, never stops
     // the ask: git checks out at a fresh name beside it, in a folder of its
@@ -1385,9 +1485,17 @@ export function createDeckClones(options: DeckClonesOptions) {
     });
   }
 
+  /** The user's clones, then Ajour's own for reviews (#1005). */
+  async function everyClone() {
+    return [
+      ...(await options.storage.getDeckClones()),
+      ...((await options.reviewClones?.list().catch(() => [])) ?? []),
+    ];
+  }
+
   /** Removes the worktree and ref an earlier run made for the entry. */
   async function releaseLeftover(key: string, repository: DeckCloneRepository) {
-    const clone = (await options.storage.getDeckClones()).find((other) =>
+    const clone = (await everyClone()).find((other) =>
       sameKey(other, repository),
     );
     if (!clone) return;
@@ -1432,7 +1540,7 @@ export function createDeckClones(options: DeckClonesOptions) {
    * entry owns and no clone's git removed stays, and `onKept` says so.
    */
   async function sweepAtStart() {
-    const clones = await options.storage.getDeckClones();
+    const clones = await everyClone();
     for (const clone of clones) {
       if (clone.environment.kind !== "native") continue;
       await locked(clone, async () => {

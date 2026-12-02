@@ -302,16 +302,35 @@ export type DeckSinceReview = z.infer<typeof deckSinceReviewSchema>;
 /** The content cache's cap until the user sets one in Settings › Storage: 1 GB. */
 export const DECK_CACHE_DEFAULT_CAP_BYTES = 1024 ** 3;
 
-/** Sets the content cache's cap, in bytes. Settings › Storage offers a few. */
+/**
+ * The size limit of Ajour's own review clones until the user sets one in
+ * Settings › Storage: 10 GB, apart from the content cache's (#1005).
+ */
+export const DECK_REVIEW_CLONES_DEFAULT_CAP_BYTES = 10 * 1024 ** 3;
+
+/** A size limit Settings › Storage saves, in bytes. */
+export const deckCapBytesSchema = z
+  .number()
+  .int()
+  .positive()
+  .max(1024 ** 4);
+
+/**
+ * Sets the content cache's cap, or the review clones' (#1005), in bytes.
+ * Settings › Storage offers a few of each.
+ */
 export const deckCacheSettingsUpdateSchema = z
   .object({
-    capBytes: z
-      .number()
-      .int()
-      .positive()
-      .max(1024 ** 4),
+    capBytes: deckCapBytesSchema.optional(),
+    reviewClonesCapBytes: deckCapBytesSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (update) =>
+      update.capBytes !== undefined ||
+      update.reviewClonesCapBytes !== undefined,
+    "Set a size limit.",
+  );
 export type DeckCacheSettingsUpdate = z.infer<
   typeof deckCacheSettingsUpdateSchema
 >;
@@ -333,6 +352,15 @@ export const deckCacheStorageSchema = z.object({
    * (ADR 0023). Ajour never deletes them; the user can.
    */
   keptCloneFolderCount: z.number().int().nonnegative(),
+  /**
+   * Ajour's own clones of repositories the user picked no clone of, for
+   * reviews (#1005): how many, their size on disk, and their own limit.
+   */
+  reviewClones: z.object({
+    count: z.number().int().nonnegative(),
+    sizeBytes: z.number().int().nonnegative(),
+    capBytes: z.number().int().positive(),
+  }),
 });
 export type DeckCacheStorage = z.infer<typeof deckCacheStorageSchema>;
 
@@ -813,6 +841,18 @@ export const deckCloneSchema = z.object({
   chosenAt: z.number().int().nonnegative(),
 });
 export type DeckClone = z.infer<typeof deckCloneSchema>;
+
+/**
+ * A clone Ajour made itself, in its data folder, of a repository the user
+ * picked no clone of, for reviews (#1005, ADR 0029). Machine-local, never
+ * synced: when it was last used and its size on disk the last time Ajour
+ * measured it.
+ */
+export const deckReviewCloneSchema = deckCloneSchema.extend({
+  usedAt: z.number().int().nonnegative(),
+  sizeBytes: z.number().int().nonnegative(),
+});
+export type DeckReviewClone = z.infer<typeof deckReviewCloneSchema>;
 
 export const deckClonesSchema = z.object({ clones: z.array(deckCloneSchema) });
 export type DeckClones = z.infer<typeof deckClonesSchema>;

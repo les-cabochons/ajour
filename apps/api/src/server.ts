@@ -212,6 +212,10 @@ import {
   type DeckCloneRepository,
   type DeckClones,
 } from "./deck-clones.ts";
+import {
+  createDeckReviewClones,
+  type DeckReviewClones,
+} from "./deck-review-clones.ts";
 import { createDeckGuideRuns } from "./deck-guide-runs.ts";
 import { createDeckReviewGuard } from "./deck-review-guard.ts";
 import {
@@ -462,6 +466,11 @@ interface AppApiServerOptions {
   /** How long one guide build may run. Tests shorten it. */
   deckGuideTimeoutMs?: number;
   /**
+   * The addresses Ajour clones a review's repository from (#1005): a code
+   * host's HTTPS and SSH ones unless a test allows its local remote.
+   */
+  deckReviewCloneAddressAllowed?: (address: string) => boolean;
+  /**
    * The local log file's reads, for the MCP log tools. The desktop app passes
    * main's query service; without one, as in the standalone API, MCP lists
    * no log tool.
@@ -546,6 +555,7 @@ interface AppApiRuntime {
   stopWatchingCrashes?: () => void;
   folderResolver: FolderResolver;
   deckClones: DeckClones;
+  deckReviewClones: DeckReviewClones;
   /** The sweep of Deck's worktrees an earlier run left, once the API listens. */
   deckClonesSwept?: Promise<void>;
   storage: AppApiStorage;
@@ -2034,9 +2044,21 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
    * repository, read at a pull request's head through a worktree that goes
    * with its Deck entry. What an earlier run left goes at the first use.
    */
+  /**
+   * Ajour's own clones for reviews of repositories the user picked no clone
+   * of (#1005, ADR 0029), in its data folder, under their own size limit.
+   */
+  const deckReviewClones = createDeckReviewClones({
+    folder: path.join(storage.dataDirectory, "deck-repos"),
+    storage,
+    ...(options.deckReviewCloneAddressAllowed
+      ? { addressAllowed: options.deckReviewCloneAddressAllowed }
+      : {}),
+  });
   const deckClones = createDeckClones({
     storage,
     worktreesFolder: deckWorktreesFolder,
+    reviewClones: deckReviewClones,
     // A review thread still at work keeps its worktree (#984).
     inUse: async (root) => {
       const same = (left: string, right: string) =>
@@ -2115,19 +2137,24 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
   const deckCacheStorage = async (unit: {
     set(fields: object): unknown;
   }): Promise<DeckCacheStorage> => {
-    const [usage, capBytes, keptCloneFolderCount] = await Promise.all([
-      deckService.cache.usage(),
-      storage.getDeckCacheCapBytes(),
-      deckClones.keptFolderCount(),
-    ]);
+    const [usage, capBytes, keptCloneFolderCount, reviewClones] =
+      await Promise.all([
+        deckService.cache.usage(),
+        storage.getDeckCacheCapBytes(),
+        deckClones.keptFolderCount(),
+        deckReviewClones.usage(),
+      ]);
     unit.set({
       deck: {
         size_bytes: usage.sizeBytes,
         cap_bytes: capBytes,
         entry_count: usage.entryCount,
+        review_clone_count: reviewClones.count,
+        review_clone_size_bytes: reviewClones.sizeBytes,
+        review_clone_cap_bytes: reviewClones.capBytes,
       },
     });
-    return { ...usage, capBytes, keptCloneFolderCount };
+    return { ...usage, capBytes, keptCloneFolderCount, reviewClones };
   };
   const projectDataShapePluginManager = new ProjectDataShapePluginManager({
     pluginDirectories:
@@ -2715,6 +2742,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     removePluginData,
     folderResolver,
     deckClones,
+    deckReviewClones,
     events,
     openSockets: new Set(),
     cutOffSockets: new WeakSet(),
@@ -3165,12 +3193,14 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         status: number,
         error: string,
         refusal?: "clone_not_chosen" | "clone_unavailable",
+        /** Ajour's own clone failed (#1005): the user may choose theirs. */
+        offerClone = false,
       ) => {
         unit.refuse("handoff_refused");
         if (refusal) unit.set({ handoff: { refusal } });
         writeJson(response, status, {
           error,
-          ...(refusal === "clone_not_chosen"
+          ...(refusal === "clone_not_chosen" || offerClone
             ? { cloneNotChosen: true as const }
             : {}),
         });
@@ -3189,15 +3219,34 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         return;
       }
       const shortName = repositoryName(source.repository);
-      const prepared = await deckClones.prepare({
-        pluginId: source.pluginId,
-        connectionId: source.connectionId,
-        repository: source.repository,
-        key: held.key,
-        number: source.number,
-        head: payload.head,
-        clone: payload.clone,
-      });
+      // The user's clone, else Ajour's own, cloned now if needed (#1005).
+      const prepared = await deckClones.prepare(
+        {
+          pluginId: source.pluginId,
+          connectionId: source.connectionId,
+          repository: source.repository,
+          key: held.key,
+          number: source.number,
+          head: payload.head,
+          clone: payload.clone,
+        },
+        undefined,
+        { orAjours: true },
+      );
+      if (prepared.state === "read") {
+        unit.set({
+          handoff: {
+            review_clone: !prepared.ajours
+              ? "yours"
+              : prepared.ajours.cloned
+                ? "ajours_cloned"
+                : "ajours_reused",
+          },
+        });
+      }
+      if (prepared.state === "unavailable") {
+        unit.set({ handoff: { clone_failure: prepared.failure } });
+      }
       if (prepared.state === "not_chosen") {
         refuse(
           409,
@@ -3207,7 +3256,12 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         return;
       }
       if (prepared.state === "unavailable") {
-        refuse(409, prepared.reason, "clone_unavailable");
+        refuse(
+          409,
+          prepared.reason,
+          "clone_unavailable",
+          !(await deckClones.isChosen(source)),
+        );
         return;
       }
       const clone = (await deckClones.clones()).find(
@@ -6096,8 +6150,15 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     // A lower cap evicts at once, closed pull requests first.
     deckStorageSave: async ({ request, response, unit }) => {
       const update = await readRequest(request, deckCacheSettingsUpdateSchema);
-      await storage.setDeckCacheCapBytes(update.capBytes);
-      await deckService.cache.evict();
+      if (update.capBytes !== undefined) {
+        await storage.setDeckCacheCapBytes(update.capBytes);
+        await deckService.cache.evict();
+      }
+      // A lower limit deletes review clones at once, the least recently used first.
+      if (update.reviewClonesCapBytes !== undefined) {
+        await storage.setDeckReviewClonesCapBytes(update.reviewClonesCapBytes);
+        await deckReviewClones.evict();
+      }
       writeJson(response, 200, await deckCacheStorage(unit));
     },
     // A file Windows holds stays, counted as a pending removal, and goes
@@ -6115,6 +6176,32 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     deckStorageOpenKept: async ({ response, unit }) => {
       const shown = await (options.openFolder
         ? options.openFolder(deckClones.worktreesFolder).then(
+            () => true,
+            () => false,
+          )
+        : false);
+      if (!shown) {
+        unit.refuse("open_failed");
+        writeJson(response, 409, {
+          error: "Ajour couldn't show this folder in the file manager.",
+        });
+        return;
+      }
+      writeJson(response, 200, { ok: true });
+    },
+
+    deckReviewClonesClear: async ({ response, unit }) => {
+      const removed = await deckReviewClones.clear();
+      const cleared = await deckCacheStorage(unit);
+      unit.set({ deck: { removed_count: removed } });
+      writeJson(response, 200, cleared);
+    },
+    deckReviewClonesOpen: async ({ response, unit }) => {
+      await fs
+        .mkdir(deckReviewClones.folder, { recursive: true })
+        .catch(() => undefined);
+      const shown = await (options.openFolder
+        ? options.openFolder(deckReviewClones.folder).then(
             () => true,
             () => false,
           )
@@ -7725,6 +7812,9 @@ export async function startAppApiServer(
   runtime.deckClonesSwept = runtime.storage
     .whenStateLoaded()
     .then(() => runtime.deckClones.sweepAtStart())
+    // Ajour's review clones unused for 14 days go (#1005).
+    .then(() => runtime.deckReviewClones.evict())
+    .then(() => undefined)
     .catch(() => undefined);
 
   return server;

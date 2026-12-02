@@ -1185,6 +1185,8 @@ channel to read the event each emits.
 | `deck.since_review`                  | command, request                        | route, client call                               |
 | `deck.storage_clear`                 | request, command                        | route, client call                               |
 | `deck.storage_open_kept`             | request, command                        | route, client call                               |
+| `deck.review_clones_clear`           | request, command                        | route, client call                               |
+| `deck.review_clones_open`            | request, command                        | route, client call                               |
 | `deck.storage_read`                  | request, command                        | route, client call                               |
 | `deck.storage_update`                | request, command                        | route, client call                               |
 | `deck.viewed_files_adopt`            | command                                 | store command                                    |

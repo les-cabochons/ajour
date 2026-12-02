@@ -535,6 +535,17 @@ export const ROUTES = {
     path: "/api/deck/storage/kept/open",
     name: "deck.storage_open_kept",
   },
+  // Ajour's own review clones (#1005): Clear, and their folder.
+  deckReviewClonesClear: {
+    method: "POST",
+    path: "/api/deck/storage/review-clones/clear",
+    name: "deck.review_clones_clear",
+  },
+  deckReviewClonesOpen: {
+    method: "POST",
+    path: "/api/deck/storage/review-clones/open",
+    name: "deck.review_clones_open",
+  },
   deckAsk: {
     method: "POST",
     path: "/api/deck/:pluginId/connections/:connectionId/ask",
