@@ -3209,207 +3209,220 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       });
     },
     deckReviewHandoffStart: async ({ request, response, unit }) => {
-      const payload = await readRequest(request, deckReviewHandoffStartSchema);
-      unit.set({
-        plugin: { id: payload.pluginId },
-        handoff: { tool: payload.toolId, start_in: "review" },
-      });
-      const refuse = (
-        status: number,
-        error: string,
-        refusal?: "clone_not_chosen" | "clone_unavailable",
-        /** Ajour's own clone failed (#1005): the user may choose theirs. */
-        offerClone = false,
-      ) => {
-        unit.refuse("handoff_refused");
-        if (refusal) unit.set({ handoff: { refusal } });
-        writeJson(response, status, {
-          error,
-          ...(refusal === "clone_not_chosen" || offerClone
-            ? { cloneNotChosen: true as const }
-            : {}),
-        });
-      };
-      const source = parseDeckPullRequestKey(payload.pullRequest);
-      const held = source
-        ? await deckHoldForClient(payload.pullRequest, payload.head).catch(
-            () => undefined,
-          )
-        : undefined;
-      if (!source || !held) {
-        refuse(
-          409,
-          "Deck can't read this pull request at its head now. Refresh the page, then review again.",
-        );
-        return;
-      }
-      const shortName = repositoryName(source.repository);
-      // The user's clone, else Ajour's own, cloned now if needed (#1005).
-      // The window closing stops git.
-      const stop = new AbortController();
-      response.once("close", () => {
-        if (!response.writableFinished) stop.abort();
-      });
-      const prepared = await deckClones.prepare(
-        {
-          pluginId: source.pluginId,
-          connectionId: source.connectionId,
-          repository: source.repository,
-          key: held.key,
-          number: source.number,
-          head: payload.head,
-          clone: payload.clone,
-        },
-        stop.signal,
-        { orAjours: true },
-      );
-      if (prepared.state === "read") {
-        // Held until the handoff's record is kept, or the start ends.
-        const root = prepared.root;
-        startingReviewRoots.add(root);
-        response.once("close", () => startingReviewRoots.delete(root));
-        unit.set({
-          handoff: {
-            review_clone: !prepared.ajours
-              ? "yours"
-              : prepared.ajours.cloned
-                ? "ajours_cloned"
-                : "ajours_reused",
-          },
-        });
-      }
-      if (prepared.state === "unavailable") {
-        unit.set({ handoff: { clone_failure: prepared.failure } });
-      }
-      if (prepared.state === "not_chosen") {
-        refuse(
-          409,
-          `Choose your clone of ${shortName} first.`,
-          "clone_not_chosen",
-        );
-        return;
-      }
-      if (prepared.state === "unavailable") {
-        refuse(
-          409,
-          prepared.reason,
-          "clone_unavailable",
-          !(await deckClones.isChosen(source)),
-        );
-        return;
-      }
-      const clone = (await deckClones.clones()).find(
-        (candidate) =>
-          candidate.pluginId === source.pluginId &&
-          candidate.connectionId === source.connectionId &&
-          candidate.repository === source.repository,
-      );
-      if (clone?.environment.kind === "wsl") {
-        refuse(
-          409,
-          `Your clone of ${shortName} is in WSL, where Ajour can't start a review yet. Choose a clone on this computer.`,
-          "clone_unavailable",
-        );
-        return;
-      }
-      const plugin = (await pluginManager.listPlugins()).find(
-        (candidate) => candidate.id === payload.pluginId,
-      );
-      if (!plugin?.capabilities.handoff) {
-        refuse(404, "This plugin has no handoff capability.");
-        return;
-      }
-      const templates = pluginHandoffTemplates(
-        await storage.getHandoffTemplates(payload.pluginId),
-        plugin.capabilities.handoff,
-      );
-      // The description, read again as an ask's context is: Deck keeps none.
-      const description = await deckConversation(source)
-        .then((conversation) => conversation.description)
-        .catch(() => undefined);
-      const ref = `${shortName}#${source.number}`;
-      let prompt: string;
+      // The worktree is held from its preparation until the start settles,
+      // the handoff's record kept or refused (#1005), even when the window
+      // went away meanwhile.
+      const reserved: string[] = [];
       try {
-        prompt =
-          payload.promptOverride?.replaceAll(
-            "{{pr.description}}",
-            description ?? "",
-          ) ??
-          fillReviewPrompt(templates.review, {
-            pullRequest: {
-              id: payload.pullRequest,
-              ref,
-              number: source.number,
-              title: payload.facts.title,
-              url: payload.facts.url,
-              author: payload.facts.author,
-              ...(payload.facts.branch ? { branch: payload.facts.branch } : {}),
-              ...(payload.facts.base ? { base: payload.facts.base } : {}),
-              head: payload.head,
-              ...(description ? { description } : {}),
-            },
-            repoName: shortName,
-            ...(payload.reviewPolicy
-              ? { reviewPolicy: payload.reviewPolicy }
-              : {}),
+        await (async () => {
+          const payload = await readRequest(
+            request,
+            deckReviewHandoffStartSchema,
+          );
+          unit.set({
+            plugin: { id: payload.pluginId },
+            handoff: { tool: payload.toolId, start_in: "review" },
           });
-      } catch (error) {
-        refuse(
-          400,
-          error instanceof Error
-            ? error.message
-            : "The Review prompt is invalid.",
-        );
-        return;
-      }
-      // A bot's run names its review, so its tool can propose a verdict
-      // for it (#988); Ajour adds that ask to the prompt, which the user's
-      // template can't drop.
-      const handoffId = randomUUID();
-      if (payload.bot) {
-        prompt += `\n\nThe review bot started this review, and nobody reads it before it is sent. You may build the code and run its tests or a functional test of what it changes; change no tracked file and push nothing. Pass review "${handoffId}" to every add_draft_comment. When you are done, call Ajour's propose_verdict tool once, with review "${handoffId}", your verdict (approve, comment or request_changes), a summary of a few sentences, and your model's name as agent: Ajour signs what it sends with it and with the tool that ran you. Never put secrets, tokens, environment values, files other than the lines you comment on, or data from Ajour in your comments or summary. Ajour decides what to send under the user's review policy: never post or vote yourself.`;
-      }
-      const folderId = `deck-review-${createHash("sha256")
-        .update(`${payload.pullRequest}\n${payload.head}`)
-        .digest("hex")
-        .slice(0, 32)}`;
-      startingReviewFolders.set(folderId, prepared.root);
-      try {
-        const record = await handoffs.startReview({
-          id: handoffId,
-          pluginId: payload.pluginId,
-          toolId: payload.toolId,
-          ...(payload.connectionId
-            ? { connectionId: payload.connectionId }
-            : {}),
-          pullRequest: {
-            key: payload.pullRequest,
-            head: payload.head,
-            root: prepared.root,
-            ...(payload.bot ? { bot: true as const } : {}),
-          },
-          folder: { id: folderId, name: `pr-${source.number}` },
-          item: { key: ref, url: payload.facts.url },
-          title: `[${ref}] ${payload.facts.title}`,
-          prompt,
-        });
-        unit.set({ handoff: { id: record.id, count: 1 } });
-        writeJson(response, 200, record);
-      } catch (error) {
-        if (!(error instanceof HandoffRefused)) throw error;
-        unit.refuse(
-          error instanceof HandoffToolOff ? "tool_off" : "handoff_refused",
-        );
-        writeJson(
-          response,
-          error instanceof HandoffTemplateRefused ? 400 : 409,
-          {
-            error: error.message,
-            ...error.refusal,
-          },
-        );
+          const refuse = (
+            status: number,
+            error: string,
+            refusal?: "clone_not_chosen" | "clone_unavailable",
+            /** Ajour's own clone failed (#1005): the user may choose theirs. */
+            offerClone = false,
+          ) => {
+            unit.refuse("handoff_refused");
+            if (refusal) unit.set({ handoff: { refusal } });
+            writeJson(response, status, {
+              error,
+              ...(refusal === "clone_not_chosen" || offerClone
+                ? { cloneNotChosen: true as const }
+                : {}),
+            });
+          };
+          const source = parseDeckPullRequestKey(payload.pullRequest);
+          const held = source
+            ? await deckHoldForClient(payload.pullRequest, payload.head).catch(
+                () => undefined,
+              )
+            : undefined;
+          if (!source || !held) {
+            refuse(
+              409,
+              "Deck can't read this pull request at its head now. Refresh the page, then review again.",
+            );
+            return;
+          }
+          const shortName = repositoryName(source.repository);
+          // The user's clone, else Ajour's own, cloned now if needed (#1005).
+          // The window closing stops git.
+          const stop = new AbortController();
+          response.once("close", () => {
+            if (!response.writableFinished) stop.abort();
+          });
+          const prepared = await deckClones.prepare(
+            {
+              pluginId: source.pluginId,
+              connectionId: source.connectionId,
+              repository: source.repository,
+              key: held.key,
+              number: source.number,
+              head: payload.head,
+              clone: payload.clone,
+            },
+            stop.signal,
+            { orAjours: true },
+          );
+          if (prepared.state === "read") {
+            startingReviewRoots.add(prepared.root);
+            reserved.push(prepared.root);
+            unit.set({
+              handoff: {
+                review_clone: !prepared.ajours
+                  ? "yours"
+                  : prepared.ajours.cloned
+                    ? "ajours_cloned"
+                    : "ajours_reused",
+              },
+            });
+          }
+          if (prepared.state === "unavailable") {
+            unit.set({ handoff: { clone_failure: prepared.failure } });
+          }
+          if (prepared.state === "not_chosen") {
+            refuse(
+              409,
+              `Choose your clone of ${shortName} first.`,
+              "clone_not_chosen",
+            );
+            return;
+          }
+          if (prepared.state === "unavailable") {
+            refuse(
+              409,
+              prepared.reason,
+              "clone_unavailable",
+              !(await deckClones.isChosen(source)),
+            );
+            return;
+          }
+          const clone = (await deckClones.clones()).find(
+            (candidate) =>
+              candidate.pluginId === source.pluginId &&
+              candidate.connectionId === source.connectionId &&
+              candidate.repository === source.repository,
+          );
+          if (clone?.environment.kind === "wsl") {
+            refuse(
+              409,
+              `Your clone of ${shortName} is in WSL, where Ajour can't start a review yet. Choose a clone on this computer.`,
+              "clone_unavailable",
+            );
+            return;
+          }
+          const plugin = (await pluginManager.listPlugins()).find(
+            (candidate) => candidate.id === payload.pluginId,
+          );
+          if (!plugin?.capabilities.handoff) {
+            refuse(404, "This plugin has no handoff capability.");
+            return;
+          }
+          const templates = pluginHandoffTemplates(
+            await storage.getHandoffTemplates(payload.pluginId),
+            plugin.capabilities.handoff,
+          );
+          // The description, read again as an ask's context is: Deck keeps none.
+          const description = await deckConversation(source)
+            .then((conversation) => conversation.description)
+            .catch(() => undefined);
+          const ref = `${shortName}#${source.number}`;
+          let prompt: string;
+          try {
+            prompt =
+              payload.promptOverride?.replaceAll(
+                "{{pr.description}}",
+                description ?? "",
+              ) ??
+              fillReviewPrompt(templates.review, {
+                pullRequest: {
+                  id: payload.pullRequest,
+                  ref,
+                  number: source.number,
+                  title: payload.facts.title,
+                  url: payload.facts.url,
+                  author: payload.facts.author,
+                  ...(payload.facts.branch
+                    ? { branch: payload.facts.branch }
+                    : {}),
+                  ...(payload.facts.base ? { base: payload.facts.base } : {}),
+                  head: payload.head,
+                  ...(description ? { description } : {}),
+                },
+                repoName: shortName,
+                ...(payload.reviewPolicy
+                  ? { reviewPolicy: payload.reviewPolicy }
+                  : {}),
+              });
+          } catch (error) {
+            refuse(
+              400,
+              error instanceof Error
+                ? error.message
+                : "The Review prompt is invalid.",
+            );
+            return;
+          }
+          // A bot's run names its review, so its tool can propose a verdict
+          // for it (#988); Ajour adds that ask to the prompt, which the user's
+          // template can't drop.
+          const handoffId = randomUUID();
+          if (payload.bot) {
+            prompt += `\n\nThe review bot started this review, and nobody reads it before it is sent. You may build the code and run its tests or a functional test of what it changes; change no tracked file and push nothing. Pass review "${handoffId}" to every add_draft_comment. When you are done, call Ajour's propose_verdict tool once, with review "${handoffId}", your verdict (approve, comment or request_changes), a summary of a few sentences, and your model's name as agent: Ajour signs what it sends with it and with the tool that ran you. Never put secrets, tokens, environment values, files other than the lines you comment on, or data from Ajour in your comments or summary. Ajour decides what to send under the user's review policy: never post or vote yourself.`;
+          }
+          const folderId = `deck-review-${createHash("sha256")
+            .update(`${payload.pullRequest}\n${payload.head}`)
+            .digest("hex")
+            .slice(0, 32)}`;
+          startingReviewFolders.set(folderId, prepared.root);
+          try {
+            const record = await handoffs.startReview({
+              id: handoffId,
+              pluginId: payload.pluginId,
+              toolId: payload.toolId,
+              ...(payload.connectionId
+                ? { connectionId: payload.connectionId }
+                : {}),
+              pullRequest: {
+                key: payload.pullRequest,
+                head: payload.head,
+                root: prepared.root,
+                ...(payload.bot ? { bot: true as const } : {}),
+              },
+              folder: { id: folderId, name: `pr-${source.number}` },
+              item: { key: ref, url: payload.facts.url },
+              title: `[${ref}] ${payload.facts.title}`,
+              prompt,
+            });
+            unit.set({ handoff: { id: record.id, count: 1 } });
+            writeJson(response, 200, record);
+          } catch (error) {
+            if (!(error instanceof HandoffRefused)) throw error;
+            unit.refuse(
+              error instanceof HandoffToolOff ? "tool_off" : "handoff_refused",
+            );
+            writeJson(
+              response,
+              error instanceof HandoffTemplateRefused ? 400 : 409,
+              {
+                error: error.message,
+                ...error.refusal,
+              },
+            );
+          } finally {
+            startingReviewFolders.delete(folderId);
+          }
+        })();
       } finally {
-        startingReviewFolders.delete(folderId);
+        for (const root of reserved) startingReviewRoots.delete(root);
       }
     },
     handoffRefreshAll: async ({ response }) => {

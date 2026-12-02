@@ -1215,12 +1215,12 @@ export function createDeckClones(options: DeckClonesOptions) {
       // The checkout fetched the head's files: the clone may now pass the
       // limit alone, and then goes with its worktree.
       const { fits } = await held.done();
-      if (read.state !== "read") return read;
       if (!fits) {
-        await releaseNow(entry.key);
+        if (read.state === "read") await releaseNow(entry.key);
         await options.reviewClones.discard(entry);
         return reviewCloneFailed("clone_too_large");
       }
+      if (read.state !== "read") return read;
       return { ...read, ajours: { cloned } };
     })();
     preparing.set(entry.key, run);
@@ -1276,7 +1276,9 @@ export function createDeckClones(options: DeckClonesOptions) {
       ) {
         return unavailable(
           "remote_changed",
-          `Your clone's ${clone.remote} remote no longer names ${entry.repository}. Choose the clone again in Settings › Agents.`,
+          ajours
+            ? "The code host moved this repository since Ajour cloned it. Delete clones in Settings › Storage, then review again."
+            : `Your clone's ${clone.remote} remote no longer names ${entry.repository}. Choose the clone again in Settings › Agents.`,
         );
       }
     } catch {
@@ -1623,8 +1625,9 @@ export function createDeckClones(options: DeckClonesOptions) {
   async function releaseIdle(clone: DeckClone) {
     for (const [key, kept] of [...prepared]) {
       if (cloneKey(kept.clone) !== cloneKey(clone)) continue;
-      if (await options.inUse?.(kept.root)) continue;
-      await release(key);
+      // A preparation under way keeps its worktree, and is never waited on.
+      if (preparing.has(key) || (await options.inUse?.(kept.root))) continue;
+      await releaseNow(key);
     }
     await locked(clone, async () => {
       const opened = await open(clone.environment, clone.path);

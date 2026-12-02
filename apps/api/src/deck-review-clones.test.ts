@@ -149,6 +149,7 @@ describe("Ajour's own clone for a review", { timeout: 60_000 }, () => {
       { orAjours: true },
     );
     expect(second).toMatchObject({ state: "read", ajours: { cloned: false } });
+    expect(events.map((event) => event.outcome)).toEqual(["cloned", "reused"]);
     expect(await readdir(folder)).toHaveLength(2); // the clone and .no-hooks
 
     // An ask never clones: it reads only a clone the user picked.

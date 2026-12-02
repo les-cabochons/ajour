@@ -3611,7 +3611,7 @@ export const catalog = defineCatalog({
       },
     },
     /**
-     * One of Ajour's own review clones (#1005, ADR 0029) was made, deleted
+     * One of Ajour's own review clones (#1005, ADR 0029) was made, reused, deleted
      * (unused, past the limit, or by Delete clones), or couldn't be made:
      * its size and how long it took, never a path, name or address.
      */
@@ -3620,7 +3620,9 @@ export const catalog = defineCatalog({
       reasons: [],
       fields: {
         deck: {
-          review_clone: operational<"cloned" | "evicted" | "failed">(),
+          review_clone: operational<
+            "cloned" | "reused" | "evicted" | "failed"
+          >(),
           clone_failure: operational<DeckCloneFact>(),
           size_bytes: operational<number>(),
           duration_ms: operational<number>(),

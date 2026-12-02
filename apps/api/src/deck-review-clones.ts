@@ -63,7 +63,11 @@ export interface DeckReviewClonesOptions {
 
 /** What `deck.review_clone` records. */
 export type DeckReviewCloneEvent =
-  | { outcome: "cloned"; sizeBytes: number; durationMs: number }
+  | {
+      outcome: "cloned" | "reused";
+      sizeBytes: number;
+      durationMs: number;
+    }
   | { outcome: "evicted"; sizeBytes: number }
   | {
       outcome: "failed";
@@ -301,33 +305,40 @@ export function createDeckReviewClones(options: DeckReviewClonesOptions) {
     for (const address of addresses) {
       if (signal?.aborted) return "cancelled";
       if (!(await clearDestination())) return "clone_failed";
-      const result = await git.run(
-        [
-          "clone",
-          "--quiet",
-          "--filter=blob:none",
-          "--no-checkout",
-          "--no-tags",
-          "--no-recurse-submodules",
-          "--origin",
-          "origin",
-          // The clone's own settings: no hooks, no maintenance or gc.
-          "--config",
-          `core.hooksPath=${hooksFolder}`,
-          "--config",
-          "gc.auto=0",
-          "--config",
-          "maintenance.auto=false",
-          "--config",
-          "fetch.recurseSubmodules=false",
-          "--config",
-          "remote.origin.tagOpt=--no-tags",
-          "--",
-          address,
-          folder,
-        ],
-        cloneMs,
-      );
+      // Stop rejects: the attempt's folder goes, and the review stops.
+      const result = await git
+        .run(
+          [
+            "clone",
+            "--quiet",
+            "--filter=blob:none",
+            "--no-checkout",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--origin",
+            "origin",
+            // The clone's own settings: no hooks, no maintenance or gc.
+            "--config",
+            `core.hooksPath=${hooksFolder}`,
+            "--config",
+            "gc.auto=0",
+            "--config",
+            "maintenance.auto=false",
+            "--config",
+            "fetch.recurseSubmodules=false",
+            "--config",
+            "remote.origin.tagOpt=--no-tags",
+            "--",
+            address,
+            folder,
+          ],
+          cloneMs,
+        )
+        .catch(() => undefined);
+      if (!result) {
+        await clearDestination().catch(() => undefined);
+        return "cancelled";
+      }
       if (result.code === 0 && !result.timedOut) {
         const sizeBytes = await sizeOf(folder);
         const clone: DeckReviewClone = {
@@ -372,8 +383,8 @@ export function createDeckReviewClones(options: DeckReviewClonesOptions) {
       const done = async (): Promise<{ fits: boolean }> => {
         if (released) return { fits: true };
         released = true;
-        unhold(key);
-        // What the fetch and checkout added counts from now.
+        // What the fetch and checkout added counts from now. The hold stays
+        // until then, so no Clear or eviction waits on this review.
         return serial(async () => {
           const clone = (await options.storage.getDeckReviewClones()).find(
             (other) => sameRepository(other, entry),
@@ -385,7 +396,9 @@ export function createDeckReviewClones(options: DeckReviewClonesOptions) {
             return { fits: false };
           await evictNow(0, key);
           return { fits: true };
-        }).catch(() => ({ fits: true }));
+        })
+          .catch(() => ({ fits: true }))
+          .finally(() => unhold(key));
       };
       const startedAt = now();
       return serial(async () => {
@@ -393,6 +406,11 @@ export function createDeckReviewClones(options: DeckReviewClonesOptions) {
         if (found) {
           const used = { ...found, usedAt: now() };
           await options.storage.saveDeckReviewClone(used);
+          options.onEvent?.({
+            outcome: "reused",
+            sizeBytes: used.sizeBytes,
+            durationMs: now() - startedAt,
+          });
           return { held: { clone: used, done }, cloned: false };
         }
         await evictNow(0, key);
