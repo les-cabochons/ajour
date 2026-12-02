@@ -104,7 +104,7 @@ export const DraftCommentCard = memo(function DraftCommentCard({
     <article
       className="deck-thread deck-draft"
       data-hot={hot || undefined}
-      aria-label={`Draft comment on ${draftLocation(comment)}`}
+      aria-label={`Draft comment${comment.source ? ` by ${comment.source.client}` : ""} on ${draftLocation(comment)}`}
       onMouseEnter={() => onHover(key)}
       onMouseLeave={() => onHover(undefined)}
       onFocus={() => onHover(key)}
@@ -115,7 +115,9 @@ export const DraftCommentCard = memo(function DraftCommentCard({
       ) : null}
       <div className="deck-comment">
         <p className="deck-comment-meta">
-          <span className="deck-comment-author">Draft</span>
+          <span className="deck-comment-author">
+            {comment.source ? `Draft · ${comment.source.client}` : "Draft"}
+          </span>
           {comment.outdated ? <span>Outdated</span> : null}
         </p>
         <Markdown>{comment.body}</Markdown>

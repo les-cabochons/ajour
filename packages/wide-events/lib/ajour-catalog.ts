@@ -676,7 +676,11 @@ export const catalog = defineCatalog({
           turn_id: operational(),
           conversation_id: operational(),
           task: operational<
-            "deck.guide" | "deck.ask" | "deck.chat" | "timesheet.chat"
+            | "deck.guide"
+            | "deck.ask"
+            | "deck.chat"
+            | "deck.guard"
+            | "timesheet.chat"
           >(),
           cli: operational(),
           /** What it waited for, when the slot was busy. */
@@ -2146,14 +2150,21 @@ export const catalog = defineCatalog({
            * What the window offers for a refused start (#819): the item's
            * thread when the branch exists, or the tool's setting to ask for.
            */
-          refusal: operational<"branch_exists" | "setting">(),
+          refusal: operational<
+            | "branch_exists"
+            | "setting"
+            | "clone_not_chosen"
+            | "clone_unavailable"
+          >(),
           /** The id of the tool's setting it refused, such as `base`. */
           refused_setting: operational(),
           /**
            * Where the start asked to run (#861): the main folder, a new
            * worktree or one the item has. `default`: it named no place.
            */
-          start_in: operational<"main" | "new" | "worktree" | "default">(),
+          start_in: operational<
+            "main" | "new" | "worktree" | "default" | "review"
+          >(),
           /**
            * The tool makes its own worktree and this start told it to
            * (#863): it got a branch and a source, and Ajour made none.
@@ -3558,6 +3569,59 @@ export const catalog = defineCatalog({
         ...requestFields,
         deck: { clone_count: operational<number>() },
       },
+    },
+    /**
+     * The review bot's send (#988), as the window reports it: what went,
+     * what the bot proposed, and the rule of the review policy that
+     * decided it.
+     */
+    "review_bot.send": {
+      kinds: ["command", "job", "request"],
+      reasons: ["not_found", ...requestReasons],
+      fields: {
+        ...requestFields,
+        review_bot: {
+          outcome: operational<
+            | "approved"
+            | "commented"
+            | "changes_requested"
+            | "kept"
+            | "head_moved"
+            | "failed"
+          >(),
+          rule: operational<number>(),
+          /** The verdict the bot's tool proposed, if any. */
+          proposed: operational<"approve" | "comment" | "request_changes">(),
+          handoff_id: operational(),
+        },
+      },
+    },
+    /**
+     * The review bot's guard (#997 review): the scan and the judge's
+     * verdict on what a bot wrote, `flagged` when it keeps it a draft.
+     */
+    "review_bot.guard": {
+      kinds: ["job", "request"],
+      reasons: ["flagged", ...requestReasons],
+      fields: { ...requestFields },
+    },
+    /**
+     * The pull request's head as the code host has it now, which the
+     * review bot checks right before it sends (#988).
+     */
+    "deck.review_head": {
+      kinds: ["job", "request"],
+      reasons: ["not_held", ...requestReasons],
+      fields: { ...requestFields },
+    },
+    /**
+     * What the review policy reads of a pull request at a head (#986):
+     * `not_held` when Deck can't read it at that head.
+     */
+    "deck.review_facts": {
+      kinds: ["command", "job", "request"],
+      reasons: ["not_held", ...requestReasons],
+      fields: { ...requestFields },
     },
     /** The user forgot a repository's clone. */
     "deck.clone_forget": {

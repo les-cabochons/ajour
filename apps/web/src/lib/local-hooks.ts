@@ -43,6 +43,40 @@ export function useLocalTimeRecords() {
   return { timesheetEntries, timers };
 }
 
+/**
+ * What the review bot's runner reads (#987, #988): the pull requests, the
+ * draft reviews, the bot's repositories and the review policy. Unlike
+ * `useLocalState`, it re-renders only when one of them changes, so the
+ * runner, mounted in the shell, costs nothing on other writes.
+ */
+export function useReviewBotState() {
+  const read =
+    <Key extends keyof ReturnType<typeof localStore.snapshot>>(key: Key) =>
+    () =>
+      localStore.snapshot()[key];
+  const pullRequests = useSyncExternalStore(
+    localStore.subscribe,
+    read("pullRequests"),
+    read("pullRequests"),
+  );
+  const deckDraftReviews = useSyncExternalStore(
+    localStore.subscribe,
+    read("deckDraftReviews"),
+    read("deckDraftReviews"),
+  );
+  const deckReviewBots = useSyncExternalStore(
+    localStore.subscribe,
+    read("deckReviewBots"),
+    read("deckReviewBots"),
+  );
+  const deckReviewPolicy = useSyncExternalStore(
+    localStore.subscribe,
+    read("deckReviewPolicy"),
+    read("deckReviewPolicy"),
+  );
+  return { pullRequests, deckDraftReviews, deckReviewBots, deckReviewPolicy };
+}
+
 export function useLocalWorkItems() {
   return useLocalState().workItems;
 }

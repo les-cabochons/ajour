@@ -7,8 +7,12 @@ import {
   type ReadToolName,
 } from "@ajour/shared/agent-tools";
 import {
+  DECK_CLIENT_DRAFT_COMMENT_TOOL,
   DECK_DRAFT_COMMENT_TOOL,
+  DECK_LIST_PULL_REQUESTS_TOOL,
+  deckClientDraftCommentCallSchema,
   deckDraftCommentCallSchema,
+  deckListPullRequestsInputSchema,
 } from "@ajour/shared/deck";
 import {
   findEntriesForAgent,
@@ -26,7 +30,9 @@ import {
 import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
 import { diffEntriesForReceipt } from "@/domain/agents/entry-receipt";
 import type { LocalAppState } from "@/domain/local-state";
+import { listPullRequestsForAgent } from "@/domain/deck/agent-pull-requests";
 import { draftOnOtherHead } from "@/domain/deck/draft-review";
+import { selectVisiblePullRequests } from "@/domain/pull-requests/pull-request-lifecycle";
 import { getWeekDates } from "@/domain/time/local-date";
 import { LockedWeekError } from "@/domain/time/locked-weeks";
 import {
@@ -58,6 +64,7 @@ import { offerUndo } from "@/features/feedback/undo-toast";
 import { chatAgentName } from "@/domain/agents/chat-client";
 import { receiveAgentTurnEvent } from "@/lib/agent-turns";
 import { getUncheckedChangeIds } from "@/lib/commit-selection";
+import { getCachedPluginsOverview, getPluginsOverview } from "@/lib/app-api";
 import { localStore } from "@/lib/local-store";
 import { StaleWindowError } from "@/lib/stale-window-error";
 import { getIsoWeekDates, todayIsoDate } from "@/lib/utils";
@@ -338,6 +345,65 @@ function addDeckDraftComment(call: BridgeToolCall): BridgeToolResult {
   };
 }
 
+/**
+ * A client's draft comment (#982), named by the client the API says made
+ * the call: the user reads, edits and sends it with Finish review.
+ */
+function addClientDraftComment(call: BridgeToolCall): BridgeToolResult {
+  const input = deckClientDraftCommentCallSchema.parse(call.input);
+  const ref = {
+    pluginId: input.pluginId,
+    connectionId: input.connectionId,
+    repository: input.repository,
+    number: input.number,
+  };
+  if (
+    draftOnOtherHead(
+      localStore.snapshot().deckDraftReviews ?? [],
+      ref,
+      input.headSha,
+    )
+  ) {
+    throw new AgentToolRefusal(
+      "The user's draft review of this pull request is on another head, so Ajour added nothing. Call list_pull_requests for its current head, or tell the user to finish or discard their draft.",
+    );
+  }
+  const added = localStore.addClientDraftComment(ref, {
+    headSha: input.headSha,
+    anchor: input.anchor,
+    body: input.body,
+    lineText: input.lineText,
+    source: {
+      client: call.client.name,
+      ...(input.review ? { review: input.review } : {}),
+    },
+  });
+  if (!added) throw new AgentToolRefusal("The draft comment is blank.");
+  return {
+    requestId: call.requestId,
+    ok: true,
+    output: { draftId: added.comment.id, alreadyInDraft: added.existing },
+  };
+}
+
+/** Deck's list, as the window shows it, for a client the user created (#981). */
+async function listDeckPullRequests(
+  call: BridgeToolCall,
+): Promise<BridgeToolResult> {
+  const input = deckListPullRequestsInputSchema.parse(call.input);
+  const now = Date.now();
+  const visible = selectVisiblePullRequests(
+    localStore.snapshot().pullRequests ?? [],
+    getCachedPluginsOverview() ?? (await getPluginsOverview()),
+    now,
+  );
+  return {
+    requestId: call.requestId,
+    ok: true,
+    output: { pullRequests: listPullRequestsForAgent(visible, now, input) },
+  };
+}
+
 /** The bridge's `agent_tool.call` job, which it hands the call it runs. */
 type AgentToolUnit = Unit<AjourCatalog, "agent_tool.call">;
 
@@ -394,6 +460,12 @@ export async function runAgentToolCall(
       return asAgent(() =>
         finishWrite(call, runAgentUndo(call.input, call.client.id), unit),
       );
+    }
+    if (tool === DECK_LIST_PULL_REQUESTS_TOOL) {
+      return await listDeckPullRequests(call);
+    }
+    if (tool === DECK_CLIENT_DRAFT_COMMENT_TOOL) {
+      return asAgent(() => addClientDraftComment(call));
     }
     if (tool === DECK_DRAFT_COMMENT_TOOL) {
       return asAgent(() => addDeckDraftComment(call));

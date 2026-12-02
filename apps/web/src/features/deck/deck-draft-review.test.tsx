@@ -1281,3 +1281,40 @@ it("names a request for changes Wait for author on Azure DevOps", async () => {
     ).checked,
   ).toBe(true);
 });
+
+it("shows a client's draft comment with its name, and sends it as the user's (#982)", async () => {
+  localStore.addClientDraftComment(REF, {
+    headSha: "one",
+    anchor: { path: "src/api.ts", side: "head", line: 2 },
+    body: "Back off between tries.",
+    lineText: "B",
+    source: { client: "Claude Code" },
+  });
+  await renderReviewPage();
+  const card = within(changes()).getByRole("article", {
+    name: "Draft comment by Claude Code on src/api.ts, line 2",
+  });
+  expect(within(card).getByText("Draft · Claude Code")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Finish review · 1" }));
+  const dialog = await screen.findByRole("dialog", { name: "Finish review" });
+  fireEvent.click(within(dialog).getByRole("radio", { name: "Comment" }));
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Submit review" }),
+  );
+  await waitFor(() => expect(draftComments() ?? []).toEqual([]));
+  expect(api.submitPullRequestReview).toHaveBeenLastCalledWith(
+    "github",
+    "work",
+    expect.objectContaining({
+      comments: [
+        {
+          path: "src/api.ts",
+          side: "head",
+          line: 2,
+          body: "Back off between tries.",
+        },
+      ],
+    }),
+  );
+});

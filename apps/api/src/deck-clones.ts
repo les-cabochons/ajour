@@ -164,6 +164,12 @@ export interface DeckClonesOptions {
    * worktrees, an earlier run's included, stay when a clone is swept.
    */
   liveEntries?: () => Promise<Iterable<DeckCloneLive>>;
+  /**
+   * Whether a review handoff's thread still works in the worktree at
+   * `root` (#984): its entry's release keeps it, and the sweep at the next
+   * start removes it once nothing uses it.
+   */
+  inUse?: (root: string) => Promise<boolean>;
   /** Cleanup left a worktree folder where it was: never a path. */
   onKept?: (kept: {
     reason: DeckCloneKept;
@@ -1034,13 +1040,17 @@ export function createDeckClones(options: DeckClonesOptions) {
     const hold = (id: string) => {
       if (!ours.has(id)) held.add(id);
     };
+    const busy = new Set<string>();
     try {
       for (const tree of await worktreesOf(opened.git)) {
         // Only a direct child of the worktrees folder named like Deck's.
         const folder = normalized(opened, tree.folder);
         const id = idIn(opened, folder);
         if (!id) continue;
-        if (liveIds.has(id)) {
+        // A review thread still at work keeps its worktree (#984), and the
+        // worktree its ref.
+        if (liveIds.has(id) || (await options.inUse?.(folder))) {
+          busy.add(id);
           hold(id);
           continue;
         }
@@ -1052,7 +1062,7 @@ export function createDeckClones(options: DeckClonesOptions) {
       );
       for (const ref of refs.split(/\r?\n/).filter(Boolean)) {
         const id = /^refs\/ajour\/deck\/([0-9a-f]+)\/head$/.exec(ref)?.[1];
-        if (id && liveIds.has(id)) {
+        if (id && (liveIds.has(id) || busy.has(id))) {
           hold(id);
           continue;
         }
@@ -1363,6 +1373,7 @@ export function createDeckClones(options: DeckClonesOptions) {
       if (repository) await releaseLeftover(key, repository);
       return;
     }
+    if (await options.inUse?.(kept.root)) return;
     prepared.delete(key);
     await locked(kept.clone, async () => {
       const opened = await open(kept.clone.environment, kept.clone.path);

@@ -84,6 +84,14 @@ import {
   type DeckSentComment,
 } from "@/domain/deck/draft-review";
 import {
+  normalizeReviewPolicy,
+  type ReviewPolicyRule,
+} from "@/domain/deck/review-policy";
+import {
+  normalizeReviewBots,
+  type ReviewBotRepository,
+} from "@/domain/deck/review-bot";
+import {
   adoptViewedFiles,
   forgetViewedMarks,
   normalizeViewedMarks,
@@ -522,6 +530,8 @@ function createDefaultState(): LocalAppState {
     workItems: [],
     pullRequests: [],
     deckDraftReviews: [],
+    deckReviewPolicy: [],
+    deckReviewBots: [],
     deckViewedMarks: [],
     calendarDecisions: [],
     calendarEventRules: [],
@@ -657,6 +667,8 @@ function normalizeState(state: Partial<LocalAppState>): LocalAppState {
       workItems,
       pullRequests: normalizePullRequests(persistedState.pullRequests),
       deckDraftReviews: normalizeDraftReviews(persistedState.deckDraftReviews),
+      deckReviewPolicy: normalizeReviewPolicy(persistedState.deckReviewPolicy),
+      deckReviewBots: normalizeReviewBots(persistedState.deckReviewBots),
       deckViewedMarks: normalizeViewedMarks(persistedState.deckViewedMarks),
       calendarDecisions: pruneCalendarDecisions(
         arrayOrDefault(
@@ -1868,6 +1880,42 @@ const store = {
       },
     );
   },
+  /**
+   * A client's draft comment (#982): added once for the same words on the
+   * same lines at the same head, from the same client.
+   */
+  addClientDraftComment(
+    ref: DeckReviewRef,
+    input: Parameters<typeof addDraftComment>[2] & {
+      source: { client: string };
+    },
+  ) {
+    return updateStateWithResult(
+      (
+        state,
+      ): {
+        state: LocalAppState;
+        result: { comment: DeckDraftComment; existing: boolean } | undefined;
+      } => {
+        const added = addDraftComment(
+          state.deckDraftReviews ?? [],
+          ref,
+          input,
+          {
+            now: Date.now(),
+            createId: () => createId("draft_comment"),
+          },
+        );
+        if (!added.comment) return { state, result: undefined };
+        return {
+          state: added.existing
+            ? state
+            : { ...state, deckDraftReviews: added.reviews },
+          result: { comment: added.comment, existing: added.existing === true },
+        };
+      },
+    );
+  },
   editDraftComment(ref: DeckReviewRef, commentId: string, body: string) {
     return updateDraftReviews((reviews) =>
       editDraftComment(reviews, ref, commentId, body, Date.now()),
@@ -1949,6 +1997,20 @@ const store = {
     return updateDraftReviews((reviews) =>
       completeDraftComments(reviews, ref, commentIds),
     );
+  },
+  /** Replaces the review policy's rules, in order (#986). */
+  setReviewPolicy(rules: readonly ReviewPolicyRule[]) {
+    return updateState((state) => ({
+      ...state,
+      deckReviewPolicy: normalizeReviewPolicy(rules),
+    }));
+  },
+  /** Replaces the repositories the review bot runs in (#987). */
+  setReviewBots(bots: readonly ReviewBotRepository[]) {
+    return updateState((state) => ({
+      ...state,
+      deckReviewBots: normalizeReviewBots(bots),
+    }));
   },
   discardDraftReview(ref: DeckReviewRef) {
     return updateDraftReviews((reviews) => discardDraftReview(reviews, ref));
@@ -4120,6 +4182,9 @@ export const STORE_COMMANDS = {
     fields: { pull_request: { id: ([id]) => id } },
   },
   addDraftComment: "deck.draft_comment_add",
+  addClientDraftComment: "deck.draft_comment_add",
+  setReviewPolicy: "deck.review_policy_update",
+  setReviewBots: "deck.review_bots_update",
   editDraftComment: "deck.draft_comment_edit",
   removeDraftComment: "deck.draft_comment_remove",
   refreshDraftReview: {

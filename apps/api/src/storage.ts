@@ -1867,6 +1867,34 @@ export class AppApiStorage {
     });
   }
   /**
+   * Changes a review handoff's pull request part (#988), such as the bot's
+   * proposal or what Ajour sent. Undefined when the record is gone or
+   * isn't a review, or `change` keeps it as it is.
+   */
+  async updateReviewHandoff(
+    id: string,
+    change: (
+      pullRequest: NonNullable<Handoff["pullRequest"]>,
+      record: Handoff,
+    ) => NonNullable<Handoff["pullRequest"]> | undefined,
+  ): Promise<Handoff | undefined> {
+    return this.mutate((state) => {
+      let changed: Handoff | undefined;
+      const handoffs = state.handoffs.map((record) => {
+        if (record.id !== id || !record.pullRequest) return record;
+        const next = change(record.pullRequest, record);
+        if (!next) return record;
+        changed = { ...record, pullRequest: next };
+        return changed;
+      });
+      return {
+        nextState: changed ? { ...state, handoffs } : state,
+        result: changed,
+      };
+    });
+  }
+
+  /**
    * Saves refreshed states. A handoff done or gone for 24 hours has its hook
    * token revoked first, so no refresh can bring the token back with it, and
    * so does one that becomes `started`, whose state nothing reads.

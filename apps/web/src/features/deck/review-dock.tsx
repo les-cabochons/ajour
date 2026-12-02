@@ -6,6 +6,8 @@ import {
   RiDiscussLine as ThreadsIcon,
   RiPulseLine as StatusIcon,
   RiPushpinLine as Pin,
+  RiErrorWarningFill as NeedsYouIcon,
+  RiRobot2Line as ReviewIcon,
 } from "@remixicon/react";
 import { SidePanel } from "@/components/side-panel";
 import { TooltipButton } from "@/components/tooltip-button";
@@ -45,12 +47,14 @@ import { RequirementMark } from "./status-view";
 export const viewNames: Record<DeckView, string> = {
   status: "Status",
   threads: "Threads",
+  review: "Review",
   chat: "Chat",
 };
 
 const viewIcons: Record<DeckView, typeof Pin> = {
   status: StatusIcon,
   threads: ThreadsIcon,
+  review: ReviewIcon,
   chat: ChatIcon,
 };
 
@@ -238,6 +242,7 @@ export function ReviewDock({
   readiness,
   threads,
   chatReady,
+  review,
   merge,
 }: {
   control: ReviewViewsControl;
@@ -246,6 +251,11 @@ export function ReviewDock({
   threads: number;
   /** The chat waits until the diff shows. */
   chatReady: boolean;
+  /**
+   * Review (#985), while a handoff tool can review or one did: its mark
+   * says a review works or needs the user. Absent, no launcher.
+   */
+  review?: { mark?: "working" | "needs-you" };
   /** Merge…, for the author of an open pull request. */
   merge?: ReactNode;
 }) {
@@ -301,6 +311,32 @@ export function ReviewDock({
         <span className="deck-dock-launcher-name">Threads</span>
         {threads ? <Value tone="muted">{threads}</Value> : null}
       </Launcher>
+      {review ? (
+        <Launcher
+          view="review"
+          control={control}
+          align="end"
+          className="deck-dock-launcher"
+          label={
+            review.mark === "needs-you"
+              ? "Review, a review needs you"
+              : review.mark === "working"
+                ? "Review, a review is working"
+                : "Review"
+          }
+        >
+          <ReviewIcon aria-hidden="true" />
+          <span className="deck-dock-launcher-name">Review</span>
+          {review.mark === "needs-you" ? (
+            <NeedsYouIcon
+              className="deck-dock-review-needs-you"
+              aria-hidden="true"
+            />
+          ) : review.mark === "working" ? (
+            <span className="deck-dock-review-mark" aria-hidden="true" />
+          ) : null}
+        </Launcher>
+      ) : null}
       <Launcher
         view="chat"
         control={control}
