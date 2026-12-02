@@ -1571,18 +1571,23 @@ export const catalog = defineCatalog({
     },
     /**
      * An error nothing else caught, or a startup that failed. The renderer
-     * reports a refused write its toast showed as handled `toast`.
+     * reports a refused write its toast showed as handled `toast`, and a
+     * render error the router's error page caught as `error_boundary`,
+     * handled `error_page`.
      */
     "app.error": {
       kinds: ["crash"],
       fields: {
         crash: {
           origin: operational<
-            "uncaught_exception" | "unhandled_rejection" | "startup_failure"
+            | "uncaught_exception"
+            | "unhandled_rejection"
+            | "startup_failure"
+            | "error_boundary"
           >(),
           /** The unit of work that was active, by name. */
           active_unit: operational(),
-          handled_by: operational<"dialog" | "toast" | "none">(),
+          handled_by: operational<"dialog" | "toast" | "error_page" | "none">(),
         },
       },
     },

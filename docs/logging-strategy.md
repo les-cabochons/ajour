@@ -868,7 +868,11 @@ developer sets `AJOUR_WIDE_EVENTS=console`.
   handler also shows a refused write as a toast, and the event then says
   `handled_by: toast` (else `none`). It names the store command that threw.
   An error event without an error, such as a ResizeObserver warning, is
-  noise and emits nothing.
+  noise and emits nothing. A render error that the router's error page
+  catches never reaches the window, so the React root's `onCaughtError`
+  (`recordCaughtError`) records it, with `origin: error_boundary` and
+  `handled_by: error_page`. The router renders the page again after each
+  load, and each try that throws is one more event.
 
 - **Local API calls** (#310). Every client function in `lib/app-api.ts`
   names its event in `APP_API_CLIENT`: the request event of the route it
