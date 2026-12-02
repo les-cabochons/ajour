@@ -610,139 +610,47 @@ Apache-2.0. The repository moved to
    request: start time, install time, and what breaks under the hardened
    flags.
 
-## The review environment: databases, data sources and variables
+## Databases
 
-Shaped with Alex on 2026-12-02. A review that runs tests often needs a
-database, and it often needs settings the repository doesn't carry. Each
-repository gets a **review environment**, chosen once per repository like
-the clone Deck reads, and kept on this computer like the clone, never
-synced. It holds:
+Decided with Alex on 2026-12-02: no database configuration in Ajour. Code
+review stays as simple as possible, so Ajour gives the agent database
+images and the agent works out the rest from the repository.
 
-- the repository's database, if it needs one, and where the database comes
-  from;
-- environment variables for the review container;
-- extra hosts for the allowlist.
+- **Ajour offers images, the agent picks one.** There is a short list of
+  official images: Postgres, MySQL, MariaDB, SQL Server, Redis, MongoDB and
+  RabbitMQ to start. The agent asks for what the tests need with an MCP
+  tool such as `start_service("postgres:16")`. Ajour checks the image
+  against the list and starts it on the review's internal network, with
+  credentials made for the review. It answers with the host and
+  credentials, and removes the database with the review.
+- **The agent works out the schema from the repository.** It runs the
+  project's own step: migrations (EF Core, Prisma, Flyway, Alembic, Rails,
+  Knex…), the ORM's schema creation, SQL files, or the test suite's setup.
+  When the repository has none, it builds a schema from what it finds in
+  the entity classes and queries, and the review says the schema was
+  rebuilt from code.
+- **The agent makes fake data.** It uses the repository's seeds, fixtures
+  or factories, or inserts rows itself into the throwaway database, never
+  into tracked files. When the pull request touches migrations, it applies
+  the base commit's migrations, adds rows, and then applies the pull
+  request's, so they're tested on an existing database.
+- **No other databases.** No dump files, no live databases and no database
+  settings in Ajour. No credentials for a real database ever enter the
+  sandbox.
+- **Caching:**
+  - The images are kept after the first download.
+  - Maybe later: a database at the base commit's schema, kept per
+    repository and keyed by a hash of its migrations, so a review starts
+    from it instead of migrating from zero. That's for the prototype to
+    measure.
+- **Not in v1:** Testcontainers, where the tests start containers
+  themselves. It needs the container runtime's control socket, which would
+  hand the pull request's code the whole sandbox machine. The review says
+  which tests it couldn't run.
 
-### Where the database comes from
-
-| Source | What happens | What the pull request's code can reach |
-|---|---|---|
-| **Recreate from the repository** | Ajour starts a throwaway database container, then the agent runs the repository's own schema step. | A throwaway copy, removed after the review |
-| **A dump file** | Ajour starts a throwaway database and loads the user's dump into it before the review. The dump may hold data, and what it holds is the user's choice. | A throwaway copy of the dump's contents |
-| **A data source** | The review connects to the database the data source points to, on the user's computer or in the cloud. | **The live database**, with the data source's rights |
-
-**Recreating is the default (Alex, 2026-12-02).** A repository whose
-review environment names no database gets "Recreate from the repository".
-The Review prompt tells the agent so: when the tests need a database, ask
-for a throwaway one and build its schema from the repository. A dump file
-or a data source is something the user chooses. Ajour never connects to a
-live database unless the user picked it.
-
-**Recreating from the repository** uses the project's own schema step,
-whichever it is:
-- migrations (EF Core, Prisma, Flyway, Liquibase, Alembic, Rails, Knex,
-  sqlx, Django);
-- the ORM creating the schema (`EnsureCreated`, `ddl-auto`,
-  `prisma db push`);
-- SQL files (`schema.sql`, `docker-entrypoint-initdb.d`);
-- the test suite's own setup.
-
-When the pull request touches migrations, the agent migrates to the base
-commit first, adds rows, then applies the pull request's migrations, so
-they are tested on an existing database and not only an empty one. Data
-comes from the repository's seeds, fixtures and factories. Otherwise the
-agent may insert rows into the throwaway database, never into tracked
-files, and the review says what it inserted. With no schema in the
-repository, the agent may rebuild one from the entity classes and queries.
-The review then says "schema rebuilt from code, results indicative".
-
-**Throwaway databases** come from a short list of official images
-(Postgres, MySQL, MariaDB, SQL Server, Redis, MongoDB and RabbitMQ to
-start). They run on the review's internal network, with credentials made
-for the review, and are removed with it.
-- The agent can ask for one with an MCP tool such as
-  `start_service("postgres:16")`. Ajour checks it against the list,
-  starts it, and answers with its host and credentials.
-- Ajour reads image names from a compose or CI file only to check them
-  against the list. It never runs those files.
-- Testcontainers, where the tests start containers themselves, needs the
-  container runtime's control socket. That would hand the pull request's
-  code the whole sandbox machine, so it is out of v1.
-
-**A dump file** is loaded by Ajour, not the agent, with the image's own
-tool (`pg_restore` or `psql`, `mysql`, `sqlcmd` or `RESTORE`,
-`mongorestore`). It is copied in read-only. A large dump is restored once
-per file version into a template that each review copies (a Postgres
-template database, or a copied volume), so a review doesn't wait for a full
-restore.
-
-**A data source points at a live database.** The pull request's code then
-runs against it with the data source's rights. It can read the data, and
-it can change or drop it if those rights allow. The credentials are inside
-the container, so the code can read them too, as it can the copied tool
-sign-in. That is the user's choice to make, and Ajour must make it visible:
-- **Warn:** the review environment says "Live database: this pull
-  request's code can read and change it". The first review per repository
-  asks once.
-- **Read-only by default:** Ajour suggests a read-only user and says
-  whether the server reports the user as read-only, where it can tell.
-  Unverified per engine.
-- **Network:** the data source's host and port join the allowlist. Database
-  protocols aren't HTTP, so the proxy forwards that one host and port as
-  plain TCP, and nothing else.
-- **A database on the user's computer** (`localhost:5432`): the container
-  reaches that one port through the same relay as Ajour's MCP, never by
-  opening every port on the computer.
-
-### Data sources
-
-A list of database endpoints, kept in one place in Settings, like
-DataGrip's data sources. The review environment of each repository picks
-from the list, just as it picks the clone.
-
-- **Fields:** a name, the engine, the host, port and database (or a full
-  URL), the user, the password, TLS options, and "read-only" as the user
-  states it.
-- **Secrets:** the password and any token sit in Ajour's vault
-  ([ADR 0010](../adr/0010-ajours-broker-holds-every-credential.md)). They
-  never appear in the state file, a wide event, Diagnostics or a prompt
-  ([ADR 0011](../adr/0011-wide-events-hold-no-content.md)). They reach a
-  review only as environment variables of its container.
-- **Test connection:** checks the connection from Ajour, not from a
-  container, and shows the engine's version.
-- **Naming:** "Connection" already names a plugin's connection in the
-  glossary, such as an Azure DevOps organisation. These need another word:
-  **data source** (DataGrip's) or **database**.
-
-### Environment variables
-
-Each review environment holds variables that its review container starts
-with, such as `DATABASE_URL`, `ASPNETCORE_ENVIRONMENT`, a feature flag or a
-test API key.
-
-- **Secrets:** a variable can be marked secret. Its value sits in the
-  vault, shows as dots, and never appears in a prompt, a log or a wide
-  event. Inside the container the pull request's code can read it, like
-  every other value there, and the page says so.
-- **Values can point at the database:** `{{db.url}}`, `{{db.host}}`,
-  `{{db.port}}`, `{{db.user}}`, `{{db.password}}` and `{{db.name}}` fill
-  from the review's database, whichever source it comes from, so
-  `DATABASE_URL={{db.url}}` works for all three.
-- **Engine defaults:** Ajour proposes defaults per engine (`DATABASE_URL`,
-  `ConnectionStrings__Default`, `PGHOST` and the like), which the user can
-  change.
-- **Ajour's own variables never pass:** the container never gets an
-  `AJOUR_` variable or the user's own environment, as ADR 0019 already
-  holds for processes. It gets only what the review environment lists,
-  plus what Ajour adds for the tool, such as its sign-in.
-
-### Prototype additions
-
-7. A Postgres throwaway started on request, the repository's migrations at
-   the base and then the pull request's, then the tests.
-8. A dump file restored into a template, and a review that copies it.
-9. A data source on the user's computer (`localhost:5432`), reached through
-   the relay, and nothing else on the computer reachable.
+The prototype adds one step: a Postgres started on request, the
+repository's migrations at the base and then the pull request's, with fake
+data, then the tests.
 
 ## Open questions and what wasn't verified
 
