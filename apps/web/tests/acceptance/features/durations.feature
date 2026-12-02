@@ -49,11 +49,18 @@ Feature: Typed durations
     And I type "1x" in the "Code review" cell on Tuesday and press Enter
     Then the "Code review" cell on Tuesday says "Enter hours, such as 1:30, 1.5 or 1h30"
 
-  Scenario: A Grid cell refuses negative hours typed straight on it
+  Scenario: A Grid cell refuses negative hours while Negative entries is off
     Given I have a week of saved entries
     When I open the Week Grid
     And I type "-1" in the "Code review" cell on Tuesday and press Enter
-    Then the "Code review" cell on Tuesday says "Enter hours, such as 1:30, 1.5 or 1h30"
+    Then the "Code review" cell on Tuesday says "Negative hours are off. Turn on Negative entries in Settings."
+
+  Scenario: A Grid cell saves negative hours once Negative entries is on
+    Given I have a week of saved entries
+    And Negative entries is on in Settings
+    When I open the Week Grid
+    And I type "-1" in the "Code review" cell on Tuesday and press Enter
+    Then the "Code review" cell on Tuesday shows "-1:00"
 
   Scenario: A Grid cell keeps hours it can't save when focus leaves it
     Given I have a week of saved entries
