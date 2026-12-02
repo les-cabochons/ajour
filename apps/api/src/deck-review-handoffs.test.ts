@@ -353,6 +353,17 @@ describe("a review handoff", () => {
         arguments: { review: "not-a-run", verdict: "approve" },
       });
       expect(other.isError).toBe(true);
+      // The agent's name signs what is sent, unread by the guard: a name,
+      // never free text (#997 review).
+      const smuggled = await agent.callTool({
+        name: "propose_verdict",
+        arguments: {
+          review: id,
+          verdict: "approve",
+          agent: "Claude\nghp_abcdefghijklmnopqrstuvwxyz0123456789",
+        },
+      });
+      expect(smuggled.isError).toBe(true);
 
       // A draft comment names a running bot run of this pull request and head, or none.
       const strayDraft = await agent.callTool({

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
 import {
+  botDraftUnchanged,
   botSignature,
+  signBotReview,
   normalizeReviewBots,
   reviewBotRuns,
   reviewBotSendPlan,
@@ -181,6 +183,16 @@ describe("the review bot's runs (#987)", () => {
         userDrafts: [],
       }),
     ).toEqual([]);
+    // A run Ajour can't read now may still run, as the local API counts it
+    // (#997 review): it holds its repository too.
+    expect(
+      reviewBotRuns({
+        bots: [bot],
+        pullRequests,
+        records: [ran(9, "head-9", "unknown")],
+        userDrafts: [],
+      }),
+    ).toEqual([]);
   });
 
   it("reads back the repositories it can", () => {
@@ -338,6 +350,24 @@ describe("what the bot sends, once more (#997 review)", () => {
       outcome: "kept",
       reasons: ["The bot proposed no verdict and left no comment."],
     });
+  });
+
+  it("signs the summary and each comment, and sees a comment added or edited", () => {
+    expect(
+      signBotReview(
+        { body: "Fine.", comments: [{ id: "c1", body: "Cap it." }] },
+        "|s",
+      ),
+    ).toEqual({ body: "Fine.|s", comments: [{ id: "c1", body: "Cap it.|s" }] });
+    const read = [{ id: "c1", body: "Cap it." }];
+    expect(botDraftUnchanged(read, [{ id: "c1", body: "Cap it." }])).toBe(true);
+    expect(botDraftUnchanged(read, [{ id: "c1", body: "Cap it!" }])).toBe(
+      false,
+    );
+    expect(
+      botDraftUnchanged(read, [...read, { id: "c2", body: "Mine." }]),
+    ).toBe(false);
+    expect(botDraftUnchanged([], undefined)).toBe(true);
   });
 
   it("signs what it sends with the agent and the harness", () => {

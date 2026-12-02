@@ -14,6 +14,7 @@ import {
   DECK_REVIEW_PROJECT_ID,
   deckReviewHandoffStartSchema,
   reviewBotResultRequestSchema,
+  handoffMayRun,
   handoffStartRouteSchema,
   handoffToolConnectionsSchema,
   handoffToolSwitchSchema,
@@ -2616,7 +2617,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           run.pullRequest.key !== pullRequest ||
           run.pullRequest.head !== head ||
           run.pullRequest.result ||
-          !["working", "needs-you", "started", "unknown"].includes(run.state)
+          !handoffMayRun(run.state)
         ) {
           throw new DeckReadRefused(
             "Ajour has no running review bot review of that id for this pull request and head. Leave out `review` unless the review bot's prompt gave it to you.",
@@ -2757,9 +2758,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             pullRequest.bot &&
             !pullRequest.result &&
             // Ready or Done: the window may be sending already (#988).
-            ["working", "needs-you", "started", "unknown"].includes(
-              handoff.state,
-            )
+            handoffMayRun(handoff.state)
               ? {
                   ...pullRequest,
                   proposal: {
@@ -3068,7 +3067,6 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       unit.set({
         review_bot: {
           outcome: payload.outcome,
-          handoff_id: params.handoffId,
           ...(payload.rule ? { rule: payload.rule } : {}),
         },
       });
@@ -3079,13 +3077,19 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             ? { ...pullRequest, result: { ...payload, at: Date.now() } }
             : undefined,
       );
-      const proposed = record?.pullRequest?.proposal?.verdict;
-      if (proposed) unit.set({ review_bot: { proposed } });
       if (!record) {
+        // The id stays out: only a run Ajour made names its event.
         unit.refuse("not_found");
         writeJson(response, 404, { error: "No review bot run of that id." });
         return;
       }
+      const proposed = record.pullRequest?.proposal?.verdict;
+      unit.set({
+        review_bot: {
+          handoff_id: record.id,
+          ...(proposed ? { proposed } : {}),
+        },
+      });
       await handoffs.publish();
       writeJson(response, 200, record);
     },

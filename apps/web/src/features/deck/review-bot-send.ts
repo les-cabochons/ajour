@@ -2,8 +2,10 @@ import { parseDeckPullRequestKey } from "@ajour/shared/deck";
 import type { Handoff, ReviewBotResult } from "@ajour/shared/handoffs";
 import { draftReviewOf, type DeckReviewRef } from "@/domain/deck/draft-review";
 import {
+  botDraftUnchanged,
   botSignature,
   reviewBotSendPlan,
+  signBotReview,
   type ReviewBotRepository,
 } from "@/domain/deck/review-bot";
 import {
@@ -30,9 +32,11 @@ import { mayAlreadyBeThere, writeFailure } from "./finish-review";
  * draft is unchanged and names the submission in one synchronous step:
  * nothing the user or another tool adds meanwhile can ride along. Only the
  * run's own comments go, each signed with the agent and the tool that ran
- * it, through Finish review's path, so a retry posts once. The local API
- * keeps what went with the run, which Diagnostics records as
- * `review_bot.send`.
+ * it, through Finish review's path: the draft keeps the submission's name
+ * until the local API recorded the result, so a pass after a failed report
+ * or a restart sends the same name, and the plugin finds the earlier try
+ * instead of posting twice. The local API keeps what went with the run,
+ * which Diagnostics records as `review_bot.send`.
  */
 
 const OUTCOME: Record<
@@ -43,12 +47,6 @@ const OUTCOME: Record<
   comment: "commented",
   request_changes: "changes_requested",
 };
-
-/**
- * Results of reviews the code host took but the local API didn't record,
- * by handoff id: the next pass reports them again instead of sending again.
- */
-const unreported = new Map<string, Omit<ReviewBotResult, "at">>();
 
 async function report(
   record: Handoff,
@@ -86,12 +84,6 @@ export async function sendBotReview(
   const run = record.pullRequest;
   const target = run ? parseDeckPullRequestKey(run.key) : undefined;
   if (!run || !target) return;
-  const earlier = unreported.get(record.id);
-  if (earlier) {
-    await report(record, earlier);
-    unreported.delete(record.id);
-    return;
-  }
   const ref: DeckReviewRef = target;
   const code = await readDeckReviewFacts({
     pullRequest: run.key,
@@ -137,9 +129,14 @@ export async function sendBotReview(
     });
     return;
   }
-  // The guard reads exactly what would go, then the draft must be as it
-  // read it: a comment added or edited meanwhile keeps it a draft.
-  const texts = [plan.body, ...ours.map((comment) => comment.body)];
+  // The guard reads exactly what would go, signature included, then the
+  // draft must be as it read it.
+  const signature = botSignature({
+    agent: run.proposal?.agent ?? "unknown model",
+    harness: harnessOf(record),
+  });
+  const read = signBotReview({ body: plan.body, comments: ours }, signature);
+  const texts = [read.body, ...read.comments.map((comment) => comment.body)];
   const guard = await guardBotReview({
     pullRequest: run.key,
     head: run.head,
@@ -154,14 +151,7 @@ export async function sendBotReview(
     return;
   }
   const now = draftReviewOf(localStore.snapshot().deckDraftReviews ?? [], ref);
-  const same =
-    (now?.comments.length ?? 0) === ours.length &&
-    ours.every((comment) =>
-      now?.comments.some(
-        (other) => other.id === comment.id && other.body === comment.body,
-      ),
-    );
-  if (!same) {
+  if (!botDraftUnchanged(ours, now?.comments)) {
     await report(record, {
       outcome: "kept",
       reasons: ["The draft review changed while the guard read it."],
@@ -179,17 +169,12 @@ export async function sendBotReview(
     body: plan.body,
     again: false,
   });
-  const signature = botSignature({
-    agent: run.proposal?.agent ?? "unknown model",
-    harness: harnessOf(record),
-  });
   const signed = {
     ...request,
-    body: `${request.body ?? plan.body}${signature}`,
-    comments: request.comments.map((comment) => ({
-      ...comment,
-      body: `${comment.body}${signature}`,
-    })),
+    ...signBotReview(
+      { body: request.body ?? plan.body, comments: request.comments },
+      signature,
+    ),
   };
 
   let result;
@@ -213,12 +198,13 @@ export async function sendBotReview(
     }).catch(() => undefined);
     return;
   }
-  localStore.completeReviewSubmission(ref, sent);
-  const done = {
+  // The code host has it. The draft keeps the submission's name until the
+  // result is recorded: a failed report, or a restart before it, sends the
+  // same name again, which the plugin finds instead of posting twice.
+  await report(record, {
     outcome: OUTCOME[plan.verdict],
     ...(plan.reasons.length ? { reasons: plan.reasons } : {}),
     ...(rule ? { rule } : {}),
-  };
-  // The code host has it: a failed report is reported again, never sent again.
-  await report(record, done).catch(() => unreported.set(record.id, done));
+  });
+  localStore.completeReviewSubmission(ref, sent);
 }

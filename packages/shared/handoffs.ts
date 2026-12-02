@@ -224,13 +224,28 @@ export const reviewVerdictSchema = z.enum([
 ]);
 export type ReviewVerdict = z.infer<typeof reviewVerdictSchema>;
 
+/**
+ * The model a review bot says it runs, which signs everything Ajour sends
+ * for it: a name, not free text, so nothing can ride past the guard in the
+ * signature (#997 review).
+ */
+export const reviewBotAgentSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(60)
+  .regex(
+    /^[\p{L}\p{N}][\p{L}\p{N} ._()+-]*$/u,
+    "A model's name: letters, digits, spaces and . _ ( ) + - only.",
+  );
+
 /** The verdict a review bot's tool proposed (#988): Ajour decides what goes. */
 export const reviewBotProposalSchema = z
   .object({
     verdict: reviewVerdictSchema,
     summary: z.string().max(4_000).optional(),
     /** The model the bot said it runs, which signs what is sent. */
-    agent: z.string().max(100).optional(),
+    agent: reviewBotAgentSchema.optional(),
     at: z.number().finite(),
   })
   .strict();
@@ -550,6 +565,21 @@ export const handoffToolConnectionSchema = z
   .default("none");
 export type Handoff = z.infer<typeof handoffRecordSchema>;
 export type HandoffState = z.infer<typeof handoffStateSchema>;
+
+/**
+ * Whether a handoff's thread may still run: its tool works or waits on the
+ * user, never reports its state, or can't be read now. A review bot run in
+ * one of these states still takes its comments and its verdict, and holds
+ * its repository against a second run (#988).
+ */
+export function handoffMayRun(state: HandoffState): boolean {
+  return (
+    state === "working" ||
+    state === "needs-you" ||
+    state === "started" ||
+    state === "unknown"
+  );
+}
 
 /**
  * What a handoff tool can do, in the order the plugin's page lists them:

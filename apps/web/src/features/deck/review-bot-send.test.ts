@@ -40,6 +40,7 @@ vi.mock("@/lib/local-store", () => ({
     prepareReviewSubmission: vi.fn(
       (_ref, input: { verdict: string; body: string }) => ({
         request: {
+          submissionId: "s1",
           verdict: input.verdict,
           body: input.body,
           comments: [{ path: "a.ts", side: "head", line: 2, body: "Cap it." }],
@@ -114,6 +115,7 @@ beforeEach(() => {
   vi.mocked(submitPullRequestReview).mockClear();
   vi.mocked(reportReviewBotResult).mockClear();
   vi.mocked(localStore.prepareReviewSubmission).mockClear();
+  vi.mocked(localStore.completeReviewSubmission).mockClear();
 });
 
 it("approves as the bot proposed when a MAY approve rule matches, signed with the agent and the harness (#988)", async () => {
@@ -129,6 +131,7 @@ it("approves as the bot proposed when a MAY approve rule matches, signed with th
   await sendBotReview(record(), pullRequest, bot);
   const signature = "\n\n---\nagent: Claude Opus 5.5\nharness: Claude Code";
   expect(submitPullRequestReview).toHaveBeenCalledWith("github", "work", {
+    submissionId: "s1",
     verdict: "approve",
     body: `Fine.${signature}`,
     comments: [
@@ -177,12 +180,18 @@ it("sends nothing when the code host's head isn't the one the bot reviewed", asy
   );
 });
 
-it("reports a sent review again when its first report failed, and never sends it twice", async () => {
+it("keeps the submission's name until the result is recorded, so a pass after a failed report or a restart posts once (#997 review)", async () => {
   policy = [];
   vi.mocked(reportReviewBotResult).mockRejectedValueOnce(new Error("down"));
+  await expect(sendBotReview(record(), pullRequest, bot)).rejects.toThrow();
+  // The draft keeps the name: nothing in memory carries the send.
+  expect(localStore.completeReviewSubmission).not.toHaveBeenCalled();
   await sendBotReview(record(), pullRequest, bot);
-  await sendBotReview(record(), pullRequest, bot);
-  expect(submitPullRequestReview).toHaveBeenCalledTimes(1);
+  const names = vi
+    .mocked(submitPullRequestReview)
+    .mock.calls.map(([, , request]) => request.submissionId);
+  expect(names).toEqual(["s1", "s1"]);
+  expect(localStore.completeReviewSubmission).toHaveBeenCalledTimes(1);
   expect(reportReviewBotResult).toHaveBeenLastCalledWith(
     "h1",
     expect.objectContaining({ outcome: "commented" }),
@@ -196,8 +205,11 @@ it("keeps the review a draft when the guard flags what the bot wrote", async () 
     reasons: ["It holds what looks like a GitHub token."],
   });
   await sendBotReview(record(), pullRequest, bot);
+  // The guard reads what would go, signature included.
   expect(guardBotReview).toHaveBeenLastCalledWith(
-    expect.objectContaining({ texts: ["Fine."] }),
+    expect.objectContaining({
+      texts: ["Fine.\n\n---\nagent: Claude Opus 5.5\nharness: Claude Code"],
+    }),
   );
   expect(submitPullRequestReview).not.toHaveBeenCalled();
   expect(reportReviewBotResult).toHaveBeenCalledWith("h1", {

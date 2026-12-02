@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { parseDeckPullRequestKey } from "@ajour/shared/deck";
-import type { Handoff } from "@ajour/shared/handoffs";
+import { handoffMayRun, type Handoff } from "@ajour/shared/handoffs";
 import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
 
 /*
@@ -68,10 +68,7 @@ const targetOf = (item: LocalPullRequest): ReviewBotTarget => ({
   number: item.facts.number,
 });
 
-const running = (record: ReviewBotRecord) =>
-  record.state === "working" ||
-  record.state === "needs-you" ||
-  record.state === "started";
+const running = (record: ReviewBotRecord) => handoffMayRun(record.state);
 
 /**
  * The reviews to start now: at most one per repository, the one that has
@@ -281,4 +278,36 @@ export function botSignature({
   harness: string;
 }): string {
   return `\n\n---\nagent: ${agent}\nharness: ${harness}`;
+}
+
+/** A review as it goes to the code host, each text signed. */
+export function signBotReview<Comment extends { body: string }>(
+  review: { body: string; comments: readonly Comment[] },
+  signature: string,
+): { body: string; comments: Comment[] } {
+  return {
+    body: `${review.body}${signature}`,
+    comments: review.comments.map((comment) => ({
+      ...comment,
+      body: `${comment.body}${signature}`,
+    })),
+  };
+}
+
+/**
+ * Whether the draft review still holds exactly the run's comments the send
+ * read, unedited: a comment added or edited meanwhile keeps it a draft.
+ */
+export function botDraftUnchanged(
+  read: readonly { id: string; body: string }[],
+  now: readonly { id: string; body: string }[] | undefined,
+): boolean {
+  return (
+    (now?.length ?? 0) === read.length &&
+    read.every((comment) =>
+      now?.some(
+        (other) => other.id === comment.id && other.body === comment.body,
+      ),
+    )
+  );
 }

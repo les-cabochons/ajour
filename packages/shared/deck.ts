@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { agentCliIdSchema, agentTurnSchema } from "./agent-runs.ts";
+import { reviewBotAgentSchema } from "./handoffs.ts";
 import {
   codeHostPullRequestRefSchema,
   codeHostRepositoryIdentitySchema,
@@ -1249,7 +1250,7 @@ export const deckProposeVerdictInputSchema = z.object({
   /** What the review says above its comments: short, and sent unread. */
   summary: z.string().trim().max(4_000).optional(),
   /** The model you run, such as "Claude Opus 5.5": Ajour signs the review with it. */
-  agent: z.string().trim().min(1).max(100).optional(),
+  agent: reviewBotAgentSchema.optional(),
 });
 
 /** What a review bot wrote, for the guard to check before it is sent. */
