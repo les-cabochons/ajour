@@ -79,13 +79,14 @@ const stops: (() => Promise<void> | void)[] = [];
 beforeEach(async () => {
   restoreGit = await useHermeticGit();
   fixture = await deckCloneFixture();
-});
+  // Real git, several times: slow on a busy Windows runner.
+}, 60_000);
 
 afterEach(async () => {
   for (const stop of stops.splice(0).reverse()) await stop();
   await fixture.remove();
   await restoreGit();
-});
+}, 60_000);
 
 async function createCodeHostPlugin(parent: string) {
   const directory = path.join(parent, "github");

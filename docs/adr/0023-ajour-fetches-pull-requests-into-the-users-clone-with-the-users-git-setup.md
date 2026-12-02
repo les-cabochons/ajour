@@ -1,5 +1,7 @@
 # Ajour fetches pull requests into the user's clone with the user's Git setup
 
+Amended by [ADR 0029](0029-ajour-clones-a-repository-itself-for-a-review.md): for a review of a repository the user picked no clone of, Ajour clones it into its own data folder with the user's Git sign-in. Everything else here stands.
+
 This is a narrow exception to [ADR 0010](0010-ajours-broker-holds-every-credential.md), for one thing only: Ajour's own code fetching a pull request into a local clone the user chose. Everything else there stands. It also extends [ADR 0022](0022-ajour-runs-git-itself-for-hand-off-worktrees.md), which said nothing but hand-off worktrees runs git.
 
 Deck's asks can read the whole codebase at a pull request's head when the user has a local clone of its repository (#644, #795). The clone is rarely at that head, and the head is often a commit the clone doesn't have yet: someone else's push, or a fork's. So Ajour fetches it. ADR 0010 says the broker holds every credential and makes every authenticated request. A fetch from the user's remote doesn't go through the broker: it runs `git fetch` in the user's clone, and git signs in as the user's Git setup says, with their credential helper, SSH keys and agent, URL rewrites and proxy. That identity can differ from the Ajour connection's, and the broker's endpoint allowlist, private-address checks and redirect rules don't apply to it.

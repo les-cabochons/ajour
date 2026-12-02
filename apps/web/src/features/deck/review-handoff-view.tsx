@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { repositoryName, type DeckCloneSource } from "@ajour/shared/deck";
 import { fillReviewPrompt } from "@ajour/shared/handoff-templates";
 import type { Handoff, ReviewBotResult } from "@ajour/shared/handoffs";
@@ -36,6 +36,9 @@ import {
  */
 
 /** The pull request's review threads, newest first. */
+/** After this long, the start note says Ajour may be cloning (#1005). */
+const SLOW_START_MS = 3_000;
+
 export function useReviewHandoffs(pullRequest: LocalPullRequest) {
   const all = useHandoffs();
   const key = reviewKeyOf(pullRequest);
@@ -107,6 +110,16 @@ export function ReviewHandoffView({
   const last = useLastHandoffTool();
   const { deckReviewPolicy: policy, deckReviewBots: bots } = useLocalState();
   const [starting, setStarting] = useState<string>();
+  /** The start runs long: Ajour may be cloning the repository (#1005). */
+  const [slowStart, setSlowStart] = useState(false);
+  useEffect(() => {
+    if (!starting) {
+      setSlowStart(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSlowStart(true), SLOW_START_MS);
+    return () => window.clearTimeout(timer);
+  }, [starting]);
   const [error, setError] = useState<string>();
   const [needsClone, setNeedsClone] = useState(false);
   const [notice, setNotice] = useState<HandoffTool>();
@@ -362,7 +375,11 @@ export function ReviewHandoffView({
           </ul>
         )}
         {starting ? (
-          <p className="deck-view-note">Starting the review…</p>
+          <p className="deck-view-note" role="status">
+            {slowStart
+              ? `Still starting. Without your clone of ${name}, Ajour clones it the first time, which can take a few minutes.`
+              : "Starting the review…"}
+          </p>
         ) : null}
       </section>
       {notice ? (

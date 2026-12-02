@@ -588,6 +588,7 @@ The local API emits these (#305, #306):
 | `agent.conversation`, `agent.turn`    | `AgentConversations` in `apps/api/src/agent-runner/conversations.ts`: a conversation from its first turn to its close, a turn from its start to its end |
 | `deck.guide_build`                    | `createGuideBuilds` in `apps/api/src/deck-guide-builds.ts`, for each guide build, from its start in the worker to its end                               |
 | `deck.clone_kept`                     | `createDeckClones` in `apps/api/src/deck-clones.ts`, once a run for each worktree folder its cleanup leaves where it was                                |
+| `deck.review_clone`                   | `createDeckReviewClones` in `apps/api/src/deck-review-clones.ts`, when one of Ajour's review clones is made, reused, deleted, or couldn't be made       |
 
 ### Requests
 
@@ -1177,6 +1178,9 @@ channel to read the event each emits.
 | `deck.preload`                       | request, job                            | route, client call, renderer                     |
 | `deck.regroup`                       | command, request                        | route, client call                               |
 | `deck.review_bots_update`            | command                                 | store command                                    |
+| `deck.review_clone`                  | job                                     | local API                                        |
+| `deck.review_clones_clear`           | request, command                        | route, client call                               |
+| `deck.review_clones_open`            | request, command                        | route, client call                               |
 | `deck.review_facts`                  | command, job, request                   | route, client call                               |
 | `deck.review_head`                   | job, request                            | route, client call                               |
 | `deck.review_policy_update`          | command                                 | store command                                    |

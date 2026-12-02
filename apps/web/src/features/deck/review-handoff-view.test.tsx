@@ -129,6 +129,26 @@ it("says once what a tool receives, then starts the review at the head on the pa
   view.unmount();
 });
 
+it("says Ajour may be cloning the repository when the start runs long (#1005)", async () => {
+  seen.add("review:tools:claude");
+  vi.mocked(startReviewHandoff).mockReturnValue(new Promise(() => undefined));
+  const view = await render(vi.fn());
+  fireEvent.click(
+    screen.getByRole("button", { name: "Review with Claude Code" }),
+  );
+  expect((await screen.findByRole("status")).textContent).toBe(
+    "Starting the review…",
+  );
+  await waitFor(
+    () =>
+      expect(screen.getByRole("status").textContent).toContain(
+        "Ajour clones it the first time",
+      ),
+    { timeout: 6_000 },
+  );
+  view.unmount();
+});
+
 it("offers to choose the clone when the review needs it", async () => {
   seen.add("review:tools:claude");
   vi.mocked(startReviewHandoff).mockRejectedValue(

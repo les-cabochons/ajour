@@ -1974,6 +1974,8 @@ describe("the content cache", () => {
       entryCount: 0,
       pendingRemovalCount: 0,
       keptCloneFolderCount: 0,
+      // Ajour's own review clones keep a limit of their own (#1005).
+      reviewClones: { count: 0, sizeBytes: 0, capBytes: 10 * 1024 ** 3 },
     });
     await deck.open(7);
     const used = await deck.storage();
@@ -1998,6 +2000,7 @@ describe("the content cache", () => {
         entryCount: 0,
         pendingRemovalCount: 0,
         keptCloneFolderCount: 0,
+        reviewClones: { count: 0, sizeBytes: 0, capBytes: 10 * 1024 ** 3 },
       },
     });
     await deck.open(7, "head");

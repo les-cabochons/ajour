@@ -1011,6 +1011,45 @@ export function openKeptDeckCloneFolders() {
   );
 }
 
+/**
+ * Sets the size limit of Ajour's own review clones (#1005). A lower one
+ * deletes the least recently used at once.
+ */
+export function saveDeckReviewClonesCap(reviewClonesCapBytes: number) {
+  return appApiRequest(
+    "saveDeckCacheCap",
+    "/api/deck/storage",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(
+        deckCacheSettingsUpdateSchema.parse({ reviewClonesCapBytes }),
+      ),
+    },
+    deckCacheStorageSchema,
+  );
+}
+
+/** Deletes Ajour's own review clones no review reads (#1005). */
+export function clearDeckReviewClones() {
+  return appApiRequest(
+    "clearDeckReviewClones",
+    "/api/deck/storage/review-clones/clear",
+    { method: "POST", headers: { "Content-Type": "application/json" } },
+    deckCacheStorageSchema,
+  );
+}
+
+/** Shows the folder of Ajour's own review clones in the file manager (#1005). */
+export function openDeckReviewClonesFolder() {
+  return appApiRequest(
+    "openDeckReviewClonesFolder",
+    "/api/deck/storage/review-clones/open",
+    { method: "POST", headers: { "Content-Type": "application/json" } },
+    z.object({ ok: z.literal(true) }),
+  );
+}
+
 /** Clear cache: removes every pull request Deck kept on this computer. */
 export function clearDeckCache() {
   return appApiRequest(

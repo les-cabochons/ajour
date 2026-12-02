@@ -145,7 +145,12 @@ type DeckCloneFact =
   | "fetch_timeout"
   | "head_not_found"
   | "checkout_failed"
-  | "cancelled";
+  | "cancelled"
+  // Ajour's own clone for a review (#1005).
+  | "clone_failed"
+  | "clone_timeout"
+  | "clone_too_large"
+  | "no_clone_address";
 
 const requestFields = {
   http: {
@@ -2175,6 +2180,15 @@ export const catalog = defineCatalog({
            * kept the worktree it made and recorded no handoff.
            */
           may_have_started: operational<boolean>(),
+          /**
+           * The clone a review read (#1005): the user's, or Ajour's own,
+           * reused or cloned for this review.
+           */
+          review_clone: operational<
+            "yours" | "ajours_reused" | "ajours_cloned"
+          >(),
+          /** Why the review's clone couldn't be read, never a path or address. */
+          clone_failure: operational<DeckCloneFact>(),
         },
       },
     },
@@ -3326,6 +3340,10 @@ export const catalog = defineCatalog({
           size_bytes: operational<number>(),
           cap_bytes: operational<number>(),
           entry_count: operational<number>(),
+          /** Ajour's own review clones (#1005): how many, their size, their limit. */
+          review_clone_count: operational<number>(),
+          review_clone_size_bytes: operational<number>(),
+          review_clone_cap_bytes: operational<number>(),
         },
       },
     },
@@ -3339,6 +3357,10 @@ export const catalog = defineCatalog({
           size_bytes: operational<number>(),
           cap_bytes: operational<number>(),
           entry_count: operational<number>(),
+          /** Ajour's own review clones (#1005): how many, their size, their limit. */
+          review_clone_count: operational<number>(),
+          review_clone_size_bytes: operational<number>(),
+          review_clone_cap_bytes: operational<number>(),
         },
       },
     },
@@ -3362,6 +3384,33 @@ export const catalog = defineCatalog({
      * worktrees Deck kept (ADR 0023). The API knows the folder; never a path.
      */
     "deck.storage_open_kept": {
+      kinds: ["request", "command"],
+      reasons: [
+        ...requestReasons,
+        /** The file manager didn't open it, or this is not the desktop app. */
+        "open_failed",
+      ],
+      fields: { ...requestFields },
+    },
+    /**
+     * Settings › Storage: Clear for Ajour's own review clones (#1005), and
+     * how many it deleted; one a review reads stays.
+     */
+    "deck.review_clones_clear": {
+      kinds: ["request", "command"],
+      reasons: [...requestReasons],
+      fields: {
+        ...requestFields,
+        deck: {
+          removed_count: operational<number>(),
+          review_clone_count: operational<number>(),
+          review_clone_size_bytes: operational<number>(),
+          review_clone_cap_bytes: operational<number>(),
+        },
+      },
+    },
+    /** Settings › Storage: the file manager shows the review clones' folder (#1005). */
+    "deck.review_clones_open": {
       kinds: ["request", "command"],
       reasons: [
         ...requestReasons,
@@ -3558,6 +3607,25 @@ export const catalog = defineCatalog({
             | "git_refused"
           >(),
           clone_environment: operational<"native" | "wsl">(),
+        },
+      },
+    },
+    /**
+     * One of Ajour's own review clones (#1005, ADR 0029) was made, reused, deleted
+     * (unused, past the limit, or by Delete clones), or couldn't be made:
+     * its size and how long it took, never a path, name or address.
+     */
+    "deck.review_clone": {
+      kinds: ["job"],
+      reasons: [],
+      fields: {
+        deck: {
+          review_clone: operational<
+            "cloned" | "reused" | "evicted" | "failed"
+          >(),
+          clone_failure: operational<DeckCloneFact>(),
+          size_bytes: operational<number>(),
+          clone_ms: operational<number>(),
         },
       },
     },

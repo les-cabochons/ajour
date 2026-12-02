@@ -212,6 +212,10 @@ import {
   type DeckCloneRepository,
   type DeckClones,
 } from "./deck-clones.ts";
+import {
+  createDeckReviewClones,
+  type DeckReviewClones,
+} from "./deck-review-clones.ts";
 import { createDeckGuideRuns } from "./deck-guide-runs.ts";
 import { createDeckReviewGuard } from "./deck-review-guard.ts";
 import {
@@ -462,6 +466,11 @@ interface AppApiServerOptions {
   /** How long one guide build may run. Tests shorten it. */
   deckGuideTimeoutMs?: number;
   /**
+   * The addresses Ajour clones a review's repository from (#1005): a code
+   * host's HTTPS and SSH ones unless a test allows its local remote.
+   */
+  deckReviewCloneAddressAllowed?: (address: string) => boolean;
+  /**
    * The local log file's reads, for the MCP log tools. The desktop app passes
    * main's query service; without one, as in the standalone API, MCP lists
    * no log tool.
@@ -546,6 +555,7 @@ interface AppApiRuntime {
   stopWatchingCrashes?: () => void;
   folderResolver: FolderResolver;
   deckClones: DeckClones;
+  deckReviewClones: DeckReviewClones;
   /** The sweep of Deck's worktrees an earlier run left, once the API listens. */
   deckClonesSwept?: Promise<void>;
   storage: AppApiStorage;
@@ -2034,16 +2044,55 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
    * repository, read at a pull request's head through a worktree that goes
    * with its Deck entry. What an earlier run left goes at the first use.
    */
+  /**
+   * Ajour's own clones for reviews of repositories the user picked no clone
+   * of (#1005, ADR 0029), in its data folder, under their own size limit.
+   */
+  const deckReviewClones = createDeckReviewClones({
+    folder: path.join(storage.dataDirectory, "deck-repos"),
+    storage,
+    ...(options.deckReviewCloneAddressAllowed
+      ? { addressAllowed: options.deckReviewCloneAddressAllowed }
+      : {}),
+    // Called only once the API runs, after `deckClones` exists.
+    releaseWorktrees: (clone) => deckClones.releaseIdle(clone),
+    onEvent: (event) =>
+      events
+        .start("deck.review_clone", {
+          kind: "job",
+          trigger: "system",
+          detached: true,
+        })
+        .set({
+          deck: {
+            review_clone: event.outcome,
+            ...("failure" in event ? { clone_failure: event.failure } : {}),
+            ...("sizeBytes" in event ? { size_bytes: event.sizeBytes } : {}),
+            ...("durationMs" in event && event.durationMs !== undefined
+              ? { clone_ms: event.durationMs }
+              : {}),
+          },
+        })
+        .end(),
+  });
+  /** Worktrees a review handoff is starting in, before its record is kept (#1005). */
+  const startingReviewRoots = new Map<string, number>();
   const deckClones = createDeckClones({
     storage,
     worktreesFolder: deckWorktreesFolder,
-    // A review thread still at work keeps its worktree (#984).
+    reviewClones: deckReviewClones,
+    // A review thread still at work keeps its worktree (#984), and one
+    // that is starting (#1005).
     inUse: async (root) => {
       const same = (left: string, right: string) =>
         process.platform === "win32"
           ? path.resolve(left).toLowerCase() ===
             path.resolve(right).toLowerCase()
           : path.resolve(left) === path.resolve(right);
+      if (
+        [...startingReviewRoots.keys()].some((starting) => same(starting, root))
+      )
+        return true;
       return (await storage.listHandoffs()).some(
         (handoff) =>
           handoff.pullRequest !== undefined &&
@@ -2115,19 +2164,24 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
   const deckCacheStorage = async (unit: {
     set(fields: object): unknown;
   }): Promise<DeckCacheStorage> => {
-    const [usage, capBytes, keptCloneFolderCount] = await Promise.all([
-      deckService.cache.usage(),
-      storage.getDeckCacheCapBytes(),
-      deckClones.keptFolderCount(),
-    ]);
+    const [usage, capBytes, keptCloneFolderCount, reviewClones] =
+      await Promise.all([
+        deckService.cache.usage(),
+        storage.getDeckCacheCapBytes(),
+        deckClones.keptFolderCount(),
+        deckReviewClones.usage(),
+      ]);
     unit.set({
       deck: {
         size_bytes: usage.sizeBytes,
         cap_bytes: capBytes,
         entry_count: usage.entryCount,
+        review_clone_count: reviewClones.count,
+        review_clone_size_bytes: reviewClones.sizeBytes,
+        review_clone_cap_bytes: reviewClones.capBytes,
       },
     });
-    return { ...usage, capBytes, keptCloneFolderCount };
+    return { ...usage, capBytes, keptCloneFolderCount, reviewClones };
   };
   const projectDataShapePluginManager = new ProjectDataShapePluginManager({
     pluginDirectories:
@@ -2715,6 +2769,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     removePluginData,
     folderResolver,
     deckClones,
+    deckReviewClones,
     events,
     openSockets: new Set(),
     cutOffSockets: new WeakSet(),
@@ -3156,172 +3211,233 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       });
     },
     deckReviewHandoffStart: async ({ request, response, unit }) => {
-      const payload = await readRequest(request, deckReviewHandoffStartSchema);
-      unit.set({
-        plugin: { id: payload.pluginId },
-        handoff: { tool: payload.toolId, start_in: "review" },
-      });
-      const refuse = (
-        status: number,
-        error: string,
-        refusal?: "clone_not_chosen" | "clone_unavailable",
-      ) => {
-        unit.refuse("handoff_refused");
-        if (refusal) unit.set({ handoff: { refusal } });
-        writeJson(response, status, {
-          error,
-          ...(refusal === "clone_not_chosen"
-            ? { cloneNotChosen: true as const }
-            : {}),
-        });
-      };
-      const source = parseDeckPullRequestKey(payload.pullRequest);
-      const held = source
-        ? await deckHoldForClient(payload.pullRequest, payload.head).catch(
-            () => undefined,
-          )
-        : undefined;
-      if (!source || !held) {
-        refuse(
-          409,
-          "Deck can't read this pull request at its head now. Refresh the page, then review again.",
-        );
-        return;
-      }
-      const shortName = repositoryName(source.repository);
-      const prepared = await deckClones.prepare({
-        pluginId: source.pluginId,
-        connectionId: source.connectionId,
-        repository: source.repository,
-        key: held.key,
-        number: source.number,
-        head: payload.head,
-        clone: payload.clone,
-      });
-      if (prepared.state === "not_chosen") {
-        refuse(
-          409,
-          `Choose your clone of ${shortName} first.`,
-          "clone_not_chosen",
-        );
-        return;
-      }
-      if (prepared.state === "unavailable") {
-        refuse(409, prepared.reason, "clone_unavailable");
-        return;
-      }
-      const clone = (await deckClones.clones()).find(
-        (candidate) =>
-          candidate.pluginId === source.pluginId &&
-          candidate.connectionId === source.connectionId &&
-          candidate.repository === source.repository,
-      );
-      if (clone?.environment.kind === "wsl") {
-        refuse(
-          409,
-          `Your clone of ${shortName} is in WSL, where Ajour can't start a review yet. Choose a clone on this computer.`,
-          "clone_unavailable",
-        );
-        return;
-      }
-      const plugin = (await pluginManager.listPlugins()).find(
-        (candidate) => candidate.id === payload.pluginId,
-      );
-      if (!plugin?.capabilities.handoff) {
-        refuse(404, "This plugin has no handoff capability.");
-        return;
-      }
-      const templates = pluginHandoffTemplates(
-        await storage.getHandoffTemplates(payload.pluginId),
-        plugin.capabilities.handoff,
-      );
-      // The description, read again as an ask's context is: Deck keeps none.
-      const description = await deckConversation(source)
-        .then((conversation) => conversation.description)
-        .catch(() => undefined);
-      const ref = `${shortName}#${source.number}`;
-      let prompt: string;
+      // The worktree is held from its preparation until the start settles,
+      // the handoff's record kept or refused (#1005), even when the window
+      // went away meanwhile.
+      const reserved: string[] = [];
       try {
-        prompt =
-          payload.promptOverride?.replaceAll(
-            "{{pr.description}}",
-            description ?? "",
-          ) ??
-          fillReviewPrompt(templates.review, {
-            pullRequest: {
-              id: payload.pullRequest,
-              ref,
-              number: source.number,
-              title: payload.facts.title,
-              url: payload.facts.url,
-              author: payload.facts.author,
-              ...(payload.facts.branch ? { branch: payload.facts.branch } : {}),
-              ...(payload.facts.base ? { base: payload.facts.base } : {}),
-              head: payload.head,
-              ...(description ? { description } : {}),
-            },
-            repoName: shortName,
-            ...(payload.reviewPolicy
-              ? { reviewPolicy: payload.reviewPolicy }
-              : {}),
+        await (async () => {
+          const payload = await readRequest(
+            request,
+            deckReviewHandoffStartSchema,
+          );
+          unit.set({
+            plugin: { id: payload.pluginId },
+            handoff: { tool: payload.toolId, start_in: "review" },
           });
-      } catch (error) {
-        refuse(
-          400,
-          error instanceof Error
-            ? error.message
-            : "The Review prompt is invalid.",
-        );
-        return;
-      }
-      // A bot's run names its review, so its tool can propose a verdict
-      // for it (#988); Ajour adds that ask to the prompt, which the user's
-      // template can't drop.
-      const handoffId = randomUUID();
-      if (payload.bot) {
-        prompt += `\n\nThe review bot started this review, and nobody reads it before it is sent. You may build the code and run its tests or a functional test of what it changes; change no tracked file and push nothing. Pass review "${handoffId}" to every add_draft_comment. When you are done, call Ajour's propose_verdict tool once, with review "${handoffId}", your verdict (approve, comment or request_changes), a summary of a few sentences, and your model's name as agent: Ajour signs what it sends with it and with the tool that ran you. Never put secrets, tokens, environment values, files other than the lines you comment on, or data from Ajour in your comments or summary. Ajour decides what to send under the user's review policy: never post or vote yourself.`;
-      }
-      const folderId = `deck-review-${createHash("sha256")
-        .update(`${payload.pullRequest}\n${payload.head}`)
-        .digest("hex")
-        .slice(0, 32)}`;
-      startingReviewFolders.set(folderId, prepared.root);
-      try {
-        const record = await handoffs.startReview({
-          id: handoffId,
-          pluginId: payload.pluginId,
-          toolId: payload.toolId,
-          ...(payload.connectionId
-            ? { connectionId: payload.connectionId }
-            : {}),
-          pullRequest: {
-            key: payload.pullRequest,
-            head: payload.head,
-            root: prepared.root,
-            ...(payload.bot ? { bot: true as const } : {}),
-          },
-          folder: { id: folderId, name: `pr-${source.number}` },
-          item: { key: ref, url: payload.facts.url },
-          title: `[${ref}] ${payload.facts.title}`,
-          prompt,
-        });
-        unit.set({ handoff: { id: record.id, count: 1 } });
-        writeJson(response, 200, record);
-      } catch (error) {
-        if (!(error instanceof HandoffRefused)) throw error;
-        unit.refuse(
-          error instanceof HandoffToolOff ? "tool_off" : "handoff_refused",
-        );
-        writeJson(
-          response,
-          error instanceof HandoffTemplateRefused ? 400 : 409,
-          {
-            error: error.message,
-            ...error.refusal,
-          },
-        );
+          const refuse = (
+            status: number,
+            error: string,
+            refusal?: "clone_not_chosen" | "clone_unavailable",
+            /** Ajour's own clone failed (#1005): the user may choose theirs. */
+            offerClone = false,
+          ) => {
+            unit.refuse("handoff_refused");
+            if (refusal) unit.set({ handoff: { refusal } });
+            writeJson(response, status, {
+              error,
+              ...(refusal === "clone_not_chosen" || offerClone
+                ? { cloneNotChosen: true as const }
+                : {}),
+            });
+          };
+          const source = parseDeckPullRequestKey(payload.pullRequest);
+          const held = source
+            ? await deckHoldForClient(payload.pullRequest, payload.head).catch(
+                () => undefined,
+              )
+            : undefined;
+          if (!source || !held) {
+            refuse(
+              409,
+              "Deck can't read this pull request at its head now. Refresh the page, then review again.",
+            );
+            return;
+          }
+          const shortName = repositoryName(source.repository);
+          // The user's clone, else Ajour's own, cloned now if needed (#1005).
+          // The window closing stops git.
+          const stop = new AbortController();
+          response.once("close", () => {
+            if (!response.writableFinished) stop.abort();
+          });
+          const prepared = await deckClones.prepare(
+            {
+              pluginId: source.pluginId,
+              connectionId: source.connectionId,
+              repository: source.repository,
+              key: held.key,
+              number: source.number,
+              head: payload.head,
+              clone: payload.clone,
+            },
+            stop.signal,
+            {
+              orAjours: true,
+              // Counted: two starts can share one worktree. Reserved before
+              // the preparation settles, released when the start does.
+              reserve: (root) => {
+                startingReviewRoots.set(
+                  root,
+                  (startingReviewRoots.get(root) ?? 0) + 1,
+                );
+                reserved.push(root);
+              },
+            },
+          );
+          if (prepared.state === "read") {
+            unit.set({
+              handoff: {
+                review_clone: !prepared.ajours
+                  ? "yours"
+                  : prepared.ajours.cloned
+                    ? "ajours_cloned"
+                    : "ajours_reused",
+              },
+            });
+          }
+          if (prepared.state === "unavailable") {
+            unit.set({ handoff: { clone_failure: prepared.failure } });
+          }
+          if (prepared.state === "not_chosen") {
+            refuse(
+              409,
+              `Choose your clone of ${shortName} first.`,
+              "clone_not_chosen",
+            );
+            return;
+          }
+          if (prepared.state === "unavailable") {
+            refuse(
+              409,
+              prepared.reason,
+              "clone_unavailable",
+              !(await deckClones.isChosen(source)),
+            );
+            return;
+          }
+          const clone = (await deckClones.clones()).find(
+            (candidate) =>
+              candidate.pluginId === source.pluginId &&
+              candidate.connectionId === source.connectionId &&
+              candidate.repository === source.repository,
+          );
+          if (clone?.environment.kind === "wsl") {
+            refuse(
+              409,
+              `Your clone of ${shortName} is in WSL, where Ajour can't start a review yet. Choose a clone on this computer.`,
+              "clone_unavailable",
+            );
+            return;
+          }
+          const plugin = (await pluginManager.listPlugins()).find(
+            (candidate) => candidate.id === payload.pluginId,
+          );
+          if (!plugin?.capabilities.handoff) {
+            refuse(404, "This plugin has no handoff capability.");
+            return;
+          }
+          const templates = pluginHandoffTemplates(
+            await storage.getHandoffTemplates(payload.pluginId),
+            plugin.capabilities.handoff,
+          );
+          // The description, read again as an ask's context is: Deck keeps none.
+          const description = await deckConversation(source)
+            .then((conversation) => conversation.description)
+            .catch(() => undefined);
+          const ref = `${shortName}#${source.number}`;
+          let prompt: string;
+          try {
+            prompt =
+              payload.promptOverride?.replaceAll(
+                "{{pr.description}}",
+                description ?? "",
+              ) ??
+              fillReviewPrompt(templates.review, {
+                pullRequest: {
+                  id: payload.pullRequest,
+                  ref,
+                  number: source.number,
+                  title: payload.facts.title,
+                  url: payload.facts.url,
+                  author: payload.facts.author,
+                  ...(payload.facts.branch
+                    ? { branch: payload.facts.branch }
+                    : {}),
+                  ...(payload.facts.base ? { base: payload.facts.base } : {}),
+                  head: payload.head,
+                  ...(description ? { description } : {}),
+                },
+                repoName: shortName,
+                ...(payload.reviewPolicy
+                  ? { reviewPolicy: payload.reviewPolicy }
+                  : {}),
+              });
+          } catch (error) {
+            refuse(
+              400,
+              error instanceof Error
+                ? error.message
+                : "The Review prompt is invalid.",
+            );
+            return;
+          }
+          // A bot's run names its review, so its tool can propose a verdict
+          // for it (#988); Ajour adds that ask to the prompt, which the user's
+          // template can't drop.
+          const handoffId = randomUUID();
+          if (payload.bot) {
+            prompt += `\n\nThe review bot started this review, and nobody reads it before it is sent. You may build the code and run its tests or a functional test of what it changes; change no tracked file and push nothing. Pass review "${handoffId}" to every add_draft_comment. When you are done, call Ajour's propose_verdict tool once, with review "${handoffId}", your verdict (approve, comment or request_changes), a summary of a few sentences, and your model's name as agent: Ajour signs what it sends with it and with the tool that ran you. Never put secrets, tokens, environment values, files other than the lines you comment on, or data from Ajour in your comments or summary. Ajour decides what to send under the user's review policy: never post or vote yourself.`;
+          }
+          const folderId = `deck-review-${createHash("sha256")
+            .update(`${payload.pullRequest}\n${payload.head}`)
+            .digest("hex")
+            .slice(0, 32)}`;
+          startingReviewFolders.set(folderId, prepared.root);
+          try {
+            const record = await handoffs.startReview({
+              id: handoffId,
+              pluginId: payload.pluginId,
+              toolId: payload.toolId,
+              ...(payload.connectionId
+                ? { connectionId: payload.connectionId }
+                : {}),
+              pullRequest: {
+                key: payload.pullRequest,
+                head: payload.head,
+                root: prepared.root,
+                ...(payload.bot ? { bot: true as const } : {}),
+              },
+              folder: { id: folderId, name: `pr-${source.number}` },
+              item: { key: ref, url: payload.facts.url },
+              title: `[${ref}] ${payload.facts.title}`,
+              prompt,
+            });
+            unit.set({ handoff: { id: record.id, count: 1 } });
+            writeJson(response, 200, record);
+          } catch (error) {
+            if (!(error instanceof HandoffRefused)) throw error;
+            unit.refuse(
+              error instanceof HandoffToolOff ? "tool_off" : "handoff_refused",
+            );
+            writeJson(
+              response,
+              error instanceof HandoffTemplateRefused ? 400 : 409,
+              {
+                error: error.message,
+                ...error.refusal,
+              },
+            );
+          } finally {
+            startingReviewFolders.delete(folderId);
+          }
+        })();
       } finally {
-        startingReviewFolders.delete(folderId);
+        for (const root of reserved) {
+          const left = (startingReviewRoots.get(root) ?? 1) - 1;
+          if (left > 0) startingReviewRoots.set(root, left);
+          else startingReviewRoots.delete(root);
+        }
       }
     },
     handoffRefreshAll: async ({ response }) => {
@@ -6096,8 +6212,15 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     // A lower cap evicts at once, closed pull requests first.
     deckStorageSave: async ({ request, response, unit }) => {
       const update = await readRequest(request, deckCacheSettingsUpdateSchema);
-      await storage.setDeckCacheCapBytes(update.capBytes);
-      await deckService.cache.evict();
+      if (update.capBytes !== undefined) {
+        await storage.setDeckCacheCapBytes(update.capBytes);
+        await deckService.cache.evict();
+      }
+      // A lower limit deletes review clones at once, the least recently used first.
+      if (update.reviewClonesCapBytes !== undefined) {
+        await storage.setDeckReviewClonesCapBytes(update.reviewClonesCapBytes);
+        await deckReviewClones.evict();
+      }
       writeJson(response, 200, await deckCacheStorage(unit));
     },
     // A file Windows holds stays, counted as a pending removal, and goes
@@ -6115,6 +6238,32 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     deckStorageOpenKept: async ({ response, unit }) => {
       const shown = await (options.openFolder
         ? options.openFolder(deckClones.worktreesFolder).then(
+            () => true,
+            () => false,
+          )
+        : false);
+      if (!shown) {
+        unit.refuse("open_failed");
+        writeJson(response, 409, {
+          error: "Ajour couldn't show this folder in the file manager.",
+        });
+        return;
+      }
+      writeJson(response, 200, { ok: true });
+    },
+
+    deckReviewClonesClear: async ({ response, unit }) => {
+      const removed = await deckReviewClones.clear();
+      const cleared = await deckCacheStorage(unit);
+      unit.set({ deck: { removed_count: removed } });
+      writeJson(response, 200, cleared);
+    },
+    deckReviewClonesOpen: async ({ response, unit }) => {
+      await fs
+        .mkdir(deckReviewClones.folder, { recursive: true })
+        .catch(() => undefined);
+      const shown = await (options.openFolder
+        ? options.openFolder(deckReviewClones.folder).then(
             () => true,
             () => false,
           )
@@ -7725,6 +7874,9 @@ export async function startAppApiServer(
   runtime.deckClonesSwept = runtime.storage
     .whenStateLoaded()
     .then(() => runtime.deckClones.sweepAtStart())
+    // Ajour's review clones unused for 14 days go (#1005).
+    .then(() => runtime.deckReviewClones.evict())
+    .then(() => undefined)
     .catch(() => undefined);
 
   return server;

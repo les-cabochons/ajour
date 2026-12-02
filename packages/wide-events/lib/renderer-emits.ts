@@ -68,6 +68,8 @@ export const APP_API_CLIENT = {
   saveDeckCacheCap: "deck.storage_update",
   clearDeckCache: "deck.storage_clear",
   openKeptDeckCloneFolders: "deck.storage_open_kept",
+  clearDeckReviewClones: "deck.review_clones_clear",
+  openDeckReviewClonesFolder: "deck.review_clones_open",
   readPullRequestConversation: "pull_request.load_conversation",
   readPullRequestChecks: "pull_request.load_checks",
   submitPullRequestReview: "pull_request.submit_review",

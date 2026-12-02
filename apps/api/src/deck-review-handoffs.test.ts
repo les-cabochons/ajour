@@ -1,4 +1,11 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -54,13 +61,14 @@ const stops: (() => Promise<void> | void)[] = [];
 beforeEach(async () => {
   restoreGit = await useHermeticGit();
   fixture = await deckCloneFixture();
-});
+  // Real git, several times: slow on a busy Windows runner.
+}, 60_000);
 
 afterEach(async () => {
   for (const stop of stops.splice(0).reverse()) await stop();
   await fixture.remove();
   await restoreGit();
-});
+}, 60_000);
 
 async function createPlugins(parent: string, report: string) {
   const github = path.join(parent, "github");
@@ -162,10 +170,15 @@ export function readHandoffStates(request) {
   return [github, tools];
 }
 
-async function startReviewApi() {
+async function startReviewApi({
+  // The fixture's remote is a folder, which Ajour never clones from: a
+  // test of Ajour's own clone (#1005) allows it.
+  cloneFromFolder = false,
+}: { cloneFromFolder?: boolean } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ajour-deck-review-"));
   stops.push(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
   const report = path.join(root, "starts.jsonl");
+  const events: Record<string, unknown>[] = [];
   const server = await startAppApiServer({
     port: 0,
     statePath: path.join(root, "data", "state.json"),
@@ -173,12 +186,15 @@ async function startReviewApi() {
     projectDataShapePluginDirectories: [],
     allowedOrigins: [TEST_ORIGIN],
     windowToken: TEST_WINDOW_TOKEN,
-    eventSink: { emit: () => undefined },
+    eventSink: {
+      emit: (event) => void events.push(event as Record<string, unknown>),
+    },
     pluginRuntime: new InProcessPluginRuntime(),
     vault: new MemorySecretVault(),
     allowDevelopmentPlugins: true,
     developmentPluginDirectories: await createPlugins(root, report),
     deckGuideRuntime: guideRuntime,
+    ...(cloneFromFolder ? { deckReviewCloneAddressAllowed: () => true } : {}),
   });
   stops.push(() => stopAppApiServer(server));
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -207,6 +223,9 @@ async function startReviewApi() {
     baseUrl,
     server,
     pullRequest,
+    events,
+    /** Ajour's own clones' folder in its data folder (#1005). */
+    reviewClones: path.join(root, "data", "deck-repos"),
     async chooseClone() {
       const folder = await addRepositoryFolderForServer(
         server,
@@ -291,15 +310,70 @@ describe("a review handoff", () => {
   );
 
   it(
-    "asks for the clone first, and starts a tool that makes its own worktree in Deck's, with no branch",
+    "clones the repository itself when the user picked no clone, reuses it for the next review, and counts it in Storage (#1005)",
+    { timeout: 90_000 },
+    async () => {
+      const api = await startReviewApi({ cloneFromFolder: true });
+
+      const first = await api.review();
+      expect(first.status).toBe(200);
+      const folder = await resolveFolderForServer(
+        api.server,
+        first.body.folderId,
+        DECK_REVIEW_PROJECT_ID,
+      );
+      expect(await readFile(path.join(folder, "app.ts"), "utf8")).toBe(
+        "export const answer = 42;\n",
+      );
+      // One clone of Ajour's, named by a hash: no repository in its path.
+      const made = await readdir(api.reviewClones);
+      expect(made.filter((name) => !name.startsWith("."))).toHaveLength(1);
+      expect(made.join(" ")).not.toContain("api");
+
+      const again = await api.review({ toolId: "own" });
+      expect(again.status).toBe(200);
+      expect(
+        (await readdir(api.reviewClones)).filter(
+          (name) => !name.startsWith("."),
+        ),
+      ).toEqual(made.filter((name) => !name.startsWith(".")));
+
+      const storage = await apiRequest(api.baseUrl, "/api/deck/storage");
+      expect(storage.body.reviewClones).toMatchObject({
+        count: 1,
+        capBytes: 10 * 1024 ** 3,
+      });
+      expect(storage.body.reviewClones.sizeBytes).toBeGreaterThan(0);
+
+      // Cloned, then reused: their size, never a path, name or address.
+      const cloneEvents = api.events.filter(
+        (event) => event.name === "deck.review_clone",
+      );
+      expect(cloneEvents).toEqual([
+        expect.objectContaining({
+          deck: expect.objectContaining({ review_clone: "cloned" }),
+        }),
+        expect.objectContaining({
+          deck: expect.objectContaining({ review_clone: "reused" }),
+        }),
+      ]);
+      expect(JSON.stringify(cloneEvents)).not.toMatch(/acme|deck-repos/);
+    },
+  );
+
+  it(
+    "never clones from a folder, and starts a tool that makes its own worktree in Deck's, with no branch",
     { timeout: 60_000 },
     async () => {
       const api = await startReviewApi();
 
-      const noClone = await api.review();
-      expect(noClone.status).toBe(409);
-      expect(noClone.body).toMatchObject({
-        error: "Choose your clone of api first.",
+      // Ajour clones only a code host's HTTPS or SSH address.
+      const noAddress = await api.review();
+      expect(noAddress.status).toBe(409);
+      expect(noAddress.body).toMatchObject({
+        error:
+          "The code host gave no HTTPS or SSH address to clone this repository from.",
+        // The window offers choosing the user's own clone instead.
         cloneNotChosen: true,
       });
 

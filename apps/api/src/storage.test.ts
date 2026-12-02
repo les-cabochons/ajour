@@ -1187,6 +1187,7 @@ describe("state files from earlier versions", () => {
       deckConsents: [],
       // Added without a new version (#795): none.
       deckClones: [],
+      deckReviewClones: [],
     },
     pluginBrokerActivity: {},
     pluginProcesses: {},

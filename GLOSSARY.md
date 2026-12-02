@@ -220,6 +220,10 @@ _Avoid_: Bot comment, AI comment, suggestion (a suggested change is another thin
 A handoff of a pull request instead of a backlog item: a coding tool reviews it in Deck's worktree at its head, and adds its findings to the user's draft review.
 _Avoid_: Bot review (for one the user starts), AI review
 
+**Review clone**:
+A clone Ajour makes itself, in its data folder, of a repository the user picked no clone of, so a review handoff can read the pull request at its head. It is kept for the next review, deleted after 14 days unused or when its own size limit needs room, and never used by an ask. See ADR 0029.
+_Avoid_: Cache clone, temporary clone
+
 **Review bot**:
 A repository's automatic review handoff: when a review request arrives, Ajour hands the pull request off by itself, then keeps the result as a draft or sends it, as the user chose for that repository.
 _Avoid_: Auto-reviewer, reviewer bot
