@@ -1661,10 +1661,15 @@ export function createDeckClones(options: DeckClonesOptions) {
     await locked(clone, async () => {
       const opened = await open(clone.environment, clone.path);
       if (typeof opened === "string") return;
+      // Only this clone's entries keep their worktrees: one whose entry now
+      // reads the user's clone goes.
+      const mine = [...prepared]
+        .filter(([, kept]) => cloneKey(kept.clone) === cloneKey(clone))
+        .map(([key]) => key);
       await sweep(
         clone,
         opened,
-        new Set([...prepared.keys(), ...preparing.keys()].map(idOf)),
+        new Set([...mine, ...preparing.keys()].map(idOf)),
       );
     });
   }

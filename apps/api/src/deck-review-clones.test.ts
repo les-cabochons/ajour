@@ -173,7 +173,7 @@ describe("Ajour's own clone for a review", { timeout: 60_000 }, () => {
   });
 
   it("reads the clone the user chose since, not Ajour's worktree of the same head", async () => {
-    const { clones } = setUp();
+    const { clones, ajours: ajours_ } = setUp();
     const ajours = await clones.prepare(entry(), undefined, { orAjours: true });
     await clones.choose(
       repository,
@@ -186,6 +186,9 @@ describe("Ajour's own clone for a review", { timeout: 60_000 }, () => {
     expect((yours as { root: string }).root).not.toBe(
       (ajours as { root: string }).root,
     );
+
+    // Ajour's clone, whose worktree no entry reads now, can go.
+    expect(await ajours_.clear()).toBe(1);
   });
 
   it("clones nothing, and deletes nothing, under a clones folder that is a link", async () => {
