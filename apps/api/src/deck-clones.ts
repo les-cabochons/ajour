@@ -117,11 +117,13 @@ export interface DeckReviewCloneSource {
     signal?: AbortSignal,
   ): Promise<
     | {
-        held: { clone: DeckClone; done(): Promise<void> };
+        held: { clone: DeckClone; done(): Promise<{ fits: boolean }> };
         cloned: boolean;
       }
     | { failure: DeckReviewCloneOutcome }
   >;
+  /** Deletes a clone that alone passed the limit once checked out. */
+  discard(repository: DeckCloneRepository): Promise<void>;
 }
 
 export type DeckClonePrepared =
@@ -398,12 +400,11 @@ const unavailable = (
 
 const CANCELLED = unavailable("cancelled", "The ask was stopped.");
 
-/** Why Ajour's own clone for a review couldn't be made (#1005). */
-function reviewCloneFailed(
-  failure: DeckReviewCloneOutcome,
-  entry: DeckCloneEntry,
-): DeckClonePrepared {
-  const name = entry.repository;
+/**
+ * Why Ajour's own clone for a review couldn't be made (#1005). No sentence
+ * names the repository: the window's event keeps the message.
+ */
+function reviewCloneFailed(failure: DeckReviewCloneOutcome): DeckClonePrepared {
   switch (failure) {
     case "cancelled":
       return CANCELLED;
@@ -415,19 +416,19 @@ function reviewCloneFailed(
     case "no_clone_address":
       return unavailable(
         failure,
-        `The code host gave no HTTPS or SSH address to clone ${name} from.`,
+        "The code host gave no HTTPS or SSH address to clone this repository from.",
       );
     case "clone_too_large":
       return unavailable(
         failure,
-        `${name} is larger than the review clones' size limit. Raise it in Settings › Storage, or choose your own clone.`,
+        "This repository is larger than the review clones' size limit. Raise it in Settings › Storage, or choose your own clone.",
       );
     case "clone_timeout":
-      return unavailable(failure, `Cloning ${name} took too long.`);
+      return unavailable(failure, "Cloning this repository took too long.");
     case "clone_failed":
       return unavailable(
         failure,
-        `Ajour couldn't clone ${name}. Check that git can sign in to this code host, or choose your own clone.`,
+        "Ajour couldn't clone this repository. Check that git can sign in to this code host, or choose your own clone.",
       );
   }
 }
@@ -1200,17 +1201,27 @@ export function createDeckClones(options: DeckClonesOptions) {
       if (clone) return locked(clone, () => prepareIn(clone, entry, signal));
       if (!orAjours || !options.reviewClones) return { state: "not_chosen" };
       const ensured = await options.reviewClones.ensure(entry, signal);
-      if ("failure" in ensured)
-        return reviewCloneFailed(ensured.failure, entry);
+      if ("failure" in ensured) return reviewCloneFailed(ensured.failure);
       const { held, cloned } = ensured;
+      let read: DeckClonePrepared;
       try {
-        const read = await locked(held.clone, () =>
+        read = await locked(held.clone, () =>
           prepareIn(held.clone, entry, signal, true),
         );
-        return read.state === "read" ? { ...read, ajours: { cloned } } : read;
-      } finally {
+      } catch (error) {
         await held.done();
+        throw error;
       }
+      // The checkout fetched the head's files: the clone may now pass the
+      // limit alone, and then goes with its worktree.
+      const { fits } = await held.done();
+      if (read.state !== "read") return read;
+      if (!fits) {
+        await releaseNow(entry.key);
+        await options.reviewClones.discard(entry);
+        return reviewCloneFailed("clone_too_large");
+      }
+      return { ...read, ajours: { cloned } };
     })();
     preparing.set(entry.key, run);
     return run.finally(() => {
@@ -1229,7 +1240,7 @@ export function createDeckClones(options: DeckClonesOptions) {
     const missing = unavailable(
       "clone_missing",
       ajours
-        ? `Ajour's clone of ${entry.repository} is gone. Review again to clone it anew.`
+        ? "Ajour's clone of this repository is gone. Review again to clone it anew."
         : `Ajour can't find your clone of ${entry.repository} any more. Choose it again in Settings › Agents.`,
     );
     const opened = await open(clone.environment, clone.path, signal);
@@ -1272,8 +1283,14 @@ export function createDeckClones(options: DeckClonesOptions) {
       return signal?.aborted ? CANCELLED : missing;
     }
 
+    // Read again only from the same clone: a clone the user chose since
+    // wins over Ajour's own (#1005).
     const kept = prepared.get(entry.key);
-    if (kept && kept.head === entry.head) {
+    if (
+      kept &&
+      kept.head === entry.head &&
+      cloneKey(kept.clone) === cloneKey(clone)
+    ) {
       return { state: "read", root: kept.root };
     }
 
@@ -1468,6 +1485,11 @@ export function createDeckClones(options: DeckClonesOptions) {
    */
   async function release(key: string, repository?: DeckCloneRepository) {
     await preparing.get(key)?.catch(() => undefined);
+    await releaseNow(key, repository);
+  }
+
+  /** `release`, without waiting for a preparation of the entry: its own. */
+  async function releaseNow(key: string, repository?: DeckCloneRepository) {
     const kept = prepared.get(key);
     if (!kept) {
       if (repository) await releaseLeftover(key, repository);
@@ -1592,10 +1614,34 @@ export function createDeckClones(options: DeckClonesOptions) {
     }).length;
   }
 
+  /**
+   * Removes the worktrees of one of Ajour's own review clones (#1005) that
+   * no review reads now, an earlier run's too, so the clone can go even
+   * while Deck still caches its pull requests. Removal follows the same
+   * rules as any other.
+   */
+  async function releaseIdle(clone: DeckClone) {
+    for (const [key, kept] of [...prepared]) {
+      if (cloneKey(kept.clone) !== cloneKey(clone)) continue;
+      if (await options.inUse?.(kept.root)) continue;
+      await release(key);
+    }
+    await locked(clone, async () => {
+      const opened = await open(clone.environment, clone.path);
+      if (typeof opened === "string") return;
+      await sweep(
+        clone,
+        opened,
+        new Set([...prepared.keys(), ...preparing.keys()].map(idOf)),
+      );
+    });
+  }
+
   return {
     choose,
     prepare,
     release,
+    releaseIdle,
     sweepAtStart,
     keptFolderCount,
 

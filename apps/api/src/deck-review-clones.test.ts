@@ -1,4 +1,11 @@
-import { access, readdir } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  readdir,
+  readFile,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type {
@@ -9,6 +16,7 @@ import { createDeckClones, type DeckCloneEntry } from "./deck-clones.ts";
 import {
   createDeckReviewClones,
   REVIEW_CLONE_UNUSED_MS,
+  type DeckReviewCloneEvent,
 } from "./deck-review-clones.ts";
 import {
   deckCloneFixture,
@@ -35,6 +43,9 @@ let userClones: DeckClone[];
 let reviewClones: DeckReviewClone[];
 let capBytes: number;
 let clock: number;
+/** Whether a review thread works in the worktrees now. */
+let reading: boolean;
+let events: DeckReviewCloneEvent[];
 
 const exists = (file: string) =>
   access(file).then(
@@ -46,10 +57,14 @@ function setUp({
   addressAllowed = () => true,
 }: { addressAllowed?: (address: string) => boolean } = {}) {
   const folder = path.join(fixture.root, "ajour data", "deck-repos");
+  // Deck's clones module releases the idle worktrees, as the server wires it.
+  let deck: { releaseIdle(clone: DeckClone): Promise<void> } | undefined;
   const ajours = createDeckReviewClones({
     folder,
     addressAllowed,
     now: () => clock,
+    releaseWorktrees: (clone) => deck!.releaseIdle(clone),
+    onEvent: (event) => events.push(event),
     storage: {
       getDeckReviewClones: async () => reviewClones,
       saveDeckReviewClone: async (clone) => {
@@ -78,7 +93,9 @@ function setUp({
     },
     worktreesFolder: fixture.worktrees,
     reviewClones: ajours,
+    inUse: async () => reading,
   });
+  deck = clones;
   return { ajours, clones, folder };
 }
 
@@ -98,6 +115,8 @@ beforeEach(async () => {
   reviewClones = [];
   capBytes = 10 * 1024 ** 3;
   clock = 1_000_000;
+  reading = false;
+  events = [];
 }, 60_000);
 
 afterEach(async () => {
@@ -113,6 +132,15 @@ describe("Ajour's own clone for a review", { timeout: 60_000 }, () => {
     expect(reviewClones).toHaveLength(1);
     expect(reviewClones[0]!.sizeBytes).toBeGreaterThan(0);
     expect(path.dirname(reviewClones[0]!.path)).toBe(folder);
+    // Its event holds its size and time, never a path or name.
+    expect(events).toEqual([
+      { outcome: "cloned", sizeBytes: expect.any(Number), durationMs: 0 },
+    ]);
+    expect(Object.keys(events[0]!)).toEqual([
+      "outcome",
+      "sizeBytes",
+      "durationMs",
+    ]);
 
     // Another review of the repository reads the same clone.
     const second = await clones.prepare(
@@ -139,6 +167,37 @@ describe("Ajour's own clone for a review", { timeout: 60_000 }, () => {
     const read = await clones.prepare(entry(), undefined, { orAjours: true });
     expect(read.state).toBe("read");
     expect(read).not.toHaveProperty("ajours");
+    expect(reviewClones).toEqual([]);
+  });
+
+  it("reads the clone the user chose since, not Ajour's worktree of the same head", async () => {
+    const { clones } = setUp();
+    const ajours = await clones.prepare(entry(), undefined, { orAjours: true });
+    await clones.choose(
+      repository,
+      { repositoryIdentity: { cloneUrls: [fixture.host] } },
+      fixture.clone,
+    );
+    const yours = await clones.prepare(entry(), undefined, { orAjours: true });
+    expect(yours.state).toBe("read");
+    expect(yours).not.toHaveProperty("ajours");
+    expect((yours as { root: string }).root).not.toBe(
+      (ajours as { root: string }).root,
+    );
+  });
+
+  it("clones nothing, and deletes nothing, under a clones folder that is a link", async () => {
+    const elsewhere = path.join(fixture.root, "elsewhere");
+    await mkdir(path.join(elsewhere, "keep me"), { recursive: true });
+    await writeFile(path.join(elsewhere, "keep me", "file.txt"), "mine\n");
+    const { ajours, folder } = setUp();
+    await mkdir(path.dirname(folder), { recursive: true });
+    await symlink(elsewhere, folder, "junction");
+
+    expect(await ajours.ensure(entry())).toEqual({ failure: "clone_failed" });
+    expect(
+      await readFile(path.join(elsewhere, "keep me", "file.txt"), "utf8"),
+    ).toBe("mine\n");
     expect(reviewClones).toEqual([]);
   });
 
@@ -189,14 +248,21 @@ describe("Ajour's own clone for a review", { timeout: 60_000 }, () => {
     const made = reviewClones[0]!;
     clock += REVIEW_CLONE_UNUSED_MS + 1;
 
-    // Its worktree is still listed: the review reads it.
+    // A review thread works in its worktree: it stays.
+    reading = true;
     expect(await ajours.evict()).toBe(0);
     expect(await exists(made.path)).toBe(true);
 
-    await clones.release(entry().key);
+    // The thread ended. Deck still caches the pull request, but its idle
+    // worktree goes first, then the clone.
+    reading = false;
     expect(await ajours.evict()).toBe(1);
     expect(await exists(made.path)).toBe(false);
     expect(reviewClones).toEqual([]);
+    expect(events.at(-1)).toEqual({
+      outcome: "evicted",
+      sizeBytes: made.sizeBytes,
+    });
   });
 
   it("deletes the least recently used first when the limit needs room, and Clear deletes the rest", async () => {

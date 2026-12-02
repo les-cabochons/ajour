@@ -2054,18 +2054,43 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     ...(options.deckReviewCloneAddressAllowed
       ? { addressAllowed: options.deckReviewCloneAddressAllowed }
       : {}),
+    // Called only once the API runs, after `deckClones` exists.
+    releaseWorktrees: (clone) => deckClones.releaseIdle(clone),
+    onEvent: (event) =>
+      events
+        .start("deck.review_clone", {
+          kind: "job",
+          trigger: "system",
+          detached: true,
+        })
+        .set({
+          deck: {
+            review_clone: event.outcome,
+            ...("failure" in event ? { clone_failure: event.failure } : {}),
+            ...("sizeBytes" in event ? { size_bytes: event.sizeBytes } : {}),
+            ...("durationMs" in event && event.durationMs !== undefined
+              ? { duration_ms: event.durationMs }
+              : {}),
+          },
+        })
+        .end(),
   });
+  /** Worktrees a review handoff is starting in, before its record is kept (#1005). */
+  const startingReviewRoots = new Set<string>();
   const deckClones = createDeckClones({
     storage,
     worktreesFolder: deckWorktreesFolder,
     reviewClones: deckReviewClones,
-    // A review thread still at work keeps its worktree (#984).
+    // A review thread still at work keeps its worktree (#984), and one
+    // that is starting (#1005).
     inUse: async (root) => {
       const same = (left: string, right: string) =>
         process.platform === "win32"
           ? path.resolve(left).toLowerCase() ===
             path.resolve(right).toLowerCase()
           : path.resolve(left) === path.resolve(right);
+      if ([...startingReviewRoots].some((starting) => same(starting, root)))
+        return true;
       return (await storage.listHandoffs()).some(
         (handoff) =>
           handoff.pullRequest !== undefined &&
@@ -3220,6 +3245,11 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       }
       const shortName = repositoryName(source.repository);
       // The user's clone, else Ajour's own, cloned now if needed (#1005).
+      // The window closing stops git.
+      const stop = new AbortController();
+      response.once("close", () => {
+        if (!response.writableFinished) stop.abort();
+      });
       const prepared = await deckClones.prepare(
         {
           pluginId: source.pluginId,
@@ -3230,10 +3260,14 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           head: payload.head,
           clone: payload.clone,
         },
-        undefined,
+        stop.signal,
         { orAjours: true },
       );
       if (prepared.state === "read") {
+        // Held until the handoff's record is kept, or the start ends.
+        const root = prepared.root;
+        startingReviewRoots.add(root);
+        response.once("close", () => startingReviewRoots.delete(root));
         unit.set({
           handoff: {
             review_clone: !prepared.ajours

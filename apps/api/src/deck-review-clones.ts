@@ -52,13 +52,33 @@ export interface DeckReviewClonesOptions {
   addressAllowed?: (address: string) => boolean;
   cloneTimeoutMs?: number;
   now?: () => number;
+  /**
+   * Removes the clone's worktrees no review reads now, so a clone whose
+   * pull request Deck still caches can go (#1005): Deck's clones module.
+   */
+  releaseWorktrees?: (clone: DeckReviewClone) => Promise<void>;
+  /** A clone was made, deleted, or couldn't be made: never a path or name. */
+  onEvent?: (event: DeckReviewCloneEvent) => void;
 }
+
+/** What `deck.review_clone` records. */
+export type DeckReviewCloneEvent =
+  | { outcome: "cloned"; sizeBytes: number; durationMs: number }
+  | { outcome: "evicted"; sizeBytes: number }
+  | {
+      outcome: "failed";
+      failure: DeckReviewCloneOutcome;
+      durationMs?: number;
+    };
 
 /** A clone a review reads, until `done`. */
 export interface HeldReviewClone {
   clone: DeckReviewClone;
-  /** The review read it: its size is measured again, and it may go. */
-  done(): Promise<void>;
+  /**
+   * The review read it: its size is measured again, with what the fetch and
+   * the checkout added. `fits` is false when it alone passes the limit.
+   */
+  done(): Promise<{ fits: boolean }>;
 }
 
 const sameRepository = (
@@ -138,15 +158,28 @@ export function createDeckReviewClones(options: DeckReviewClonesOptions) {
     else holds.delete(key);
   };
 
+  /** A real folder, not a link or junction (Node reads a junction as a link). */
+  const plain = async (folder: string) => {
+    const stat = await fs.lstat(folder).catch(() => undefined);
+    return stat !== undefined && stat.isDirectory() && !stat.isSymbolicLink();
+  };
+
+  /** The clones' folder, made if missing: refused when it is a link or junction. */
+  async function plainRoot() {
+    await fs.mkdir(options.folder, { recursive: true }).catch(() => undefined);
+    return plain(options.folder);
+  }
+
   /**
    * The folder is Ajour's to delete: a direct child of the clones' folder,
-   * named like one, and not a link or junction.
+   * itself a real folder, named like one, and not a link or junction.
    */
   async function ownFolder(clone: DeckReviewClone) {
     const parent = path.resolve(options.folder);
     const folder = path.resolve(clone.path);
     if (path.dirname(folder) !== parent) return false;
     if (path.basename(folder) !== folderNameOf(clone)) return false;
+    if (!(await plain(parent))) return false;
     const stat = await fs.lstat(folder).catch(() => undefined);
     return stat === undefined || (stat.isDirectory() && !stat.isSymbolicLink());
   }
@@ -181,6 +214,8 @@ export function createDeckReviewClones(options: DeckReviewClonesOptions) {
       () => true,
       () => false,
     );
+    // Its worktrees no review reads go first, then git must list none.
+    if (present) await options.releaseWorktrees?.(clone).catch(() => undefined);
     if (present && (await listsWorktrees(clone))) return false;
     if (present) {
       try {
@@ -194,6 +229,7 @@ export function createDeckReviewClones(options: DeckReviewClonesOptions) {
       }
     }
     await options.storage.forgetDeckReviewClone(clone);
+    options.onEvent?.({ outcome: "evicted", sizeBytes: clone.sizeBytes });
     return true;
   }
 
@@ -248,14 +284,23 @@ export function createDeckReviewClones(options: DeckReviewClonesOptions) {
     const addresses =
       entry.clone.repositoryIdentity.cloneUrls.filter(addressAllowed);
     if (!addresses.length) return "no_clone_address";
-    await fs.mkdir(options.folder, { recursive: true });
+    // Nothing is cloned or deleted under a linked folder.
+    if (!(await plainRoot())) return "clone_failed";
     const folder = path.join(options.folder, folderNameOf(entry));
     const git = await gitIn(options.folder, signal);
     if (!git) return "no_git";
+    /** What an earlier try left there: a real folder of Ajour's own name. */
+    const clearDestination = async () => {
+      const stat = await fs.lstat(folder).catch(() => undefined);
+      if (!stat) return true;
+      if (!stat.isDirectory() || stat.isSymbolicLink()) return false;
+      await fs.rm(folder, { recursive: true, force: true, maxRetries: 3 });
+      return true;
+    };
     let outcome: DeckReviewCloneOutcome = "clone_failed";
     for (const address of addresses) {
       if (signal?.aborted) return "cancelled";
-      await fs.rm(folder, { recursive: true, force: true, maxRetries: 3 });
+      if (!(await clearDestination())) return "clone_failed";
       const result = await git.run(
         [
           "clone",
@@ -300,9 +345,7 @@ export function createDeckReviewClones(options: DeckReviewClonesOptions) {
       }
       outcome = result.timedOut ? "clone_timeout" : "clone_failed";
     }
-    await fs
-      .rm(folder, { recursive: true, force: true, maxRetries: 3 })
-      .catch(() => undefined);
+    await clearDestination().catch(() => undefined);
     return signal?.aborted ? "cancelled" : outcome;
   }
 
@@ -326,23 +369,25 @@ export function createDeckReviewClones(options: DeckReviewClonesOptions) {
       const key = keyOf(entry);
       hold(key);
       let released = false;
-      const done = async () => {
-        if (released) return;
+      const done = async (): Promise<{ fits: boolean }> => {
+        if (released) return { fits: true };
         released = true;
         unhold(key);
         // What the fetch and checkout added counts from now.
-        await serial(async () => {
+        return serial(async () => {
           const clone = (await options.storage.getDeckReviewClones()).find(
             (other) => sameRepository(other, entry),
           );
-          if (!clone) return;
-          await options.storage.saveDeckReviewClone({
-            ...clone,
-            sizeBytes: await sizeOf(clone.path),
-          });
+          if (!clone) return { fits: true };
+          const sizeBytes = await sizeOf(clone.path);
+          await options.storage.saveDeckReviewClone({ ...clone, sizeBytes });
+          if (sizeBytes > (await options.storage.getDeckReviewClonesCapBytes()))
+            return { fits: false };
           await evictNow(0, key);
-        }).catch(() => undefined);
+          return { fits: true };
+        }).catch(() => ({ fits: true }));
       };
+      const startedAt = now();
       return serial(async () => {
         const found = await existing(entry);
         if (found) {
@@ -352,15 +397,28 @@ export function createDeckReviewClones(options: DeckReviewClonesOptions) {
         }
         await evictNow(0, key);
         const made = await cloneNew(entry, signal);
-        if (typeof made === "string") return { failure: made };
+        const failed = (failure: DeckReviewCloneOutcome) => {
+          options.onEvent?.({
+            outcome: "failed",
+            failure,
+            durationMs: now() - startedAt,
+          });
+          return { failure };
+        };
+        if (typeof made === "string") return failed(made);
         const cap = await options.storage.getDeckReviewClonesCapBytes();
         if (made.sizeBytes > cap) {
           await fs
             .rm(made.path, { recursive: true, force: true, maxRetries: 3 })
             .catch(() => undefined);
-          return { failure: "clone_too_large" as const };
+          return failed("clone_too_large");
         }
         await options.storage.saveDeckReviewClone(made);
+        options.onEvent?.({
+          outcome: "cloned",
+          sizeBytes: made.sizeBytes,
+          durationMs: now() - startedAt,
+        });
         // Room for it: older clones go now.
         await evictNow(0, key);
         return { held: { clone: made, done }, cloned: true };
@@ -378,6 +436,20 @@ export function createDeckReviewClones(options: DeckReviewClonesOptions) {
 
     /** At start, and when the limit drops: what is unused or too much goes. */
     evict: () => serial(() => evictNow()),
+
+    /**
+     * A clone that alone passed the limit once checked out (#1005): it goes
+     * at once, once Deck released its worktree.
+     */
+    discard: (repository: DeckCloneRepository) =>
+      serial(async () => {
+        const clone = (await options.storage.getDeckReviewClones()).find(
+          (other) => sameRepository(other, repository),
+        );
+        if (clone && (await remove(clone))) {
+          options.onEvent?.({ outcome: "failed", failure: "clone_too_large" });
+        }
+      }),
 
     /** Settings › Storage's Clear: every clone no review reads goes. */
     clear: () =>

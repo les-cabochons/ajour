@@ -353,7 +353,7 @@ describe("a review handoff", () => {
       expect(noAddress.status).toBe(409);
       expect(noAddress.body).toMatchObject({
         error:
-          "The code host gave no HTTPS or SSH address to clone acme/api from.",
+          "The code host gave no HTTPS or SSH address to clone this repository from.",
         // The window offers choosing the user's own clone instead.
         cloneNotChosen: true,
       });
