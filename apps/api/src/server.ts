@@ -3272,15 +3272,20 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
               clone: payload.clone,
             },
             stop.signal,
-            { orAjours: true },
+            {
+              orAjours: true,
+              // Counted: two starts can share one worktree. Reserved before
+              // the preparation settles, released when the start does.
+              reserve: (root) => {
+                startingReviewRoots.set(
+                  root,
+                  (startingReviewRoots.get(root) ?? 0) + 1,
+                );
+                reserved.push(root);
+              },
+            },
           );
           if (prepared.state === "read") {
-            // Counted: two starts can share one worktree.
-            startingReviewRoots.set(
-              prepared.root,
-              (startingReviewRoots.get(prepared.root) ?? 0) + 1,
-            );
-            reserved.push(prepared.root);
             unit.set({
               handoff: {
                 review_clone: !prepared.ajours

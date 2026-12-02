@@ -1191,10 +1191,25 @@ export function createDeckClones(options: DeckClonesOptions) {
   function prepare(
     entry: DeckCloneEntry,
     signal?: AbortSignal,
-    { orAjours = false }: { orAjours?: boolean } = {},
+    {
+      orAjours = false,
+      reserve,
+    }: {
+      orAjours?: boolean;
+      /**
+       * Called with the worktree before the preparation settles, so a
+       * release waiting on it already finds the worktree reserved (#1005).
+       */
+      reserve?: (root: string) => void;
+    } = {},
   ): Promise<DeckClonePrepared> {
     // Known at once, so a release that comes before the first await waits.
     const run = (async (): Promise<DeckClonePrepared> => {
+      const read = await prepareRead();
+      if (read.state === "read") reserve?.(read.root);
+      return read;
+    })();
+    async function prepareRead(): Promise<DeckClonePrepared> {
       const clone = (await options.storage.getDeckClones()).find((candidate) =>
         sameKey(candidate, entry),
       );
@@ -1222,7 +1237,7 @@ export function createDeckClones(options: DeckClonesOptions) {
       }
       if (read.state !== "read") return read;
       return { ...read, ajours: { cloned } };
-    })();
+    }
     preparing.set(entry.key, run);
     return run.finally(() => {
       if (preparing.get(entry.key) === run) preparing.delete(entry.key);
