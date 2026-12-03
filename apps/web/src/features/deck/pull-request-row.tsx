@@ -1,6 +1,9 @@
+import { useId } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   RiGitPullRequestLine as PullRequestIcon,
+  RiGitMergeLine as Merged,
+  RiGitClosePullRequestLine as ClosedIcon,
   RiCheckboxCircleLine as Check,
   RiArrowGoBackLine as Return,
 } from "@remixicon/react";
@@ -29,6 +32,7 @@ import {
 } from "@/lib/source-navigation";
 import { getShortcutPlatform } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
+import { CheckMark } from "./status-view";
 
 export const reasonLabels = PULL_REQUEST_REASON_LABELS;
 
@@ -133,6 +137,8 @@ export function PullRequestRow({
   botReviewed?: boolean;
 }) {
   const navigate = useNavigate();
+  // The list row's name is its title; its columns read as its description.
+  const descriptionId = useId();
   const actions = pullRequestActions(item, now);
   function open() {
     void navigate({
@@ -153,13 +159,14 @@ export function PullRequestRow({
           role="link"
           tabIndex={0}
           aria-label={`Open ${item.facts.title}`}
+          aria-describedby={compact ? undefined : descriptionId}
           data-pull-request-id={item._id}
           data-focus-column="0"
           className={cn(
-            "group flex min-w-0 cursor-pointer gap-2 rounded-md text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "group",
             compact
-              ? "h-7 shrink-0 items-center px-2 hover:bg-foreground/5 focus-visible:ring-1"
-              : "items-start border-b border-border px-1 py-2.5 hover:bg-[var(--highlight-bg)]",
+              ? "flex h-7 min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 text-sm outline-none hover:bg-foreground/5 focus-visible:ring-1 focus-visible:ring-ring"
+              : "deck-list-row",
             selected && "bg-foreground/[0.07]",
           )}
           onClick={(event) => {
@@ -210,63 +217,15 @@ export function PullRequestRow({
           </span>
         </>
       ) : (
-        <>
-          {item.facts.state === "open" ? (
-            <PullRequestIcon
-              className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-              aria-hidden="true"
-            />
-          ) : (
-            <Check
-              className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-              aria-hidden="true"
-            />
-          )}
-          <div className="min-w-0 flex-1">
-            <div className="flex items-start gap-2">
-              <span className="font-medium break-words">
-                {item.facts.title}
-              </span>
-              {returned ? (
-                <span className="inline-flex items-center gap-1 text-xs text-primary">
-                  <Return className="size-3" />
-                  Returned
-                </span>
-              ) : null}
-            </div>
-            <p className="mt-1 truncate text-xs text-muted-foreground">
-              {item.facts.repository} #{item.facts.number}
-              {showConnection ? ` · ${item.connectionLabel}` : ""}
-              {stack ? ` · Stack ${stack.index}/${stack.size}` : ""}
-            </p>
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              <span>
-                {item.facts.state !== "open"
-                  ? item.facts.state === "merged"
-                    ? "Merged"
-                    : "Closed"
-                  : isPullRequestSnoozed(item, now)
-                    ? `Snoozed until ${formatSnoozeTime(item.snoozedUntil!, now)}`
-                    : item.status === "settled"
-                      ? "Settled"
-                      : reasonLabels[item.reason ?? "manual"]}
-              </span>
-              {item.facts.draft ? <Chip>Draft</Chip> : null}
-              {botReviewed ? <Chip>Bot reviewed</Chip> : null}
-              {item.facts.checks !== "none" ? (
-                <span>
-                  Checks{" "}
-                  {item.facts.checks === "success"
-                    ? "passed"
-                    : item.facts.checks === "failure"
-                      ? "failed"
-                      : "pending"}
-                </span>
-              ) : null}
-              <span>{waitingAge(item.activeAt, now)}</span>
-            </div>
-          </div>
-        </>
+        <ListCells
+          botReviewed={botReviewed}
+          descriptionId={descriptionId}
+          item={item}
+          now={now}
+          returned={returned}
+          showConnection={showConnection}
+          stack={stack}
+        />
       )}
       {compact ? null : (
         <ObjectActionsButton
@@ -279,8 +238,160 @@ export function PullRequestRow({
             )
           }
           label={`Actions for ${item.facts.title}`}
+          className="deck-list-actions"
         />
       )}
     </ObjectContextMenu>
+  );
+}
+
+/** The list's reasons, short enough for its Why column; the row's title says the rest. */
+const listReasonLabels: Record<PullRequestReason, string> = {
+  ...reasonLabels,
+  "changes-requested": "New commits",
+};
+
+/** Why the pull request is listed: its state, or the reason it's on the plate. */
+function whyListed(item: LocalPullRequest, now: number) {
+  if (item.facts.state !== "open")
+    return { short: item.facts.state === "merged" ? "Merged" : "Closed" };
+  if (isPullRequestSnoozed(item, now)) {
+    // The column can cut a long time short; the title keeps it whole.
+    const until = `Snoozed until ${formatSnoozeTime(item.snoozedUntil!, now)}`;
+    return { short: until, full: until };
+  }
+  if (item.status === "settled") return { short: "Settled" };
+  const reason = item.reason ?? "manual";
+  return { short: listReasonLabels[reason], full: reasonLabels[reason] };
+}
+
+const checkLabels = {
+  pending: "Checks pending",
+  success: "Checks passed",
+  failure: "Checks failed",
+} as const;
+
+/** The most labels a row shows; "+n" counts the rest. */
+const SHOWN_LABELS = 2;
+
+/**
+ * A list row's columns, under the list's header: the pull request, its
+ * labels, why it's listed, its checks, its size and how long it waited.
+ */
+function ListCells({
+  botReviewed,
+  descriptionId,
+  item,
+  now,
+  returned,
+  showConnection,
+  stack,
+}: {
+  botReviewed: boolean;
+  descriptionId: string;
+  item: LocalPullRequest;
+  now: number;
+  returned: boolean;
+  showConnection: boolean;
+  stack?: DeckStackRow;
+}) {
+  const { facts } = item;
+  const labels = facts.labels ?? [];
+  const why = whyListed(item, now);
+  const age = waitingAge(
+    facts.state === "open" ? item.activeAt : (item.closedAt ?? facts.updatedAt),
+    now,
+  );
+  const StateIcon =
+    facts.state === "merged"
+      ? Merged
+      : facts.state === "closed"
+        ? ClosedIcon
+        : PullRequestIcon;
+  return (
+    <>
+      <span className="deck-list-pr">
+        <StateIcon
+          aria-hidden="true"
+          className="deck-list-state"
+          data-state={
+            facts.draft && facts.state === "open" ? "draft" : facts.state
+          }
+        />
+        <span className="deck-list-title">{facts.title}</span>
+        {returned ? (
+          <span className="deck-list-returned">
+            <Return className="size-3" aria-hidden="true" />
+            Returned
+          </span>
+        ) : null}
+        {facts.draft ? <Chip>Draft</Chip> : null}
+        {botReviewed ? <Chip>Bot reviewed</Chip> : null}
+        <span className="deck-list-ref">
+          {facts.repository} #{facts.number}
+          {stack ? ` · Stack ${stack.index}/${stack.size}` : ""}
+          {showConnection ? ` · ${item.connectionLabel}` : ""}
+        </span>
+      </span>
+      <span
+        className="deck-list-labels"
+        title={
+          labels.length > SHOWN_LABELS
+            ? labels.map((l) => l.name).join(", ")
+            : undefined
+        }
+      >
+        {labels.slice(0, SHOWN_LABELS).map((label, index) => (
+          <Chip
+            // Two labels can share a name once trimmed.
+            key={`${index}:${label.name}`}
+            color={label.color ? `#${label.color}` : undefined}
+            className="min-w-0"
+          >
+            <span className="truncate">{label.name}</span>
+          </Chip>
+        ))}
+        {labels.length > SHOWN_LABELS ? (
+          <span className="deck-list-more">
+            +{labels.length - SHOWN_LABELS}
+          </span>
+        ) : null}
+      </span>
+      <span className="deck-list-why" title={why.full}>
+        {why.short}
+      </span>
+      <span className="deck-list-checks">
+        {facts.checks !== "none" ? <CheckMark state={facts.checks} /> : null}
+      </span>
+      <span className="deck-list-size">
+        {facts.additions !== undefined && facts.deletions !== undefined ? (
+          <>
+            <span className="deck-list-added">+{facts.additions}</span>
+            <span className="deck-list-deleted">−{facts.deletions}</span>
+          </>
+        ) : null}
+      </span>
+      <span className="deck-list-age">{age}</span>
+      <span id={descriptionId} className="sr-only">
+        {[
+          `${facts.repository} #${facts.number}`,
+          stack ? `Stack ${stack.index} of ${stack.size}` : "",
+          returned ? "Returned" : "",
+          facts.draft ? "Draft" : "",
+          botReviewed ? "Bot reviewed" : "",
+          labels.length
+            ? `Labels: ${labels.map((label) => label.name).join(", ")}`
+            : "",
+          why.full ?? why.short,
+          facts.checks !== "none" ? checkLabels[facts.checks] : "",
+          facts.additions !== undefined && facts.deletions !== undefined
+            ? `${facts.additions} lines added, ${facts.deletions} removed`
+            : "",
+          `Waited ${age}`,
+        ]
+          .filter(Boolean)
+          .join(". ")}
+      </span>
+    </>
   );
 }

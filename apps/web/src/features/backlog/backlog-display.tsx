@@ -2,21 +2,11 @@ import {
   RiListCheck,
   RiLayoutColumnLine,
   RiEqualizerLine,
-  RiFilter3Line,
-  RiCloseLine,
-  RiArrowLeftLine,
-  RiSearchLine,
 } from "@remixicon/react";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
+import { FilterMenu } from "@/components/filter-menu";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Command,
-  CommandEmpty,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
 import {
   Popover,
   PopoverContent,
@@ -311,69 +301,10 @@ export function getBacklogFilterOptions(
       ];
   }
 }
-/** Checkable values of one field. Picking one toggles its filter. */
-function FilterValueList({
-  state,
-  view,
-  field,
-}: {
-  state: LocalAppState;
-  view: BacklogViewPreferences;
-  field: BacklogFilterField;
-}) {
-  return (
-    <Command
-      className="rounded-none bg-transparent p-0"
-      filter={(_value, search, keywords = []) =>
-        keywords.join(" ").toLowerCase().includes(search.toLowerCase()) ? 1 : 0
-      }
-    >
-      <CommandInput
-        autoFocus
-        aria-label={`${FIELDS[field]} values`}
-        placeholder={`Search ${FIELDS[field].toLowerCase()}...`}
-      />
-      <CommandList className="max-h-[min(18rem,45vh)] p-1">
-        <CommandEmpty>No values</CommandEmpty>
-        {getBacklogFilterOptions(state, field).map((option) => {
-          const active = view.filters.some(
-            (f) => f.field === field && f.value === option.value,
-          );
-          return (
-            <CommandItem
-              key={option.value}
-              // cmdk needs a non-empty value; "" means "No state" and such.
-              value={JSON.stringify(option.value)}
-              keywords={[option.label]}
-              data-checked={active ? "true" : undefined}
-              onSelect={() =>
-                updateBacklogView({
-                  filters: active
-                    ? view.filters.filter(
-                        (f) => f.field !== field || f.value !== option.value,
-                      )
-                    : [...view.filters, { field, value: option.value }],
-                })
-              }
-            >
-              {option.label}
-            </CommandItem>
-          );
-        })}
-      </CommandList>
-    </Command>
-  );
-}
-
 /**
- * The filter row: a Filter button that lists the fields, then one chip per
- * filtered field. A chip names its values, opens them for editing, and its ×
- * removes every value of the field. Values stay open while the user picks, so
- * several values and fields add up in one visit.
- */
-/**
- * The Filter button and the chips of the filters on. `part` splits them: the
- * desktop top bar holds the button and the filter row the chips.
+ * Backlog's Filter button and the chips of its filters on, see `FilterMenu`.
+ * `part` splits them: the desktop top bar holds the button and the filter
+ * row the chips.
  */
 export function BacklogFilters({
   state,
@@ -384,154 +315,15 @@ export function BacklogFilters({
   view: BacklogViewPreferences;
   part?: "all" | "button" | "chips";
 }) {
-  const [field, setField] = useState<BacklogFilterField | null>(null);
-  const [open, setOpen] = useState(false);
-  // What Filter by… holds. Text that names no field can still search.
-  const [fieldQuery, setFieldQuery] = useState("");
-  // Set when the menu closes into the search box, which keeps the focus.
-  const [closingToSearch, setClosingToSearch] = useState(false);
-  const fields =
-    part === "button"
-      ? []
-      : [...new Set(view.filters.map((filter) => filter.field))];
-  const searchText = fieldQuery.trim();
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      {part === "chips" ? null : (
-        <Popover
-          open={open}
-          onOpenChange={(next) => {
-            setOpen(next);
-            if (next) {
-              setClosingToSearch(false);
-            } else {
-              setField(null);
-              setFieldQuery("");
-            }
-          }}
-        >
-          <PopoverTrigger render={<Button variant="ghost" />}>
-            <RiFilter3Line className="size-4" />
-            Filter
-          </PopoverTrigger>
-          <PopoverContent
-            align="start"
-            className="w-64 gap-0 overflow-hidden p-0"
-            aria-label="Add backlog filter"
-            finalFocus={!closingToSearch}
-          >
-            {field ? (
-              <>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="m-1 self-start text-muted-foreground"
-                  onClick={() => setField(null)}
-                >
-                  <RiArrowLeftLine data-icon="inline-start" />
-                  {FIELDS[field]}
-                </Button>
-                <FilterValueList state={state} view={view} field={field} />
-              </>
-            ) : (
-              <Command className="rounded-none bg-transparent p-0">
-                <CommandInput
-                  autoFocus
-                  placeholder="Filter by..."
-                  value={fieldQuery}
-                  onValueChange={setFieldQuery}
-                />
-                <CommandList className="max-h-[min(18rem,45vh)] p-1">
-                  {searchText ? null : <CommandEmpty>No fields</CommandEmpty>}
-                  {(
-                    Object.entries(FIELDS) as [BacklogFilterField, string][]
-                  ).map(([value, label]) => (
-                    <CommandItem
-                      key={value}
-                      value={value}
-                      keywords={[label]}
-                      onSelect={() => setField(value)}
-                    >
-                      {label}
-                    </CommandItem>
-                  ))}
-                  {/* Typed text that names no field searches the rows, as
-                      Linear's Filter by… does: title, number and project. */}
-                  {searchText ? (
-                    <CommandItem
-                      value="search-text"
-                      forceMount
-                      onSelect={() => {
-                        setClosingToSearch(true);
-                        setOpen(false);
-                        setField(null);
-                        setFieldQuery("");
-                        updateBacklogSearch({ open: true, query: searchText });
-                      }}
-                    >
-                      <RiSearchLine className="size-4" />
-                      {`Search for “${searchText}”`}
-                    </CommandItem>
-                  ) : null}
-                </CommandList>
-              </Command>
-            )}
-          </PopoverContent>
-        </Popover>
-      )}
-      {fields.map((chipField) => {
-        const options = getBacklogFilterOptions(state, chipField);
-        const values = view.filters
-          .filter((filter) => filter.field === chipField)
-          .map(
-            (filter) =>
-              options.find((o) => o.value === filter.value)?.label ??
-              filter.value,
-          )
-          .join(", ");
-        return (
-          <span key={chipField} className="backlog-filter-chip">
-            <Popover>
-              <PopoverTrigger
-                render={<Button variant="ghost" size="sm" />}
-                aria-label={`Edit ${FIELDS[chipField]} filter`}
-              >
-                <span className="text-muted-foreground">
-                  {FIELDS[chipField]}
-                </span>
-                <span className="max-w-60 truncate">{values}</span>
-              </PopoverTrigger>
-              <PopoverContent
-                align="start"
-                className="w-64 gap-0 overflow-hidden p-0"
-                aria-label={`${FIELDS[chipField]} filter`}
-              >
-                <FilterValueList state={state} view={view} field={chipField} />
-              </PopoverContent>
-            </Popover>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={`Remove ${FIELDS[chipField]} filter`}
-              onClick={() =>
-                updateBacklogView({
-                  filters: view.filters.filter((f) => f.field !== chipField),
-                })
-              }
-            >
-              <RiCloseLine />
-            </Button>
-          </span>
-        );
-      })}
-      {fields.length > 1 && (
-        <Button
-          variant="ghost"
-          onClick={() => updateBacklogView({ filters: [] })}
-        >
-          Clear filters
-        </Button>
-      )}
-    </div>
+    <FilterMenu
+      fields={FIELDS}
+      filters={view.filters}
+      options={(field) => getBacklogFilterOptions(state, field)}
+      onChange={(filters) => updateBacklogView({ filters })}
+      onSearch={(query) => updateBacklogSearch({ open: true, query })}
+      label="Add backlog filter"
+      part={part}
+    />
   );
 }

@@ -168,6 +168,19 @@ export type CodeHostPullRequestSummary = z.infer<
   typeof codeHostPullRequestSummarySchema
 >;
 
+/**
+ * A label on a pull request. `color` is its six-digit hex color without
+ * "#", as GitHub gives it; Azure DevOps tags have none.
+ */
+export const codeHostLabelSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  color: z
+    .string()
+    .regex(/^[0-9a-fA-F]{6}$/u)
+    .optional(),
+});
+export type CodeHostLabel = z.infer<typeof codeHostLabelSchema>;
+
 export const codeHostPullRequestFactsSchema =
   codeHostPullRequestSummarySchema.extend({
     viewerIsAuthor: z.boolean(),
@@ -205,6 +218,18 @@ export const codeHostPullRequestFactsSchema =
      * pull requests stored before it was added still read.
      */
     approvals: z.array(codeHostApprovalSchema).max(100).optional(),
+    /**
+     * The labels the code host shows on the pull request, GitHub's labels or
+     * Azure DevOps' tags, in its order. Deck lists, searches and filters by
+     * them. Optional, so pull requests stored before it was added still read.
+     */
+    labels: z.array(codeHostLabelSchema).max(100).optional(),
+    /**
+     * The lines the pull request adds and removes, when the code host counts
+     * them cheaply. Optional: Azure DevOps doesn't.
+     */
+    additions: z.number().int().nonnegative().optional(),
+    deletions: z.number().int().nonnegative().optional(),
   });
 export type CodeHostPullRequestFacts = z.infer<
   typeof codeHostPullRequestFactsSchema

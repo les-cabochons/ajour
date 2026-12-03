@@ -89,7 +89,10 @@ Given(
 Then(
   "the stack's layers show together, each with its place",
   async ({ page }) => {
-    const active = page.getByRole("region", { name: "Active", exact: true });
+    const active = page.getByRole("region", {
+      name: "Needs your review",
+      exact: true,
+    });
     const labels = await active
       .getByRole("link")
       .evaluateAll((rows) => rows.map((row) => row.getAttribute("aria-label")));

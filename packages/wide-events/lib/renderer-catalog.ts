@@ -371,6 +371,7 @@ export const rendererEvents = {
         | "app_sidebar"
         | "commit_changes_section"
         | "deck_panel"
+        | "deck_view"
       >(),
       changed_keys: operational<string[]>(),
       /**

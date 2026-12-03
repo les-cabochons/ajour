@@ -898,6 +898,9 @@ export type CodeHostOperations = {
               required?: boolean | undefined;
             }[]
           | undefined;
+        labels?: { name: string; color?: string | undefined }[] | undefined;
+        additions?: number | undefined;
+        deletions?: number | undefined;
       }[];
       viewer: {
         login: string;
