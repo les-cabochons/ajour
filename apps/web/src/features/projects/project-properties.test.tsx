@@ -184,9 +184,7 @@ describe("a project's budget rows", () => {
   const HOUR = 3_600_000;
 
   function saved(projectId: string) {
-    return localStore
-      .snapshot()
-      .projects.find(({ _id }) => _id === projectId)!;
+    return localStore.snapshot().projects.find(({ _id }) => _id === projectId)!;
   }
 
   function typeInto(button: string, field: string, text: string) {

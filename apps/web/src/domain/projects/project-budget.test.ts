@@ -606,7 +606,10 @@ describe("projectBudgetFigures", () => {
       [thisMonth, lastMonth],
       TODAY,
     );
-    expect(figures).toMatchObject({ consumedMs: 8 * HOUR, remainingMs: 92 * HOUR });
+    expect(figures).toMatchObject({
+      consumedMs: 8 * HOUR,
+      remainingMs: 92 * HOUR,
+    });
     expect(figures!.month).toBeUndefined();
   });
 
@@ -626,10 +629,16 @@ describe("projectBudgetFigures", () => {
       budgetMs: 40 * HOUR,
       budgetAdjustment: { ms: 2 * HOUR, month: "2026-11" },
     });
-    expect(projectBudgetFigures(project, [thisMonth], TODAY)!.adjustmentMs).toBe(0);
+    expect(
+      projectBudgetFigures(project, [thisMonth], TODAY)!.adjustmentMs,
+    ).toBe(0);
     expect(
       projectBudgetFigures(project, [lastMonth], "2026-11-20"),
-    ).toMatchObject({ adjustmentMs: 2 * HOUR, usedMs: 5 * HOUR, remainingMs: 35 * HOUR });
+    ).toMatchObject({
+      adjustmentMs: 2 * HOUR,
+      usedMs: 5 * HOUR,
+      remainingMs: 35 * HOUR,
+    });
   });
 
   it("keeps a fixed budget's adjustment whatever the month", () => {
@@ -642,7 +651,10 @@ describe("projectBudgetFigures", () => {
       [thisMonth],
       TODAY,
     );
-    expect(figures).toMatchObject({ adjustmentMs: -1 * HOUR, usedMs: 4 * HOUR });
+    expect(figures).toMatchObject({
+      adjustmentMs: -1 * HOUR,
+      usedMs: 4 * HOUR,
+    });
   });
 
   describe("on a managed project", () => {
@@ -684,7 +696,12 @@ describe("projectBudgetFigures", () => {
 
     it("reads the user's budget over the source's, and keeps the source's format", () => {
       const figures = projectBudgetFigures(
-        own({ source: SOURCE, budget, budgetFormat: "fixed", budgetMs: 50 * HOUR }),
+        own({
+          source: SOURCE,
+          budget,
+          budgetFormat: "fixed",
+          budgetMs: 50 * HOUR,
+        }),
         [],
         TODAY,
       );
@@ -738,19 +755,32 @@ describe("projectBudgetPatch", () => {
   };
   const managed = {
     _id: "acme",
-    source: { pluginId: "example", connectionId: "conn", remoteId: "R-1", syncedAt: 1 },
+    source: {
+      pluginId: "example",
+      connectionId: "conn",
+      remoteId: "R-1",
+      syncedAt: 1,
+    },
     budget,
   };
 
   it("saves no budget of the user's when the typed one reads as the source's", () => {
     expect(
-      projectBudgetPatch(managed, { budget: { budgetMs: 12 * HOUR } }, "2026-12-10"),
+      projectBudgetPatch(
+        managed,
+        { budget: { budgetMs: 12 * HOUR } },
+        "2026-12-10",
+      ),
     ).toEqual({ budgetMs: undefined });
   });
 
   it("saves 0 when the user clears the source's budget", () => {
     expect(
-      projectBudgetPatch(managed, { budget: { budgetMs: undefined } }, "2026-12-10"),
+      projectBudgetPatch(
+        managed,
+        { budget: { budgetMs: undefined } },
+        "2026-12-10",
+      ),
     ).toEqual({ budgetMs: 0 });
   });
 
@@ -765,7 +795,9 @@ describe("projectBudgetPatch", () => {
   });
 
   it("takes the whole budget off a project of the user's own", () => {
-    expect(projectBudgetPatch({ _id: "acme" }, { format: null }, "2026-12-10")).toEqual({
+    expect(
+      projectBudgetPatch({ _id: "acme" }, { format: null }, "2026-12-10"),
+    ).toEqual({
       budgetFormat: undefined,
       budgetMs: undefined,
       budgetAdjustment: undefined,
@@ -777,19 +809,47 @@ describe("withProjectBudgetFolded", () => {
   it("makes the source's budget and format the project's own when its connection goes", () => {
     const folded = withProjectBudgetFolded({
       _id: "acme",
-      source: { pluginId: "example", connectionId: "conn", remoteId: "R-1", syncedAt: 1 },
-      budget: { format: "monthly", unit: "hours", total: 40, consumed: 1, asOf: AS_OF },
+      source: {
+        pluginId: "example",
+        connectionId: "conn",
+        remoteId: "R-1",
+        syncedAt: 1,
+      },
+      budget: {
+        format: "monthly",
+        unit: "hours",
+        total: 40,
+        consumed: 1,
+        asOf: AS_OF,
+      },
     });
-    expect(folded).toMatchObject({ budgetFormat: "monthly", budgetMs: 40 * HOUR });
+    expect(folded).toMatchObject({
+      budgetFormat: "monthly",
+      budgetMs: 40 * HOUR,
+    });
   });
 
   it("keeps the user's budget over the source's", () => {
     const folded = withProjectBudgetFolded({
       _id: "acme",
-      source: { pluginId: "example", connectionId: "conn", remoteId: "R-1", syncedAt: 1 },
-      budget: { format: "fixed", unit: "hours", total: 40, consumed: 1, asOf: AS_OF },
+      source: {
+        pluginId: "example",
+        connectionId: "conn",
+        remoteId: "R-1",
+        syncedAt: 1,
+      },
+      budget: {
+        format: "fixed",
+        unit: "hours",
+        total: 40,
+        consumed: 1,
+        asOf: AS_OF,
+      },
       budgetMs: 0,
     });
-    expect(folded).toMatchObject({ budgetFormat: "fixed", budgetMs: undefined });
+    expect(folded).toMatchObject({
+      budgetFormat: "fixed",
+      budgetMs: undefined,
+    });
   });
 });

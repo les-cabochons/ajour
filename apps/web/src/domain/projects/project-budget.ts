@@ -480,12 +480,19 @@ export function projectBudgetFigures(
   if (!format) return undefined;
   const sourceBudget = sourceHoursBudget(project);
   const overridden = Boolean(sourceBudget) && project.budgetMs !== undefined;
-  const sourceBudgetMs = sourceBudget ? budgetHoursMs(sourceBudget).totalMs : undefined;
+  const sourceBudgetMs = sourceBudget
+    ? budgetHoursMs(sourceBudget).totalMs
+    : undefined;
   const budgetMs =
     sourceBudget && !overridden
       ? sourceBudgetMs
       : normalizeProjectTaskBudgetMs(project.budgetMs);
-  if (project.source && project.budget && !sourceBudget && budgetMs === undefined) {
+  if (
+    project.source &&
+    project.budget &&
+    !sourceBudget &&
+    budgetMs === undefined
+  ) {
     return undefined;
   }
   const month = isMonthlyFormat(format)

@@ -81,7 +81,11 @@ export type ProjectSourceBudgetStatus = z.infer<
  * - `fixed`: a fixed cost. The budget is the whole contract's, and all its
  *   time counts, from its first day.
  */
-export const projectBudgetFormatSchema = z.enum(["perTask", "monthly", "fixed"]);
+export const projectBudgetFormatSchema = z.enum([
+  "perTask",
+  "monthly",
+  "fixed",
+]);
 export type ProjectBudgetFormat = z.infer<typeof projectBudgetFormatSchema>;
 
 /**

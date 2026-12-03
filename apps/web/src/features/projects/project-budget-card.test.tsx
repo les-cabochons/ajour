@@ -388,7 +388,11 @@ describe("ProjectBudgetCard", () => {
   });
 
   it("counts the month's time logged in Ajour on a project of the user's own", () => {
-    const { source: _source, budget: _budget, ...own } = managedProject(undefined);
+    const {
+      source: _source,
+      budget: _budget,
+      ...own
+    } = managedProject(undefined);
     render(
       <ProjectBudgetCard
         today="2026-11-20"
