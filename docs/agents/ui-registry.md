@@ -146,6 +146,7 @@ The redesign direction decided on 2026-10-14: Linear's density and structure, Ve
 - Use existing UI primitives for skeletons and empty states.
 - Lazy routes in `router.tsx` load inside `RouteSuspense`, whose fallback is `PageSkeleton` from `apps/web/src/components/page-skeleton.tsx`: a header and six rows of `Skeleton` blocks. It renders nothing for the first 150ms, so fast loads do not flash.
 - Empty states should tell the user what is missing and provide the next action when there is one.
+- `RouteErrorPage` in `features/feedback/route-error-page.tsx` is the router's `defaultErrorComponent`: a centered `Empty`, "Ajour couldn't show this page", with an outline Reload (`reloadWindow` in `lib/reload-window.ts`), and in a development build the error's message in 12px mono. It takes the place of the route that threw, so a page's error leaves the shell around it.
 - Loading states should preserve layout dimensions.
 
 ### Plugin Catalog And Detail
