@@ -15,7 +15,7 @@ export function seedScript(options = {}) {
   const h = (x) => Math.round(x*3600000);
   const t0 = now.getTime();
   const projects = [
-    { _id:"p-atlas", name:"Atlas platform", displayName:"Atlas platform", code:"ATL", color:"#2563eb", icon:{kind:"preset",name:"dot"}, status:"active", tasks:[
+    { _id:"p-atlas", name:"Atlas platform", displayName:"Atlas platform", code:"ATL", color:"#2563eb", icon:{kind:"preset",name:"dot"}, status:"active", budgetFormat:"monthly", budgetMs:h(80), budgetAdjustment:{ ms:h(1.5), month:today.slice(0,7) }, tasks:[
       { _id:"t-atlas-dev", name:"Development", status:"active", createdAt:t0-9e6, billable:true, budgetMs:h(120), pinnedSlot:"1" },
       { _id:"t-atlas-review", name:"Code review", status:"active", createdAt:t0-8e6, billable:true, pinnedSlot:"2" },
       { _id:"t-atlas-meet", name:"Meetings", status:"active", createdAt:t0-7e6, billable:false },
