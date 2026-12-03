@@ -8,6 +8,7 @@ import {
   redirect,
 } from "@tanstack/react-router";
 import { parseSyncReviewSearch } from "@/features/backlog/sync-conflicts";
+import { RouteErrorPage } from "@/features/feedback/route-error-page";
 import {
   parsePluginDetailSearch,
   replaceTargetOf,
@@ -563,7 +564,12 @@ const routeTree = rootRoute.addChildren([
   ]),
 ]);
 
-const router = createRouter({ routeTree });
+// Each route gets Ajour's error page, so a page that throws leaves the
+// shell around it working.
+const router = createRouter({
+  routeTree,
+  defaultErrorComponent: RouteErrorPage,
+});
 watchRouteChanges(router);
 
 declare module "@tanstack/react-router" {
