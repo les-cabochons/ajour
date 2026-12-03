@@ -47,9 +47,9 @@ it("records an error the router's error page caught", async () => {
       trigger: "system",
       outcome: "error",
       crash: { origin: "error_boundary", handled_by: "error_page" },
-      error: { type: "Error" },
     },
   ]);
-  // The message stays out, as for every error the window records.
-  expect(errors[0]!.error).toEqual({ type: "Error" });
+  // Base UI's code names the error; the message stays out, as for every
+  // error the window records.
+  expect(errors[0]!.error).toEqual({ type: "Error", code: "base-ui#31" });
 });

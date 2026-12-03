@@ -788,7 +788,11 @@ one launch. Each field is checked and falls back on its own: the web build,
 or a main process that hands none over, makes its own launch ID, and the web
 build reports the `web` channel. Each window load gets its own window ID.
 The renderer knows neither the home folder nor the user data folder, so its
-events keep an error's type and code but leave its message out. Its sink
+events keep an error's type and code but leave its message out. React and
+Base UI replace their messages with a fixed sentence and a number in
+production, so an error of theirs without a code of its own gets that
+number as its code, such as `base-ui#31` (`errorIdentity` in
+`packages/wide-events/lib/errors.ts`). Its sink
 also passes on only the fields the catalog declares for each event, so a
 field without a privacy class never leaves the renderer, whatever set it,
 and a field holds only what the shared privacy filter allows it (see
