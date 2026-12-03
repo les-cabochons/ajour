@@ -19,7 +19,7 @@ import {
 } from "@/domain/projects/project-budget";
 
 /*
- * The budget card's computed lines (#509, ADR 0016): Not counted yet, the
+ * A project's budget figures' computed lines (#509, ADR 0016): Not counted yet, the
  * estimated Remaining and the reconciliation, from the entries, their
  * committed copies and the time the source's figures are from.
  */

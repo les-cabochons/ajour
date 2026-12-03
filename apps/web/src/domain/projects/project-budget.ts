@@ -20,7 +20,7 @@ import { formatLocalDateFromTimestamp } from "@/domain/time/duration";
 export const HOUR_MS = 3_600_000;
 
 /*
- * A managed project's budget card (#509, ADR 0016). The source writes the
+ * A project's budget figures (#509, #1007, ADR 0016). The source writes the
  * budget and the consumed hours as of a time it gives; Ajour computes what
  * the source can't have yet from the entries and their committed copies.
  * Every function is pure and nothing it returns is stored.
@@ -416,7 +416,7 @@ export function projectBudgetMonth(
   ).slice(0, 7);
 }
 
-/** A project's budget figures, as the card reads them. Nothing here is stored. */
+/** A project's budget figures, as the page reads them. Nothing here is stored. */
 export interface ProjectBudgetFigures {
   format: ProjectBudgetFormat;
   /** The month a monthly or per task budget covers, `YYYY-MM`. */
@@ -465,8 +465,8 @@ function inBudgetPeriod(
  * its time plus Not counted yet; on any other, the time logged in Ajour in
  * the budget's period: the month for a monthly or per task budget, from the
  * project's first day for a fixed one. A managed project whose source gives
- * only a money budget, and no budget of the user's, has no figures here: its
- * card shows the source's status.
+ * only a money budget, and no budget of the user's, has no figures here: the
+ * page shows only the source's status.
  *
  * `entries` are the project's: a managed project's `budgetEntries`, so an
  * entry moved off it counts. `today` is the local date.
