@@ -102,6 +102,22 @@ Feature: Managed projects from a project source
     When I press "See the 1h"
     Then the committed entries show "Ticket #101 - Login" with "You 2:00"
 
+  Scenario: A managed project's budget keeps its source's format, and my own hours and adjustment count on the card until I revert
+    Given I have a local project "Support (mine)" with the code "ACME-SUP"
+    And I logged 2 hours on its task "Ticket #101 - Login" on 2026-11-02
+    And the example project source is connected
+    When I sync the example project source now
+    And I open project "Support (mine)"
+    Then the Budget row says "Fixed cost", locked by "Example planner"
+    And the budget card's "≈ Remaining" reads "6:30Estimate: 8:30 − 2:00"
+    When I type "50" in the project's "Total" row
+    And I type "-1" in the project's "Adjustment" row
+    Then the budget card's "Budget" reads "50:00Fixed cost"
+    And the budget card's "Adjustment" reads "−1:00"
+    And the budget card's "≈ Remaining" reads "17:30Estimate: 18:30 − 2:00 + 1:00"
+    When I press "Changed here. Example planner has 40h. Revert to it."
+    Then the budget card's "≈ Remaining" reads "7:30Estimate: 8:30 − 2:00 + 1:00"
+
   Scenario: A managed task's budget can be my own until I revert it to the source's
     Given I have a local project "Support (mine)" with the code "ACME-SUP"
     And the example project source is connected

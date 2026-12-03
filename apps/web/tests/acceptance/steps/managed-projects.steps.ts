@@ -327,6 +327,27 @@ Then(
   },
 );
 
+Then(
+  "the Budget row says {string}, locked by {string}",
+  async ({ page }, format: string, label: string) => {
+    const value = propertyValue(page, "Budget");
+    await expect(value.getByText(format, { exact: true })).toBeVisible();
+    await expect(value.getByText(`Locked. ${label} sets it.`)).toBeAttached();
+  },
+);
+
+When(
+  "I type {string} in the project's {string} row",
+  async ({ page }, text: string, row: string) => {
+    await propertyValue(page, row)
+      .getByRole("button", { name: /^Edit / })
+      .click();
+    const field = propertyValue(page, row).getByRole("textbox");
+    await field.fill(text);
+    await field.press("Enter");
+  },
+);
+
 Then("the card says {string}", async ({ page }, text: string) => {
   await expect(
     page
@@ -560,6 +581,13 @@ Then(
     await expect(budgetFigure(page, "≈ Remaining")).toHaveText(
       new RegExp(`^${remaining}Estimate`),
     );
+  },
+);
+
+Then(
+  "the budget card's {string} reads {string}",
+  async ({ page }, label: string, value: string) => {
+    await expect(budgetFigure(page, label)).toHaveText(value);
   },
 );
 
