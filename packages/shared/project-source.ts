@@ -72,11 +72,31 @@ export type ProjectSourceBudgetStatus = z.infer<
 >;
 
 /**
+ * How a project's budget counts. Ajour's own projects use the same three.
+ *
+ * - `monthly`: a retainer. The budget is the month's hours, and the month's
+ *   time counts against it.
+ * - `perTask`: billed per task. The tasks carry their own budgets, and the
+ *   project's is the hours it expects in the month, such as a forecast.
+ * - `fixed`: a fixed cost. The budget is the whole contract's, and all its
+ *   time counts, from its first day.
+ */
+export const projectBudgetFormatSchema = z.enum(["perTask", "monthly", "fixed"]);
+export type ProjectBudgetFormat = z.infer<typeof projectBudgetFormatSchema>;
+
+/**
  * A project's budget as of the snapshot's `asOf`. The source is the one
  * writer of every figure here; Ajour adds what the source cannot know yet.
  * `remaining` may be negative: `status` says whether that is over.
  */
 export const projectSourceBudgetSchema = z.object({
+  /**
+   * How the budget counts. A `monthly` or `perTask` budget's `total` is the
+   * month's, and `since` is the month's first day. A `fixed` budget's
+   * `total` is the contract's, from `since`. Without it, Ajour reads the
+   * budget as a period that starts on `since`.
+   */
+  format: projectBudgetFormatSchema.optional(),
   unit: z.enum(["hours", "money"]),
   total: z.number().finite().nonnegative().optional(),
   consumed: z.number().finite().nonnegative(),
