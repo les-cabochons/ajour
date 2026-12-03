@@ -109,13 +109,14 @@ describe("ProjectBudgetCard", () => {
   it("shows the source's figures with their time, Not counted yet and the estimated Remaining", () => {
     render(
       <ProjectBudgetCard
+        today="2026-11-02"
         project={managedProject(hoursBudget)}
         entries={entries}
         source={source({ hoursAvailable: true })}
       />,
     );
 
-    expect(figure("Budget")).toBe("40:00");
+    expect(figure("Budget")).toBe("40:00Fixed cost");
     expect(figure("Consumed")).toMatch(/^31:30as of Oct 31/);
     expect(figure("Not counted yet")).toBe("2:00");
     expect(figure("≈ Remaining")).toBe("6:30Estimate: 8:30 − 2:00");
@@ -124,6 +125,7 @@ describe("ProjectBudgetCard", () => {
   it("says what the source has for the user, and lists the committed entries when they differ", () => {
     render(
       <ProjectBudgetCard
+        today="2026-11-02"
         project={managedProject(hoursBudget)}
         entries={entries}
         source={source({ hoursAvailable: true })}
@@ -151,6 +153,7 @@ describe("ProjectBudgetCard", () => {
   it("keeps the list mounted for the button it controls, hidden until opened, with labels", () => {
     render(
       <ProjectBudgetCard
+        today="2026-11-02"
         project={managedProject(hoursBudget)}
         entries={entries}
         source={source({ hoursAvailable: true })}
@@ -206,6 +209,7 @@ describe("ProjectBudgetCard", () => {
 
     render(
       <ProjectBudgetCard
+        today="2026-11-02"
         project={project}
         entries={other}
         source={source({ hoursAvailable: true })}
@@ -223,6 +227,7 @@ describe("ProjectBudgetCard", () => {
   it("shows the year of the source's time when it is not this year", () => {
     render(
       <ProjectBudgetCard
+        today="2026-11-02"
         project={managedProject({
           ...hoursBudget,
           asOf: "2025-10-31T16:00:00.000Z",
@@ -251,6 +256,7 @@ describe("ProjectBudgetCard", () => {
     ];
     const { unmount } = render(
       <ProjectBudgetCard
+        today="2026-11-02"
         project={managedProject(hoursBudget)}
         entries={moved}
         source={source({ hoursAvailable: true })}
@@ -274,6 +280,7 @@ describe("ProjectBudgetCard", () => {
     ];
     render(
       <ProjectBudgetCard
+        today="2026-11-02"
         project={managedProject(hoursBudget)}
         entries={seconds}
         source={source({ hoursAvailable: true })}
@@ -288,6 +295,7 @@ describe("ProjectBudgetCard", () => {
 
     render(
       <ProjectBudgetCard
+        today="2026-11-02"
         project={matching}
         entries={entries}
         source={source({ hoursAvailable: true })}
@@ -301,6 +309,7 @@ describe("ProjectBudgetCard", () => {
   it("shows the plugin's note when the source can't give the user's hours, and nothing without one", () => {
     const { rerender } = render(
       <ProjectBudgetCard
+        today="2026-11-02"
         project={managedProject(hoursBudget)}
         entries={entries}
         source={source({
@@ -320,6 +329,7 @@ describe("ProjectBudgetCard", () => {
 
     rerender(
       <ProjectBudgetCard
+        today="2026-11-02"
         project={managedProject(hoursBudget)}
         entries={entries}
         source={source({ hoursAvailable: false })}
@@ -333,6 +343,7 @@ describe("ProjectBudgetCard", () => {
   it("shows only the source's status for a money budget, and still the note", () => {
     render(
       <ProjectBudgetCard
+        today="2026-11-02"
         project={managedProject({
           unit: "money",
           total: 20000,
@@ -352,5 +363,44 @@ describe("ProjectBudgetCard", () => {
     expect(screen.queryByText("≈ Remaining")).toBeNull();
     expect(screen.queryByText(/20000|21200|1200/)).toBeNull();
     expect(screen.getByText(/has 5h15 for you/)).toBeTruthy();
+  });
+
+  it("reads a monthly budget for its month, with the user's adjustment in the estimate", () => {
+    render(
+      <ProjectBudgetCard
+        today="2026-11-02"
+        project={{
+          ...managedProject({
+            ...hoursBudget,
+            format: "monthly",
+            since: "2026-10-01",
+          }),
+          budgetAdjustment: { ms: 1 * HOUR, month: "2026-10" },
+        }}
+        entries={entries}
+        source={source({ hoursAvailable: true })}
+      />,
+    );
+
+    expect(figure("Budget")).toBe(`40:00Monthly · October`);
+    expect(figure("Adjustment")).toBe("+1:00");
+    expect(figure("≈ Remaining")).toBe("5:30Estimate: 8:30 − 2:00 − 1:00");
+  });
+
+  it("counts the month's time logged in Ajour on a project of the user's own", () => {
+    const { source: _source, budget: _budget, ...own } = managedProject(undefined);
+    render(
+      <ProjectBudgetCard
+        today="2026-11-20"
+        project={{ ...own, budgetFormat: "monthly", budgetMs: 10 * HOUR }}
+        entries={entries}
+        source={undefined}
+      />,
+    );
+
+    expect(figure("Budget")).toBe("10:00Monthly · November");
+    expect(figure("Logged")).toBe("2:00in November");
+    expect(figure("Remaining")).toBe("8:00");
+    expect(screen.queryByText("Not counted yet")).toBeNull();
   });
 });

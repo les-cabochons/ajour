@@ -358,6 +358,22 @@ export type ProjectBudgetFields = Pick<
   | "startsOn"
 >;
 
+/** What the user reads for each format. */
+export const PROJECT_BUDGET_FORMAT_LABELS: Record<ProjectBudgetFormat, string> =
+  {
+    perTask: "Per task",
+    monthly: "Monthly",
+    fixed: "Fixed cost",
+  };
+
+/** What a format's budget is called: the month's retainer or forecast, or the total. */
+export const PROJECT_BUDGET_AMOUNT_LABELS: Record<ProjectBudgetFormat, string> =
+  {
+    perTask: "Forecast",
+    monthly: "Retainer",
+    fixed: "Total",
+  };
+
 /** Whether a budget of this format covers a month. */
 export function isMonthlyFormat(format: ProjectBudgetFormat) {
   return format !== "fixed";

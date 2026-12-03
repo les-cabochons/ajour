@@ -101,8 +101,10 @@ import {
 } from "@/features/projects/pinned-slot";
 import { ProjectFormDialog } from "@/features/projects/project-form-dialog";
 import { ProjectBudgetCard } from "@/features/projects/project-budget-card";
+import { useTodayIsoDate } from "@/lib/use-now";
 import {
   budgetEntries as budgetEntriesOf,
+  projectBudgetFormat,
   sourceTaskUsage,
   type SourceTaskUsage,
 } from "@/domain/projects/project-budget";
@@ -716,6 +718,8 @@ function ProjectDetail({
   const taskDragStateRef = useRef<TaskDragState | null>(null);
   const suppressTaskClickUntilRef = useRef(0);
   const [isImporting, setIsImporting] = useState(false);
+  // The month a project's own budget covers follows the local date.
+  const today = useTodayIsoDate();
   const [importMessage, setImportMessage] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [pressedTaskId, setPressedTaskId] = useState<string | null>(null);
@@ -1335,16 +1339,20 @@ function ProjectDetail({
 
   // On a managed project the budget card replaces the task budgets: the
   // source writes the budget, and the card shows it with what Ajour adds.
+  // A project of the user's own with a budget format has the card too, and
+  // keeps its task budgets.
   const budget = project.source
     ? { budgetMs: 0, consumedMs: 0 }
     : getProjectBudget(project, taskMetrics);
-  const budgetCard = project.source ? (
-    <ProjectBudgetCard
-      project={project}
-      entries={budgetEntries}
-      source={projectSource}
-    />
-  ) : null;
+  const budgetCard =
+    project.source || projectBudgetFormat(project) ? (
+      <ProjectBudgetCard
+        project={project}
+        entries={project.source ? budgetEntries : entries}
+        source={projectSource}
+        today={today}
+      />
+    ) : null;
   const [tab, setTab] = useState<"tasks" | "entries">("tasks");
   // The Time entries tab renders the newest whole days only, and "Show more"
   // adds the next page. The page is keyed by project, so another project

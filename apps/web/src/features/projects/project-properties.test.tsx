@@ -180,6 +180,77 @@ describe("a managed project's Properties card", () => {
   });
 });
 
+describe("a project's budget rows", () => {
+  const HOUR = 3_600_000;
+
+  function saved(projectId: string) {
+    return localStore
+      .snapshot()
+      .projects.find(({ _id }) => _id === projectId)!;
+  }
+
+  function typeInto(button: string, field: string, text: string) {
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    const input = screen.getByRole("textbox", { name: field });
+    fireEvent.change(input, { target: { value: text } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  }
+
+  it("locks the source's format, and keeps the budget the user types over the source's until they revert it", () => {
+    const project = syncedProject("ACME-SUP");
+    renderCard(project);
+
+    expect(row("Budget").textContent).toContain("Fixed cost");
+    expect(within(row("Budget")).getByText(/^Locked/)).toBeTruthy();
+
+    typeInto("Edit total hours, 40h", "Total hours", "50");
+    expect(saved(project._id).budgetMs).toBe(50 * HOUR);
+
+    cleanup();
+    renderCard(saved(project._id));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Changed here. Example planner has 40h. Revert to it.",
+      }),
+    );
+    expect(saved(project._id).budgetMs).toBeUndefined();
+  });
+
+  it("saves an adjustment with the month of the budget it is for", () => {
+    const project = syncedProject("ACME-SUP");
+    renderCard(project);
+
+    typeInto("Edit adjustment, empty", "Adjustment", "-1h30");
+
+    expect(saved(project._id).budgetAdjustment).toEqual({
+      ms: -1.5 * HOUR,
+      month: new Intl.DateTimeFormat("en-CA").format(new Date()).slice(0, 7),
+    });
+  });
+
+  it("gives a project of the user's own a monthly budget, read per month", () => {
+    const name = `Budgeted ${Date.now()}`;
+    localStore.addProject({ name, color: "#123456" });
+    const project = localStore
+      .snapshot()
+      .projects.find((entry) => entry.name === name)!;
+    localStore.updateProject(project._id, { budgetFormat: "monthly" });
+    renderCard(saved(project._id));
+
+    typeInto("Edit retainer hours, empty", "Retainer hours", "40");
+
+    expect(saved(project._id)).toMatchObject({
+      budgetFormat: "monthly",
+      budgetMs: 40 * HOUR,
+    });
+    cleanup();
+    renderCard(saved(project._id));
+    expect(
+      screen.getByRole("button", { name: "Edit retainer hours, 40h a month" }),
+    ).toBeTruthy();
+  });
+});
+
 describe("a managed project's dates (#508)", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });

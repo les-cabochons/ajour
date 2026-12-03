@@ -8,12 +8,11 @@ import type {
   LocalTimesheetEntry,
 } from "@/domain/local-state";
 import {
+  PROJECT_BUDGET_FORMAT_LABELS,
   RECONCILIATION_TOLERANCE_MS,
-  budgetHoursMs,
-  notCountedMs,
+  projectBudgetFigures,
   reconciliation,
-  remainingEstimate,
-  sourceRemainingMs,
+  type ProjectBudgetFigures,
   type Reconciliation,
 } from "@/domain/projects/project-budget";
 import {
@@ -24,11 +23,13 @@ import {
 import { formatShortLocalDate } from "@/domain/time/local-date";
 
 /*
- * A managed project's budget card (#509, ADR 0016). Two writers: the source's
- * figures as of its time, and Ajour's Not counted yet with the Remaining it
- * estimates from both. Then a note on the user's own hours: what the source
- * has for them against what they committed, or the plugin's sentence on why
- * it can't say. The card names the source by its label only.
+ * A project's budget card (#509, ADR 0016). On a managed project, two
+ * writers: the source's figures as of its time, and Ajour's Not counted yet
+ * and the user's adjustment, with the Remaining it estimates from them. Then
+ * a note on the user's own hours: what the source has for them against what
+ * they committed, or the plugin's sentence on why it can't say. On a project
+ * of the user's own, the time logged in Ajour in the budget's period. The
+ * card names the source by its label only.
  */
 
 const STATUS_LABELS: Record<ProjectSourceBudgetStatus, string> = {
@@ -56,6 +57,39 @@ function formatAsOf(asOf: string) {
 function formatSignedClock(durationMs: number) {
   const clock = formatClockDuration(Math.abs(durationMs));
   return durationMs < 0 && clock !== "0:00" ? `−${clock}` : clock;
+}
+
+/** "+1:30" or "−2:00": an adjustment, which always says its sign. */
+function formatAdjustmentClock(durationMs: number) {
+  const clock = formatClockDuration(Math.abs(durationMs));
+  return `${durationMs < 0 ? "−" : "+"}${clock}`;
+}
+
+/** "December", with the year when it is not this one: "December 2025". */
+function formatBudgetMonth(month: string) {
+  const date = new Date(`${month}-01T12:00:00`);
+  const name = date.toLocaleDateString("en-US", { month: "long" });
+  return Number(month.slice(0, 4)) === new Date().getFullYear()
+    ? name
+    : `${name} ${month.slice(0, 4)}`;
+}
+
+/**
+ * "Estimate: 8:30 − 2:00 − 1:00": what Remaining comes from, the base less
+ * Not counted yet and the adjustment, each with the sign it takes.
+ */
+function formatEstimate(figures: ProjectBudgetFigures) {
+  // Taking off a negative figure adds it.
+  const less = (durationMs: number) =>
+    durationMs < 0 && formatClockDuration(-durationMs) !== "0:00"
+      ? `+ ${formatClockDuration(-durationMs)}`
+      : `− ${formatClockDuration(Math.abs(durationMs))}`;
+  const parts = [
+    formatSignedClock(figures.baseRemainingMs!),
+    less(figures.notCountedMs ?? 0),
+  ];
+  if (figures.adjustmentMs) parts.push(less(figures.adjustmentMs));
+  return `Estimate: ${parts.join(" ")}`;
 }
 
 function formatEntryDay(localDate: string) {
@@ -152,35 +186,28 @@ export function ProjectBudgetCard({
   project,
   entries,
   source,
+  today,
 }: {
   project: LocalProject;
   /**
-   * The entries on the project, and those whose committed copy is on it, so
-   * an entry moved off it counts.
+   * The project's entries. On a managed project, also those whose committed
+   * copy is on it, so an entry moved off it counts.
    */
   entries: readonly LocalTimesheetEntry[];
   /** The connection's record: the source's label and the user's hours. */
   source: LocalProjectSource | undefined;
+  /** The local date, for the month a project's own budget covers. */
+  today: string;
 }) {
   const [listOpen, setListOpen] = useState(false);
   const listId = useId();
-  const { budget } = project;
+  // Only a managed project reads the source's budget.
+  const budget = project.source ? project.budget : undefined;
   const asOf = budget?.asOf ?? source?.asOf;
-  const figures = useMemo(() => {
-    if (!budget || budget.unit !== "hours") return undefined;
-    const notCounted = notCountedMs(
-      project,
-      entries,
-      budget.asOf,
-      budget.since,
-    );
-    return {
-      ...budgetHoursMs(budget),
-      notCounted,
-      sourceRemaining: sourceRemainingMs(budget),
-      remaining: remainingEstimate(budget, notCounted),
-    };
-  }, [project, entries, budget]);
+  const figures = useMemo(
+    () => projectBudgetFigures(project, entries, today),
+    [project, entries, today],
+  );
   const reconciled = useMemo(
     () => (asOf ? reconciliation(project, entries, source?.me, asOf) : null),
     [project, entries, source?.me, asOf],
@@ -188,58 +215,85 @@ export function ProjectBudgetCard({
   const hoursNote =
     source?.me && !source.me.hoursAvailable ? source.me.hoursNote : undefined;
 
-  if (!budget && !reconciled && !hoursNote) return null;
+  if (!figures && !budget && !reconciled && !hoursNote) return null;
   const label = source?.label ?? "The source";
+  const month = figures?.month ? formatBudgetMonth(figures.month) : undefined;
+  // "Monthly · December", or "Fixed cost": how the budget counts, and when.
+  const period = figures
+    ? [PROJECT_BUDGET_FORMAT_LABELS[figures.format], month]
+        .filter(Boolean)
+        .join(" · ")
+    : undefined;
 
   return (
     <section className="project-budget-card" aria-label="Budget">
-      {budget ? (
+      {figures ? (
         <PropertyList>
-          {budget.unit === "money" ? (
-            <TwoLineRow
-              label="Status"
-              text
-              value={STATUS_LABELS[budget.status ?? "unknown"]}
-              line={`as of ${formatAsOf(budget.asOf)}`}
-            />
-          ) : (
+          <TwoLineRow
+            label="Budget"
+            text={figures.budgetMs === undefined}
+            value={
+              figures.budgetMs === undefined
+                ? "No hours"
+                : formatClockDuration(figures.budgetMs)
+            }
+            line={period!}
+          />
+          {figures.asOf ? (
             <>
-              {figures!.totalMs === undefined ? null : (
-                <PropertyRow label="Budget">
-                  <Value size="base">
-                    {formatClockDuration(figures!.totalMs)}
-                  </Value>
-                </PropertyRow>
-              )}
               <TwoLineRow
                 label="Consumed"
-                value={formatClockDuration(figures!.consumedMs)}
-                line={`as of ${formatAsOf(budget.asOf)}`}
+                value={formatClockDuration(figures.consumedMs)}
+                line={`as of ${formatAsOf(figures.asOf)}`}
               />
               <PropertyRow label="Not counted yet">
                 <Value size="base">
-                  {formatSignedClock(figures!.notCounted)}
+                  {formatSignedClock(figures.notCountedMs ?? 0)}
                 </Value>
               </PropertyRow>
-              {figures!.remaining === undefined ? null : (
-                // The two lines it comes from: the source's remaining, less
-                // Not counted yet.
-                <TwoLineRow
-                  label="≈ Remaining"
-                  value={formatSignedClock(figures!.remaining)}
-                  tone={figures!.remaining < 0 ? "danger" : undefined}
-                  line={`Estimate: ${formatSignedClock(
-                    figures!.sourceRemaining!,
-                  )} ${
-                    figures!.notCounted < 0 &&
-                    formatClockDuration(-figures!.notCounted) !== "0:00"
-                      ? "+"
-                      : "−"
-                  } ${formatClockDuration(Math.abs(figures!.notCounted))}`}
-                />
-              )}
             </>
+          ) : (
+            <TwoLineRow
+              label="Logged"
+              value={formatClockDuration(figures.consumedMs)}
+              line={month ? `in ${month}` : "All time"}
+            />
           )}
+          {figures.adjustmentMs ? (
+            <PropertyRow label="Adjustment">
+              <Value size="base">
+                {formatAdjustmentClock(figures.adjustmentMs)}
+              </Value>
+            </PropertyRow>
+          ) : null}
+          {figures.remainingMs === undefined ? null : figures.asOf ? (
+            // The lines it comes from: the base, less Not counted yet and
+            // the adjustment.
+            <TwoLineRow
+              label="≈ Remaining"
+              value={formatSignedClock(figures.remainingMs)}
+              tone={figures.remainingMs < 0 ? "danger" : undefined}
+              line={formatEstimate(figures)}
+            />
+          ) : (
+            <PropertyRow label="Remaining">
+              <Value
+                size="base"
+                tone={figures.remainingMs < 0 ? "danger" : undefined}
+              >
+                {formatSignedClock(figures.remainingMs)}
+              </Value>
+            </PropertyRow>
+          )}
+        </PropertyList>
+      ) : budget?.unit === "money" ? (
+        <PropertyList>
+          <TwoLineRow
+            label="Status"
+            text
+            value={STATUS_LABELS[budget.status ?? "unknown"]}
+            line={`as of ${formatAsOf(budget.asOf)}`}
+          />
         </PropertyList>
       ) : null}
       {reconciled && asOf ? (
