@@ -21,6 +21,7 @@ export const fixtureSnapshot: ProjectSourceSnapshot = {
       startsOn: "2026-01-01",
       endsOn: "2026-12-31",
       budget: {
+        format: "fixed",
         unit: "hours",
         total: 40,
         consumed: 31.5,

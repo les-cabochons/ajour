@@ -13,6 +13,7 @@ import {
   normalizeTaskCommitAs,
 } from "@/domain/projects/commit-target";
 import { normalizeProjectIcon } from "@/domain/projects/project-icon";
+import { normalizeProjectBudgetFields } from "@/domain/projects/project-budget";
 import {
   formatTaskImportName,
   normalizeTaskImportName,
@@ -135,6 +136,7 @@ export function normalizeProject(
     startsOn: normalizeSourceText(project.startsOn),
     endsOn: normalizeSourceText(project.endsOn),
     budget: normalizeProjectSourceBudget(project.budget),
+    ...normalizeProjectBudgetFields(project, source !== undefined),
     archivedByMissingSync: normalizeArchiveMark(project.archivedByMissingSync),
     archivedBySource: normalizeArchiveMark(project.archivedBySource),
     status:

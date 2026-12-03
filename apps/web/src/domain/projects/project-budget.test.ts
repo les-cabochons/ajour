@@ -9,10 +9,13 @@ import type {
 import {
   budgetEntries,
   notCountedMs,
+  projectBudgetFigures,
+  projectBudgetPatch,
   reconciliation,
   remainingEstimate,
   sourceRemainingMs,
   sourceTaskUsage,
+  withProjectBudgetFolded,
 } from "@/domain/projects/project-budget";
 
 /*
@@ -545,5 +548,248 @@ describe("sourceTaskUsage", () => {
     );
 
     expect([...usage.keys()]).toEqual([]);
+  });
+});
+
+/*
+ * A project's own budget in its three formats: per task, monthly and fixed.
+ * The user may type their own over a managed project's, and add an
+ * adjustment that a monthly budget counts in its month only.
+ */
+describe("projectBudgetFigures", () => {
+  const TODAY = "2026-12-10";
+  const SOURCE = {
+    pluginId: "example",
+    connectionId: "conn",
+    remoteId: "R-1",
+    syncedAt: 1,
+  };
+
+  function own(overrides: Partial<LocalProject>): LocalProject {
+    return {
+      _id: "acme",
+      name: "Acme",
+      color: "#000000",
+      icon: "folder",
+      status: "active",
+      tasks: [],
+      ...overrides,
+    } as LocalProject;
+  }
+
+  const thisMonth = entry({ localDate: "2026-12-03", durationMs: 5 * HOUR });
+  const lastMonth = entry({ localDate: "2026-11-28", durationMs: 3 * HOUR });
+
+  it("has no figures without a format", () => {
+    expect(projectBudgetFigures(own({}), [thisMonth], TODAY)).toBeUndefined();
+  });
+
+  it("counts this month's time against a monthly budget of the user's", () => {
+    const figures = projectBudgetFigures(
+      own({ budgetFormat: "monthly", budgetMs: 40 * HOUR }),
+      [thisMonth, lastMonth],
+      TODAY,
+    );
+    expect(figures).toMatchObject({
+      format: "monthly",
+      month: "2026-12",
+      budgetMs: 40 * HOUR,
+      consumedMs: 5 * HOUR,
+      usedMs: 5 * HOUR,
+      remainingMs: 35 * HOUR,
+    });
+  });
+
+  it("counts all the time against a fixed budget", () => {
+    const figures = projectBudgetFigures(
+      own({ budgetFormat: "fixed", budgetMs: 100 * HOUR }),
+      [thisMonth, lastMonth],
+      TODAY,
+    );
+    expect(figures).toMatchObject({ consumedMs: 8 * HOUR, remainingMs: 92 * HOUR });
+    expect(figures!.month).toBeUndefined();
+  });
+
+  it("reads a per task budget without hours as figures with no remaining", () => {
+    const figures = projectBudgetFigures(
+      own({ budgetFormat: "perTask" }),
+      [thisMonth],
+      TODAY,
+    );
+    expect(figures).toMatchObject({ format: "perTask", consumedMs: 5 * HOUR });
+    expect(figures!.remainingMs).toBeUndefined();
+  });
+
+  it("counts a monthly adjustment in its month only", () => {
+    const project = own({
+      budgetFormat: "monthly",
+      budgetMs: 40 * HOUR,
+      budgetAdjustment: { ms: 2 * HOUR, month: "2026-11" },
+    });
+    expect(projectBudgetFigures(project, [thisMonth], TODAY)!.adjustmentMs).toBe(0);
+    expect(
+      projectBudgetFigures(project, [lastMonth], "2026-11-20"),
+    ).toMatchObject({ adjustmentMs: 2 * HOUR, usedMs: 5 * HOUR, remainingMs: 35 * HOUR });
+  });
+
+  it("keeps a fixed budget's adjustment whatever the month", () => {
+    const figures = projectBudgetFigures(
+      own({
+        budgetFormat: "fixed",
+        budgetMs: 100 * HOUR,
+        budgetAdjustment: { ms: -1 * HOUR, month: "2026-01" },
+      }),
+      [thisMonth],
+      TODAY,
+    );
+    expect(figures).toMatchObject({ adjustmentMs: -1 * HOUR, usedMs: 4 * HOUR });
+  });
+
+  describe("on a managed project", () => {
+    const budget: LocalProjectSourceBudget = {
+      format: "monthly",
+      unit: "hours",
+      total: 40,
+      consumed: 31.5,
+      remaining: 8.5,
+      since: "2026-11-01",
+      asOf: AS_OF,
+    };
+    // Not committed: the source can't have it yet.
+    const notCounted = entry({ localDate: "2026-11-30", durationMs: 2 * HOUR });
+
+    it("reads the source's figures, its period and the user's adjustment for that month", () => {
+      const figures = projectBudgetFigures(
+        own({
+          source: SOURCE,
+          budget,
+          budgetAdjustment: { ms: 1 * HOUR, month: "2026-11" },
+        }),
+        [notCounted],
+        TODAY,
+      );
+      expect(figures).toMatchObject({
+        format: "monthly",
+        month: "2026-11",
+        budgetMs: 40 * HOUR,
+        overridden: false,
+        consumedMs: 31.5 * HOUR,
+        notCountedMs: 2 * HOUR,
+        adjustmentMs: 1 * HOUR,
+        usedMs: 34.5 * HOUR,
+        baseRemainingMs: 8.5 * HOUR,
+        remainingMs: 5.5 * HOUR,
+      });
+    });
+
+    it("reads the user's budget over the source's, and keeps the source's format", () => {
+      const figures = projectBudgetFigures(
+        own({ source: SOURCE, budget, budgetFormat: "fixed", budgetMs: 50 * HOUR }),
+        [],
+        TODAY,
+      );
+      expect(figures).toMatchObject({
+        format: "monthly",
+        budgetMs: 50 * HOUR,
+        sourceBudgetMs: 40 * HOUR,
+        overridden: true,
+        remainingMs: 18.5 * HOUR,
+      });
+    });
+
+    it("has no budget when the user cleared the source's", () => {
+      const figures = projectBudgetFigures(
+        own({ source: SOURCE, budget, budgetMs: 0 }),
+        [],
+        TODAY,
+      );
+      expect(figures!.budgetMs).toBeUndefined();
+      expect(figures!.remainingMs).toBeUndefined();
+    });
+
+    it("reads a source budget from before formats as fixed", () => {
+      const { format: _format, ...older } = budget;
+      expect(
+        projectBudgetFigures(own({ source: SOURCE, budget: older }), [], TODAY)!
+          .format,
+      ).toBe("fixed");
+    });
+
+    it("leaves a money budget to the card's status", () => {
+      expect(
+        projectBudgetFigures(
+          own({ source: SOURCE, budget: { ...budget, unit: "money" } }),
+          [],
+          TODAY,
+        ),
+      ).toBeUndefined();
+    });
+  });
+});
+
+describe("projectBudgetPatch", () => {
+  const budget: LocalProjectSourceBudget = {
+    format: "perTask",
+    unit: "hours",
+    total: 12,
+    consumed: 3,
+    since: "2026-12-01",
+    asOf: "2026-12-09T20:00:00.000Z",
+  };
+  const managed = {
+    _id: "acme",
+    source: { pluginId: "example", connectionId: "conn", remoteId: "R-1", syncedAt: 1 },
+    budget,
+  };
+
+  it("saves no budget of the user's when the typed one reads as the source's", () => {
+    expect(
+      projectBudgetPatch(managed, { budget: { budgetMs: 12 * HOUR } }, "2026-12-10"),
+    ).toEqual({ budgetMs: undefined });
+  });
+
+  it("saves 0 when the user clears the source's budget", () => {
+    expect(
+      projectBudgetPatch(managed, { budget: { budgetMs: undefined } }, "2026-12-10"),
+    ).toEqual({ budgetMs: 0 });
+  });
+
+  it("stores an adjustment with the month of the budget it was typed for", () => {
+    expect(
+      projectBudgetPatch(
+        managed,
+        { adjustment: { adjustmentMs: 90 * 60_000 } },
+        "2026-12-10",
+      ),
+    ).toEqual({ budgetAdjustment: { ms: 90 * 60_000, month: "2026-12" } });
+  });
+
+  it("takes the whole budget off a project of the user's own", () => {
+    expect(projectBudgetPatch({ _id: "acme" }, { format: null }, "2026-12-10")).toEqual({
+      budgetFormat: undefined,
+      budgetMs: undefined,
+      budgetAdjustment: undefined,
+    });
+  });
+});
+
+describe("withProjectBudgetFolded", () => {
+  it("makes the source's budget and format the project's own when its connection goes", () => {
+    const folded = withProjectBudgetFolded({
+      _id: "acme",
+      source: { pluginId: "example", connectionId: "conn", remoteId: "R-1", syncedAt: 1 },
+      budget: { format: "monthly", unit: "hours", total: 40, consumed: 1, asOf: AS_OF },
+    });
+    expect(folded).toMatchObject({ budgetFormat: "monthly", budgetMs: 40 * HOUR });
+  });
+
+  it("keeps the user's budget over the source's", () => {
+    const folded = withProjectBudgetFolded({
+      _id: "acme",
+      source: { pluginId: "example", connectionId: "conn", remoteId: "R-1", syncedAt: 1 },
+      budget: { format: "fixed", unit: "hours", total: 40, consumed: 1, asOf: AS_OF },
+      budgetMs: 0,
+    });
+    expect(folded).toMatchObject({ budgetFormat: "fixed", budgetMs: undefined });
   });
 });
