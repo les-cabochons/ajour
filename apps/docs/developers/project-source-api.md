@@ -32,14 +32,14 @@ The cursor is yours. Ajour never reads it: it keeps the last one per connection 
 - **`me`.** Whether the source can give the user's own hours. When `hoursAvailable` is false, `hoursNote` is your sentence on why, such as "Link your account in Planner to compare your hours.", and Ajour shows it instead of comparing nothing. When the tasks' `myHours` cover a period, such as the current month, `hoursSince` is its first day, `YYYY-MM-DD`: Ajour compares only the user's entries from that day. Without it, Ajour compares all of them.
 - **Projects.** Every project of the user, assigned tasks or not, at most 200. `remoteId` is stable across renames. `code` is what Ajour links an existing local project by, without asking. `complete` archives the project in Ajour. `url` is where "Open in <source>" goes, as an absolute https address. `client`, `startsOn` and `endsOn` are optional; dates are `YYYY-MM-DD`.
 - **Tasks.** Every task of the project, the ones not assigned to the user included, at most 10,000 across the snapshot. `group` is how the source groups them, such as a phase. `estimateHours` is the task's budget, one number for everyone on it. `assigned` says whether the source assigns the task to the user, and `myHours` their hours on it when the source knows them. `workedHours` is everyone's hours on the task as of `asOf`, all time, the user's included, with any correction your source makes to them.
-- **Budget.** The source writes every figure, as of `asOf`. `unit` is `hours` or `money`. `remaining` may be negative; `status` says whether that is `over`. When the budget covers a period, `since` is the first day `consumed` covers, `YYYY-MM-DD`: Ajour counts the user's entries from that day only. Without it, Ajour counts all of them. Ajour shows the figures of an hours budget only; for a money budget it shows `status` alone.
+- **Budget.** The source writes every figure, as of `asOf`. `format` says how the budget counts: `monthly`, a retainer whose `total` is the month's hours; `perTask`, billed per task, whose `total` is the hours expected in the month; `fixed`, whose `total` is the whole contract's. For `monthly` and `perTask`, `since` is the month's first day. Without `format`, Ajour reads the budget as fixed. `unit` is `hours` or `money`. `remaining` may be negative; `status` says whether that is `over`. When the budget covers a period, `since` is the first day `consumed` covers, `YYYY-MM-DD`: Ajour counts the user's entries from that day only. Without it, Ajour counts all of them. Ajour shows the figures of an hours budget only; for a money budget it shows `status` alone.
 
 Ajour checks every snapshot before it applies any of it, and refuses one that leaves out a required field, repeats a remote id, or goes over the bounds, naming the field.
 
 ### What Ajour does with it
 
 - A project Ajour already follows matches by `remoteId`. Otherwise a local project with the same `code`, ignoring case, becomes the managed one without a question, and keeps its time entries. A project that only matches a local project's name waits for the user in Sync review, who links it or adds it as new. Any other project is added.
-- Every sync takes the project's `name`, `code`, `client`, dates and budget, and each task's `name`, `billable` and `estimateHours`. The user's display name, color, icon, favorites, pins and plugin properties stay. The user may type their own budget over a task's `estimateHours`: Ajour keeps yours beside it and shows theirs until they revert it, or until your budget reads the same.
+- Every sync takes the project's `name`, `code`, `client`, dates and budget, and each task's `name`, `billable` and `estimateHours`. The user's display name, color, icon, favorites, pins and plugin properties stay. The user may type their own hours over the project's `total` or a task's `estimateHours`: Ajour keeps yours beside them and shows theirs until they revert, or until your figure reads the same. The user's adjustment of the project's used hours stays theirs; a `monthly` or `perTask` budget counts it in its month only.
 - A task matches by `remoteId`, then by name among the project's tasks the source doesn't know yet.
 - `complete: true` archives the project, and `complete: false` restores it if Ajour archived it for that. A `closed` task is archived the same way. A project or task left out of the snapshot is archived, never deleted, and comes back when it returns. The user can't restore what the source archived, so your snapshot decides when it comes back.
 - A project shared with a team is never linked to a source: a project with its code or name is added beside it.
@@ -96,6 +96,8 @@ interface ProjectSourceTask {
 }
 
 interface ProjectSourceBudget {
+  /** How the budget counts. Without it, Ajour reads the budget as fixed. */
+  format?: "perTask" | "monthly" | "fixed";
   unit: "hours" | "money";
   total?: number;
   consumed: number;

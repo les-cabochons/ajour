@@ -38,7 +38,7 @@ Click a project to open its page.
 - **Tasks** lists the project's tasks. See [Tasks](/projects/tasks).
 - **Time entries** lists every entry on the project, by day. Click one to open its day.
 - **Repositories**, in the desktop app, lists the folders on this computer that hold the project's code, for hand offs to a coding tool. **Hand offs start in** sets where they start for this project, and each folder lists its worktrees. See [Worktrees for hand offs](/backlog/worktrees).
-- **The Budget card**, on a project that comes from a project source, shows the source's budget. See [The Budget card](#the-budget-card).
+- **The Budget card** shows the project's budget, when it has one. See [The Budget card](#the-budget-card).
 - **The properties card**, at the side, has the full name, code, color, icon and status. Change them in place. Each change saves on <kbd>Enter</kbd> or when you leave the field, with Undo. <kbd>Esc</kbd> cancels. A shared project also shows its **Team**. See [Shared projects](/projects/shared-projects).
 
 The bottom of the card has **Import tasks…**, **Share with team** when a team plugin is connected, or **Stop sharing** for a shared project, and **Archive**.
@@ -53,14 +53,27 @@ Click the title to rename the display name.
 
 ## The Budget card
 
-A project that comes from a project source, such as your planning tool, has a **Budget** card above its properties. The source's hours come from a report that lags your own entries, so the card shows its figures with the time they are from, and adds what the source can't have yet:
+Give a project a budget with the **Budget** row of its properties card. Pick how the budget counts:
+
+| Format         | The budget is                                                                      | The time that counts      |
+| -------------- | ---------------------------------------------------------------------------------- | ------------------------- |
+| **Per task**   | The hours you expect in a month, the **Forecast**. Each task keeps its own budget. | This month's              |
+| **Monthly**    | The month's **Retainer**.                                                          | This month's              |
+| **Fixed cost** | The **Total** for the whole contract.                                              | All of it, from its start |
+
+Type the hours in the row under it. **Adjustment** adds hours to the time used, or takes some off with a minus sign, as a task's adjustment does. On a per task or monthly budget it counts in its month only, so a new month starts at 0.
+
+The **Budget** card above the properties shows the budget, the hours you logged in its period, your adjustment and what remains.
+
+A project that comes from a project source, such as your planning tool, takes its format and hours from the source, and its format shows with a lock. You may type your own hours over the source's: a revert button then puts the source's back, and your hours go once the source's read the same. The source's hours come from a report that lags your own entries, so the card shows its figures with the time they are from, and adds what the source can't have yet:
 
 | Line                | What it is                                                                                                                                                                                                |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Budget**          | The project's hours, from the source.                                                                                                                                                                     |
+| **Budget**          | The project's hours, from the source or your own, with its format and month.                                                                                                                              |
 | **Consumed**        | The hours the source counts, as of the time under it.                                                                                                                                                     |
 | **Not counted yet** | Your time on the project the source can't have yet: entries you haven't committed, or committed after that time. An entry you changed since its commit counts only the difference, which can be negative. |
-| **≈ Remaining**     | An estimate: the source's remaining hours less Not counted yet.                                                                                                                                           |
+| **Adjustment**      | Your adjustment, when you have one for the budget's period.                                                                                                                                               |
+| **≈ Remaining**     | An estimate: the source's remaining hours, or your budget less the consumed hours, less Not counted yet and your adjustment.                                                                              |
 
 When the budget is in money, the card shows only the source's status, such as **Over budget**.
 
