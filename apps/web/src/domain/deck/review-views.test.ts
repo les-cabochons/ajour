@@ -41,6 +41,17 @@ describe("deckViewsTransition", () => {
     expect(panelTab(state)).toBe("threads");
   });
 
+  it("places Review between Threads and Chat, as the dock does (#985)", () => {
+    let state = empty;
+    for (const view of ["chat", "review", "status"] as const)
+      state = deckViewsTransition(state, { type: "pin", view });
+    expect(state.pins).toEqual(["status", "review", "chat"]);
+    expect(parseDeckPanelState({ pins: ["review"], open: true })).toEqual({
+      pins: ["review"],
+      open: true,
+    });
+  });
+
   it("still peeks the views that aren't pinned beside the panel", () => {
     const pinned = deckViewsTransition(empty, { type: "pin", view: "threads" });
     const both = deckViewsTransition(pinned, {

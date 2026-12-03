@@ -15,6 +15,8 @@ import {
   handoffEnabledToolsSchema,
   handoffToolConnectionsSchema,
   handoffToolSwitchSchema,
+  type DeckReviewHandoffStart,
+  type ReviewBotResult,
   type HandoffStartRoute,
   type HandoffToolConnections,
 } from "@ajour/shared/handoffs";
@@ -223,6 +225,10 @@ import {
   deckOpenedPullRequestSchema,
   deckRegroupResponseSchema,
   deckPreloadResultSchema,
+  deckReviewFactsSchema,
+  deckReviewGuardRequestSchema,
+  deckReviewGuardResultSchema,
+  deckReviewHeadSchema,
   deckSinceReviewSchema,
   type DeckAskRequest,
   type DeckChatRequest,
@@ -232,6 +238,7 @@ import {
   type DeckGuideRequest,
   type DeckOpenRequest,
   type DeckRegroupRequest,
+  type DeckReviewFactsRequest,
   type DeckSinceReviewRequest,
 } from "@ajour/shared/deck";
 import {
@@ -495,6 +502,81 @@ export function forgetDeckClone(repository: DeckConsentRevokeRequest) {
       body: JSON.stringify(repository),
     },
     deckClonesSchema,
+  );
+}
+
+/** What the review policy reads of a pull request at a head (#986). */
+export function readDeckReviewFacts(request: DeckReviewFactsRequest) {
+  return appApiRequest(
+    "readDeckReviewFacts",
+    "/api/deck/review-facts",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    },
+    deckReviewFactsSchema,
+  );
+}
+
+/** What the review bot sent, or why it didn't, for its run (#988). */
+export function reportReviewBotResult(
+  handoffId: string,
+  result: Omit<ReviewBotResult, "at">,
+) {
+  return appApiRequest(
+    "reportReviewBotResult",
+    `/api/deck/review-handoffs/${encodeURIComponent(handoffId)}/result`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(result),
+    },
+    handoffRecordSchema,
+  );
+}
+
+/** The guard's check of what a review bot wrote, before it is sent. */
+export function guardBotReview(
+  request: z.infer<typeof deckReviewGuardRequestSchema>,
+) {
+  return appApiRequest(
+    "guardBotReview",
+    "/api/deck/review-guard",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    },
+    deckReviewGuardResultSchema,
+  );
+}
+
+/** The pull request's head as the code host has it now (#988). */
+export function readDeckReviewHead(pullRequest: string) {
+  return appApiRequest(
+    "readDeckReviewHead",
+    "/api/deck/review-head",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pullRequest }),
+    },
+    deckReviewHeadSchema,
+  );
+}
+
+/** Hands a pull request to a handoff tool for a review (#984). */
+export function startReviewHandoff(request: DeckReviewHandoffStart) {
+  return appApiRequest(
+    "startReviewHandoff",
+    "/api/deck/review-handoffs",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    },
+    handoffRecordSchema,
   );
 }
 
@@ -924,6 +1006,45 @@ export function openKeptDeckCloneFolders() {
   return appApiRequest(
     "openKeptDeckCloneFolders",
     "/api/deck/storage/kept/open",
+    { method: "POST", headers: { "Content-Type": "application/json" } },
+    z.object({ ok: z.literal(true) }),
+  );
+}
+
+/**
+ * Sets the size limit of Ajour's own review clones (#1005). A lower one
+ * deletes the least recently used at once.
+ */
+export function saveDeckReviewClonesCap(reviewClonesCapBytes: number) {
+  return appApiRequest(
+    "saveDeckCacheCap",
+    "/api/deck/storage",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(
+        deckCacheSettingsUpdateSchema.parse({ reviewClonesCapBytes }),
+      ),
+    },
+    deckCacheStorageSchema,
+  );
+}
+
+/** Deletes Ajour's own review clones no review reads (#1005). */
+export function clearDeckReviewClones() {
+  return appApiRequest(
+    "clearDeckReviewClones",
+    "/api/deck/storage/review-clones/clear",
+    { method: "POST", headers: { "Content-Type": "application/json" } },
+    deckCacheStorageSchema,
+  );
+}
+
+/** Shows the folder of Ajour's own review clones in the file manager (#1005). */
+export function openDeckReviewClonesFolder() {
+  return appApiRequest(
+    "openDeckReviewClonesFolder",
+    "/api/deck/storage/review-clones/open",
     { method: "POST", headers: { "Content-Type": "application/json" } },
     z.object({ ok: z.literal(true) }),
   );

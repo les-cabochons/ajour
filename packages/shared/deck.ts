@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { agentCliIdSchema, agentTurnSchema } from "./agent-runs.ts";
+import { reviewBotAgentSchema } from "./handoffs.ts";
 import {
   codeHostPullRequestRefSchema,
   codeHostRepositoryIdentitySchema,
@@ -301,16 +302,35 @@ export type DeckSinceReview = z.infer<typeof deckSinceReviewSchema>;
 /** The content cache's cap until the user sets one in Settings › Storage: 1 GB. */
 export const DECK_CACHE_DEFAULT_CAP_BYTES = 1024 ** 3;
 
-/** Sets the content cache's cap, in bytes. Settings › Storage offers a few. */
+/**
+ * The size limit of Ajour's own review clones until the user sets one in
+ * Settings › Storage: 10 GB, apart from the content cache's (#1005).
+ */
+export const DECK_REVIEW_CLONES_DEFAULT_CAP_BYTES = 10 * 1024 ** 3;
+
+/** A size limit Settings › Storage saves, in bytes. */
+export const deckCapBytesSchema = z
+  .number()
+  .int()
+  .positive()
+  .max(1024 ** 4);
+
+/**
+ * Sets the content cache's cap, or the review clones' (#1005), in bytes.
+ * Settings › Storage offers a few of each.
+ */
 export const deckCacheSettingsUpdateSchema = z
   .object({
-    capBytes: z
-      .number()
-      .int()
-      .positive()
-      .max(1024 ** 4),
+    capBytes: deckCapBytesSchema.optional(),
+    reviewClonesCapBytes: deckCapBytesSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (update) =>
+      update.capBytes !== undefined ||
+      update.reviewClonesCapBytes !== undefined,
+    "Set a size limit.",
+  );
 export type DeckCacheSettingsUpdate = z.infer<
   typeof deckCacheSettingsUpdateSchema
 >;
@@ -332,6 +352,15 @@ export const deckCacheStorageSchema = z.object({
    * (ADR 0023). Ajour never deletes them; the user can.
    */
   keptCloneFolderCount: z.number().int().nonnegative(),
+  /**
+   * Ajour's own clones of repositories the user picked no clone of, for
+   * reviews (#1005): how many, their size on disk, and their own limit.
+   */
+  reviewClones: z.object({
+    count: z.number().int().nonnegative(),
+    sizeBytes: z.number().int().nonnegative(),
+    capBytes: z.number().int().positive(),
+  }),
 });
 export type DeckCacheStorage = z.infer<typeof deckCacheStorageSchema>;
 
@@ -813,6 +842,18 @@ export const deckCloneSchema = z.object({
 });
 export type DeckClone = z.infer<typeof deckCloneSchema>;
 
+/**
+ * A clone Ajour made itself, in its data folder, of a repository the user
+ * picked no clone of, for reviews (#1005, ADR 0029). Machine-local, never
+ * synced: when it was last used and its size on disk the last time Ajour
+ * measured it.
+ */
+export const deckReviewCloneSchema = deckCloneSchema.extend({
+  usedAt: z.number().int().nonnegative(),
+  sizeBytes: z.number().int().nonnegative(),
+});
+export type DeckReviewClone = z.infer<typeof deckReviewCloneSchema>;
+
 export const deckClonesSchema = z.object({ clones: z.array(deckCloneSchema) });
 export type DeckClones = z.infer<typeof deckClonesSchema>;
 
@@ -1084,3 +1125,243 @@ export const deckSubmitGuideOutputSchema = z.object({
   concernCount: z.number().int().positive(),
 });
 export type DeckSubmitGuideOutput = z.infer<typeof deckSubmitGuideOutputSchema>;
+
+/*
+ * Deck's tools for any client the user created (#981): a coding tool lists
+ * the pull requests Deck lists and reads one, outside Deck's own
+ * conversation. Each read names the pull request, by the id
+ * `list_pull_requests` gives, and the head it reads.
+ */
+
+/** A client's read names its pull request and head. */
+const deckClientTargetSchema = z.object({
+  /** The id `list_pull_requests` gives. */
+  pullRequest: z.string().min(1).max(2_000),
+  head: z.string().trim().min(1).max(120),
+});
+
+/** The list Deck shows, as the window answers it over the bridge. */
+export const DECK_LIST_PULL_REQUESTS_TOOL = "deck_list_pull_requests";
+
+export const deckListPullRequestsInputSchema = z.object({
+  /** Only the open, unsnoozed pull requests on the user's plate. */
+  needsMe: z.boolean().optional(),
+  /** Only this repository's, such as `acme/billing-api`. */
+  repository: z.string().trim().min(1).max(240).optional(),
+  /** Only this code host connection's, by its name as Settings shows it. */
+  connection: z.string().trim().min(1).max(200).optional(),
+});
+export type DeckListPullRequestsInput = z.infer<
+  typeof deckListPullRequestsInputSchema
+>;
+
+export const deckListedPullRequestSchema = z.object({
+  /** What the read tools and `add_draft_comment` name it by. */
+  id: z.string(),
+  repository: z.string(),
+  number: z.number(),
+  title: z.string(),
+  url: z.string(),
+  author: z.string(),
+  authoredByYou: z.boolean(),
+  state: z.enum(["open", "merged", "closed"]),
+  isDraft: z.boolean(),
+  /** The head the last sync saw, for the read tools. */
+  head: z.string(),
+  baseBranch: z.string().optional(),
+  headBranch: z.string().optional(),
+  /** Deck's group: on the user's plate, snoozed, settled, or closed. */
+  group: z.enum(["active", "snoozed", "settled", "closed"]),
+  /** Why it is on the user's plate, as Deck says it. */
+  reason: z.string().optional(),
+});
+export type DeckListedPullRequest = z.infer<typeof deckListedPullRequestSchema>;
+
+export const deckListPullRequestsOutputSchema = z.object({
+  pullRequests: z.array(deckListedPullRequestSchema).max(1_000),
+});
+export type DeckListPullRequestsOutput = z.infer<
+  typeof deckListPullRequestsOutputSchema
+>;
+
+export const deckClientToolInputSchemas = {
+  read_pull_request: deckClientTargetSchema,
+  read_hunks: deckClientTargetSchema.extend(
+    deckToolInputSchemas.read_hunks.shape,
+  ),
+  read_file: deckClientTargetSchema.extend(
+    deckToolInputSchemas.read_file.shape,
+  ),
+  read_threads: deckClientTargetSchema,
+  read_guide: deckClientTargetSchema,
+} as const;
+export type DeckClientToolName = keyof typeof deckClientToolInputSchemas;
+export type DeckClientToolInput<Name extends DeckClientToolName> = z.infer<
+  (typeof deckClientToolInputSchemas)[Name]
+>;
+
+const summaryTextsSchema = z.array(z.string());
+
+export const deckReadPullRequestOutputSchema = z.object({
+  pullRequest: z.string(),
+  head: z.string(),
+  base: z.string(),
+  /** Its changed files in path order, each with its hunk ids. */
+  files: z.array(
+    z.object({
+      path: z.string(),
+      previousPath: z.string().optional(),
+      status: deckFileStatusSchema,
+      binary: z.boolean(),
+      hunkIds: z.array(z.string()),
+    }),
+  ),
+  /**
+   * The summary Deck's rules wrote, and the guide's concerns in reading
+   * order. Null while the guide isn't built, or for a pull request too
+   * large for one.
+   */
+  guide: z
+    .object({
+      summary: z.object({
+        problem: z.string().nullable(),
+        kinds: z.array(deckChangeKindSchema),
+        breaking: summaryTextsSchema,
+        risks: summaryTextsSchema,
+        untested: summaryTextsSchema,
+        leftovers: summaryTextsSchema,
+      }),
+      concerns: deckToolOutputSchemas.read_guide.shape.concerns,
+    })
+    .nullable(),
+});
+export type DeckReadPullRequestOutput = z.infer<
+  typeof deckReadPullRequestOutputSchema
+>;
+
+export const deckClientToolOutputSchemas = {
+  read_pull_request: deckReadPullRequestOutputSchema,
+  read_hunks: deckToolOutputSchemas.read_hunks,
+  read_file: deckToolOutputSchemas.read_file,
+  read_threads: deckToolOutputSchemas.read_threads,
+  read_guide: deckToolOutputSchemas.read_guide,
+} as const;
+export type DeckClientToolOutput<Name extends DeckClientToolName> = z.infer<
+  (typeof deckClientToolOutputSchemas)[Name]
+>;
+
+/**
+ * A client's draft comment (#982): on lines of the head it names, in the
+ * user's draft review, which they read, edit and send with Finish review.
+ * Nothing reaches the code host.
+ */
+export const deckClientDraftCommentInputSchema = deckClientTargetSchema
+  .extend(chatLinesSchema.shape)
+  .extend({
+    body: chatBodySchema,
+    /**
+     * The review bot run it belongs to, as the run's prompt names it: only
+     * a run's own comments are sent with its review (#988).
+     */
+    review: z.string().min(1).max(200).optional(),
+  });
+export type DeckClientDraftCommentInput = z.infer<
+  typeof deckClientDraftCommentInputSchema
+>;
+
+export const deckClientDraftCommentOutputSchema = z.object({
+  draftId: z.string(),
+  /** The same words were on the same lines at this head already: nothing was added. */
+  alreadyInDraft: z.boolean(),
+});
+export type DeckClientDraftCommentOutput = z.infer<
+  typeof deckClientDraftCommentOutputSchema
+>;
+
+/**
+ * A review bot's tool proposes its verdict (#988): only for the bot's run
+ * it names, while it runs. Ajour sends what the user's review policy
+ * allows once the thread ends; nothing is sent now.
+ */
+export const deckProposeVerdictInputSchema = z.object({
+  /** The review's id, as the bot's prompt gives it. */
+  review: z.string().min(1).max(200),
+  verdict: z.enum(["approve", "comment", "request_changes"]),
+  /** What the review says above its comments: short, and sent unread. */
+  summary: z.string().trim().max(4_000).optional(),
+  /** The model you run, such as "Claude Opus 5.5": Ajour signs the review with it. */
+  agent: reviewBotAgentSchema.optional(),
+});
+
+/** What a review bot wrote, for the guard to check before it is sent. */
+export const deckReviewGuardRequestSchema = z.object({
+  pullRequest: z.string().min(1).max(2_000),
+  head: z.string().trim().min(1).max(120),
+  texts: z.array(z.string().max(70_000)).min(1).max(200),
+  /** The pull request's own origin, which links may name. */
+  origin: z.string().max(400).optional(),
+});
+export const deckReviewGuardResultSchema = z.object({
+  ok: z.boolean(),
+  reasons: z.array(z.string()),
+});
+
+/** The pull request's head as the code host has it now (#988). */
+export const deckReviewHeadRequestSchema = z.object({
+  pullRequest: z.string().min(1).max(2_000),
+});
+export const deckReviewHeadSchema = z.object({ head: z.string().min(1) });
+export type DeckProposeVerdictInput = z.infer<
+  typeof deckProposeVerdictInputSchema
+>;
+export const deckProposeVerdictOutputSchema = z.object({
+  recorded: z.literal(true),
+});
+
+/** A client's draft comment, as the local API hands it to the window. */
+export const DECK_CLIENT_DRAFT_COMMENT_TOOL = "deck_client_add_draft_comment";
+
+export const deckClientDraftCommentCallSchema = deckDraftCommentCallSchema
+  .omit({ turnId: true })
+  .extend({ review: z.string().min(1).max(200).optional() });
+export type DeckClientDraftCommentCall = z.infer<
+  typeof deckClientDraftCommentCallSchema
+>;
+
+/**
+ * What the review policy reads of a pull request at a head (#986), from
+ * what Deck holds: the summary's rules, never an agent's regroup, and the
+ * diff. `kinds` and `risks` are null while the guide isn't built.
+ */
+export const deckReviewFactsRequestSchema = z.object({
+  pullRequest: z.string().min(1).max(2_000),
+  head: z.string().trim().min(1).max(120),
+});
+export type DeckReviewFactsRequest = z.infer<
+  typeof deckReviewFactsRequestSchema
+>;
+
+export const deckReviewFactsSchema = z.object({
+  kinds: z.array(deckChangeKindSchema).nullable(),
+  /** The risky areas the rules found: `migrations`, `auth`, `deletion`, `concurrency`. */
+  risks: z.array(z.string()).nullable(),
+  /** Every changed file's path, and a renamed file's earlier path too. */
+  paths: z.array(z.string()),
+  /** Added and removed lines, over every hunk. */
+  changedLines: z.number().int().nonnegative(),
+});
+export type DeckReviewFacts = z.infer<typeof deckReviewFactsSchema>;
+
+/** Added and removed lines of a diff, over every hunk's patch. */
+export function deckChangedLineCount(diff: DeckPullRequestDiff): number {
+  let count = 0;
+  for (const file of diff.files) {
+    for (const hunk of file.hunks) {
+      for (const line of hunk.patch.split("\n")) {
+        if (line.startsWith("+++") || line.startsWith("---")) continue;
+        if (line.startsWith("+") || line.startsWith("-")) count++;
+      }
+    }
+  }
+  return count;
+}

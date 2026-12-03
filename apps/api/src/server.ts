@@ -1,6 +1,7 @@
 import {
-  handoffTemplateDefaults,
+  fillReviewPrompt,
   handoffTemplatesSchema,
+  pluginHandoffTemplates,
 } from "../../../packages/shared/handoff-templates.ts";
 import {
   Handoffs,
@@ -10,6 +11,10 @@ import {
   HandoffMayHaveStarted,
 } from "./handoffs.ts";
 import {
+  DECK_REVIEW_PROJECT_ID,
+  deckReviewHandoffStartSchema,
+  reviewBotResultRequestSchema,
+  handoffMayRun,
   handoffStartRouteSchema,
   handoffToolConnectionsSchema,
   handoffToolSwitchSchema,
@@ -61,9 +66,10 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Socket } from "node:net";
 import { existsSync, readdirSync } from "node:fs";
+import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -148,7 +154,19 @@ import {
   type CodeHostOperationResult,
 } from "../../../packages/shared/code-host.ts";
 import {
+  deckChangedLineCount,
+  deckListPullRequestsOutputSchema,
+  deckReviewFactsRequestSchema,
+  deckReviewGuardRequestSchema,
+  deckReviewHeadRequestSchema,
+  DECK_LIST_PULL_REQUESTS_TOOL,
+  DECK_CLIENT_DRAFT_COMMENT_TOOL,
   DECK_DRAFT_COMMENT_TOOL,
+  deckClientDraftCommentOutputSchema,
+  deckLineText,
+  type DeckClientDraftCommentInput,
+  type DeckClientDraftCommentOutput,
+  type DeckProposeVerdictInput,
   deckAskRequestSchema,
   deckChatRequestSchema,
   deckDraftCommentResultSchema,
@@ -168,10 +186,15 @@ import {
   deckPreloadRequestSchema,
   deckSinceReviewRequestSchema,
   parseDeckPullRequestKey,
+  repositoryName,
   type DeckCacheStorage,
   type DeckPullRequestSource,
 } from "../../../packages/shared/deck.ts";
-import { createDeckAgentReads, DeckReadRefused } from "./deck-agent-reads.ts";
+import {
+  createDeckAgentReads,
+  DeckReadRefused,
+  type DeckReadBinding,
+} from "./deck-agent-reads.ts";
 import {
   createDeckChatWrites,
   DeckChatRefused,
@@ -189,7 +212,12 @@ import {
   type DeckCloneRepository,
   type DeckClones,
 } from "./deck-clones.ts";
+import {
+  createDeckReviewClones,
+  type DeckReviewClones,
+} from "./deck-review-clones.ts";
 import { createDeckGuideRuns } from "./deck-guide-runs.ts";
+import { createDeckReviewGuard } from "./deck-review-guard.ts";
 import {
   createDeckContentCache,
   deckCacheKeyString,
@@ -241,6 +269,7 @@ import {
   bridgeToolResultSchema,
   mcpClientCreateRequestSchema,
   mcpSettingsUpdateSchema,
+  type AgentClientRef,
 } from "../../../packages/shared/agent-tools.ts";
 import { RESERVED_CONNECTION_FIELD_IDS } from "./connection-values.ts";
 import {
@@ -437,6 +466,11 @@ interface AppApiServerOptions {
   /** How long one guide build may run. Tests shorten it. */
   deckGuideTimeoutMs?: number;
   /**
+   * The addresses Ajour clones a review's repository from (#1005): a code
+   * host's HTTPS and SSH ones unless a test allows its local remote.
+   */
+  deckReviewCloneAddressAllowed?: (address: string) => boolean;
+  /**
    * The local log file's reads, for the MCP log tools. The desktop app passes
    * main's query service; without one, as in the standalone API, MCP lists
    * no log tool.
@@ -521,6 +555,7 @@ interface AppApiRuntime {
   stopWatchingCrashes?: () => void;
   folderResolver: FolderResolver;
   deckClones: DeckClones;
+  deckReviewClones: DeckReviewClones;
   /** The sweep of Deck's worktrees an earlier run left, once the API listens. */
   deckClonesSwept?: Promise<void>;
   storage: AppApiStorage;
@@ -1730,7 +1765,56 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     userData: path.dirname(statePath),
     install: path.resolve(import.meta.dirname, "../.."),
   };
-  const folderResolver = new FolderResolver(storage, protectedFolders);
+  /** Where Deck checks pull requests out at a head (#795), in the content cache. */
+  const deckWorktreesFolder = path.join(
+    storage.dataDirectory,
+    "deck-cache",
+    "worktrees",
+  );
+  /** Review folders whose handoff is starting, before its record is kept (#984). */
+  const startingReviewFolders = new Map<string, string>();
+  /**
+   * A review handoff's folder (#984): the Deck worktree its record names,
+   * only while it is a folder under Deck's worktrees, so a record can't
+   * send a tool anywhere else.
+   */
+  async function reviewFolder(id: string): Promise<string | undefined> {
+    const root =
+      startingReviewFolders.get(id) ??
+      (await storage.listHandoffs()).find(
+        (handoff) =>
+          handoff.projectId === DECK_REVIEW_PROJECT_ID &&
+          handoff.folderId === id,
+      )?.pullRequest?.root;
+    if (!root) return undefined;
+    const [real, worktrees] = await Promise.all([
+      fs.realpath(root).catch(() => undefined),
+      fs.realpath(deckWorktreesFolder).catch(() => undefined),
+    ]);
+    if (!real || !worktrees) return undefined;
+    const relative = path.relative(worktrees, real);
+    if (
+      !relative ||
+      relative.startsWith("..") ||
+      path.isAbsolute(relative) ||
+      !(await fs.stat(real).catch(() => undefined))?.isDirectory()
+    ) {
+      return undefined;
+    }
+    return real;
+  }
+  /** A review's folder name, such as `pr-482`, as its start names it. */
+  const reviewFolderName = (pullRequest: string | undefined) => {
+    const number = pullRequest
+      ? parseDeckPullRequestKey(pullRequest)?.number
+      : undefined;
+    return number === undefined ? undefined : `pr-${number}`;
+  };
+  const folderResolver = new FolderResolver(
+    storage,
+    protectedFolders,
+    reviewFolder,
+  );
   const commandBridge = new McpBridge({
     onDetach: () => commandAsks.disconnect(),
     onAttach: () =>
@@ -1770,10 +1854,18 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         caller.development === true,
       ),
     ask: (ask, signal) => commandAsks.ask(ask, signal),
-    // A worktree shows under its own name, such as `aj-4821`.
+    // A worktree shows under its own name, such as `aj-4821`, and a review's
+    // under its pull request's, such as `pr-482` (#984).
     folderName: async (id) =>
       (await storage.listRepositoryFolders()).find((f) => f.id === id)?.name ??
-      (await storage.listWorktrees()).find((w) => w.id === id)?.name,
+      (await storage.listWorktrees()).find((w) => w.id === id)?.name ??
+      reviewFolderName(
+        (await storage.listHandoffs()).find(
+          (handoff) =>
+            handoff.projectId === DECK_REVIEW_PROJECT_ID &&
+            handoff.folderId === id,
+        )?.pullRequest?.key,
+      ),
     // For access a worktree counts as its repository folder (#860).
     accessFolder: async (id, projectId) => {
       const worktree = (await storage.listWorktrees()).find(
@@ -1952,13 +2044,62 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
    * repository, read at a pull request's head through a worktree that goes
    * with its Deck entry. What an earlier run left goes at the first use.
    */
+  /**
+   * Ajour's own clones for reviews of repositories the user picked no clone
+   * of (#1005, ADR 0029), in its data folder, under their own size limit.
+   */
+  const deckReviewClones = createDeckReviewClones({
+    folder: path.join(storage.dataDirectory, "deck-repos"),
+    storage,
+    ...(options.deckReviewCloneAddressAllowed
+      ? { addressAllowed: options.deckReviewCloneAddressAllowed }
+      : {}),
+    // Called only once the API runs, after `deckClones` exists.
+    releaseWorktrees: (clone) => deckClones.releaseIdle(clone),
+    onEvent: (event) =>
+      events
+        .start("deck.review_clone", {
+          kind: "job",
+          trigger: "system",
+          detached: true,
+        })
+        .set({
+          deck: {
+            review_clone: event.outcome,
+            ...("failure" in event ? { clone_failure: event.failure } : {}),
+            ...("sizeBytes" in event ? { size_bytes: event.sizeBytes } : {}),
+            ...("durationMs" in event && event.durationMs !== undefined
+              ? { clone_ms: event.durationMs }
+              : {}),
+          },
+        })
+        .end(),
+  });
+  /** Worktrees a review handoff is starting in, before its record is kept (#1005). */
+  const startingReviewRoots = new Map<string, number>();
   const deckClones = createDeckClones({
     storage,
-    worktreesFolder: path.join(
-      storage.dataDirectory,
-      "deck-cache",
-      "worktrees",
-    ),
+    worktreesFolder: deckWorktreesFolder,
+    reviewClones: deckReviewClones,
+    // A review thread still at work keeps its worktree (#984), and one
+    // that is starting (#1005).
+    inUse: async (root) => {
+      const same = (left: string, right: string) =>
+        process.platform === "win32"
+          ? path.resolve(left).toLowerCase() ===
+            path.resolve(right).toLowerCase()
+          : path.resolve(left) === path.resolve(right);
+      if (
+        [...startingReviewRoots.keys()].some((starting) => same(starting, root))
+      )
+        return true;
+      return (await storage.listHandoffs()).some(
+        (handoff) =>
+          handoff.pullRequest !== undefined &&
+          same(handoff.pullRequest.root, root) &&
+          (handoff.state === "working" || handoff.state === "needs-you"),
+      );
+    },
     // An earlier run's worktrees of entries the cache still holds stay.
     liveEntries: async () =>
       (await deckService.cache.keys()).map((key) => ({
@@ -2023,19 +2164,24 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
   const deckCacheStorage = async (unit: {
     set(fields: object): unknown;
   }): Promise<DeckCacheStorage> => {
-    const [usage, capBytes, keptCloneFolderCount] = await Promise.all([
-      deckService.cache.usage(),
-      storage.getDeckCacheCapBytes(),
-      deckClones.keptFolderCount(),
-    ]);
+    const [usage, capBytes, keptCloneFolderCount, reviewClones] =
+      await Promise.all([
+        deckService.cache.usage(),
+        storage.getDeckCacheCapBytes(),
+        deckClones.keptFolderCount(),
+        deckReviewClones.usage(),
+      ]);
     unit.set({
       deck: {
         size_bytes: usage.sizeBytes,
         cap_bytes: capBytes,
         entry_count: usage.entryCount,
+        review_clone_count: reviewClones.count,
+        review_clone_size_bytes: reviewClones.sizeBytes,
+        review_clone_cap_bytes: reviewClones.capBytes,
       },
     });
-    return { ...usage, capBytes, keptCloneFolderCount };
+    return { ...usage, capBytes, keptCloneFolderCount, reviewClones };
   };
   const projectDataShapePluginManager = new ProjectDataShapePluginManager({
     pluginDirectories:
@@ -2173,6 +2319,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     // Deck's asks read them too, to cache their answers.
     publishTurnEvent: (event) => {
       deckAsks.observe(event);
+      reviewGuard.observe(event);
       deckGuideRuns.observe(event);
       deckChat.observe(event);
       mcpBridge.publish("agent-turn", event);
@@ -2396,6 +2543,190 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     publish: (event) => mcpBridge.publish("agent-turn", event),
   });
 
+  /**
+   * The code host a Deck pull request reads through, outside a route (#981):
+   * its plugin and connection, with the user's access choices checked as
+   * an open's are. Refused with a sentence for the agent.
+   */
+  async function deckCodeHostFor(
+    source: DeckPullRequestSource,
+  ): Promise<DeckCodeHost> {
+    const generation = deckService.cache.generation(source);
+    const { plugin } = await findPlugin(pluginManager, source.pluginId);
+    if (!plugin || !pluginHasCodeHost(plugin)) {
+      throw new DeckReadRefused("The pull request's code host is off.");
+    }
+    const connection = await storage.connectionForOperation(
+      source.pluginId,
+      source.connectionId,
+      secretManifestOf(plugin),
+    );
+    if (!connection) {
+      throw new DeckReadRefused("The pull request's connection was removed.");
+    }
+    for (const operation of ["getPullRequestContent", "getFileContent"]) {
+      if (connectionAccessRefusal(plugin, connection, operation)) {
+        throw new DeckReadRefused(
+          "The user's access choices don't let Ajour read this pull request's code.",
+        );
+      }
+    }
+    const call = admittedCall(plugin, connection.secrets);
+    return {
+      run: (operation, operationRequest) =>
+        pluginManager.runCodeHostOperation(
+          source.pluginId,
+          operation,
+          pluginConnection(connection),
+          operationRequest,
+          call.admit,
+        ),
+      generation,
+    };
+  }
+
+  /**
+   * The pull request Deck holds at `head`, for a client's read (#981):
+   * from the screen or the content cache, else read into the cache first,
+   * as a preload reads it. Undefined when the code host's head is another.
+   */
+  async function deckHoldForClient(pullRequest: string, head: string) {
+    const held = await deckService.held(pullRequest, head);
+    if (held) return held;
+    const source = parseDeckPullRequestKey(pullRequest);
+    if (!source) return undefined;
+    const codeHost = await deckCodeHostFor(source);
+    await deckService.preloadPullRequests(
+      { pluginId: source.pluginId, connectionId: source.connectionId },
+      [{ repository: source.repository, number: source.number, headSha: head }],
+      codeHost,
+    );
+    return deckService.held(pullRequest, head);
+  }
+
+  /**
+   * The pull request a client the user created reads (#981): one Deck
+   * holds at that head, or one the window lists, read into the cache
+   * first. A client never reaches a pull request Deck doesn't list.
+   */
+  async function deckHoldListedForClient(pullRequest: string, head: string) {
+    const held = await deckService.held(pullRequest, head);
+    if (held) return held;
+    let listed = false;
+    try {
+      const answer = await mcpBridge.call(
+        DECK_LIST_PULL_REQUESTS_TOOL,
+        {},
+        { id: "deck", name: "Deck" },
+      );
+      const parsed = answer.ok
+        ? deckListPullRequestsOutputSchema.safeParse(answer.output)
+        : undefined;
+      listed =
+        parsed?.success === true &&
+        parsed.data.pullRequests.some((item) => item.id === pullRequest);
+    } catch (error) {
+      if (!(error instanceof BridgeCallError)) throw error;
+    }
+    return listed ? deckHoldForClient(pullRequest, head) : undefined;
+  }
+
+  const DECK_CLIENT_NOT_HELD =
+    "Deck doesn't have this pull request at that head. Call list_pull_requests for its id and current head, then read it again.";
+
+  /** Deck's reads for a client the user created, which trusts it with its data (#981). */
+  const deckClientReads = createDeckAgentReads<DeckReadBinding>({
+    deck: { held: deckHoldListedForClient },
+    // The user created the client, and gave it their data: no consent per
+    // repository, as Deck's own agent needs to send code out (#981).
+    allowed: async () => true,
+    notHeld: DECK_CLIENT_NOT_HELD,
+    conversation: deckConversation,
+  });
+
+  /**
+   * A client's draft comment (#982): checked against the diff at the head
+   * it names, then added by the window, where the draft review lives.
+   */
+  const deckClientDrafts = {
+    async add(
+      client: AgentClientRef,
+      input: DeckClientDraftCommentInput,
+    ): Promise<DeckClientDraftCommentOutput> {
+      const { pullRequest, head, body, ...lines } = input;
+      const { review, ...anchor } = lines;
+      const source = parseDeckPullRequestKey(pullRequest);
+      const held = source
+        ? await deckHoldListedForClient(pullRequest, head)
+        : undefined;
+      if (!source || !held) throw new DeckReadRefused(DECK_CLIENT_NOT_HELD);
+      // A bot run's comment: only for that run, on its pull request and
+      // head, while it runs (#988).
+      if (review) {
+        const run = (await storage.listHandoffs()).find(
+          (handoff) => handoff.id === review,
+        );
+        if (
+          !run?.pullRequest?.bot ||
+          run.pullRequest.key !== pullRequest ||
+          run.pullRequest.head !== head ||
+          run.pullRequest.result ||
+          !handoffMayRun(run.state)
+        ) {
+          throw new DeckReadRefused(
+            "Ajour has no running review bot review of that id for this pull request and head. Leave out `review` unless the review bot's prompt gave it to you.",
+          );
+        }
+      }
+      const lineText = deckLineText(held.diff, anchor);
+      if (lineText === undefined) {
+        throw new DeckReadRefused(
+          `The diff at ${head} doesn't show ${anchor.path}:${anchor.line} on the ${anchor.side} side. Comment only on lines read_hunks shows, by the base's numbers for removed lines and the head's for the others.`,
+        );
+      }
+      let result;
+      try {
+        result = await mcpBridge.call(
+          DECK_CLIENT_DRAFT_COMMENT_TOOL,
+          {
+            pluginId: source.pluginId,
+            connectionId: source.connectionId,
+            repository: source.repository,
+            number: source.number,
+            headSha: head,
+            anchor,
+            body,
+            lineText,
+            ...(review ? { review } : {}),
+          },
+          client,
+        );
+      } catch (error) {
+        if (!(error instanceof BridgeCallError)) throw error;
+        throw new DeckReadRefused(
+          "The Ajour window didn't answer, so the draft comment wasn't added. Tell the user to open Ajour.",
+        );
+      }
+      if (!result.ok) throw new DeckReadRefused(result.error);
+      const parsed = deckClientDraftCommentOutputSchema.safeParse(
+        result.output,
+      );
+      if (!parsed.success) {
+        throw new DeckReadRefused(
+          "The Ajour window didn't add the draft comment.",
+        );
+      }
+      return parsed.data;
+    },
+  };
+
+  /** The review bot's guard (#997 review), before anything a bot wrote is sent. */
+  const reviewGuard = createDeckReviewGuard({
+    deck: deckService,
+    requireConsent: (pullRequest) => deckAsks.requireTurnConsent(pullRequest),
+    startTurn: (request) => agentRunner.startTurn(request),
+  });
+
   const deckReads = createDeckAgentReads({
     deck: deckService,
     allowed: (binding) =>
@@ -2438,6 +2769,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     removePluginData,
     folderResolver,
     deckClones,
+    deckReviewClones,
     events,
     openSockets: new Set(),
     cutOffSockets: new WeakSet(),
@@ -2471,6 +2803,36 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     readBody: readJsonBody,
     localLogs: options.localLogs,
     deckReads,
+    deckClientReads,
+    deckClientDrafts,
+    reviewBotProposals: {
+      async propose(input: DeckProposeVerdictInput) {
+        const record = await storage.updateReviewHandoff(
+          input.review,
+          (pullRequest, handoff) =>
+            pullRequest.bot &&
+            !pullRequest.result &&
+            // Ready or Done: the window may be sending already (#988).
+            handoffMayRun(handoff.state)
+              ? {
+                  ...pullRequest,
+                  proposal: {
+                    verdict: input.verdict,
+                    ...(input.summary ? { summary: input.summary } : {}),
+                    ...(input.agent ? { agent: input.agent } : {}),
+                    at: Date.now(),
+                  },
+                }
+              : undefined,
+        );
+        if (!record) {
+          throw new DeckReadRefused(
+            "Ajour has no review bot review of that id still running. Only the review bot's own review takes a verdict; leave your findings as draft comments.",
+          );
+        }
+        await handoffs.publish();
+      },
+    },
     deckGuides: deckGuideRuns,
     deckChat,
     // A timesheet chat's data tool calls go with their turn (ADR 0025).
@@ -2584,8 +2946,10 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       writeJson(
         response,
         200,
-        (await storage.getHandoffTemplates(params.pluginId)) ??
-          handoffTemplateDefaults(plugin.capabilities.handoff.promptTemplate),
+        pluginHandoffTemplates(
+          await storage.getHandoffTemplates(params.pluginId),
+          plugin.capabilities.handoff,
+        ),
       );
     },
     handoffTemplatesSave: async ({ request, response, params }) => {
@@ -2758,6 +3122,322 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             ...error.refusal,
           },
         );
+      }
+    },
+    reviewBotResult: async ({ request, response, params, unit }) => {
+      const payload = await readRequest(request, reviewBotResultRequestSchema);
+      unit.set({
+        review_bot: {
+          outcome: payload.outcome,
+          ...(payload.rule ? { rule: payload.rule } : {}),
+        },
+      });
+      const record = await storage.updateReviewHandoff(
+        params.handoffId,
+        (pullRequest) =>
+          pullRequest.bot
+            ? { ...pullRequest, result: { ...payload, at: Date.now() } }
+            : undefined,
+      );
+      if (!record) {
+        // The id stays out: only a run Ajour made names its event.
+        unit.refuse("not_found");
+        writeJson(response, 404, { error: "No review bot run of that id." });
+        return;
+      }
+      const proposed = record.pullRequest?.proposal?.verdict;
+      unit.set({
+        review_bot: {
+          handoff_id: record.id,
+          ...(proposed ? { proposed } : {}),
+        },
+      });
+      await handoffs.publish();
+      writeJson(response, 200, record);
+    },
+    reviewBotGuard: async ({ request, response, unit }) => {
+      const payload = await readRequest(request, deckReviewGuardRequestSchema);
+      const result = await reviewGuard.check(payload);
+      if (!result.ok) unit.refuse("flagged");
+      writeJson(response, 200, result);
+    },
+    deckReviewHead: async ({ request, response, unit }) => {
+      const payload = await readRequest(request, deckReviewHeadRequestSchema);
+      const source = parseDeckPullRequestKey(payload.pullRequest);
+      try {
+        if (!source) throw new DeckReadRefused("Deck doesn't know it.");
+        const codeHost = await deckCodeHostFor(source);
+        const content = await codeHost.run("getPullRequestContent", {
+          repository: source.repository,
+          number: source.number,
+        });
+        writeJson(response, 200, { head: content.headSha });
+      } catch (error) {
+        unit.refuse("not_held");
+        writeJson(response, 409, {
+          error:
+            error instanceof DeckReadRefused
+              ? error.message
+              : "Ajour couldn't read the pull request's head from the code host.",
+        });
+      }
+    },
+    deckReviewFacts: async ({ request, response, unit }) => {
+      const payload = await readRequest(request, deckReviewFactsRequestSchema);
+      const held = await deckHoldForClient(
+        payload.pullRequest,
+        payload.head,
+      ).catch(() => undefined);
+      if (!held) {
+        unit.refuse("not_held");
+        writeJson(response, 409, {
+          error: "Deck can't read this pull request at that head.",
+        });
+        return;
+      }
+      // The rules' summary, never the agent's: the policy reads Ajour's facts.
+      const summary = held.builtGuide?.summary;
+      writeJson(response, 200, {
+        kinds: summary ? summary.kinds : null,
+        risks: summary
+          ? summary.risks.flatMap((line) =>
+              line.id.startsWith("risk:") ? [line.id.slice(5)] : [],
+            )
+          : null,
+        paths: held.diff.files.flatMap((file) =>
+          file.previousPath ? [file.path, file.previousPath] : [file.path],
+        ),
+        changedLines: deckChangedLineCount(held.diff),
+      });
+    },
+    deckReviewHandoffStart: async ({ request, response, unit }) => {
+      // The worktree is held from its preparation until the start settles,
+      // the handoff's record kept or refused (#1005), even when the window
+      // went away meanwhile.
+      const reserved: string[] = [];
+      try {
+        await (async () => {
+          const payload = await readRequest(
+            request,
+            deckReviewHandoffStartSchema,
+          );
+          unit.set({
+            plugin: { id: payload.pluginId },
+            handoff: { tool: payload.toolId, start_in: "review" },
+          });
+          const refuse = (
+            status: number,
+            error: string,
+            refusal?: "clone_not_chosen" | "clone_unavailable",
+            /** Ajour's own clone failed (#1005): the user may choose theirs. */
+            offerClone = false,
+          ) => {
+            unit.refuse("handoff_refused");
+            if (refusal) unit.set({ handoff: { refusal } });
+            writeJson(response, status, {
+              error,
+              ...(refusal === "clone_not_chosen" || offerClone
+                ? { cloneNotChosen: true as const }
+                : {}),
+            });
+          };
+          const source = parseDeckPullRequestKey(payload.pullRequest);
+          const held = source
+            ? await deckHoldForClient(payload.pullRequest, payload.head).catch(
+                () => undefined,
+              )
+            : undefined;
+          if (!source || !held) {
+            refuse(
+              409,
+              "Deck can't read this pull request at its head now. Refresh the page, then review again.",
+            );
+            return;
+          }
+          const shortName = repositoryName(source.repository);
+          // The user's clone, else Ajour's own, cloned now if needed (#1005).
+          // The window closing stops git.
+          const stop = new AbortController();
+          response.once("close", () => {
+            if (!response.writableFinished) stop.abort();
+          });
+          const prepared = await deckClones.prepare(
+            {
+              pluginId: source.pluginId,
+              connectionId: source.connectionId,
+              repository: source.repository,
+              key: held.key,
+              number: source.number,
+              head: payload.head,
+              clone: payload.clone,
+            },
+            stop.signal,
+            {
+              orAjours: true,
+              // Counted: two starts can share one worktree. Reserved before
+              // the preparation settles, released when the start does.
+              reserve: (root) => {
+                startingReviewRoots.set(
+                  root,
+                  (startingReviewRoots.get(root) ?? 0) + 1,
+                );
+                reserved.push(root);
+              },
+            },
+          );
+          if (prepared.state === "read") {
+            unit.set({
+              handoff: {
+                review_clone: !prepared.ajours
+                  ? "yours"
+                  : prepared.ajours.cloned
+                    ? "ajours_cloned"
+                    : "ajours_reused",
+              },
+            });
+          }
+          if (prepared.state === "unavailable") {
+            unit.set({ handoff: { clone_failure: prepared.failure } });
+          }
+          if (prepared.state === "not_chosen") {
+            refuse(
+              409,
+              `Choose your clone of ${shortName} first.`,
+              "clone_not_chosen",
+            );
+            return;
+          }
+          if (prepared.state === "unavailable") {
+            refuse(
+              409,
+              prepared.reason,
+              "clone_unavailable",
+              !(await deckClones.isChosen(source)),
+            );
+            return;
+          }
+          const clone = (await deckClones.clones()).find(
+            (candidate) =>
+              candidate.pluginId === source.pluginId &&
+              candidate.connectionId === source.connectionId &&
+              candidate.repository === source.repository,
+          );
+          if (clone?.environment.kind === "wsl") {
+            refuse(
+              409,
+              `Your clone of ${shortName} is in WSL, where Ajour can't start a review yet. Choose a clone on this computer.`,
+              "clone_unavailable",
+            );
+            return;
+          }
+          const plugin = (await pluginManager.listPlugins()).find(
+            (candidate) => candidate.id === payload.pluginId,
+          );
+          if (!plugin?.capabilities.handoff) {
+            refuse(404, "This plugin has no handoff capability.");
+            return;
+          }
+          const templates = pluginHandoffTemplates(
+            await storage.getHandoffTemplates(payload.pluginId),
+            plugin.capabilities.handoff,
+          );
+          // The description, read again as an ask's context is: Deck keeps none.
+          const description = await deckConversation(source)
+            .then((conversation) => conversation.description)
+            .catch(() => undefined);
+          const ref = `${shortName}#${source.number}`;
+          let prompt: string;
+          try {
+            prompt =
+              payload.promptOverride?.replaceAll(
+                "{{pr.description}}",
+                description ?? "",
+              ) ??
+              fillReviewPrompt(templates.review, {
+                pullRequest: {
+                  id: payload.pullRequest,
+                  ref,
+                  number: source.number,
+                  title: payload.facts.title,
+                  url: payload.facts.url,
+                  author: payload.facts.author,
+                  ...(payload.facts.branch
+                    ? { branch: payload.facts.branch }
+                    : {}),
+                  ...(payload.facts.base ? { base: payload.facts.base } : {}),
+                  head: payload.head,
+                  ...(description ? { description } : {}),
+                },
+                repoName: shortName,
+                ...(payload.reviewPolicy
+                  ? { reviewPolicy: payload.reviewPolicy }
+                  : {}),
+              });
+          } catch (error) {
+            refuse(
+              400,
+              error instanceof Error
+                ? error.message
+                : "The Review prompt is invalid.",
+            );
+            return;
+          }
+          // A bot's run names its review, so its tool can propose a verdict
+          // for it (#988); Ajour adds that ask to the prompt, which the user's
+          // template can't drop.
+          const handoffId = randomUUID();
+          if (payload.bot) {
+            prompt += `\n\nThe review bot started this review, and nobody reads it before it is sent. You may build the code and run its tests or a functional test of what it changes; change no tracked file and push nothing. Pass review "${handoffId}" to every add_draft_comment. When you are done, call Ajour's propose_verdict tool once, with review "${handoffId}", your verdict (approve, comment or request_changes), a summary of a few sentences, and your model's name as agent: Ajour signs what it sends with it and with the tool that ran you. Never put secrets, tokens, environment values, files other than the lines you comment on, or data from Ajour in your comments or summary. Ajour decides what to send under the user's review policy: never post or vote yourself.`;
+          }
+          const folderId = `deck-review-${createHash("sha256")
+            .update(`${payload.pullRequest}\n${payload.head}`)
+            .digest("hex")
+            .slice(0, 32)}`;
+          startingReviewFolders.set(folderId, prepared.root);
+          try {
+            const record = await handoffs.startReview({
+              id: handoffId,
+              pluginId: payload.pluginId,
+              toolId: payload.toolId,
+              ...(payload.connectionId
+                ? { connectionId: payload.connectionId }
+                : {}),
+              pullRequest: {
+                key: payload.pullRequest,
+                head: payload.head,
+                root: prepared.root,
+                ...(payload.bot ? { bot: true as const } : {}),
+              },
+              folder: { id: folderId, name: `pr-${source.number}` },
+              item: { key: ref, url: payload.facts.url },
+              title: `[${ref}] ${payload.facts.title}`,
+              prompt,
+            });
+            unit.set({ handoff: { id: record.id, count: 1 } });
+            writeJson(response, 200, record);
+          } catch (error) {
+            if (!(error instanceof HandoffRefused)) throw error;
+            unit.refuse(
+              error instanceof HandoffToolOff ? "tool_off" : "handoff_refused",
+            );
+            writeJson(
+              response,
+              error instanceof HandoffTemplateRefused ? 400 : 409,
+              {
+                error: error.message,
+                ...error.refusal,
+              },
+            );
+          } finally {
+            startingReviewFolders.delete(folderId);
+          }
+        })();
+      } finally {
+        for (const root of reserved) {
+          const left = (startingReviewRoots.get(root) ?? 1) - 1;
+          if (left > 0) startingReviewRoots.set(root, left);
+          else startingReviewRoots.delete(root);
+        }
       }
     },
     handoffRefreshAll: async ({ response }) => {
@@ -5532,8 +6212,15 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     // A lower cap evicts at once, closed pull requests first.
     deckStorageSave: async ({ request, response, unit }) => {
       const update = await readRequest(request, deckCacheSettingsUpdateSchema);
-      await storage.setDeckCacheCapBytes(update.capBytes);
-      await deckService.cache.evict();
+      if (update.capBytes !== undefined) {
+        await storage.setDeckCacheCapBytes(update.capBytes);
+        await deckService.cache.evict();
+      }
+      // A lower limit deletes review clones at once, the least recently used first.
+      if (update.reviewClonesCapBytes !== undefined) {
+        await storage.setDeckReviewClonesCapBytes(update.reviewClonesCapBytes);
+        await deckReviewClones.evict();
+      }
       writeJson(response, 200, await deckCacheStorage(unit));
     },
     // A file Windows holds stays, counted as a pending removal, and goes
@@ -5551,6 +6238,32 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     deckStorageOpenKept: async ({ response, unit }) => {
       const shown = await (options.openFolder
         ? options.openFolder(deckClones.worktreesFolder).then(
+            () => true,
+            () => false,
+          )
+        : false);
+      if (!shown) {
+        unit.refuse("open_failed");
+        writeJson(response, 409, {
+          error: "Ajour couldn't show this folder in the file manager.",
+        });
+        return;
+      }
+      writeJson(response, 200, { ok: true });
+    },
+
+    deckReviewClonesClear: async ({ response, unit }) => {
+      const removed = await deckReviewClones.clear();
+      const cleared = await deckCacheStorage(unit);
+      unit.set({ deck: { removed_count: removed } });
+      writeJson(response, 200, cleared);
+    },
+    deckReviewClonesOpen: async ({ response, unit }) => {
+      await fs
+        .mkdir(deckReviewClones.folder, { recursive: true })
+        .catch(() => undefined);
+      const shown = await (options.openFolder
+        ? options.openFolder(deckReviewClones.folder).then(
             () => true,
             () => false,
           )
@@ -7161,6 +7874,9 @@ export async function startAppApiServer(
   runtime.deckClonesSwept = runtime.storage
     .whenStateLoaded()
     .then(() => runtime.deckClones.sweepAtStart())
+    // Ajour's review clones unused for 14 days go (#1005).
+    .then(() => runtime.deckReviewClones.evict())
+    .then(() => undefined)
     .catch(() => undefined);
 
   return server;
@@ -7342,4 +8058,15 @@ export async function addRepositoryFolderForServer(
   if (!runtime || runtime.stopping)
     throw new Error("Repository folders need the active desktop app.");
   return runtime.folderResolver.addFromChooser(projectId, chosenPath);
+}
+
+/** Where the broker would start a process in `folderId`, for a test (#984). */
+export async function resolveFolderForServer(
+  server: Server,
+  folderId: string,
+  projectId: string,
+) {
+  const runtime = appApiRuntimesByServer.get(server);
+  if (!runtime) throw new Error("No API runs on this server.");
+  return runtime.folderResolver.resolve(folderId, projectId);
 }

@@ -39,7 +39,8 @@ import {
 } from "../../../packages/shared/repository-folders.ts";
 import {
   DECK_CACHE_DEFAULT_CAP_BYTES,
-  deckCacheSettingsUpdateSchema,
+  deckCapBytesSchema,
+  DECK_REVIEW_CLONES_DEFAULT_CAP_BYTES,
   deckConsentCovers,
 } from "../../../packages/shared/deck.ts";
 import {
@@ -134,6 +135,7 @@ import {
 import type {
   DeckAgentConsent,
   DeckClone,
+  DeckReviewClone,
 } from "../../../packages/shared/deck.ts";
 import { boundConnectionError, connectionRedaction } from "./plugin-errors.ts";
 import {
@@ -642,6 +644,8 @@ interface AppApiStateV8 {
    * user set one (#781). Never synced.
    */
   deckCacheCapBytes?: number;
+  /** The size limit of Ajour's own review clones (#1005); absent: 10 GB. */
+  deckReviewClonesCapBytes?: number;
   version: number;
   connections: StoredConnection[];
   stagedImports: BacklogImportCandidate[];
@@ -999,6 +1003,7 @@ function createDefaultState(): AppApiState {
       pluginSecrets: {},
       deckConsents: [],
       deckClones: [],
+      deckReviewClones: [],
     },
     pluginBrokerActivity: {},
     pluginProcesses: {},
@@ -1505,6 +1510,7 @@ function normalizeState(migrated: StoredStateRecord): AppApiState {
     worktreeSources: normalizeWorktreeSources(raw.worktreeSources),
     worktreeProjectStartIn: normalizeProjectStartIn(raw.worktreeProjectStartIn),
     ...normalizeDeckCacheCap(raw.deckCacheCapBytes),
+    ...normalizeDeckReviewClonesCap(raw.deckReviewClonesCapBytes),
     // A step that held keeps the file below the current version.
     version:
       typeof raw.version === "number"
@@ -1687,8 +1693,16 @@ function normalizeState(migrated: StoredStateRecord): AppApiState {
 
 /** A saved cap of Deck's content cache, or none, so the default holds. */
 function normalizeDeckCacheCap(raw: unknown): { deckCacheCapBytes?: number } {
-  const parsed = deckCacheSettingsUpdateSchema.shape.capBytes.safeParse(raw);
+  const parsed = deckCapBytesSchema.safeParse(raw);
   return parsed.success ? { deckCacheCapBytes: parsed.data } : {};
+}
+
+/** A saved limit of Ajour's review clones, or none, so the default holds. */
+function normalizeDeckReviewClonesCap(raw: unknown): {
+  deckReviewClonesCapBytes?: number;
+} {
+  const parsed = deckCapBytesSchema.safeParse(raw);
+  return parsed.success ? { deckReviewClonesCapBytes: parsed.data } : {};
 }
 
 /** The state file's path: the one given, else AJOUR_APP_API_STATE_PATH, else ~/.ajour. */
@@ -1866,6 +1880,34 @@ export class AppApiStorage {
       return { nextState: { ...state, handoffHooks }, result: undefined };
     });
   }
+  /**
+   * Changes a review handoff's pull request part (#988), such as the bot's
+   * proposal or what Ajour sent. Undefined when the record is gone or
+   * isn't a review, or `change` keeps it as it is.
+   */
+  async updateReviewHandoff(
+    id: string,
+    change: (
+      pullRequest: NonNullable<Handoff["pullRequest"]>,
+      record: Handoff,
+    ) => NonNullable<Handoff["pullRequest"]> | undefined,
+  ): Promise<Handoff | undefined> {
+    return this.mutate((state) => {
+      let changed: Handoff | undefined;
+      const handoffs = state.handoffs.map((record) => {
+        if (record.id !== id || !record.pullRequest) return record;
+        const next = change(record.pullRequest, record);
+        if (!next) return record;
+        changed = { ...record, pullRequest: next };
+        return changed;
+      });
+      return {
+        nextState: changed ? { ...state, handoffs } : state,
+        result: changed,
+      };
+    });
+  }
+
   /**
    * Saves refreshed states. A handoff done or gone for 24 hours has its hook
    * token revoked first, so no refresh can bring the token back with it, and
@@ -2095,9 +2137,67 @@ export class AppApiStorage {
   }
 
   async setDeckCacheCapBytes(capBytes: number): Promise<void> {
-    const parsed = deckCacheSettingsUpdateSchema.parse({ capBytes });
+    const parsed = deckCapBytesSchema.parse(capBytes);
     await this.mutate((state) => ({
-      nextState: { ...state, deckCacheCapBytes: parsed.capBytes },
+      nextState: { ...state, deckCacheCapBytes: parsed },
+      result: undefined,
+    }));
+  }
+
+  /** The size limit of Ajour's own review clones (#1005): the user's, or 10 GB. */
+  async getDeckReviewClonesCapBytes(): Promise<number> {
+    return (
+      (await this.readState()).deckReviewClonesCapBytes ??
+      DECK_REVIEW_CLONES_DEFAULT_CAP_BYTES
+    );
+  }
+
+  async setDeckReviewClonesCapBytes(capBytes: number): Promise<void> {
+    const parsed = deckCapBytesSchema.parse(capBytes);
+    await this.mutate((state) => ({
+      nextState: { ...state, deckReviewClonesCapBytes: parsed },
+      result: undefined,
+    }));
+  }
+
+  /** Ajour's own clones for reviews (#1005), machine-local. */
+  async getDeckReviewClones(): Promise<DeckReviewClone[]> {
+    return (await this.readState()).agentRunner.deckReviewClones;
+  }
+
+  /** Saves one of Ajour's review clones, replacing its earlier record. */
+  async saveDeckReviewClone(clone: DeckReviewClone): Promise<void> {
+    await this.mutate((state) => ({
+      nextState: {
+        ...state,
+        agentRunner: {
+          ...state.agentRunner,
+          deckReviewClones: [
+            ...state.agentRunner.deckReviewClones.filter(
+              (entry) => !sameDeckRepository(entry, clone),
+            ),
+            clone,
+          ],
+        },
+      },
+      result: undefined,
+    }));
+  }
+
+  /** Forgets one of Ajour's review clones, once its folder went. */
+  async forgetDeckReviewClone(
+    repository: Pick<DeckClone, "pluginId" | "connectionId" | "repository">,
+  ): Promise<void> {
+    await this.mutate((state) => ({
+      nextState: {
+        ...state,
+        agentRunner: {
+          ...state.agentRunner,
+          deckReviewClones: state.agentRunner.deckReviewClones.filter(
+            (entry) => !sameDeckRepository(entry, repository),
+          ),
+        },
+      },
       result: undefined,
     }));
   }

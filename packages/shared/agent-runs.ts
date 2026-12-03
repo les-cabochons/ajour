@@ -111,6 +111,8 @@ export const coreAgentTaskSchema = z.enum([
   "deck.guide",
   "deck.ask",
   "deck.chat",
+  // The review bot's guard model (#997 review): reads what a bot wrote, writes nothing.
+  "deck.guard",
   "timesheet.chat",
 ]);
 export type CoreAgentTask = z.infer<typeof coreAgentTaskSchema>;

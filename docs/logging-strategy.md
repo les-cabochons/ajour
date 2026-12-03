@@ -588,6 +588,7 @@ The local API emits these (#305, #306):
 | `agent.conversation`, `agent.turn`    | `AgentConversations` in `apps/api/src/agent-runner/conversations.ts`: a conversation from its first turn to its close, a turn from its start to its end |
 | `deck.guide_build`                    | `createGuideBuilds` in `apps/api/src/deck-guide-builds.ts`, for each guide build, from its start in the worker to its end                               |
 | `deck.clone_kept`                     | `createDeckClones` in `apps/api/src/deck-clones.ts`, once a run for each worktree folder its cleanup leaves where it was                                |
+| `deck.review_clone`                   | `createDeckReviewClones` in `apps/api/src/deck-review-clones.ts`, when one of Ajour's review clones is made, reused, deleted, or couldn't be made       |
 
 ### Requests
 
@@ -1176,6 +1177,13 @@ channel to read the event each emits.
 | `deck.open`                          | command, request                        | route, client call                               |
 | `deck.preload`                       | request, job                            | route, client call, renderer                     |
 | `deck.regroup`                       | command, request                        | route, client call                               |
+| `deck.review_bots_update`            | command                                 | store command                                    |
+| `deck.review_clone`                  | job                                     | local API                                        |
+| `deck.review_clones_clear`           | request, command                        | route, client call                               |
+| `deck.review_clones_open`            | request, command                        | route, client call                               |
+| `deck.review_facts`                  | command, job, request                   | route, client call                               |
+| `deck.review_head`                   | job, request                            | route, client call                               |
+| `deck.review_policy_update`          | command                                 | store command                                    |
 | `deck.review_submission_complete`    | command                                 | store command                                    |
 | `deck.review_submission_prepare`     | command                                 | store command                                    |
 | `deck.since_review`                  | command, request                        | route, client call                               |
@@ -1301,6 +1309,8 @@ channel to read the event each emits.
 | `repository_folder.list`             | request, command                        | route, client call                               |
 | `repository_folder.remove`           | request, command                        | route, client call                               |
 | `repository_folder.use`              | request, command                        | route, client call                               |
+| `review_bot.guard`                   | job, request                            | route, client call                               |
+| `review_bot.send`                    | command, job, request                   | route, client call                               |
 | `route.change`                       | navigation                              | renderer                                         |
 | `schema.list`                        | command, request                        | route, client call                               |
 | `settle_comment.send`                | job                                     | renderer                                         |
@@ -1449,7 +1459,10 @@ counts the records it answers, and `worktree.settings_update` records
 
 Choosing where a hand off starts (#861) adds three things. `handoff.start`
 records `handoff.start_in`, the place the request named: `main`, `new`,
-`worktree`, or `default` when it named none and the API decided.
+`worktree`, or `default` when it named none and the API decided. A review
+handoff of a pull request (#984), `POST /api/deck/review-handoffs`, is a
+`handoff.start` too, with `review`; one refused for the user's clone records
+`handoff.refusal`, `clone_not_chosen` or `clone_unavailable`.
 `worktree.create` records `worktree.source_choice`: `picked` when the start
 named its source, `remembered` for the source last picked for the repository
 folder, `default` otherwise. `worktree.list_branches` counts the branches it

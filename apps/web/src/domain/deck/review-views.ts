@@ -7,10 +7,16 @@
  * panel again, on its tab. The views that aren't pinned still peek.
  */
 
-export type DeckView = "status" | "threads" | "chat";
+export type DeckView = "status" | "threads" | "review" | "chat";
 
 /** The views in the order the panel's tabs and the dock's launchers show them. */
-export const DECK_VIEWS: readonly DeckView[] = ["status", "threads", "chat"];
+export const DECK_VIEWS: readonly DeckView[] = [
+  "status",
+  "threads",
+  // Review hands the pull request to a coding tool (#985).
+  "review",
+  "chat",
+];
 
 /** What the device remembers: the pinned views, whether the panel is open, and its tab. */
 export interface DeckPanelState {

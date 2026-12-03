@@ -1,6 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { DeckCacheStorage } from "@ajour/shared/deck";
 import { Toaster } from "@/components/ui/toast";
 import * as api from "@/lib/app-api";
@@ -20,9 +28,12 @@ import { SettingsStoragePage } from "./settings-storage-page";
 vi.mock("@/lib/app-api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/app-api")>()),
   clearDeckCache: vi.fn(),
+  clearDeckReviewClones: vi.fn(),
   getDeckCacheStorage: vi.fn(),
+  openDeckReviewClonesFolder: vi.fn(),
   openKeptDeckCloneFolders: vi.fn(),
   saveDeckCacheCap: vi.fn(),
+  saveDeckReviewClonesCap: vi.fn(),
 }));
 
 beforeAll(installDomShims);
@@ -35,6 +46,7 @@ const USED: DeckCacheStorage = {
   entryCount: 14,
   pendingRemovalCount: 0,
   keptCloneFolderCount: 0,
+  reviewClones: { count: 0, sizeBytes: 0, capBytes: 10 * GB },
 };
 
 beforeEach(() => {
@@ -87,6 +99,7 @@ it("saves a new size limit, and shows what eviction left", async () => {
     entryCount: 9,
     pendingRemovalCount: 0,
     keptCloneFolderCount: 0,
+    reviewClones: USED.reviewClones,
   });
   await renderPage();
 
@@ -119,6 +132,7 @@ it("clears the cache", async () => {
     entryCount: 0,
     pendingRemovalCount: 0,
     keptCloneFolderCount: 0,
+    reviewClones: USED.reviewClones,
   });
   await renderPage();
 
@@ -140,6 +154,7 @@ it("says calmly what a clear left, while another program holds its files", async
     entryCount: 1,
     pendingRemovalCount: 1,
     keptCloneFolderCount: 0,
+    reviewClones: USED.reviewClones,
   });
   await renderPage();
   expect(screen.queryByRole("status")).toBeNull();
@@ -225,6 +240,79 @@ it("shows no kept clone folders row when there are none", async () => {
 
   expect(screen.queryByText("Clone folders kept")).toBeNull();
   expect(screen.queryByRole("button", { name: "Open folder" })).toBeNull();
+});
+
+describe("review clones (#1005)", () => {
+  const CLONES = { count: 2, sizeBytes: 1.5 * GB, capBytes: 10 * GB };
+
+  it("shows how many repositories Ajour cloned for reviews, of their own limit", async () => {
+    vi.mocked(api.getDeckCacheStorage).mockResolvedValue({
+      ...USED,
+      reviewClones: CLONES,
+    });
+    await renderPage();
+
+    expect(screen.getByRole("heading", { name: "Review clones" })).toBeTruthy();
+    expect(screen.getByText("1.5 GB of 10 GB")).toBeTruthy();
+    expect(screen.getByText("2 repositories cloned for reviews.")).toBeTruthy();
+    // The content cache keeps its own limit.
+    expect(
+      screen.getByRole("combobox", { name: "Review clones size limit" })
+        .textContent,
+    ).toBe("10 GB");
+    expect(
+      screen.getByRole("combobox", { name: "Size limit" }).textContent,
+    ).toBe("1 GB");
+  });
+
+  it("saves their own limit", async () => {
+    vi.mocked(api.getDeckCacheStorage).mockResolvedValue({
+      ...USED,
+      reviewClones: CLONES,
+    });
+    vi.mocked(api.saveDeckReviewClonesCap).mockResolvedValue({
+      ...USED,
+      reviewClones: { ...CLONES, capBytes: 50 * GB },
+    });
+    await renderPage();
+
+    fireEvent.click(
+      screen.getByRole("combobox", { name: "Review clones size limit" }),
+    );
+    const option = await screen.findByRole("option", { name: "50 GB" });
+    fireEvent.keyDown(option, { key: "Enter" });
+    fireEvent.click(option);
+    await act(async () => {});
+
+    expect(api.saveDeckReviewClonesCap).toHaveBeenCalledWith(50 * GB);
+    expect(api.saveDeckCacheCap).not.toHaveBeenCalled();
+    expect(screen.getByText("1.5 GB of 50 GB")).toBeTruthy();
+  });
+
+  it("deletes the clones and opens their folder", async () => {
+    vi.mocked(api.getDeckCacheStorage).mockResolvedValue({
+      ...USED,
+      reviewClones: CLONES,
+    });
+    vi.mocked(api.clearDeckReviewClones).mockResolvedValue(USED);
+    vi.mocked(api.openDeckReviewClonesFolder).mockResolvedValue({ ok: true });
+    await renderPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "Open clones folder" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete clones" }));
+    await act(async () => {});
+
+    expect(api.openDeckReviewClonesFolder).toHaveBeenCalledTimes(1);
+    expect(api.clearDeckReviewClones).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("No clones.")).toBeTruthy();
+    expect(
+      (
+        screen.getByRole("button", {
+          name: "Delete clones",
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+  });
 });
 
 it("works in the narrow view", async () => {

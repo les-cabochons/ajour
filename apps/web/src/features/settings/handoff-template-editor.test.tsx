@@ -141,3 +141,66 @@ it("previews a synced subitem's parent, which it names by source id", async () =
   expect(screen.getByLabelText("Title preview").textContent).toBe("PAY-1 Epic");
   view.unmount();
 });
+
+it("offers the pull request slots in the Review prompt and previews it with a pull request (#983)", async () => {
+  const save = vi.fn().mockResolvedValue(undefined);
+  const view = await renderRoutes({
+    routes: {
+      "/": () => (
+        <HandoffTemplateEditor
+          initial={{ prompt: "{{item.title}}", title: "T", branch: "" }}
+          items={[]}
+          pullRequests={[
+            {
+              id: "pr",
+              label: "billing-api#482 Retry",
+              context: {
+                pullRequest: {
+                  id: "deck-482",
+                  ref: "billing-api#482",
+                  number: 482,
+                  title: "Retry",
+                  url: "https://github.com/acme/billing-api/pull/482",
+                  author: "bob",
+                  head: "a41c9e2",
+                },
+                repoName: "billing-api",
+              },
+            },
+          ]}
+          onSave={save}
+        />
+      ),
+    },
+  });
+  const review = screen.getByLabelText("Review prompt template");
+  expect((review as HTMLTextAreaElement).value).toContain("add_draft_comment");
+  fireEvent.focus(review);
+  expect(
+    screen.queryByRole("button", { name: "Insert item.title" }),
+  ).toBeNull();
+  fireEvent.change(review, { target: { value: "Review " } });
+  (review as HTMLTextAreaElement).setSelectionRange(7, 7);
+  fireEvent.click(screen.getByRole("button", { name: "Insert pr.ref" }));
+
+  const picker = screen.getByRole("combobox", {
+    name: "Preview pull request",
+  });
+  fireEvent.focus(picker);
+  fireEvent.change(picker, { target: { value: "billing-api" } });
+  fireEvent.keyDown(picker, { key: "Enter" });
+  expect(screen.getByLabelText("Review prompt preview").textContent).toBe(
+    "Review billing-api#482",
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Save templates" }));
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith({
+      prompt: "{{item.title}}",
+      title: "T",
+      branch: "",
+      review: "Review {{pr.ref}}",
+    }),
+  );
+  view.unmount();
+});

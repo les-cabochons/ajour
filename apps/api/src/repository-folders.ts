@@ -1,3 +1,4 @@
+import { DECK_REVIEW_PROJECT_ID } from "../../../packages/shared/handoffs.ts";
 import fs from "node:fs/promises";
 import { hostname } from "node:os";
 import path from "node:path";
@@ -16,12 +17,19 @@ export function worktreePathIn(repositoryPath: string, name: string): string {
 export class FolderResolver {
   private readonly storage: AppApiStorage;
   private readonly protectedFolders: Readonly<Record<string, string>>;
+  private readonly reviewFolder?: (id: string) => Promise<string | undefined>;
   constructor(
     storage: AppApiStorage,
     protectedFolders: Readonly<Record<string, string>>,
+    /**
+     * A review handoff's folder (#984): the Deck worktree at the pull
+     * request's head, for a caller of `DECK_REVIEW_PROJECT_ID` only.
+     */
+    reviewFolder?: (id: string) => Promise<string | undefined>,
   ) {
     this.storage = storage;
     this.protectedFolders = protectedFolders;
+    this.reviewFolder = reviewFolder;
   }
 
   private async checked(folder: string): Promise<string> {
@@ -141,6 +149,11 @@ export class FolderResolver {
   async resolve(id: string, projectId?: string): Promise<string> {
     if (projectId !== undefined && !projectId.trim())
       throw new Error("Choose a project.");
+    if (projectId === DECK_REVIEW_PROJECT_ID) {
+      const root = await this.reviewFolder?.(id);
+      if (!root) throw new Error("This pull request's worktree is gone.");
+      return root;
+    }
     const folder = (await this.storage.listRepositoryFolders(projectId)).find(
       (folder) => folder.id === id,
     );

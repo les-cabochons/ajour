@@ -114,7 +114,9 @@ export function ThreadsView({
                   </span>
                   <span className="deck-thread-entry-body">{entry.body}</span>
                   <span className="deck-thread-entry-meta">
-                    {entry.author ? personName(entry.author) : "You"}
+                    {entry.author
+                      ? personName(entry.author)
+                      : (entry.draft?.source?.client ?? "You")}
                     {entry.replies
                       ? ` · ${entry.replies} ${entry.replies === 1 ? "reply" : "replies"}`
                       : ""}

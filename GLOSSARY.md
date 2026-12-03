@@ -216,6 +216,26 @@ _Avoid_: Repo mapping, review rule
 The user's unsent comments on one pull request, kept by Ajour until the user submits them together as a review.
 _Avoid_: Pending review, unsent comments
 
+**Bot draft**:
+A comment of the draft review that an MCP client added, such as a coding tool reviewing the pull request. It shows the client's name until the user sends it, and is then the user's comment like any other. See ADR 0027.
+_Avoid_: Bot comment, AI comment, suggestion (a suggested change is another thing)
+
+**Review handoff**:
+A handoff of a pull request instead of a backlog item: a coding tool reviews it in Deck's worktree at its head, and adds its findings to the user's draft review.
+_Avoid_: Bot review (for one the user starts), AI review
+
+**Review clone**:
+A clone Ajour makes itself, in its data folder, of a repository the user picked no clone of, so a review handoff can read the pull request at its head. It is kept for the next review, deleted after 14 days unused or when its own size limit needs room, and never used by an ask. See ADR 0029.
+_Avoid_: Cache clone, temporary clone
+
+**Review bot**:
+A repository's automatic review handoff: when a review request arrives, Ajour hands the pull request off by itself, then keeps the result as a draft or sends it, as the user chose for that repository.
+_Avoid_: Auto-reviewer, reviewer bot
+
+**Review policy**:
+The user's ordered rules that decide what the review bot may send. Ajour enforces each rule's checks and outcome (MAY approve, MUST NOT approve, MUST NOT request changes, MUST NOT send); the bot reads each matching rule's instructions. See ADR 0028.
+_Avoid_: Approval rules, branch policy (a code host's own)
+
 **Viewed mark**:
 The user's note that they read a hunk, kept on their computer. It names the hunk by its file and its added and removed lines, so it stays on a hunk a push only moved and is cleared from one the push changed. A file whose hunks all carry one is viewed, which the code host is told where it keeps per-file viewed state.
 _Avoid_: Seen, read mark, reviewed (for a hunk)

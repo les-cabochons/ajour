@@ -658,3 +658,54 @@ describe("posting a closed pull request's comments", () => {
     expect(again.request).not.toHaveProperty("firstTriedAt");
   });
 });
+
+describe("a client's draft comment (#982)", () => {
+  const fromClient = (
+    reviews: readonly DeckDraftReview[],
+    body = "Back off between tries.",
+    client = "Claude Code",
+  ) =>
+    addDraftComment(
+      reviews,
+      REF,
+      {
+        headSha: FIRST.headSha,
+        anchor: { path: "src/api.ts", side: "head", line: 2 },
+        body,
+        lineText: "B",
+        source: { client },
+      },
+      options(),
+    );
+
+  it("names the client that added it, and is kept with its name", () => {
+    const { reviews, comment } = fromClient([]);
+    expect(comment?.source).toEqual({ client: "Claude Code" });
+    expect(
+      normalizeDraftReviews(JSON.parse(JSON.stringify(reviews)))[0]?.comments[0]
+        ?.source,
+    ).toEqual({ client: "Claude Code" });
+  });
+
+  it("is added once for the same words on the same lines at the same head, from the same client", () => {
+    const first = fromClient([]);
+    const again = fromClient(first.reviews);
+    expect(again.existing).toBe(true);
+    expect(again.comment?.id).toBe(first.comment?.id);
+    expect(draftReviewOf(again.reviews, REF)?.comments).toHaveLength(1);
+
+    const other = fromClient(first.reviews, "Back off between tries.", "Codex");
+    const changed = fromClient(first.reviews, "Cap the tries.");
+    expect(other.existing).toBeUndefined();
+    expect(changed.existing).toBeUndefined();
+    expect(draftReviewOf(changed.reviews, REF)?.comments).toHaveLength(2);
+  });
+
+  it("reads a comment stored before sources as the user's", () => {
+    const { reviews } = withComment([], 2);
+    expect(
+      normalizeDraftReviews(JSON.parse(JSON.stringify(reviews)))[0]?.comments[0]
+        ?.source,
+    ).toBeUndefined();
+  });
+});

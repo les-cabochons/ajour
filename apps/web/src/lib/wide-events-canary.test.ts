@@ -1,3 +1,4 @@
+import { deckPullRequestKey } from "@ajour/shared/deck";
 import { handoffsSnapshotSchema, type Handoff } from "@ajour/shared/handoffs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -1451,6 +1452,125 @@ describe("the privacy canary", () => {
           `api request pull_request.${name}`,
           `api plugin_operation pull_request.${name}`,
         ]),
+      ]),
+    );
+    expectNoLeak();
+  });
+
+  it("keeps the review policy, the bot's words, tools' draft comments and what the guard reads out of every event (#997)", async () => {
+    const from = mark();
+    await app.appApi.syncCodeHostConnection("canary", connections.work);
+    const [pullRequest] = app.localStore.snapshot().pullRequests ?? [];
+    app.localStore.changePullRequest(pullRequest!._id, { type: "unsettle" });
+    const key = deckPullRequestKey({
+      pluginId: "canary",
+      connectionId: connections.work,
+      repository: REPOSITORY,
+      number: 7,
+    });
+    await app.appApi.openDeckPullRequest("canary", connections.work, {
+      repository: REPOSITORY,
+      number: 7,
+    });
+
+    // The review policy's checks and free-form instructions, and the bot's repository.
+    app.localStore.setReviewPolicy([
+      {
+        id: "canary-rule",
+        when: [
+          { kind: "author", values: [`author-${MARKER}`] },
+          { kind: "paths", values: [`src/${MARKER}/**`] },
+        ],
+        outcome: "may_approve",
+        instructions: `- MUST read ${MARKER} first.`,
+      },
+    ]);
+    app.localStore.setReviewBots([
+      {
+        pluginId: "canary",
+        connectionId: connections.work,
+        repository: REPOSITORY,
+        tool: { pluginId: "tools", toolId: "claude" },
+        when: "requests",
+        then: "verdict",
+      },
+    ]);
+
+    // A client the user created lists, reads and drafts; a verdict for no run is refused.
+    await app.appApi.updateMcpSettings(true);
+    const { token } = await app.appApi.createMcpClient(`Reviewer ${MARKER}`);
+    const close = app.bridge.connectMcpBridge({
+      runToolCall: app.tools.runAgentToolCall,
+      onStatus: () => undefined,
+    });
+    let id = 0;
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const response = await agentFetch(`${api.baseUrl}/mcp/ajour`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: (id += 1),
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+      });
+      return response.json();
+    };
+    try {
+      await call("list_pull_requests", { repository: REPOSITORY });
+      await call("read_pull_request", { pullRequest: key, head: "sha7" });
+      await call("add_draft_comment", {
+        pullRequest: key,
+        head: "sha7",
+        path: CHANGED_PATH,
+        side: "head",
+        line: 3,
+        body: `Draft ${MARKER}`,
+      });
+      await call("propose_verdict", {
+        review: `run-${MARKER}`,
+        verdict: "approve",
+        summary: `Summary ${MARKER}`,
+        agent: "Claude Opus 5.5",
+      });
+    } finally {
+      close();
+    }
+
+    // The window's send: the facts, the head, the guard and the result.
+    await app.appApi
+      .readDeckReviewFacts({ pullRequest: key, head: "sha7" })
+      .catch(() => undefined);
+    await app.appApi.readDeckReviewHead(key).catch(() => undefined);
+    await app.appApi
+      .guardBotReview({
+        pullRequest: key,
+        head: "sha7",
+        texts: [`Review ${MARKER}`, `Comment ${MARKER} ${SECRET}`],
+        origin: new URL(SITE).origin,
+      })
+      .catch(() => undefined);
+    await app.appApi
+      .reportReviewBotResult(`run-${MARKER}`, {
+        outcome: "kept",
+        reasons: [`Reason ${MARKER}`],
+      })
+      .catch(() => undefined);
+
+    expect(namesSince(from)).toEqual(
+      expect.arrayContaining([
+        "renderer command deck.review_policy_update",
+        "renderer command deck.review_bots_update",
+        "api request agent_tool.call",
+        "api request deck.review_facts",
+        "api request deck.review_head",
+        "api request review_bot.guard",
+        "api request review_bot.send",
       ]),
     );
     expectNoLeak();

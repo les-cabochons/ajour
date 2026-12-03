@@ -80,6 +80,31 @@ export const ROUTES = {
     path: "/api/handoffs",
     name: "handoff.start",
   },
+  reviewBotGuard: {
+    method: "POST",
+    path: "/api/deck/review-guard",
+    name: "review_bot.guard",
+  },
+  deckReviewHead: {
+    method: "POST",
+    path: "/api/deck/review-head",
+    name: "deck.review_head",
+  },
+  deckReviewFacts: {
+    method: "POST",
+    path: "/api/deck/review-facts",
+    name: "deck.review_facts",
+  },
+  reviewBotResult: {
+    method: "POST",
+    path: "/api/deck/review-handoffs/:handoffId/result",
+    name: "review_bot.send",
+  },
+  deckReviewHandoffStart: {
+    method: "POST",
+    path: "/api/deck/review-handoffs",
+    name: "handoff.start",
+  },
   handoffRefreshAll: {
     method: "POST",
     path: "/api/handoffs/refresh",
@@ -509,6 +534,17 @@ export const ROUTES = {
     method: "POST",
     path: "/api/deck/storage/kept/open",
     name: "deck.storage_open_kept",
+  },
+  // Ajour's own review clones (#1005): Clear, and their folder.
+  deckReviewClonesClear: {
+    method: "POST",
+    path: "/api/deck/storage/review-clones/clear",
+    name: "deck.review_clones_clear",
+  },
+  deckReviewClonesOpen: {
+    method: "POST",
+    path: "/api/deck/storage/review-clones/open",
+    name: "deck.review_clones_open",
   },
   deckAsk: {
     method: "POST",

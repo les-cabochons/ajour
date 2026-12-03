@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 import type { CodeHostPullRequestFacts } from "@ajour/shared";
+import { deckPullRequestKey } from "@ajour/shared/deck";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cachePluginsOverview } from "@/lib/app-api";
 import {
@@ -16,9 +17,11 @@ import {
   resetDeckViewForTests,
   updateDeckSearch,
 } from "@/lib/deck-view";
+import { setHandoffs } from "@/lib/handoffs";
 import { localStore } from "@/lib/local-store";
 import { ShortcutProvider } from "@/lib/shortcut-handlers";
 import { installDomShims, renderRoutes } from "@/test-support/dom";
+import { handoffRecord } from "../../../tests/fixtures/handoffs";
 import {
   codeHostOverview,
   pullRequestFacts,
@@ -91,6 +94,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  setHandoffs([]);
   localStore.removeConnectionPullRequests("github", "work");
   window.localStorage.removeItem(DECK_VIEW_STORAGE_KEY);
   resetDeckViewForTests();
@@ -145,6 +149,37 @@ it("sorts review requests and the user's own into their sections, a row per pull
   expect(row.parentElement!.getAttribute("role")).toBe("listitem");
   // The user's own pull request waits on its reviewers.
   expect(within(yours).getByText("Settled")).toBeTruthy();
+});
+
+it("marks a pull request the review bot reviewed, and says so to a screen reader (#987)", async () => {
+  setHandoffs([
+    handoffRecord({
+      pullRequest: {
+        key: deckPullRequestKey({
+          pluginId: "github",
+          connectionId: "work",
+          repository: "acme/web",
+          number: 1207,
+        }),
+        head: "abc123",
+        root: "C:/deck/acme-web",
+        bot: true,
+      },
+    }),
+  ]);
+  await renderDeck();
+
+  const row = screen.getByRole("link", {
+    name: "Open Split the invoice export",
+  });
+  expect(within(row).getByText("Bot reviewed")).toBeTruthy();
+  expect(
+    document.getElementById(row.getAttribute("aria-describedby")!)!.textContent,
+  ).toContain("Bot reviewed");
+  const other = screen.getByRole("link", {
+    name: "Open Rotate refresh tokens",
+  });
+  expect(within(other).queryByText("Bot reviewed")).toBeNull();
 });
 
 it("filters by a label from the Filter menu, with each label's count", async () => {

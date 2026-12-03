@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { handoffTemplateSchema } from "./handoff-templates.ts";
+import {
+  handoffTemplateSchema,
+  reviewTemplateSchema,
+} from "./handoff-templates.ts";
 import {
   handoffStartInSchema,
   worktreeCleanUpResultSchema,
@@ -213,6 +216,70 @@ export const handoffUpdateSchema = z
 export const readHandoffStatesResultSchema = z
   .array(handoffUpdateSchema)
   .max(1000);
+/** The verdicts a review can carry. */
+export const reviewVerdictSchema = z.enum([
+  "approve",
+  "comment",
+  "request_changes",
+]);
+export type ReviewVerdict = z.infer<typeof reviewVerdictSchema>;
+
+/**
+ * The model a review bot says it runs, which signs everything Ajour sends
+ * for it: a name, not free text, so nothing can ride past the guard in the
+ * signature (#997 review).
+ */
+export const reviewBotAgentSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(60)
+  .regex(
+    /^[\p{L}\p{N}][\p{L}\p{N} ._()+-]*$/u,
+    "A model's name: letters, digits, spaces and . _ ( ) + - only.",
+  );
+
+/** The verdict a review bot's tool proposed (#988): Ajour decides what goes. */
+export const reviewBotProposalSchema = z
+  .object({
+    verdict: reviewVerdictSchema,
+    summary: z.string().max(4_000).optional(),
+    /** The model the bot said it runs, which signs what is sent. */
+    agent: reviewBotAgentSchema.optional(),
+    at: z.number().finite(),
+  })
+  .strict();
+export type ReviewBotProposal = z.infer<typeof reviewBotProposalSchema>;
+
+/**
+ * What the review bot did once its thread ended (#988): the review it sent,
+ * that it kept the drafts, that the head moved, or why sending failed.
+ */
+export const reviewBotResultSchema = z
+  .object({
+    outcome: z.enum([
+      "approved",
+      "commented",
+      "changes_requested",
+      "kept",
+      "head_moved",
+      "failed",
+    ]),
+    /** Why an approval or request for changes went as a comment, or why it was kept. */
+    reasons: z.array(z.string().max(500)).max(20).optional(),
+    /** The rule that decided it, by its place in the policy, from 1. */
+    rule: z.number().int().positive().optional(),
+    error: z.string().max(2_000).optional(),
+    at: z.number().finite(),
+  })
+  .strict();
+export type ReviewBotResult = z.infer<typeof reviewBotResultSchema>;
+
+/** The window's word on a bot run's send (#988). */
+export const reviewBotResultRequestSchema = reviewBotResultSchema.omit({
+  at: true,
+});
+
 export const handoffRecordSchema = startHandoffResultSchema.extend({
   id,
   pluginId: id,
@@ -227,6 +294,30 @@ export const handoffRecordSchema = startHandoffResultSchema.extend({
   projectId: id,
   /** The repository folder, also for a handoff that runs in a worktree. */
   folderId: id,
+  /**
+   * The pull request a review handoff reviews (#984), by Deck's key, and
+   * the head it reviews. Its `projectId` is `DECK_REVIEW_PROJECT_ID`, its
+   * `workItemId` is made from the key, and its `folderId` is the Deck
+   * worktree at the head. Absent for a backlog item's handoff.
+   */
+  pullRequest: z
+    .object({
+      key: z.string().min(1).max(2_000),
+      head: z.string().min(1).max(120),
+      /**
+       * The Deck worktree's folder, which the broker resolves `folderId`
+       * to while it is still one of Deck's worktrees.
+       */
+      root: z.string().min(1).max(4_000),
+      /** The review bot started it, not the user (#987). */
+      bot: z.literal(true).optional(),
+      /** The verdict the bot's tool proposed with `propose_verdict` (#988). */
+      proposal: reviewBotProposalSchema.optional(),
+      /** What Ajour sent once the bot's thread ended (#988). */
+      result: reviewBotResultSchema.optional(),
+    })
+    .strict()
+    .optional(),
   /**
    * The worktree the handoff runs in (#860), when Ajour started it in one.
    * The tool then receives this id as the handoff's folder. Absent, the
@@ -359,6 +450,66 @@ export const handoffStartRouteSchema = z
   })
   .strict();
 /**
+ * A review handoff's project (#984): a pull request belongs to none, and
+ * the folders its tool starts in are Deck's worktrees at a head.
+ */
+export const DECK_REVIEW_PROJECT_ID = "deck-review";
+
+/**
+ * Hands a pull request to a handoff tool for a review (#984). The window
+ * sends what the sync knows of it: the local API keeps no pull request
+ * facts. The tool starts in Deck's worktree at `head`, in the user's clone.
+ */
+export const deckReviewHandoffStartSchema = z
+  .object({
+    pluginId: id,
+    toolId: id,
+    connectionId: id.optional(),
+    /** Deck's key of the pull request. */
+    pullRequest: z.string().min(1).max(2_000),
+    head: z.string().trim().min(1).max(120),
+    facts: z
+      .object({
+        title: z.string().min(1).max(1_000),
+        url: z.string().max(2_000),
+        author: z.string().max(500),
+        branch: z.string().max(400).optional(),
+        base: z.string().max(400).optional(),
+      })
+      .strict(),
+    /** Where the repository is cloned from, as the sync read it. */
+    clone: z
+      .object({
+        repositoryIdentity: z.object({
+          cloneUrls: z.array(z.string().trim().min(1).max(2_000)).min(1).max(4),
+          source: z
+            .object({
+              repository: z.string().min(1).max(240),
+              cloneUrls: z
+                .array(z.string().trim().min(1).max(2_000))
+                .min(1)
+                .max(4),
+            })
+            .optional(),
+        }),
+        headRef: z.string().trim().min(1).max(400).optional(),
+      })
+      .strict(),
+    promptOverride: z.string().min(1).max(1_048_576).optional(),
+    /**
+     * The review policy's instructions for this pull request (#986), which
+     * fill `{{review.policy}}`: the window keeps the policy.
+     */
+    reviewPolicy: z.string().max(65_536).optional(),
+    /** The review bot starts it, not the user (#987). */
+    bot: z.literal(true).optional(),
+  })
+  .strict();
+export type DeckReviewHandoffStart = z.infer<
+  typeof deckReviewHandoffStartSchema
+>;
+
+/**
  * Why the start route refused a start, beside the tool's reason (#819).
  * `branchExists`: the branch Ajour asked for already exists, so the window
  * looks for the item's listed thread to offer for linking. `setting`: the
@@ -368,6 +519,11 @@ export const handoffStartRouteSchema = z
  */
 export const handoffStartRefusalSchema = z.object({
   error: z.string(),
+  /**
+   * A review handoff needs the user's clone of the repository first
+   * (#984): the window offers to choose it.
+   */
+  cloneNotChosen: z.literal(true).optional(),
   branchExists: z.literal(true).optional(),
   setting: z
     .object({
@@ -409,6 +565,21 @@ export const handoffToolConnectionSchema = z
   .default("none");
 export type Handoff = z.infer<typeof handoffRecordSchema>;
 export type HandoffState = z.infer<typeof handoffStateSchema>;
+
+/**
+ * Whether a handoff's thread may still run: its tool works or waits on the
+ * user, never reports its state, or can't be read now. A review bot run in
+ * one of these states still takes its comments and its verdict, and holds
+ * its repository against a second run (#988).
+ */
+export function handoffMayRun(state: HandoffState): boolean {
+  return (
+    state === "working" ||
+    state === "needs-you" ||
+    state === "started" ||
+    state === "unknown"
+  );
+}
 
 /**
  * What a handoff tool can do, in the order the plugin's page lists them:
@@ -504,6 +675,8 @@ export function handoffCapabilitySchema<
   return z
     .object({
       promptTemplate: handoffTemplateSchema.optional(),
+      /** The plugin's Review prompt, for a pull request's review (#983). */
+      reviewPromptTemplate: reviewTemplateSchema.optional(),
       tools: z
         .array(
           z

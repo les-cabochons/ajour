@@ -19,6 +19,17 @@ export type PullRequestReason =
   | "new-comment"
   | "manual";
 
+/** Why a pull request is on the user's plate, as Deck says it. */
+export const PULL_REQUEST_REASON_LABELS: Record<PullRequestReason, string> = {
+  "review-requested": "Review requested",
+  "changes-requested": "New commits after your change request",
+  "new-reply": "New reply",
+  mentioned: "You were mentioned",
+  "new-review": "New review",
+  "new-comment": "New comment",
+  manual: "On your plate",
+};
+
 /** Sync facts contain no description, patches, or comment bodies. */
 export interface LocalPullRequest {
   _id: string;

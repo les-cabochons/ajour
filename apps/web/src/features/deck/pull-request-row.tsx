@@ -17,6 +17,7 @@ import type { DeckStackRow } from "@/domain/deck/stacks";
 import {
   isPullRequestReturned,
   isPullRequestSnoozed,
+  PULL_REQUEST_REASON_LABELS,
   type LocalPullRequest,
   type PullRequestReason,
 } from "@/domain/pull-requests/pull-request-lifecycle";
@@ -33,15 +34,7 @@ import { getShortcutPlatform } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { CheckMark } from "./status-view";
 
-export const reasonLabels: Record<PullRequestReason, string> = {
-  "review-requested": "Review requested",
-  "changes-requested": "New commits after your change request",
-  "new-reply": "New reply",
-  mentioned: "You were mentioned",
-  "new-review": "New review",
-  "new-comment": "New comment",
-  manual: "On your plate",
-};
+export const reasonLabels = PULL_REQUEST_REASON_LABELS;
 
 /** The sidebar's one-line reasons. "On your plate" needs no label there. */
 const shortReasonLabels: Record<PullRequestReason, string | undefined> = {
@@ -131,6 +124,7 @@ export function PullRequestRow({
   showConnection = false,
   selected = false,
   stack,
+  botReviewed = false,
 }: {
   item: LocalPullRequest;
   now: number;
@@ -139,6 +133,8 @@ export function PullRequestRow({
   selected?: boolean;
   /** Its place in its stack, which Deck's list shows as "Stack 2/3" (#788). */
   stack?: DeckStackRow;
+  /** The review bot reviewed it (#987). */
+  botReviewed?: boolean;
 }) {
   const navigate = useNavigate();
   // The list row's name is its title; its columns read as its description.
@@ -222,6 +218,7 @@ export function PullRequestRow({
         </>
       ) : (
         <ListCells
+          botReviewed={botReviewed}
           descriptionId={descriptionId}
           item={item}
           now={now}
@@ -282,6 +279,7 @@ const SHOWN_LABELS = 2;
  * labels, why it's listed, its checks, its size and how long it waited.
  */
 function ListCells({
+  botReviewed,
   descriptionId,
   item,
   now,
@@ -289,6 +287,7 @@ function ListCells({
   showConnection,
   stack,
 }: {
+  botReviewed: boolean;
   descriptionId: string;
   item: LocalPullRequest;
   now: number;
@@ -327,6 +326,7 @@ function ListCells({
           </span>
         ) : null}
         {facts.draft ? <Chip>Draft</Chip> : null}
+        {botReviewed ? <Chip>Bot reviewed</Chip> : null}
         <span className="deck-list-ref">
           {facts.repository} #{facts.number}
           {stack ? ` · Stack ${stack.index}/${stack.size}` : ""}
@@ -378,6 +378,7 @@ function ListCells({
           stack ? `Stack ${stack.index} of ${stack.size}` : "",
           returned ? "Returned" : "",
           facts.draft ? "Draft" : "",
+          botReviewed ? "Bot reviewed" : "",
           labels.length
             ? `Labels: ${labels.map((label) => label.name).join(", ")}`
             : "",
