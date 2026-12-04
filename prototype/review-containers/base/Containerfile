@@ -1,0 +1,16 @@
+# Ajour's review base image. Toolchains are not in it: mise installs the
+# versions the repository declares when the container starts, through the
+# proxy. Never the repository's own Dockerfile or devcontainer.
+FROM docker.io/library/debian:bookworm-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl git xz-utils unzip libicu72 \
+ && rm -rf /var/lib/apt/lists/*
+ARG MISE_VERSION=v2026.12.2
+RUN curl -fsSL "https://github.com/jdx/mise/releases/download/${MISE_VERSION}/mise-${MISE_VERSION}-linux-x64" -o /usr/local/bin/mise \
+ && chmod +x /usr/local/bin/mise
+RUN useradd -m -u 1000 review && mkdir /work && chown review /work
+USER review
+ENV MISE_DATA_DIR=/home/review/.local/share/mise \
+    PATH=/home/review/.local/share/mise/shims:$PATH \
+    MISE_YES=1 MISE_TRUSTED_CONFIG_PATHS=/work
+WORKDIR /work

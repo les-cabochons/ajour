@@ -1,0 +1,1 @@
+{ "mcpServers": { "sandbox": { "type": "stdio", "command": "node", "args": ["C:/Users/alext/.t3/worktrees/harday/t3-6b9f2d82-ad76fee0d3678e3e/prototype/review-containers/review-mcp.mjs"] } } }
