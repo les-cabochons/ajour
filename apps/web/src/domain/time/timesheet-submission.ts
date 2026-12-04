@@ -146,6 +146,14 @@ function groupByTask(entries: DescribedEntry[]) {
   return groups;
 }
 
+/** True when a task's negative entries take its time back to exactly 0:00. */
+function cancelsOut(group: DescribedEntry[]) {
+  return (
+    group.some((item) => item.entry.durationMs < 0) &&
+    group.reduce((sum, item) => sum + item.entry.durationMs, 0) === 0
+  );
+}
+
 function compareLines(left: SubmitLine, right: SubmitLine) {
   return (
     (left.projectName ?? "").localeCompare(right.projectName ?? "") ||
@@ -161,7 +169,9 @@ function compareLines(left: SubmitLine, right: SubmitLine) {
  * - "task": one section, a line per task for the whole week.
  *
  * Days keep the week order and skip days without entries. Within a day,
- * entries keep the Day view order (oldest committed first).
+ * entries keep the Day view order (oldest committed first). A task whose
+ * negative entries cancel its time to 0:00 gets no line: there is nothing
+ * to enter for it.
  */
 export function groupSubmitLines({
   entries,
@@ -184,6 +194,7 @@ export function groupSubmitLines({
 
   if (groupBy === "task") {
     const lines = [...groupByTask(described)]
+      .filter(([, group]) => !cancelsOut(group))
       .map(([taskKey, group]) => toLine(taskKey, group))
       .sort(compareLines);
     return lines.length > 0 ? [{ key: "week", lines }] : [];
@@ -196,9 +207,11 @@ export function groupSubmitLines({
     const lines =
       groupBy === "day"
         ? dayEntries.map((item) => toLine(item.entry._id, [item]))
-        : [...groupByTask(dayEntries)].map(([taskKey, group]) =>
-            toLine(`${localDate}::${taskKey}`, group),
-          );
+        : [...groupByTask(dayEntries)]
+            .filter(([, group]) => !cancelsOut(group))
+            .map(([taskKey, group]) =>
+              toLine(`${localDate}::${taskKey}`, group),
+            );
     return lines.length > 0 ? [{ key: localDate, localDate, lines }] : [];
   });
 }

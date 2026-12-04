@@ -424,6 +424,17 @@ function createReader(
       ? record.copies[syncKey]
       : undefined;
     const values = entry ? valuesOf(entry) : undefined;
+    // A negative entry, a correction, never goes there. One sent before it
+    // turned negative keeps its copy there as it was: no delete, no change.
+    if (
+      copy &&
+      entry &&
+      !values &&
+      entry.countingSince === undefined &&
+      entry.durationMs < 0
+    ) {
+      return undefined;
+    }
     const known = copy ? { remoteId: copy.remoteId, agreed: copy.agreed } : {};
     if (values) {
       // An entry taken from there, whose copy went with Time entries off,

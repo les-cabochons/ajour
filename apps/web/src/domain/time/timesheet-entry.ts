@@ -170,9 +170,8 @@ export function normalizeTimesheetEntry(
       ? { timeSyncRemoteId }
       : {}),
     // A broken exact time reads as none: the rounded time is then exact.
-    ...(typeof exactDurationMs === "number" &&
-    Number.isFinite(exactDurationMs) &&
-    exactDurationMs >= 0
+    // A negative entry, a correction, keeps a negative exact time.
+    ...(typeof exactDurationMs === "number" && Number.isFinite(exactDurationMs)
       ? { exactDurationMs }
       : {}),
     ...(durationTyped === true ? { durationTyped } : {}),

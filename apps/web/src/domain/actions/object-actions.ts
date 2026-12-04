@@ -147,6 +147,11 @@ export interface TimeEntryActionOptions {
    * week; the rest are disabled with this reason.
    */
   lockedReason?: string;
+  /**
+   * Set for a negative entry (`isNegativeEntry`). Continue starts a new entry
+   * rather than counting on the correction, so it reads Start.
+   */
+  isNegative?: boolean;
 }
 
 const STOP_RUNNING_FIRST = "Stop the running entry first";
@@ -177,7 +182,7 @@ export function getTimeEntryActions(
       ? { id: "stop", label: "Stop", group: "open" }
       : {
           id: "continue",
-          label: "Continue",
+          label: options.isNegative ? "Start" : "Continue",
           group: "open",
           // Editors save the draft before continuing, so an invalid draft blocks it.
           disabledReason: options.invalidDraftReason,

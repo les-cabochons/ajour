@@ -1,8 +1,8 @@
 import { isValidLocalDate } from "@/domain/time/local-date";
 import {
-  ENTRY_DURATION_LIMIT,
   formatDurationHoursInput,
-  readDurationInput,
+  NEGATIVE_ENTRY_OFF_ERROR,
+  readEntryDurationInput,
 } from "@/domain/time/duration";
 
 export interface TimeEntryEditorFields {
@@ -72,6 +72,9 @@ export const START_OR_ENTER_HOURS_HINT = "Enter hours, or press Start";
 export const START_STOPS_RUNNING_HINT =
   "Enter hours, or press Start. Start stops the running entry.";
 const NON_POSITIVE_DURATION_ERROR = "Enter a positive duration";
+/** Negative entries are on, but the running entry counts up from what it shows. */
+export const RUNNING_ENTRY_NEGATIVE_ERROR =
+  "A running entry can't go below 0:00. Stop it, then add a negative entry.";
 
 /** Seeds the draft shared by every entry editor host. */
 export function createTimeEntryEditorFields(
@@ -104,6 +107,11 @@ export function evaluateTimeEntryEditor(
     original?: TimeEntryValues;
     allowEmptyDuration?: boolean;
     isRunning?: boolean;
+    /**
+     * The user's Negative entries setting: hours may start with "-" to save
+     * a negative entry, a correction. Never for the running entry.
+     */
+    allowNegative?: boolean;
     prefill?: TimeEntryEditorFields;
     /**
      * Why entries on a day cannot change, from `getDateLockReason`. A draft on
@@ -113,6 +121,7 @@ export function evaluateTimeEntryEditor(
   } = {},
 ): TimeEntryEditorState {
   const { original, isRunning = false, prefill } = options;
+  const allowNegative = options.allowNegative === true && !isRunning;
   const unchangedDuration =
     original !== undefined &&
     fields.durationHours === formatDurationHoursInput(original.durationMs);
@@ -121,7 +130,7 @@ export function evaluateTimeEntryEditor(
     unchangedDuration ||
     (options.allowEmptyDuration && !fields.durationHours.trim())
       ? null
-      : readDurationInput(fields.durationHours, ENTRY_DURATION_LIMIT);
+      : readEntryDurationInput(fields.durationHours, { allowNegative });
   const durationMs = unchangedDuration
     ? original.durationMs
     : typedDuration === null
@@ -155,7 +164,10 @@ export function evaluateTimeEntryEditor(
   // its note and task editable.
   const canSave =
     durationMs !== null &&
-    (durationMs > 0 || unchangedDuration || (isRunning && durationMs === 0)) &&
+    (durationMs > 0 ||
+      (allowNegative && durationMs < 0) ||
+      unchangedDuration ||
+      (isRunning && durationMs === 0)) &&
     dateError === null;
   return {
     isNew: !original,
@@ -179,12 +191,12 @@ export function evaluateTimeEntryEditor(
     isTimerMode: !original && durationMs === 0,
     durationError:
       typedDuration && !typedDuration.ok
-        ? typedDuration.error
-        : original &&
-            !isRunning &&
-            !unchangedDuration &&
-            durationMs !== null &&
-            durationMs <= 0
+        ? isRunning &&
+          options.allowNegative === true &&
+          typedDuration.error === NEGATIVE_ENTRY_OFF_ERROR
+          ? RUNNING_ENTRY_NEGATIVE_ERROR
+          : typedDuration.error
+        : original && !isRunning && !unchangedDuration && durationMs === 0
           ? NON_POSITIVE_DURATION_ERROR
           : null,
     dateError,
@@ -201,7 +213,7 @@ export function evaluateTimeEntryEditor(
 export type TimeEntryPrimaryAction =
   | { kind: "start"; label: "Start" | "Start today" }
   | { kind: "create"; label: "Create entry" }
-  | { kind: "continue"; label: "Continue" | "Start today" }
+  | { kind: "continue"; label: "Continue" | "Start" | "Start today" }
   | { kind: "save"; label: "Save" };
 
 /**
@@ -222,9 +234,15 @@ export function getTimeEntryPrimaryAction(
       ? { kind: "start", label: onAnotherDay ? "Start today" : "Start" }
       : { kind: "create", label: "Create entry" };
   }
-  return editor.hasChanges
-    ? { kind: "save", label: "Save" }
-    : { kind: "continue", label: onAnotherDay ? "Start today" : "Continue" };
+  if (editor.hasChanges) {
+    return { kind: "save", label: "Save" };
+  }
+  // A negative entry, a correction, is left as is: a new entry starts.
+  const negative = editor.durationMs !== null && editor.durationMs < 0;
+  return {
+    kind: "continue",
+    label: onAnotherDay ? "Start today" : negative ? "Start" : "Continue",
+  };
 }
 
 /**

@@ -463,6 +463,19 @@ export function SettingsGeneralPage() {
               }
             />
           </SettingRow>
+          <SettingRow
+            label="Negative entries"
+            labelFor="allow-negative-entries"
+            description="Type hours with a minus, such as -1:30, to save a correction that takes time off its day."
+          >
+            <Switch
+              id="allow-negative-entries"
+              checked={preferences.allowNegativeEntries === true}
+              onCheckedChange={(checked) =>
+                localStore.setUserPreferences({ allowNegativeEntries: checked })
+              }
+            />
+          </SettingRow>
         </AppPanel>
       </section>
 

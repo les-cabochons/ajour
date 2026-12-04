@@ -156,6 +156,31 @@ describe("submit lines", () => {
     ]);
   });
 
+  it("gives no line to a task whose negative entry cancels its time", () => {
+    const corrected = [
+      entry("mon-dev", { localDate: "2026-10-05", durationMs: 2 * HOUR }),
+      entry("mon-fix", { localDate: "2026-10-05", durationMs: -2 * HOUR }),
+      entry("mon-review", { localDate: "2026-10-05", taskId: "review" }),
+      entry("tue-fix", { localDate: "2026-10-06", durationMs: -HOUR }),
+    ];
+    const lines = (groupBy: "day-task" | "day" | "task") =>
+      groupSubmitLines({ entries: corrected, groupBy, projects, weekDates })
+        .flatMap((section) => section.lines)
+        .map((line) => [line.entryIds, line.durationMs]);
+
+    expect(lines("day-task")).toEqual([
+      [["mon-review"], HOUR],
+      // Less than nothing still shows: it is a correction to enter.
+      [["tue-fix"], -HOUR],
+    ]);
+    expect(lines("task")).toEqual([
+      [["mon-review"], HOUR],
+      [["mon-dev", "mon-fix", "tue-fix"], -HOUR],
+    ]);
+    // By Day, each entry keeps its own line, the correction too.
+    expect(lines("day")).toHaveLength(4);
+  });
+
   it("leaves project and task empty instead of inventing names", () => {
     const sections = groupSubmitLines({
       entries: [

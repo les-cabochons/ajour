@@ -66,6 +66,16 @@ describe("roundEntryDuration", () => {
   it("keeps 0 at 0, so the minimum never makes time out of nothing", () => {
     expect(roundEntryDuration(0, rule("up", 15, 60))).toBe(0);
   });
+
+  it("rounds a negative time's size and keeps its sign, with no minimum", () => {
+    expect(roundEntryDuration(-7 * MINUTE, rule("up", 15, 30))).toBe(
+      -15 * MINUTE,
+    );
+    expect(roundEntryDuration(-7 * MINUTE, rule("down", 15, 30))).toBe(0);
+    expect(roundEntryDuration(-90 * MINUTE, rule("nearest", 1))).toBe(
+      -90 * MINUTE,
+    );
+  });
 });
 
 describe("the presets", () => {

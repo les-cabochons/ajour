@@ -9,7 +9,11 @@ import {
   formatDecimalHours,
   parseHoursInput,
   PLANNED_HOURS_LIMIT,
+  NEGATIVE_ENTRY_OFF_ERROR,
+  formatClockDuration,
+  formatDurationHoursInput,
   readDurationInput,
+  readEntryDurationInput,
   toDecimalHours,
 } from "@/domain/time/duration";
 
@@ -204,5 +208,45 @@ describe("filterPastedHours", () => {
     expect(filterPastedHours("2 hours")).toBe("2 hours");
     expect(filterPastedHours("-1")).toBe("-1");
     expect(filterPastedHours("xyz")).toBe("");
+  });
+});
+
+describe("negative entries", () => {
+  const HOUR = 60 * 60_000;
+
+  it("shows a negative duration with its sign everywhere hours show", () => {
+    expect(formatClockDuration(-1.5 * HOUR)).toBe("-1:30");
+    expect(formatDurationHoursInput(-1.5 * HOUR)).toBe("-1:30");
+    expect(formatCompactDuration(-1.5 * HOUR)).toBe("-1h30");
+    expect(formatCompactDuration(-45 * 60_000)).toBe("-45m");
+    expect(toDecimalHours(-1.5 * HOUR)).toBe(-1.5);
+    expect(formatDecimalHours(-1.25 * HOUR)).toBe("-1,25");
+  });
+
+  it("drops the sign of a negative time that rounds to 0:00", () => {
+    expect(formatClockDuration(-20_000)).toBe("0:00");
+    expect(toDecimalHours(-20_000)).toBe(0);
+  });
+
+  it("reads a leading minus only while negative entries are on", () => {
+    expect(readEntryDurationInput("-1:30", { allowNegative: true })).toEqual({
+      ok: true,
+      durationMs: -1.5 * HOUR,
+    });
+    expect(readEntryDurationInput("-1:30")).toEqual({
+      ok: false,
+      error: NEGATIVE_ENTRY_OFF_ERROR,
+    });
+    expect(readEntryDurationInput("-abc")).toEqual({
+      ok: false,
+      error: DURATION_FORMAT_ERROR,
+    });
+  });
+
+  it("limits a negative entry's size to 24:00", () => {
+    expect(readEntryDurationInput("-25", { allowNegative: true })).toEqual({
+      ok: false,
+      error: ENTRY_DURATION_LIMIT.error,
+    });
   });
 });

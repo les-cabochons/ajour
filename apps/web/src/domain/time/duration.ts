@@ -1,26 +1,32 @@
 const MS_PER_MINUTE = 60_000;
 const MS_PER_HOUR = 60 * MS_PER_MINUTE;
 
+/**
+ * A duration rounded to the minute, split into its sign and its size. A
+ * negative entry, a correction, keeps its "-"; a time that rounds to 0 has none.
+ */
 function getRoundedDurationParts(durationMs: number) {
-  const totalMinutes = Math.max(0, Math.round(durationMs / MS_PER_MINUTE));
+  const totalMinutes = Math.round(Math.abs(durationMs) / MS_PER_MINUTE);
   return {
+    sign: durationMs < 0 && totalMinutes > 0 ? "-" : "",
     hours: Math.floor(totalMinutes / 60),
     minutes: totalMinutes % 60,
   };
 }
 
 export function formatClockDuration(durationMs: number): string {
-  const { hours, minutes } = getRoundedDurationParts(durationMs);
-  return `${hours}:${String(minutes).padStart(2, "0")}`;
+  const { sign, hours, minutes } = getRoundedDurationParts(durationMs);
+  return `${sign}${hours}:${String(minutes).padStart(2, "0")}`;
 }
 
 /** "h:mm:ss", rounded to the second. */
 function formatClockDurationWithSeconds(durationMs: number): string {
-  const totalSeconds = Math.max(0, Math.round(durationMs / 1000));
+  const totalSeconds = Math.round(Math.abs(durationMs) / 1000);
+  const sign = durationMs < 0 && totalSeconds > 0 ? "-" : "";
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const seconds = totalSeconds % 60;
-  return `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  return `${sign}${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
 /**
@@ -48,10 +54,10 @@ export function formatChangedClockDurations(
  * "45m". Rounds to the minute like `formatClockDuration`.
  */
 export function formatCompactDuration(durationMs: number): string {
-  const { hours, minutes } = getRoundedDurationParts(durationMs);
-  if (hours === 0) return `${minutes}m`;
-  if (minutes === 0) return `${hours}h`;
-  return `${hours}h${String(minutes).padStart(2, "0")}`;
+  const { sign, hours, minutes } = getRoundedDurationParts(durationMs);
+  if (hours === 0) return `${sign}${minutes}m`;
+  if (minutes === 0) return `${sign}${hours}h`;
+  return `${sign}${hours}h${String(minutes).padStart(2, "0")}`;
 }
 
 /**
@@ -60,8 +66,9 @@ export function formatCompactDuration(durationMs: number): string {
  * number `formatDecimalHours` writes, for agent tools.
  */
 export function toDecimalHours(durationMs: number): number {
-  const { hours, minutes } = getRoundedDurationParts(durationMs);
-  return Number((hours + minutes / 60).toFixed(2));
+  const { sign, hours, minutes } = getRoundedDurationParts(durationMs);
+  const size = Number((hours + minutes / 60).toFixed(2));
+  return sign ? -size : size;
 }
 
 /**
@@ -75,11 +82,12 @@ export function formatDecimalHours(durationMs: number): string {
 
 /**
  * Hours as the fields show and take them: "0:45", "8:00", "120:00", as every
- * list reads them, with no padded hour (forms council round 9).
+ * list reads them, with no padded hour (forms council round 9). A negative
+ * entry shows its sign: "-1:30".
  */
 export function formatDurationHoursInput(durationMs: number): string {
-  const { hours, minutes } = getRoundedDurationParts(durationMs);
-  return `${hours}:${String(minutes).padStart(2, "0")}`;
+  const { sign, hours, minutes } = getRoundedDurationParts(durationMs);
+  return `${sign}${hours}:${String(minutes).padStart(2, "0")}`;
 }
 
 // Decimal hours, with a point or a comma and an optional leading zero: "1.5", ",5".
@@ -165,7 +173,8 @@ const PASTED_HOURS_NOISE = /[^0-9.,:\- hourstmine]/gi;
  * keeps only what starts hours: line breaks and characters no hours contain
  * are dropped, so "abc\n7" pastes as "7" and a spreadsheet's "2:15\r\n" as
  * "2:15". The letters of "h", "hours", "m" and "min" stay, and so does "-",
- * which the hours then refuse with their message.
+ * which saves a negative entry while Negative entries is on, and is refused
+ * with a message while it is off.
  */
 export function filterPastedHours(text: string): string {
   return text
@@ -230,6 +239,33 @@ export function readDurationInput(
   }
   // No negative zero.
   return { ok: true, durationMs: durationMs === 0 ? 0 : durationMs * sign };
+}
+
+/** What an entry's Hours say to a "-" while negative entries are off. */
+export const NEGATIVE_ENTRY_OFF_ERROR =
+  "Negative hours are off. Turn on Negative entries in Settings.";
+
+/**
+ * Reads the hours typed for a time entry. With `allowNegative`, the user's
+ * Negative entries setting, a leading "-" saves a negative entry, a
+ * correction that takes time off its day; the 24:00 limit applies to its size.
+ */
+export function readEntryDurationInput(
+  value: string,
+  { allowNegative = false }: { allowNegative?: boolean } = {},
+): DurationInputResult {
+  const typed = readDurationInput(value, ENTRY_DURATION_LIMIT, {
+    signed: allowNegative,
+  });
+  if (
+    !typed.ok &&
+    !allowNegative &&
+    /^-/.test(value.trim()) &&
+    readDurationInput(value, ENTRY_DURATION_LIMIT, { signed: true }).ok
+  ) {
+    return { ok: false, error: NEGATIVE_ENTRY_OFF_ERROR };
+  }
+  return typed;
 }
 
 export function formatLocalDateFromTimestamp(timestamp: number) {
