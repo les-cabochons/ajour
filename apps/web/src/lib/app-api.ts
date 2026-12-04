@@ -143,7 +143,7 @@ import {
 } from "@ajour/shared/agent-tools";
 import {
   agentRunnerOverviewSchema,
-  agentRunSchema,
+  agentRunStartedSchema,
   agentTurnSchema,
   type AgentCliId,
   type AgentRunnerSettings,
@@ -2767,12 +2767,17 @@ export async function saveAgentTaskSettings(
   );
 }
 
+/**
+ * Starts a plugin's agent task: its run is the first turn of task chat
+ * `request.chat`, whose `agent-turn` events stream it. `mcpTurnedOn` says
+ * the start turned MCP on.
+ */
 export async function startAgentRun(request: PluginTaskRunRequest) {
   return appApiRequest(
     "startAgentRun",
     "/api/agent-runs",
     { method: "POST", body: JSON.stringify(request) },
-    agentRunSchema,
+    agentRunStartedSchema,
   );
 }
 

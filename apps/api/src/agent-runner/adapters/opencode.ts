@@ -4,7 +4,6 @@ import type {
   ConversationAdapter,
   ConversationCodec,
   ConversationEvent,
-  RunnerEvent,
   TurnImage,
 } from "../adapter.ts";
 
@@ -138,7 +137,22 @@ const opencodeConversation: ConversationAdapter = {
       env: isolatedEnv(input.baseEnv, input.workDirectory, input.token),
       files: {
         "opencode.json": configFile(
-          { ajour: ajourServer(input.ajourMcpUrl) },
+          {
+            ajour: ajourServer(input.ajourMcpUrl),
+            // A task chat's browser (#1015).
+            ...(input.playwright
+              ? {
+                  playwright: {
+                    type: "local",
+                    command: [
+                      input.playwright.command,
+                      ...input.playwright.args,
+                    ],
+                    environment: input.playwright.env,
+                  },
+                }
+              : {}),
+          },
           {
             default_agent: "ajour",
             ...(input.model ? { model: input.model } : {}),
@@ -453,10 +467,10 @@ function createAcpCodec(
 }
 
 /**
- * OpenCode `run` with the user's login and a config folder of its own.
- * Every built-in tool is denied; only the two MCP servers are allowed. The
- * token reaches the config through `{env:AJOUR_MCP_TOKEN}`. Tested with
- * 1.18.35.
+ * OpenCode with the user's login and a config folder of its own. Every
+ * built-in tool is denied; only Ajour's MCP server, and a task chat's
+ * browser, are allowed. The token reaches the config through
+ * `{env:AJOUR_MCP_TOKEN}`.
  */
 export const opencodeAdapter: AgentCliAdapter = {
   id: "opencode",
@@ -465,64 +479,6 @@ export const opencodeAdapter: AgentCliAdapter = {
 
   parseVersion(output) {
     return output.match(/\d+\.\d+\.\d+/)?.[0];
-  },
-
-  buildInvocation(input) {
-    return {
-      command: input.executable,
-      args: [
-        "run",
-        "--agent",
-        "ajour",
-        "--pure",
-        "--format",
-        "json",
-        ...(input.model ? ["--model", input.model] : []),
-        "Do the task in your instructions now.",
-      ],
-      env: isolatedEnv(input.baseEnv, input.workDirectory, input.token),
-      files: {
-        "opencode.json": configFile({
-          ajour: ajourServer(input.ajourMcpUrl),
-          playwright: {
-            type: "local",
-            command: [input.playwright.command, ...input.playwright.args],
-            environment: input.playwright.env,
-          },
-        }),
-        "prompt.md": input.prompt,
-      },
-    };
-  },
-
-  parseEvent(line): RunnerEvent | null {
-    let event: Record<string, unknown>;
-    try {
-      const parsed: unknown = JSON.parse(line);
-      if (typeof parsed !== "object" || parsed === null) return null;
-      event = parsed as Record<string, unknown>;
-    } catch {
-      return null;
-    }
-    const part = event.part as Record<string, unknown> | undefined;
-    if (event.type === "tool_use") return { kind: "tool-call" };
-    if (event.type === "text" && typeof part?.text === "string") {
-      // Each step can end with text; the runner keeps the last one.
-      return { kind: "finished", summary: part.text };
-    }
-    if (event.type === "error") {
-      const error = event.error as
-        { data?: { message?: unknown }; message?: unknown } | undefined;
-      const message = error?.data?.message ?? error?.message;
-      return {
-        kind: "failed",
-        message:
-          typeof message === "string"
-            ? message
-            : "OpenCode could not complete the task.",
-      };
-    }
-    return null;
   },
 
   conversation: opencodeConversation,

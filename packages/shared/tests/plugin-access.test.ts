@@ -439,7 +439,18 @@ describe("the access difference between two manifests", () => {
     expect(widensAccess(result)).toBe(false);
   });
 
-  it("widens access when it lists anything", () => {
+  it("doesn't widen access for a newly declared MCP tool, which no longer limits a task's chat", () => {
+    // A task's run is a task chat with a chat's tools, whatever it
+    // declares (ADR 0030).
+    expect(
+      widensAccess({
+        ...NOTHING,
+        mcpTools: [{ task: "submit-week", tool: "list_projects" }],
+      }),
+    ).toBe(false);
+  });
+
+  it("widens access when it lists anything else", () => {
     expect(
       widensAccess(
         difference(gitHubManifest, (manifest) => {

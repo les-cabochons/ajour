@@ -10,10 +10,11 @@ import {
   markReceiptUndo,
   newChat,
   sendChatMessage,
+  startedTaskChat,
   stopChatReply,
   type TimesheetChat,
 } from "./timesheet-chat";
-import { replyText } from "./turn-reply";
+import { replyText, type TurnReply } from "./turn-reply";
 
 const ids = { turnId: "t1", conversationId: "c1" };
 
@@ -195,5 +196,86 @@ describe("chatTitle", () => {
     const title = chatTitle("x".repeat(80));
     expect(title).toHaveLength(60);
     expect(title.endsWith("…")).toBe(true);
+  });
+});
+
+describe("a task chat (#1015)", () => {
+  const taskChat = () =>
+    startedTaskChat({
+      id: "chat-task",
+      title: "Enter in Workday, week of Nov 23",
+      task: {
+        pluginId: "workday",
+        taskId: "enter",
+        label: "Enter in Workday",
+        weekOf: "2026-11-23",
+        runId: "run-1",
+        sessionId: "s1",
+      },
+      opener: {
+        id: "m0",
+        text: "Enter in Workday for the week of Nov 23.",
+        note: "Turned on MCP.",
+      },
+      turnId: "t-run",
+      conversationId: "c-task",
+      now: 5,
+    });
+
+  it("opens with Ajour's message and the run's turn as the first reply", () => {
+    const chat = taskChat();
+    expect(chat).toMatchObject({
+      title: "Enter in Workday, week of Nov 23",
+      conversationId: "c-task",
+      task: { runId: "run-1", sessionId: "s1" },
+    });
+    expect(chat.entries).toEqual([
+      {
+        kind: "message",
+        id: "m0",
+        at: 5,
+        text: "Enter in Workday for the week of Nov 23.",
+        from: "ajour",
+        note: "Turned on MCP.",
+      },
+      {
+        kind: "reply",
+        id: "m0:reply",
+        at: 5,
+        turnId: "t-run",
+        reply: { kind: "asking" },
+      },
+    ]);
+    expect(chatGoing(chat)).toBe(true);
+  });
+
+  it("streams the run into its reply, and keeps its task when stored", () => {
+    let chat = taskChat();
+    for (const event of [
+      { type: "started", turnId: "t-run", conversationId: "c-task" },
+      {
+        type: "text",
+        turnId: "t-run",
+        conversationId: "c-task",
+        index: 0,
+        text: "Entered 9 lines.",
+      },
+      {
+        type: "ended",
+        turnId: "t-run",
+        conversationId: "c-task",
+        outcome: "done",
+      },
+    ] as const) {
+      chat = applyChatTurnEvent(chat, event, 9);
+    }
+    expect(chatGoing(chat)).toBe(false);
+    expect(replyText((chat.entries[1] as { reply: TurnReply }).reply)).toBe(
+      "Entered 9 lines.",
+    );
+    expect(chatForStorage(chat, 60)).toMatchObject({
+      task: { runId: "run-1" },
+      entries: [{ from: "ajour" }, { reply: { kind: "done" } }],
+    });
   });
 });

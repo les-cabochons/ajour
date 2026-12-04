@@ -3,7 +3,7 @@ import type {
   AgentCliAdapter,
   ConversationAdapter,
   ConversationEvent,
-  RunnerEvent,
+  StdioServerSpec,
 } from "../adapter.ts";
 
 type ConfigValue = string | number | boolean | string[];
@@ -47,6 +47,24 @@ function isolatedConfig(
     "mcp_servers.ajour.required": true,
     "mcp_servers.ajour.default_tools_approval_mode": "approve",
   };
+}
+
+/** A task chat's browser, as Codex config (#1015). */
+function playwrightConfig(
+  playwright: StdioServerSpec,
+): Record<string, ConfigValue> {
+  const config: Record<string, ConfigValue> = {
+    "mcp_servers.playwright.command": playwright.command,
+    "mcp_servers.playwright.args": playwright.args,
+    "mcp_servers.playwright.required": true,
+    "mcp_servers.playwright.default_tools_approval_mode": "approve",
+  };
+  for (const [name, value] of Object.entries(playwright.env)) {
+    // Codex splits override paths on dots without parsing quoted keys.
+    // The host supplies portable environment names, such as ELECTRON_RUN_AS_NODE.
+    config[`mcp_servers.playwright.env.${name}`] = value;
+  }
+  return config;
 }
 
 function configArgs(config: Record<string, ConfigValue>): string[] {
@@ -104,6 +122,7 @@ const codexConversation: ConversationAdapter = {
         "--json",
         ...configArgs({
           ...isolatedConfig(input.workDirectory, input.ajourMcpUrl),
+          ...(input.playwright ? playwrightConfig(input.playwright) : {}),
           sandbox_mode: "read-only",
         }),
         ...(input.model ? ["--model", input.model] : []),
@@ -165,7 +184,7 @@ const codexConversation: ConversationAdapter = {
 
 /**
  * Codex exec with the user's login, but no user config, skills, plugins or
- * instruction files. MCP tokens stay in the environment. Tested with 0.161.0.
+ * instruction files. MCP tokens stay in the environment.
  */
 export const codexAdapter: AgentCliAdapter = {
   id: "codex",
@@ -174,61 +193,6 @@ export const codexAdapter: AgentCliAdapter = {
 
   parseVersion(output) {
     return output.match(/\d+\.\d+\.\d+/)?.[0];
-  },
-
-  buildInvocation(input) {
-    const config: Record<string, ConfigValue> = {
-      ...isolatedConfig(input.workDirectory, input.ajourMcpUrl),
-      "mcp_servers.playwright.command": input.playwright.command,
-      "mcp_servers.playwright.args": input.playwright.args,
-      "mcp_servers.playwright.required": true,
-      "mcp_servers.playwright.default_tools_approval_mode": "approve",
-    };
-    for (const [name, value] of Object.entries(input.playwright.env)) {
-      // Codex splits override paths on dots without parsing quoted keys.
-      // The host supplies portable environment names, such as ELECTRON_RUN_AS_NODE.
-      config[`mcp_servers.playwright.env.${name}`] = value;
-    }
-    return {
-      command: input.executable,
-      args: [
-        "--no-daemon",
-        "--ask-for-approval",
-        "never",
-        "exec",
-        "--ignore-user-config",
-        "--ignore-rules",
-        "--ephemeral",
-        "--skip-git-repo-check",
-        "--sandbox",
-        "read-only",
-        "--json",
-        ...configArgs(config),
-        ...(input.model ? ["--model", input.model] : []),
-        "Do the task in your instructions now.",
-      ],
-      env: { ...input.baseEnv, AJOUR_MCP_TOKEN: input.token },
-      files: { "prompt.md": input.prompt },
-    };
-  },
-
-  parseEvent(line): RunnerEvent | null {
-    const event = parseLine(line);
-    if (event?.type === "turn.failed") {
-      return { kind: "failed", message: turnFailure(event) };
-    }
-    const item = event?.item as Record<string, unknown> | undefined;
-    if (event?.type === "item.started" && item?.type === "mcp_tool_call") {
-      return { kind: "tool-call" };
-    }
-    if (
-      event?.type === "item.completed" &&
-      item?.type === "agent_message" &&
-      typeof item.text === "string"
-    ) {
-      return { kind: "finished", summary: item.text };
-    }
-    return null;
   },
 
   conversation: codexConversation,

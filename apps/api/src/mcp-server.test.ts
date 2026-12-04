@@ -1886,7 +1886,7 @@ describe("wide events on stdout", () => {
   });
 });
 
-describe("an agent task's declared tools", () => {
+describe("a task chat's tools (#1015)", () => {
   type McpMessage = { method: string; params?: unknown };
   /** A JSON-RPC result as the fake CLI reports it, or the replies of a batch. */
   type McpResult = {
@@ -1949,8 +1949,8 @@ describe("an agent task's declared tools", () => {
   /**
    * Starts the API with the plugin and the fake CLI as Claude Code, turns MCP
    * on with a fake window that answers `list_projects`, and runs the task,
-   * whose CLI sends `requests` to Ajour's MCP server. Resolves with what each
-   * request got, once the run ended.
+   * whose task chat's first turn sends `requests` to Ajour's MCP server.
+   * Resolves with what each request got, once the run ended.
    */
   async function runTask(
     task: { apiVersion: 3 | 4; tools?: string[] },
@@ -1979,9 +1979,14 @@ describe("an agent task's declared tools", () => {
       agentCliPath: bin,
       agentCliAdapters: [
         fakeCliAdapter(
-          [...requests.map((request) => ({ mcp: request })), { exit: 0 }],
           report,
           () => mcpUrl,
+          () => [
+            { readTurn: true },
+            ...requests.map((request) => ({ mcp: request })),
+            { result: true },
+            { readTurn: true },
+          ],
         ),
       ],
     });
@@ -2037,7 +2042,7 @@ describe("an agent task's declared tools", () => {
     (reply as McpResult).result.tools!.map((tool) => tool.name).sort();
 
   it(
-    "lists only the tools an API 4 task declares, with the session tools",
+    "lists every data tool and the session tools, whatever the task declares, and no log tools",
     { timeout: 20_000 },
     async () => {
       const { replies } = await runTask(
@@ -2046,159 +2051,48 @@ describe("an agent task's declared tools", () => {
       );
 
       expect(replies).toHaveLength(1);
-      expect(toolNames(replies[0]!.reply)).toEqual(
-        ["get_week_status", "list_projects", ...SESSION_TOOLS].sort(),
-      );
-    },
-  );
-
-  it(
-    "lists delete, discard and undo only when an API 4 task declares them",
-    { timeout: 20_000 },
-    async () => {
-      const { replies } = await runTask(
-        { apiVersion: 4, tools: ["list_projects", "delete_entries"] },
-        [{ method: "tools/list" }],
-      );
-
       const names = toolNames(replies[0]!.reply);
-      expect(names).toContain("delete_entries");
-      expect(names).not.toContain("discard_timer");
-      expect(names).not.toContain("undo");
+      expect(names).toEqual(
+        expect.arrayContaining([
+          ...SESSION_TOOLS,
+          "list_projects",
+          "get_week_status",
+          "delete_entries",
+          "continue_entry",
+          "get_week_lines",
+          "get_running_timer",
+        ]),
+      );
+      expect(names).not.toContain("find_log_events");
+      expect(names).not.toContain("get_log_trace");
     },
   );
 
   it(
-    "lists continue_entry only when an API 4 task declares it",
-    { timeout: 20_000 },
-    async () => {
-      const declared = await runTask(
-        { apiVersion: 4, tools: ["list_projects", "continue_entry"] },
-        [{ method: "tools/list" }],
-      );
-      expect(toolNames(declared.replies[0]!.reply)).toContain("continue_entry");
-
-      const undeclared = await runTask(
-        { apiVersion: 4, tools: ["list_projects", "start_timer"] },
-        [{ method: "tools/list" }],
-      );
-      expect(toolNames(undeclared.replies[0]!.reply)).not.toContain(
-        "continue_entry",
-      );
-    },
-  );
-
-  it(
-    "lists get_week_lines only when an API 4 task declares it",
-    { timeout: 20_000 },
-    async () => {
-      const declared = await runTask(
-        { apiVersion: 4, tools: ["get_week_lines"] },
-        [{ method: "tools/list" }],
-      );
-      const undeclared = await runTask(
-        { apiVersion: 4, tools: ["get_week_changes"] },
-        [{ method: "tools/list" }],
-      );
-
-      expect(toolNames(declared.replies[0]!.reply)).toContain("get_week_lines");
-      expect(toolNames(undeclared.replies[0]!.reply)).not.toContain(
-        "get_week_lines",
-      );
-    },
-  );
-
-  it(
-    "lets the run call a tool its task declares, and refuses any other",
+    "lets the run call a data tool its task doesn't declare",
     { timeout: 20_000 },
     async () => {
       const { replies, logged } = await runTask(
-        { apiVersion: 4, tools: ["list_projects"] },
+        { apiVersion: 4, tools: ["get_week_status"] },
         [
           {
             method: "tools/call",
             params: { name: "list_projects", arguments: {} },
           },
-          {
-            method: "tools/call",
-            params: { name: "get_running_timer", arguments: {} },
-          },
         ],
       );
 
-      const [declared, other] = replies;
-      expect((declared!.reply as McpResult).result.structuredContent).toEqual(
+      expect((replies[0]!.reply as McpResult).result.structuredContent).toEqual(
         acmeProjects,
       );
-      expect((other!.reply as McpResult).result).toEqual({
-        content: [
-          {
-            type: "text",
-            text: "This agent task doesn't declare the tool get_running_timer, so Ajour refuses it. Use only the tools that tools/list returns.",
-          },
-        ],
-        isError: true,
-      });
       expect(
         logged
           .filter((event) => event.name === "agent_tool.call")
           .map((event) => ({
-            kind: event.kind,
             tool: event.agent_tool?.name,
             outcome: event.outcome,
-            reason: event.outcome_reason,
           })),
-      ).toEqual([
-        {
-          kind: "request",
-          tool: "list_projects",
-          outcome: "ok",
-          reason: undefined,
-        },
-        {
-          kind: "request",
-          tool: "get_running_timer",
-          outcome: "refused",
-          reason: "tool_not_declared",
-        },
-      ]);
-    },
-  );
-
-  it(
-    "refuses an undeclared tool inside a batch, and runs the declared one",
-    { timeout: 20_000 },
-    async () => {
-      const { replies } = await runTask(
-        { apiVersion: 4, tools: ["list_projects"] },
-        [
-          [
-            {
-              method: "tools/call",
-              params: { name: "list_projects", arguments: {} },
-            },
-            {
-              method: "tools/call",
-              params: { name: "stop_timer", arguments: {} },
-            },
-          ],
-        ],
-      );
-
-      const byId = new Map(
-        (replies[0]!.reply as McpResult[]).map((reply) => [reply.id, reply]),
-      );
-      expect(byId.get(1)!.result.structuredContent).toEqual(acmeProjects);
-      expect(byId.get(2)!.result).toMatchObject({
-        isError: true,
-        content: [
-          {
-            text: expect.stringContaining(
-              "doesn't declare the tool stop_timer",
-            ),
-          },
-        ],
-      });
+      ).toEqual([{ tool: "list_projects", outcome: "ok" }]);
     },
   );
 

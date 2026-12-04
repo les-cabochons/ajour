@@ -413,7 +413,11 @@ function handoffConnectionsAdded(
   return tools.length ? { handoffConnections: tools } : {};
 }
 
-/** Whether an update needs the user's consent before it runs. */
+/**
+ * Whether an update needs the user's consent before it runs. A newly
+ * declared MCP tool doesn't: a task's run is a task chat with a chat's
+ * tools, whatever it declares (ADR 0030). A changed prompt still does.
+ */
 export function widensAccess(difference: PluginAccessDifference) {
   return (
     difference.undeclaredCommands ||
@@ -429,7 +433,6 @@ export function widensAccess(difference: PluginAccessDifference) {
       difference.commands ?? [],
       difference.openSchemes ?? [],
       difference.handoffConnections ?? [],
-      difference.mcpTools,
       difference.agentPrompts,
       difference.alwaysOnAccess,
       difference.accessOperations,

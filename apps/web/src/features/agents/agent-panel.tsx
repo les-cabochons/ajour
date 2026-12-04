@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type DragEvent,
@@ -21,12 +22,11 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { closeUndoToast } from "@/components/ui/toast";
-import { chatGoing } from "@/domain/agents/timesheet-chat";
+import { chatGoing, taskChatState } from "@/domain/agents/timesheet-chat";
 import { getWeekOf } from "@/domain/time/local-date";
 import { undoRefusalMessage } from "@/features/feedback/undo-refusal";
 import { SettingsLink } from "@/features/settings/settings-link";
 import { refreshAgentRunner, useAgentRunner } from "@/lib/agent-runner";
-import { startAgentRun } from "@/lib/app-api";
 import { localStore } from "@/lib/local-store";
 import {
   HOME_DRAFT,
@@ -36,6 +36,7 @@ import {
   markTimesheetReceiptUndo,
   openTimesheetChat,
   sendTimesheetMessage,
+  startTaskChat,
   stopTimesheetChat,
   useTimesheetChats,
 } from "@/lib/timesheet-chats";
@@ -45,7 +46,7 @@ import { AGENT_RUN_GOING_REASON, isAgentRunGoing } from "./agent-task-buttons";
 import { AgentChatView } from "./agent-chat-view";
 import { AgentComposer, type ComposerHandle } from "./agent-composer";
 import { AgentPanelHome } from "./agent-panel-home";
-import type { SessionActions } from "./agent-session-cards";
+import { TaskChatMark, type SessionActions } from "./agent-session-cards";
 
 /*
  * The agent panel (see "Agent panel" in docs/agents/ux-spec.md): a chat
@@ -103,6 +104,7 @@ function PanelHeader({
   title,
   renderTitle,
   chats,
+  snapshot,
   openId,
   onClose,
   onNewChat,
@@ -110,6 +112,7 @@ function PanelHeader({
   title: string;
   renderTitle(children: ReactNode): ReactNode;
   chats: ReturnType<typeof useTimesheetChats>["chats"];
+  snapshot: AgentsSnapshot | null;
   openId: string | null;
   onClose(): void;
   onNewChat(): void;
@@ -136,6 +139,9 @@ function PanelHeader({
                 aria-current={chat.id === openId ? "true" : undefined}
                 onClick={() => openTimesheetChat(chat.id)}
               >
+                {chat.task ? (
+                  <TaskChatMark state={taskChatState(chat, snapshot)} dot />
+                ) : null}
                 <span className="truncate">
                   {chat.title || "Untitled chat"}
                 </span>
@@ -185,6 +191,12 @@ function PanelContent({
   const [startingTask, setStartingTask] = useState(false);
   const chat = chats.find((candidate) => candidate.id === openId);
   const weekOf = getWeekOf(shownDate);
+  // A task chat's run shows in its chat, not on the home or in another chat.
+  const shownInChats = useMemo(
+    () =>
+      new Set(chats.flatMap((candidate) => candidate.task?.sessionId ?? [])),
+    [chats],
+  );
   const draftKey = chat?.id ?? HOME_DRAFT;
   const going = chat ? chatGoing(chat) : false;
 
@@ -225,11 +237,8 @@ function PanelContent({
     setTaskError(null);
     setStartingTask(true);
     try {
-      await startAgentRun({
-        pluginId: task.pluginId,
-        taskId: task.taskId,
-        weekOf,
-      });
+      // The run is a chat, which opens.
+      await startTaskChat(task, weekOf);
       await refreshAgentRunner();
     } catch (cause) {
       setTaskError(cause instanceof Error ? cause.message : "Unknown error");
@@ -286,6 +295,7 @@ function PanelContent({
         title={chat?.title || "Agent"}
         renderTitle={renderTitle}
         chats={chats}
+        snapshot={snapshot}
         openId={openId}
         onClose={onClose}
         onNewChat={newChat}
@@ -296,6 +306,7 @@ function PanelContent({
             chat={chat}
             snapshot={snapshot}
             actions={actions}
+            shownInChats={shownInChats}
             going={going}
             sentImages={sentImages}
             onFollowUp={(text) =>
@@ -311,6 +322,7 @@ function PanelContent({
             weekOf={weekOf}
             snapshot={snapshot}
             actions={actions}
+            shownInChats={shownInChats}
             chats={chats}
             tasks={tasks}
             {...(tasksBlocked ? { tasksBlocked } : {})}

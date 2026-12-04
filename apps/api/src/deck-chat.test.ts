@@ -202,9 +202,7 @@ async function startChatApi(
     developmentPluginDirectories: [await createCodeHostPlugin(root)],
     deckGuideRuntime: guideRuntime,
     agentCliPath: bin,
-    agentCliAdapters: [
-      fakeCliAdapter([{ exit: 0 }], report, () => mcpUrl, conversation),
-    ],
+    agentCliAdapters: [fakeCliAdapter(report, () => mcpUrl, conversation)],
     ...options,
   });
   stops.push(api.stop);

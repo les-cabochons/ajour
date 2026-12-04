@@ -133,13 +133,12 @@ interface Launch {
 
 /**
  * Starts the API with the fake CLI as Claude Code, which runs
- * `conversation(launch)` for each conversation process and `timesheet` for
- * a timesheet task's run, and opens the window's event stream with MCP off.
+ * `conversation(launch)` for each conversation process, a timesheet task's
+ * task chat's too, and opens the window's event stream with MCP off.
  */
 async function startConversationApi(
   conversation: FakeConversation,
   options: {
-    timesheet?: unknown[];
     idleMs?: number;
     interruptGraceMs?: number;
     stallMs?: number;
@@ -169,12 +168,7 @@ async function startConversationApi(
     agentCliPath: bin,
     agentCliAdapters: [
       withoutImages(
-        fakeCliAdapter(
-          options.timesheet ?? [{ exit: 0 }],
-          report,
-          () => mcpUrl,
-          conversation,
-        ),
+        fakeCliAdapter(report, () => mcpUrl, conversation),
         options.withoutImages === true,
       ),
       fakeCodexAdapter(report, () => mcpUrl, conversation),
@@ -263,12 +257,19 @@ async function startConversationApi(
       }, 10);
       running.push(() => clearInterval(timer));
     },
-    startTimesheetTask() {
+    startTimesheetTask(body: Record<string, unknown> = {}) {
       return apiRequest(api.baseUrl, "/api/agent-runs", {
         pluginId: "ajp-workday-agent",
         taskId: "enter-week",
         weekOf: "2026-10-12",
+        ...body,
       });
+    },
+    /** The agent sessions, as the agent panel reads them. */
+    async sessions(): Promise<
+      { id: string; state: string; messages: any[] }[]
+    > {
+      return (await apiRequest(api.baseUrl, "/api/mcp/seen", {})).body.sessions;
     },
     cancel(turnId: string) {
       return apiRequest(api.baseUrl, `/api/agent-turns/${turnId}/cancel`, {});
@@ -542,14 +543,18 @@ describe("a pull request's conversation", () => {
     "cancels a running turn by interrupting it, and frees the slot",
     { timeout: 20_000 },
     async () => {
-      const api = await startConversationApi(() => [
-        { readTurn: true },
-        { stream: ["Thinking"] },
-        { waitForInterrupt: true },
-        { result: true },
-        ...answer("After"),
-        { readTurn: true },
-      ]);
+      const api = await startConversationApi(({ index }) =>
+        index === 0
+          ? [
+              { readTurn: true },
+              { stream: ["Thinking"] },
+              { waitForInterrupt: true },
+              { result: true },
+              ...answer("After"),
+              { readTurn: true },
+            ]
+          : [...answer("Entered"), { readTurn: true }],
+      );
       await apiRequest(api.baseUrl, "/api/mcp/settings", { enabled: true });
 
       const turn = (await api.startTurn()).body;
@@ -685,17 +690,18 @@ describe("a pull request's conversation", () => {
 
 describe("the one agent slot", () => {
   it(
-    "makes a timesheet task wait while a turn runs, and run while the conversation is idle",
+    "runs a timesheet task's turn after a running turn, and leaves that conversation open",
     { timeout: 30_000 },
     async () => {
-      const api = await startConversationApi(
-        () => [
-          { readTurn: true },
-          { wait: 800 },
-          { result: true },
-          { readTurn: true },
-        ],
-        { timesheet: [{ wait: 300 }, { exit: 0 }] },
+      const api = await startConversationApi(({ index }) =>
+        index === 0
+          ? [
+              { readTurn: true },
+              { wait: 800 },
+              { result: true },
+              { readTurn: true },
+            ]
+          : [...answer("Entered the week."), { readTurn: true }],
       );
       await apiRequest(api.baseUrl, "/api/mcp/settings", { enabled: true });
 
@@ -704,49 +710,60 @@ describe("the one agent slot", () => {
         "started",
         (event) => event.turnId === turn.id,
       );
-      let ranAt = 0;
-      const run = api.startTimesheetTask().then((answer) => {
-        ranAt = Date.now();
-        return answer;
-      });
-      await api.waitForTurnEvent("ended", (event) => event.turnId === turn.id);
-      const endedAt = Date.now();
-
-      expect((await run).status).toBe(201);
-      expect(ranAt).toBeGreaterThanOrEqual(endedAt);
+      const started = Date.now();
+      const run = await api.startTimesheetTask();
+      // The start answers at once: the run's turn waits for the slot.
+      expect(run.status).toBe(201);
+      expect(Date.now() - started).toBeLessThan(700);
       // Two timesheet tasks still can't run together.
       expect((await api.startTimesheetTask()).status).toBe(409);
-      await vi.waitFor(
-        async () =>
-          expect(
-            (await apiRequest(api.baseUrl, "/api/agent-runs/current")).body.run,
-          ).toBeNull(),
-        { timeout: 10_000 },
-      );
 
-      // The conversation is idle and keeps its process, but holds no slot.
-      expect((await api.startTimesheetTask()).status).toBe(201);
-      expect(
-        api.turnEvents().some((event) => event.type === "conversation-closed"),
-      ).toBe(false);
-      await vi.waitFor(async () =>
-        expect(await api.launches()).toHaveLength(3),
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === run.body.turnId && event.outcome === "done",
       );
+      expect(api.eventsOf(run.body.turnId).map((event) => event.type)).toEqual([
+        "waiting",
+        "started",
+        "text",
+        "ended",
+      ]);
+      expect(api.eventsOf(run.body.turnId)[0]).toMatchObject({
+        waitingFor: "turn",
+      });
+      await vi.waitFor(async () => expect(await api.currentRun()).toBeNull());
+      // The pull request's conversation was never replaced.
+      expect(
+        api
+          .turnEvents()
+          .some(
+            (event) =>
+              event.type === "conversation-closed" &&
+              event.conversationId === turn.conversationId,
+          ),
+      ).toBe(false);
     },
   );
 
   it(
-    "makes a turn wait while a timesheet task runs",
+    "makes a turn wait while a timesheet task runs, without stopping the task",
     { timeout: 30_000 },
     async () => {
-      const api = await startConversationApi(
-        () => [...answer("Done waiting"), { readTurn: true }],
-        { timesheet: [{ wait: 800 }, { exit: 0 }] },
+      const api = await startConversationApi(({ index }) =>
+        index === 0
+          ? [
+              { readTurn: true },
+              { wait: 800 },
+              { stream: ["Done."] },
+              { result: true },
+              { readTurn: true },
+            ]
+          : [...answer("Done waiting"), { readTurn: true }],
       );
       await apiRequest(api.baseUrl, "/api/mcp/settings", { enabled: true });
 
-      expect((await api.startTimesheetTask()).status).toBe(201);
-      const turn = (await api.startTurn()).body;
+      const run = (await api.startTimesheetTask()).body;
+      const turn = (await api.chat("chat-2")).body;
 
       expect(turn.state).toBe("waiting");
       expect(
@@ -757,27 +774,180 @@ describe("the one agent slot", () => {
       ).toMatchObject({ waitingFor: "agent-run" });
       await api.waitForTurnEvent("ended", (event) => event.turnId === turn.id);
       expect(
-        (await apiRequest(api.baseUrl, "/api/agent-runs/current")).body.run,
-      ).toBeNull();
+        api.eventsOf(run.turnId).find((event) => event.type === "ended"),
+      ).toMatchObject({ outcome: "done" });
+      expect(await api.currentRun()).toBeNull();
       expect(api.eventsOf(turn.id).map((event) => event.type)).toEqual([
         "waiting",
         "started",
         "text",
         "ended",
       ]);
+      // Once its run ended, the task chat's conversation made way for the
+      // chat that took the agent.
+      await api.waitForTurnEvent(
+        "conversation-closed",
+        (event) =>
+          event.conversationId === run.conversationId &&
+          event.reason === "replaced",
+      );
     },
   );
 
   it(
-    "still refuses a timesheet task while MCP is off",
+    "turns MCP on when a timesheet task starts while it is off",
     { timeout: 20_000 },
     async () => {
-      const api = await startConversationApi(() => answer("Fine"));
+      const api = await startConversationApi(() => [
+        ...answer("Fine"),
+        { readTurn: true },
+      ]);
 
       const run = await api.startTimesheetTask();
 
-      expect(run.status).toBe(400);
-      expect(run.body.error).toBe("Turn on MCP in Settings > MCP.");
+      expect(run.status).toBe(201);
+      expect(run.body.mcpTurnedOn).toBe(true);
+      expect(
+        (await apiRequest(api.baseUrl, "/api/mcp/settings")).body.enabled,
+      ).toBe(true);
+      const again = await api.startTimesheetTask().catch(() => undefined);
+      expect(again?.body.mcpTurnedOn).toBeUndefined();
+    },
+  );
+});
+
+describe("a task chat (#1015)", () => {
+  it(
+    "streams the run as its chat's first turn, with the session tools, the user's tools and the browser",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(() => [
+        { readTurn: true },
+        { session: "s-task" },
+        { mcp: { method: "tools/list" } },
+        { stream: ["Opening ", "Workday"] },
+        { result: true },
+        { readTurn: true },
+      ]);
+      await apiRequest(api.baseUrl, "/api/mcp/settings", { enabled: true });
+
+      const run = await api.startTimesheetTask({ chat: "task-chat-1" });
+
+      expect(run.status).toBe(201);
+      expect(run.body).toMatchObject({
+        chat: "task-chat-1",
+        turnId: expect.any(String),
+        conversationId: expect.any(String),
+        sessionId: expect.any(String),
+      });
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === run.body.turnId && event.outcome === "done",
+      );
+      expect(
+        api
+          .eventsOf(run.body.turnId)
+          .flatMap((event) => (event.type === "text" ? [event.text] : [])),
+      ).toEqual(["Opening ", "Workday"]);
+      const [prompt] = await api.turnsRead();
+      expect(prompt).toContain(`Use the Ajour session ${run.body.sessionId}.`);
+      expect(prompt).toContain("Enter the week of 2026-10-12.");
+      const [list] = await api.mcpReplies();
+      const tools = list!.reply.result.tools.map(
+        (tool: { name: string }) => tool.name,
+      );
+      expect(tools).toEqual(
+        expect.arrayContaining([
+          "begin_session",
+          "update_session",
+          "end_session",
+          "ask",
+          "wait_for_answer",
+          "list_projects",
+          "edit_entries",
+          "get_week_changes",
+        ]),
+      );
+      const [launch] = await api.launches();
+      expect(launch!.argv).toEqual(expect.arrayContaining(["mcp__playwright"]));
+      await vi.waitFor(async () => expect(await api.currentRun()).toBeNull());
+      const session = (await api.sessions()).find(
+        (candidate) => candidate.id === run.body.sessionId,
+      );
+      expect(session?.state).toBe("done");
+      // The chat stays open for what the user says next.
+      expect(
+        api.turnEvents().some((event) => event.type === "conversation-closed"),
+      ).toBe(false);
+    },
+  );
+
+  it(
+    "ends the run as cancelled when its card's Stop stops the chat's turn",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(() => [
+        { readTurn: true },
+        { stream: ["Working"] },
+        { waitForInterrupt: true },
+        { readTurn: true },
+      ]);
+      await apiRequest(api.baseUrl, "/api/mcp/settings", { enabled: true });
+      const run = (await api.startTimesheetTask()).body;
+      await api.waitForTurnEvent(
+        "text",
+        (event) => event.turnId === run.turnId,
+      );
+
+      expect(
+        (await apiRequest(api.baseUrl, `/api/agent-runs/${run.id}/stop`, {}))
+          .status,
+      ).toBe(200);
+
+      expect(
+        await api.waitForTurnEvent(
+          "ended",
+          (event) => event.turnId === run.turnId,
+        ),
+      ).toMatchObject({ outcome: "cancelled" });
+      await vi.waitFor(async () => expect(await api.currentRun()).toBeNull());
+      const session = (await api.sessions()).find(
+        (candidate) => candidate.id === run.sessionId,
+      );
+      expect(session?.state).toBe("cancelled");
+    },
+  );
+
+  it(
+    "ends the run as cancelled when the chat's Stop cancels its turn",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(() => [
+        { readTurn: true },
+        { stream: ["Working"] },
+        { waitForInterrupt: true },
+        { readTurn: true },
+      ]);
+      await apiRequest(api.baseUrl, "/api/mcp/settings", { enabled: true });
+      const run = (await api.startTimesheetTask()).body;
+      await api.waitForTurnEvent(
+        "text",
+        (event) => event.turnId === run.turnId,
+      );
+
+      expect((await api.cancel(run.turnId)).status).toBe(200);
+
+      expect(
+        await api.waitForTurnEvent(
+          "ended",
+          (event) => event.turnId === run.turnId,
+        ),
+      ).toMatchObject({ outcome: "cancelled" });
+      await vi.waitFor(async () => expect(await api.currentRun()).toBeNull());
+      const session = (await api.sessions()).find(
+        (candidate) => candidate.id === run.sessionId,
+      );
+      expect(session?.state).toBe("cancelled");
     },
   );
 });
@@ -1992,82 +2162,6 @@ describe("a conversation across heads", () => {
       expect(read[2]).toContain(
         `The pull request's head changed from ${PR.head} to ${NEW_HEAD}.`,
       );
-    },
-  );
-});
-
-describe("a plugin task waiting behind a turn", () => {
-  it(
-    "gives up when its request closes, and never runs",
-    { timeout: 30_000 },
-    async () => {
-      const api = await startConversationApi(() => [
-        { readTurn: true },
-        { wait: 1000 },
-        { result: true },
-        { readTurn: true },
-      ]);
-      await apiRequest(api.baseUrl, "/api/mcp/settings", { enabled: true });
-      const turn = (await api.startTurn()).body;
-      await api.waitForTurnEvent(
-        "started",
-        (event) => event.turnId === turn.id,
-      );
-
-      const request = new AbortController();
-      const waiting = fetch(`${api.baseUrl}/api/agent-runs`, {
-        method: "POST",
-        headers: {
-          ...windowTokenHeader,
-          Origin: TEST_ORIGIN,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          pluginId: "ajp-workday-agent",
-          taskId: "enter-week",
-          weekOf: "2026-10-12",
-        }),
-        signal: request.signal,
-      }).catch(() => undefined);
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      request.abort();
-      await waiting;
-      await api.waitForTurnEvent("ended", (event) => event.turnId === turn.id);
-      await new Promise((resolve) => setTimeout(resolve, 300));
-
-      expect(await api.currentRun()).toBeNull();
-      expect(await api.launches()).toHaveLength(1);
-      // Nothing is left starting, so the next one starts.
-      expect((await api.startTimesheetTask()).status).toBe(201);
-    },
-  );
-
-  it(
-    "checks again once the turn ends, and doesn't start once MCP turned off meanwhile",
-    { timeout: 30_000 },
-    async () => {
-      const api = await startConversationApi(() => [
-        { readTurn: true },
-        { wait: 800 },
-        { result: true },
-        { readTurn: true },
-      ]);
-      await apiRequest(api.baseUrl, "/api/mcp/settings", { enabled: true });
-      const turn = (await api.startTurn()).body;
-      await api.waitForTurnEvent(
-        "started",
-        (event) => event.turnId === turn.id,
-      );
-
-      const run = api.startTimesheetTask();
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      await apiRequest(api.baseUrl, "/api/mcp/settings", { enabled: false });
-
-      expect(await run).toMatchObject({
-        status: 400,
-        body: { error: "Turn on MCP in Settings > MCP." },
-      });
-      expect(await api.launches()).toHaveLength(1);
     },
   );
 });

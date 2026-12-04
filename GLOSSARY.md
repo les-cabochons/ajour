@@ -505,7 +505,7 @@ Something an agent asks the user during an agent session. It waits until the use
 A task for an agent. A plugin task is one a plugin declares, such as "Enter in Workday": a prompt, its settings and where its button shows, and no plugin code runs. A core task is one Ajour defines.
 
 **Agent run**:
-One agent task Ajour started: a coding agent CLI with Ajour's and the task's prompts, its own agent client and agent session. Ajour ends the session and revokes the client when the CLI exits.
+One plugin agent task Ajour started, as the first turn of its Task chat: the task's prompt filled for a week, with its own agent session, whose card shows at the top of the chat. The run ends when its turn ends; the chat stays. See ADR 0030.
 
 **Core task**:
 An agent task Ajour itself defines, not a plugin, such as Deck's guide, ask and chat, or a timesheet chat's message. It runs as an agent turn, without the timesheet rules an agent run follows.
@@ -522,6 +522,10 @@ _Avoid_: Run, request, ask (an Ask is one kind of turn)
 **Timesheet chat**:
 One chat in the agent panel where the user talks to their agent about their timesheet. Each is its own agent conversation, and each message an agent turn, which may carry images, such as a calendar to fill a week from; Ajour keeps them for that turn only. Its agent has the tools a client the user creates has, without agent sessions, and works with MCP off. A change it makes applies at once, as one action with one Undo. See ADR 0025.
 _Avoid_: Assistant, copilot, Deck chat (that is a pull request's)
+
+**Task chat**:
+The timesheet chat Ajour starts for an agent run, which lists with the user's own chats. Ajour's message names the task, and the run streams in as its first reply. Its agent has a timesheet chat's tools, except the local log tools, the session tools for the run and the browser. See ADR 0030.
+_Avoid_: Run log, activity
 
 **Agent indicator**:
 The corner control that shows whether agents are idle, active, waiting for the user, failed or in error.

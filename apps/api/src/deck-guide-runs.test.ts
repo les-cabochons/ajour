@@ -265,7 +265,7 @@ async function startGuideApi(
     deckGuideRuntime: runtime,
     agentCliPath: bin,
     agentCliAdapters: [
-      fakeCliAdapter([{ exit: 0 }], report, () => mcpUrl, conversation),
+      fakeCliAdapter(report, () => mcpUrl, conversation),
       fakeCodexAdapter(report, () => mcpUrl, conversation),
     ],
   });

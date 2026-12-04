@@ -15,7 +15,10 @@ import {
   briefWeek,
   type ChatSuggestion,
 } from "@/domain/agents/chat-suggestions";
-import type { TimesheetChat } from "@/domain/agents/timesheet-chat";
+import {
+  taskChatState,
+  type TimesheetChat,
+} from "@/domain/agents/timesheet-chat";
 import { formatClockDuration } from "@/domain/time/duration";
 import { isDateLocked } from "@/domain/time/locked-weeks";
 import { useLocalState } from "@/lib/local-hooks";
@@ -23,6 +26,7 @@ import { todayIsoDate } from "@/lib/utils";
 import {
   AgentTimeline,
   NowCards,
+  TaskChatMark,
   type SessionActions,
 } from "./agent-session-cards";
 
@@ -97,6 +101,7 @@ export function AgentPanelHome({
   weekOf,
   snapshot,
   actions,
+  shownInChats,
   chats,
   tasks,
   tasksBlocked,
@@ -107,6 +112,8 @@ export function AgentPanelHome({
   weekOf: string;
   snapshot: AgentsSnapshot | null;
   actions: SessionActions;
+  /** The task chats' sessions, which show in their own chat only. */
+  shownInChats?: ReadonlySet<string>;
   chats: readonly TimesheetChat[];
   tasks: readonly AgentTaskStatus[];
   tasksBlocked?: string;
@@ -161,7 +168,11 @@ export function AgentPanelHome({
           <p className="agent-week-findings">{brief.findings.join(" · ")}</p>
         ) : null}
       </section>
-      <NowCards snapshot={snapshot} actions={actions} />
+      <NowCards
+        snapshot={snapshot}
+        actions={actions}
+        {...(shownInChats ? { shownInChats } : {})}
+      />
       {brief.suggestions.length > 0 ? (
         <section aria-labelledby="agent-suggested">
           <SectionHeading id="agent-suggested">Suggested</SectionHeading>
@@ -181,26 +192,35 @@ export function AgentPanelHome({
         <section aria-labelledby="agent-recent">
           <SectionHeading id="agent-recent">Recent</SectionHeading>
           <ul className="agent-recent">
-            {recent.map((chat) => (
-              <li key={chat.id}>
-                <button
-                  type="button"
-                  className="agent-recent-row"
-                  onClick={() => onOpenChat(chat.id)}
-                >
-                  <span className="agent-recent-title">
-                    {chat.title || "Untitled chat"}
-                  </span>
-                  <span className="agent-recent-date">
-                    {chatDate(chat.updatedAt)}
-                  </span>
-                </button>
-              </li>
-            ))}
+            {recent.map((chat) => {
+              const state = taskChatState(chat, snapshot);
+              return (
+                <li key={chat.id}>
+                  <button
+                    type="button"
+                    className="agent-recent-row"
+                    data-state={state}
+                    onClick={() => onOpenChat(chat.id)}
+                  >
+                    {chat.task ? <TaskChatMark state={state} /> : null}
+                    <span className="agent-recent-title">
+                      {chat.title || "Untitled chat"}
+                    </span>
+                    <span className="agent-recent-date">
+                      {chatDate(chat.updatedAt)}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         </section>
       ) : null}
-      <AgentTimeline snapshot={snapshot} actions={actions} />
+      <AgentTimeline
+        snapshot={snapshot}
+        actions={actions}
+        {...(shownInChats ? { shownInChats } : {})}
+      />
     </div>
   );
 }

@@ -594,32 +594,24 @@ export const catalog = defineCatalog({
           /** Only when it looks like a version: raw `--version` output stays out. */
           cli_version: operational(),
           browser_mode: operational(),
+          /** The task chat's first turn and its conversation, which the run is (#1015). */
+          turn_id: operational(),
+          conversation_id: operational(),
           stop_reason: operational<
             "user" | "stalled" | "mcp" | "shutdown" | "ended"
           >(),
-          exit_code: operational<number | null>(),
           tool_call_count: operational<number>(),
         },
         plugin: { id: operational() },
         launch: {
           failed_step: operational<
-            | "find_executable"
-            | "read_prompt"
-            | "create_client"
-            | "begin_session"
-            | "create_work_folder"
-            | "build_invocation"
-            | "write_files"
-            | "spawn"
+            "read_prompt" | "create_client" | "begin_session" | "start_turn"
           >(),
         },
         cleanup: {
           outcome: operational<"ok" | "failed">(),
           /** Every cleanup step that failed. */
-          failed_steps:
-            operational<
-              ("end_session" | "revoke_client" | "remove_work_folder")[]
-            >(),
+          failed_steps: operational<("end_session" | "revoke_client")[]>(),
           /** The first failed step's error: its type and code, never its message. */
           error: { type: operational(), code: operational() },
         },

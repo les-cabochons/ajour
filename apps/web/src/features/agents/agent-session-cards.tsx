@@ -1,5 +1,9 @@
 import { useId, useState } from "react";
-import { RiArrowRightSLine, RiQuestionLine } from "@remixicon/react";
+import {
+  RiArrowRightSLine,
+  RiPlayFill,
+  RiQuestionLine,
+} from "@remixicon/react";
 import type {
   AgentActivity,
   AgentError,
@@ -11,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Value } from "@/components/ui/value";
 import { describeSessionTimeLeft } from "@/domain/agents/agent-sessions";
-import { isChatClient } from "@/domain/agents/chat-client";
+import { chatAgentName, isChatClient } from "@/domain/agents/chat-client";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
 
@@ -80,11 +84,11 @@ export function QuestionCard({
   return (
     <section
       className="agent-card agent-question"
-      aria-label={`${question.client.name} asks`}
+      aria-label={`${chatAgentName(question.client)} asks`}
     >
       <p className="agent-question-who">
         <RiQuestionLine aria-hidden="true" />
-        {question.client.name} asks
+        {chatAgentName(question.client)} asks
       </p>
       <p className="agent-card-text">{question.text}</p>
       {question.choices?.length ? (
@@ -271,7 +275,7 @@ export function SessionCard({
       </div>
       {latest ? <p className="agent-card-text">{latest}</p> : null}
       <p className="agent-session-meta">
-        {session.client.name} · {STATE_LABEL[session.state]}
+        {chatAgentName(session.client)} · {STATE_LABEL[session.state]}
         {going ? <TimeLeft session={session} /> : null}
       </p>
       {!going && session.link ? (
@@ -316,28 +320,65 @@ export function SessionCard({
   );
 }
 
+/**
+ * The mark of a task chat in a list of chats, with its run's state; `dot`
+ * draws the state's dot, where the row has none of its own.
+ */
+export function TaskChatMark({
+  state,
+  dot = false,
+}: {
+  state?: AgentSession["state"];
+  dot?: boolean;
+}) {
+  return (
+    <>
+      {dot && state ? (
+        <span
+          aria-hidden="true"
+          className={cn("agent-session-dot", `agent-session-dot-${state}`)}
+        />
+      ) : null}
+      <RiPlayFill aria-hidden="true" className="agent-task-mark" />
+      <span className="sr-only">
+        Agent task{state ? `, ${STATE_LABEL[state].toLowerCase()}` : ""}:{" "}
+      </span>
+    </>
+  );
+}
+
 /** Whether a session belongs at the top: a run or session still going. */
 export const sessionGoing = (session: AgentSession) =>
   session.state === "active" || session.state === "stalled";
 
 /**
  * The questions and sessions that need the user now, for the top of the
- * home and of an open chat: every open question that is not a going
- * session's (that session's card shows it), then each going session.
+ * home and of an open chat: every open question, then each going session.
+ * A task chat's session and its questions show at the top of its chat
+ * instead, so the sessions in `shownInChats` are left out.
  */
 export function NowCards({
   snapshot,
   actions,
+  shownInChats,
 }: {
   snapshot: AgentsSnapshot | null;
   actions: SessionActions;
+  shownInChats?: ReadonlySet<string>;
 }) {
   const sessions = (snapshot?.sessions ?? []).filter(
     (session) =>
-      sessionGoing(session) ||
-      (session.runId !== undefined && session.runId === actions.currentRunId),
+      !shownInChats?.has(session.id) &&
+      (sessionGoing(session) ||
+        (session.runId !== undefined &&
+          session.runId === actions.currentRunId)),
   );
-  const questions = snapshot?.openQuestions ?? [];
+  // A task chat's questions show in its chat.
+  const questions = (snapshot?.openQuestions ?? []).filter(
+    (question) =>
+      question.sessionId === undefined ||
+      !shownInChats?.has(question.sessionId),
+  );
   if (sessions.length === 0 && questions.length === 0) return null;
   return (
     <div className="agent-now">
@@ -385,14 +426,17 @@ function dayLabel(at: number, now: number) {
 
 /**
  * What agents did, newest first, by day: the sessions that ended (the
- * going ones show at the top), each write or refusal, and each error.
+ * going ones show at the top), each write or refusal, and each error. A
+ * task chat's session is in its chat, so `shownInChats` stays out.
  */
 export function AgentTimeline({
   snapshot,
   actions,
+  shownInChats,
 }: {
   snapshot: AgentsSnapshot | null;
   actions: SessionActions;
+  shownInChats?: ReadonlySet<string>;
 }) {
   const now = useNow(60_000);
   if (!snapshot) return null;
@@ -400,6 +444,7 @@ export function AgentTimeline({
     ...snapshot.sessions
       .filter(
         (session) =>
+          !shownInChats?.has(session.id) &&
           !sessionGoing(session) &&
           !(session.runId && session.runId === actions.currentRunId),
       )

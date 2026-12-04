@@ -37,6 +37,7 @@ import type {
   ConversationCodec,
   ConversationEvent,
   ConversationInput,
+  StdioServerSpec,
   TurnImage,
 } from "./adapter.ts";
 import { defaultReadVersion } from "./cli-path.ts";
@@ -44,6 +45,7 @@ import { startCliProcess, type CliProcess } from "./cli-process.ts";
 import { AgentRunError, childEnv, versionOnly } from "./launch.ts";
 import {
   buildConversationPrompt,
+  buildTaskChatPrompt,
   buildTimesheetChatPrompt,
   buildTurnPrompt,
 } from "./prompts.ts";
@@ -55,7 +57,9 @@ import {
 
 /**
  * The agent's conversations (#778): one at a time, about one pull request or
- * one of the agent panel's timesheet chats. Its turns run one after another,
+ * one of the agent panel's timesheet chats. A task chat's conversation,
+ * which a plugin task's run begins (#1015), stays open beside it while the
+ * run goes, so another chat never stops the run. Its turns run one after another,
  * each holding the app's one agent slot only while it runs, and stream their
  * text to the window. A turn for another pull request or chat replaces the
  * conversation, and so does idleness; coming back continues the provider's
@@ -158,7 +162,7 @@ type LaunchStep =
   | "build_invocation"
   | "write_files"
   | "spawn";
-type TurnStopReason =
+export type TurnStopReason =
   | "user"
   | "replaced"
   | "shutdown"
@@ -201,6 +205,19 @@ interface Turn {
   id: string;
   task: CoreAgentTask;
   message?: string;
+  /** What a plugin task's run sends as it is, in place of a built turn prompt. */
+  prompt?: string;
+  /** Who it holds the app's one agent slot as: a plugin task's run, or a turn. */
+  holder: AgentTurnBlocker;
+  /**
+   * Whether a quiet CLI fails it. A plugin task's run waits on the user's
+   * answers for long: its agent session's stall stops it instead.
+   */
+  stalls: boolean;
+  /** Hears how it ended, for a plugin task's run. */
+  onEnded?: (ending: TaskTurnEnding) => void;
+  /** A plugin task's turn: called once it took the slot. */
+  onStarted?: () => void;
   /**
    * The head a pull request turn is about. The conversation rebinds to it
    * when it starts. A timesheet chat's turn has none.
@@ -281,6 +298,39 @@ export interface TurnOptions {
    * tool call (#796).
    */
   queued?: (turnId: string) => void;
+  /**
+   * A plugin task's run, which begins its task chat (#1015): the turn opens
+   * the chat's conversation with the run's client and browser, sends
+   * `prompt` as it is, and holds the slot as the agent run. Its CLI may go
+   * quiet while the agent waits for an answer: the run's agent session
+   * stalls instead. `ended` hears how the turn ended.
+   */
+  taskRun?: {
+    client: { id: string; token: string };
+    playwright: StdioServerSpec;
+    prompt: string;
+    /** The turn took the slot and is sent to its agent. */
+    started?: () => void;
+    ended: (ending: TaskTurnEnding) => void;
+  };
+}
+
+/** How a plugin task's turn ended, for its run. */
+export interface TaskTurnEnding {
+  outcome: "done" | "cancelled" | "failed";
+  /** Why it failed, for the run's session. */
+  message?: string;
+  /** What failed, for the run's event: `launch` when its process couldn't start. */
+  failure?:
+    | "cli_failed"
+    | "cli_exited"
+    | "mcp_failed"
+    | "stalled"
+    | "no_result"
+    | "repository_not_allowed"
+    | "launch";
+  stopReason?: TurnStopReason;
+  toolCalls: number;
 }
 
 /**
@@ -350,6 +400,8 @@ interface Conversation {
   adapter: AgentCliAdapter;
   protocol: ConversationAdapter;
   model: string;
+  /** A task chat's browser, which its processes start with (#1015). */
+  playwright?: StdioServerSpec;
   unit: ConversationUnit;
   /** Its turns, first the running one or the one that waits for the slot. */
   turns: Turn[];
@@ -370,6 +422,11 @@ interface Conversation {
 export class AgentConversations {
   private readonly options: AgentConversationsOptions;
   private conversation: Conversation | null = null;
+  /**
+   * A task chat's conversation while its plugin task's run goes, or a turn
+   * queued behind it does: no other chat replaces it (#1015).
+   */
+  private pinned: Conversation | null = null;
   /** Conversations being closed, so shutdown waits for them. */
   private readonly closing = new Set<Promise<void>>();
   /** The turns still going, by ID. */
@@ -455,6 +512,13 @@ export class AgentConversations {
       throw new AgentRunError("Ajour is quitting.", 409);
     }
 
+    const { taskRun } = options;
+    if (taskRun && this.pinned) {
+      throw new AgentRunError(
+        "An agent task is already running. Stop it first.",
+        409,
+      );
+    }
     // No await from here on: the conversation and its turn queue change in
     // one go, so two starts can't both open a conversation.
     const subject: ConversationSubject =
@@ -475,11 +539,27 @@ export class AgentConversations {
       request.task === "timesheet.chat"
         ? timesheetChatKey(request.chat)
         : request.pullRequest;
-    let conversation = this.conversation;
+    const pinned = this.pinned?.key === key ? this.pinned : null;
+    if (
+      pinned &&
+      (taskRun ||
+        pinned.adapter.id !== adapter.id ||
+        pinned.model !== settings.model)
+    ) {
+      throw new AgentRunError(
+        "The agent task in this chat is still running. Wait for it to finish, or stop it.",
+        409,
+      );
+    }
+    // A plugin task's run opens its chat's own conversation and leaves the
+    // current one open: its turn waits for the slot behind whatever runs
+    // there.
+    let conversation = pinned ?? (taskRun ? null : this.conversation);
     // Another pull request or chat, CLI or model replaces it; a new head
     // doesn't.
     if (
       conversation &&
+      !pinned &&
       (conversation.key !== key ||
         conversation.adapter.id !== adapter.id ||
         conversation.model !== settings.model)
@@ -487,12 +567,16 @@ export class AgentConversations {
       this.close(conversation, "replaced");
       conversation = null;
     }
+    if (taskRun && this.conversation?.key === key) {
+      this.close(this.conversation, "replaced");
+    }
     conversation ??= this.open(
       key,
       subject,
       adapter,
       adapter.conversation,
       settings,
+      taskRun,
     );
 
     const free = conversation.turns.length === 0 && this.options.slot.isFree();
@@ -518,12 +602,26 @@ export class AgentConversations {
   /**
    * Stops a turn: a waiting one at once, a running one by asking the CLI to
    * interrupt it, then by ending its process. False when it isn't going.
+   * `reason` is the user's Stop unless a plugin task's run says otherwise:
+   * a session that stalled fails the turn, and one the agent ended
+   * completes it.
    */
-  cancelTurn(turnId: string): boolean {
+  cancelTurn(
+    turnId: string,
+    reason: Extract<TurnStopReason, "user" | "stalled" | "completed"> = "user",
+  ): boolean {
     const found = this.turns.get(turnId);
     if (!found) return false;
-    this.stopTurn(found.conversation, found.turn, "user");
+    this.stopTurn(found.conversation, found.turn, reason);
     return true;
+  }
+
+  /** The open conversations: the current one, and a task chat's beside it. */
+  private openConversations(): Conversation[] {
+    return [this.conversation, this.pinned].filter(
+      (conversation, index, all): conversation is Conversation =>
+        conversation !== null && all.indexOf(conversation) === index,
+    );
   }
 
   /**
@@ -533,9 +631,10 @@ export class AgentConversations {
    * any other client.
    */
   runningTurnOf(clientId: string): RunningConversationTurn | undefined {
-    const { conversation } = this;
+    const conversation = this.openConversations().find(
+      (candidate) => candidate.client?.id === clientId,
+    );
     if (!conversation || conversation.closing) return undefined;
-    if (conversation.client?.id !== clientId) return undefined;
     const turn = conversation.turns[0];
     if (!turn?.started || turn.settled || !turn.process) return undefined;
     // A turn being stopped, by the user or a stall, runs only until its
@@ -596,7 +695,9 @@ export class AgentConversations {
   /** Ajour is quitting: every turn stops and the conversation closes. */
   async shutdown() {
     this.stopping = true;
-    if (this.conversation) this.close(this.conversation, "shutdown");
+    for (const conversation of this.openConversations()) {
+      this.close(conversation, "shutdown");
+    }
     await Promise.all([...this.closing]);
   }
 
@@ -606,6 +707,7 @@ export class AgentConversations {
     adapter: AgentCliAdapter,
     protocol: ConversationAdapter,
     settings: AgentRunnerSettings,
+    taskRun?: TurnOptions["taskRun"],
   ): Conversation {
     const id = randomUUID();
     const unit = this.options.events.start("agent.conversation", {
@@ -639,6 +741,13 @@ export class AgentConversations {
       adapter,
       protocol,
       model: settings.model,
+      ...(taskRun
+        ? {
+            playwright: taskRun.playwright,
+            // The run's own client, whose session tools act on its session.
+            client: { id: taskRun.client.id, token: taskRun.client.token },
+          }
+        : {}),
       unit,
       turns: [],
       ...(resumes ? { providerSession: remembered.id } : {}),
@@ -647,7 +756,12 @@ export class AgentConversations {
       resumeCount: 0,
       headChangeCount: 0,
     };
-    this.conversation = conversation;
+    if (taskRun) {
+      unit.set({ agent: { client_id: taskRun.client.id } });
+      this.pinned = conversation;
+    } else {
+      this.conversation = conversation;
+    }
     return conversation;
   }
 
@@ -690,10 +804,20 @@ export class AgentConversations {
     const ended = new Promise<TurnEnding>((resolve) => {
       finish = resolve;
     });
+    const { taskRun } = options;
     const turn: Turn = {
       id,
       task: request.task,
       ...(request.message === undefined ? {} : { message: request.message }),
+      ...(taskRun
+        ? {
+            prompt: taskRun.prompt,
+            onEnded: taskRun.ended,
+            ...(taskRun.started ? { onStarted: taskRun.started } : {}),
+          }
+        : {}),
+      holder: taskRun ? "agent-run" : "turn",
+      stalls: !taskRun,
       ...(request.task === "timesheet.chat"
         ? {
             ...(request.context ? { chatContext: request.context } : {}),
@@ -735,7 +859,18 @@ export class AgentConversations {
       if (conversation.turns[0] === turn) conversation.turns.shift();
       this.turns.delete(turn.id);
     }
-    if (!conversation.closing && this.conversation === conversation) {
+    if (conversation.closing) return;
+    if (this.pinned === conversation) {
+      // The run is over: the task chat is a chat like the others. It stays
+      // open unless another conversation took the agent meanwhile.
+      this.pinned = null;
+      if (this.conversation) {
+        this.close(conversation, "replaced");
+        return;
+      }
+      this.conversation = conversation;
+    }
+    if (this.conversation === conversation) {
       this.scheduleIdleClose(conversation);
     }
   }
@@ -744,7 +879,7 @@ export class AgentConversations {
     let lease: TurnLease | undefined;
     if (!turn.settled) {
       try {
-        lease = await this.options.slot.acquire("turn", {
+        lease = await this.options.slot.acquire(turn.holder, {
           signal: turn.wait.signal,
           onWait: (blockedBy) =>
             this.publishWaiting(conversation, turn, blockedBy),
@@ -756,6 +891,11 @@ export class AgentConversations {
     turn.unit.set({ agent: { wait_ms: Date.now() - turn.waitedFrom } });
     if (lease && !turn.settled) {
       turn.started = true;
+      try {
+        turn.onStarted?.();
+      } catch {
+        // The run's own start handles its failures.
+      }
       this.options.publish({
         type: "started",
         turnId: turn.id,
@@ -789,7 +929,7 @@ export class AgentConversations {
   /** (Re)starts the running turn's stall timer: its CLI said something. */
   private watchStall(conversation: Conversation, turn: Turn) {
     clearTimeout(turn.stallTimer);
-    if (turn.settled) return;
+    if (turn.settled || !turn.stalls) return;
     turn.stallTimer = setTimeout(() => {
       if (turn.settled) return;
       turn.stopReason = "stalled";
@@ -908,19 +1048,20 @@ export class AgentConversations {
       }
       cli.proc.write(
         cli.codec.sendTurn(
-          buildTurnPrompt(turn.task, turn.message, {
-            ...(turn.headChangedFrom && turn.head
-              ? { headChange: { from: turn.headChangedFrom, to: turn.head } }
-              : {}),
-            ...(turn.historyLost ? { historyLost: true } : {}),
-            ...(turn.readRoot ? { readRoot: turn.readRoot } : {}),
-            ...(turn.task === "timesheet.chat"
-              ? {
-                  chat: turn.chatContext ?? {},
-                  imageCount: turn.images?.length ?? 0,
-                }
-              : {}),
-          }),
+          turn.prompt ??
+            buildTurnPrompt(turn.task, turn.message, {
+              ...(turn.headChangedFrom && turn.head
+                ? { headChange: { from: turn.headChangedFrom, to: turn.head } }
+                : {}),
+              ...(turn.historyLost ? { historyLost: true } : {}),
+              ...(turn.readRoot ? { readRoot: turn.readRoot } : {}),
+              ...(turn.task === "timesheet.chat"
+                ? {
+                    chat: turn.chatContext ?? {},
+                    imageCount: turn.images?.length ?? 0,
+                  }
+                : {}),
+            }),
           conversation.protocol.images === "message" ? turn.images : undefined,
         ),
       );
@@ -1052,12 +1193,17 @@ export class AgentConversations {
       prompt:
         subject.kind === "pull-request"
           ? buildConversationPrompt(subject.binding)
-          : buildTimesheetChatPrompt(),
+          : conversation.playwright
+            ? buildTaskChatPrompt()
+            : buildTimesheetChatPrompt(),
       ajourMcpUrl: this.options.ajourMcpUrl,
       model: conversation.model,
       baseEnv: { ...childEnv(process.env), PATH: pathValue },
       token: conversation.client.token,
       ...(resume ? { resume } : {}),
+      ...(conversation.playwright
+        ? { playwright: conversation.playwright }
+        : {}),
       ...(readRoot ? { readRoot } : {}),
       ...(imageFiles ? { imageFiles } : {}),
     };
@@ -1410,6 +1556,21 @@ export class AgentConversations {
       ...(ending.outcome === "failed" ? { error: ending.message } : {}),
       ...(turn.historyLost ? { historyLost: true } : {}),
     });
+    try {
+      turn.onEnded?.({
+        outcome: ending.outcome,
+        ...(ending.outcome === "failed"
+          ? {
+              message: ending.message,
+              failure: "launchFailure" in ending ? "launch" : ending.reason,
+            }
+          : {}),
+        ...(turn.stopReason ? { stopReason: turn.stopReason } : {}),
+        toolCalls: turn.toolCalls,
+      });
+    } catch {
+      // The run's own ending handles its failures.
+    }
     if (ending.outcome === "done") {
       unit.end("ok");
     } else if (ending.outcome === "cancelled") {
@@ -1446,6 +1607,7 @@ export class AgentConversations {
     if (conversation.closing) return;
     clearTimeout(conversation.idleTimer);
     if (this.conversation === conversation) this.conversation = null;
+    if (this.pinned === conversation) this.pinned = null;
     const stopReason: TurnStopReason =
       reason === "shutdown"
         ? "shutdown"

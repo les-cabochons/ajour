@@ -257,6 +257,24 @@
     content: "";
   }
 
+  /* A task chat's dot is its run's state. */
+  .agent-recent-row[data-state="active"]::before {
+    background: var(--success);
+  }
+
+  .agent-recent-row[data-state="stalled"]::before,
+  .agent-recent-row[data-state="failed"]::before {
+    border: 1.5px solid var(--destructive);
+    background: transparent;
+  }
+
+  .agent-task-mark {
+    width: 12px;
+    height: 12px;
+    flex: none;
+    color: var(--text-tertiary);
+  }
+
   .agent-recent-row:hover .agent-recent-title {
     color: var(--primary);
   }
@@ -499,6 +517,19 @@
   }
 
   .agent-chat-message p {
+    margin: 0;
+  }
+
+  /* Ajour's message that starts a task chat: a quiet line, not a bubble. */
+  .agent-chat-opener {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+  }
+
+  .agent-chat-opener p {
     margin: 0;
   }
 

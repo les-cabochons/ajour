@@ -75,6 +75,18 @@ export const agentTaskStatusSchema = z.object({
 });
 export type AgentTaskStatus = z.infer<typeof agentTaskStatusSchema>;
 
+/** An agent panel chat's id, which the window makes up. */
+export const timesheetChatIdSchema = z
+  .string()
+  .regex(
+    /^[A-Za-z0-9_-]{1,64}$/,
+    "A chat id is 1 to 64 letters, digits, - or _.",
+  );
+
+/**
+ * A plugin task's run: the first turn of its task chat, a chat Ajour starts
+ * in the agent panel (#1015). `chat` is that chat, `turnId` its first turn.
+ */
 export const agentRunSchema = z.object({
   id: z.string(),
   pluginId: z.string(),
@@ -82,8 +94,17 @@ export const agentRunSchema = z.object({
   weekOf: isoDateSchema,
   sessionId: z.string(),
   startedAt: z.number(),
+  chat: timesheetChatIdSchema,
+  turnId: z.string(),
+  conversationId: z.string(),
 });
 export type AgentRun = z.infer<typeof agentRunSchema>;
+
+/** A run's start: the run, and whether starting it turned MCP on. */
+export const agentRunStartedSchema = agentRunSchema.extend({
+  mcpTurnedOn: z.boolean().optional(),
+});
+export type AgentRunStarted = z.infer<typeof agentRunStartedSchema>;
 
 export const agentRunnerOverviewSchema = z.object({
   settings: agentRunnerSettingsSchema,
@@ -98,6 +119,11 @@ export const pluginTaskRunRequestSchema = z.object({
   pluginId: z.string().min(1),
   taskId: z.string().min(1),
   weekOf: isoDateSchema,
+  /**
+   * The task chat's id, which the window makes up so it can show the chat
+   * at once. Ajour makes one up when it is absent.
+   */
+  chat: timesheetChatIdSchema.optional(),
 });
 export type PluginTaskRunRequest = z.infer<typeof pluginTaskRunRequestSchema>;
 
@@ -191,12 +217,7 @@ export type TimesheetChatImage = z.infer<typeof timesheetChatImageSchema>;
  */
 export const timesheetChatRequestSchema = z.object({
   task: z.literal("timesheet.chat"),
-  chat: z
-    .string()
-    .regex(
-      /^[A-Za-z0-9_-]{1,64}$/,
-      "A chat id is 1 to 64 letters, digits, - or _.",
-    ),
+  chat: timesheetChatIdSchema,
   message: z.string().trim().min(1).max(AGENT_TURN_MESSAGE_MAX),
   context: timesheetChatContextSchema.optional(),
   /**

@@ -4,21 +4,29 @@ import { Chip } from "@/components/ui/chip";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Markdown } from "@/components/markdown";
 import { splitFollowUps } from "@/domain/agents/chat-follow-ups";
-import type {
-  TimesheetChat,
-  TimesheetChatEntry,
+import {
+  taskChatSession,
+  type TimesheetChat,
+  type TimesheetChatEntry,
 } from "@/domain/agents/timesheet-chat";
 import { replyText, type TurnReply } from "@/domain/agents/turn-reply";
 import { formatShortLocalDate } from "@/domain/time/local-date";
 import { todayIsoDate } from "@/lib/utils";
 import { ChatAction } from "./agent-receipt";
-import { NowCards, type SessionActions } from "./agent-session-cards";
+import {
+  NowCards,
+  QuestionCard,
+  SessionCard,
+  type SessionActions,
+} from "./agent-session-cards";
 
 /*
  * An open chat of the agent panel: what needs the user now (open questions
  * and a running run) above the messages, then the messages, writes and
  * replies in order. A reply streams in as Markdown; its follow-ups line
- * becomes pills under the last answer, and a pill sends its words.
+ * becomes pills under the last answer, and a pill sends its words. A task
+ * chat keeps its run's card at the top, going or ended, and opens with
+ * Ajour's message naming the task.
  */
 
 /** How close to the end, in pixels, still counts as reading the latest line. */
@@ -200,6 +208,7 @@ export function AgentChatView({
   chat,
   snapshot,
   actions,
+  shownInChats,
   going,
   sentImages,
   onFollowUp,
@@ -208,6 +217,8 @@ export function AgentChatView({
   chat: TimesheetChat;
   snapshot: AgentsSnapshot | null;
   actions: SessionActions;
+  /** The task chats' sessions, which show in their own chat only. */
+  shownInChats?: ReadonlySet<string>;
   going: boolean;
   /** The images each message sent this session, by message id. */
   sentImages: Readonly<Record<string, readonly string[]>>;
@@ -234,11 +245,47 @@ export function AgentChatView({
   const lastReply = [...chat.entries]
     .reverse()
     .find((entry) => entry.kind === "reply");
+  const taskSession = taskChatSession(chat, snapshot);
+  const taskQuestions = taskSession
+    ? (snapshot?.openQuestions ?? []).filter(
+        (question) => question.sessionId === taskSession.id,
+      )
+    : [];
   return (
     <div className="agent-chat" ref={end}>
-      <NowCards snapshot={snapshot} actions={actions} />
+      {taskSession ? (
+        <div className="agent-now">
+          {taskQuestions.map((question) => (
+            <QuestionCard
+              key={question.id}
+              question={question}
+              onAnswer={actions.onAnswer}
+            />
+          ))}
+          <SessionCard
+            session={taskSession}
+            questions={taskQuestions}
+            actions={actions}
+          />
+        </div>
+      ) : null}
+      <NowCards
+        snapshot={snapshot}
+        actions={actions}
+        {...(shownInChats ? { shownInChats } : {})}
+      />
       <ol className="agent-chat-log" role="log" aria-label="Messages">
         {chat.entries.map((entry) => {
+          if (entry.kind === "message" && entry.from === "ajour") {
+            return (
+              <li key={entryKey(entry)} className="agent-chat-opener">
+                <p>{entry.text}</p>
+                {entry.note ? (
+                  <p className="agent-chat-status">{entry.note}</p>
+                ) : null}
+              </li>
+            );
+          }
           if (entry.kind === "message") {
             return (
               <li key={entryKey(entry)} className="agent-chat-message">

@@ -8,6 +8,8 @@ import { deckPullRequestLabel } from "../../../../packages/shared/deck.ts";
 /** Ajour's rules for every run. The task prompt follows it. */
 export const RUNNER_PROMPT = `You are running a task for Ajour, the user's time tracker. You have two MCP servers: "ajour" for the user's Ajour data and "playwright" for a Chrome window.
 
+The user follows you in Ajour's agent panel, where this task is a chat: your reply streams there as you work. Say in a short line what you are doing as you go, and end with a short summary.
+
 Rules:
 - Use the Ajour session {{sessionId}}. Ajour already began it. Send update_session at least every few minutes with what you are doing, and always end it with end_session and a short summary.
 - Ask the user only when you cannot go on. Use ask with choices, then wait_for_answer.
@@ -63,6 +65,20 @@ Rules:
 - Answer in short Markdown. Never name yourself, your model or your provider.
 - When it helps, end with exactly one last line \`Follow-ups: <first> | <second>\`: at most 3, each under 60 characters, each written as the user's next request, such as "Move them to Acme / Support". The chat turns that line into buttons.
 `;
+
+/**
+ * A task chat conversation's own instructions (#1015): a timesheet chat
+ * that began with a plugin task's run, whose first message is the run's
+ * prompt, and which the user may continue.
+ */
+export const TASK_CHAT_PROMPT = `${TIMESHEET_CHAT_PROMPT}
+This chat began with an agent task Ajour gave you in its first message, with its rules. You also have the "playwright" MCP server for a Chrome window, for that task. While the task's session is open, follow its rules. Once it ended, answer the user's next messages as the rules above say.
+`;
+
+/** A task chat conversation's instructions. */
+export function buildTaskChatPrompt(): string {
+  return TASK_CHAT_PROMPT;
+}
 
 /**
  * How to read a timesheet chat message's images, which a turn adds when

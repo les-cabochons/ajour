@@ -262,7 +262,8 @@ function calledTool(message: unknown): string {
  * head (#778): it has none of the user's data, and no session tool. A
  * timesheet chat conversation's client has every data tool and the log
  * tools, as a client the user created does, but no session tool: a chat
- * turn has no agent session (ADR 0025).
+ * turn has no agent session (ADR 0025). A task chat's client has them too,
+ * for the session Ajour began for its plugin task's run (#1015).
  */
 interface ToolScope {
   mayUse: (tool: AgentTaskMcpTool) => boolean;
@@ -284,7 +285,7 @@ function toolScope(client: StoredMcpClient): ToolScope {
   if (client.timesheetChat) {
     return {
       mayUse: () => true,
-      sessionTools: false,
+      sessionTools: client.timesheetChat.run !== undefined,
       timesheetChat: client.timesheetChat,
     };
   }
@@ -516,6 +517,13 @@ const AJOUR_INSTRUCTIONS = [
 const TIMESHEET_CHAT_INSTRUCTIONS = [
   AJOUR_INSTRUCTIONS,
   "This client belongs to the user's timesheet chat in Ajour's agent panel. It has no agent session: answer in the chat, and Ajour refuses the session tools.",
+  "Change several entries with one edit_entries call, and delete with one delete_entries call: each is one action with one Undo, which the chat shows.",
+].join("\n");
+
+/** What a task chat's agent reads first: a chat that began with a plugin task's run (#1015). */
+const TASK_CHAT_INSTRUCTIONS = [
+  AJOUR_INSTRUCTIONS,
+  "This client belongs to a task chat in Ajour's agent panel: a chat Ajour started for one of the user's agent tasks. Use the session Ajour began for the task, as its first message says, and answer in the chat.",
   "Change several entries with one edit_entries call, and delete with one delete_entries call: each is one action with one Undo, which the chat shows.",
 ].join("\n");
 
@@ -907,9 +915,11 @@ function registerTools(
 
   // The local log holds every plugin's and connection's events, so only a
   // client the user created, or a timesheet chat's, which has their tools,
-  // reads it, never an agent task's.
+  // reads it, never an agent task's: a plugin's prompt starts a task chat,
+  // and it has the browser.
   const { localLogs } = context;
-  if (!userClient || !localLogs) return;
+  if (!userClient || !localLogs || scope.timesheetChat?.run !== undefined)
+    return;
   const logToolConfig = (name: LogToolName) => ({
     description: TOOL_DESCRIPTIONS[name],
     inputSchema: logToolInputSchemas[name].shape,
@@ -1401,9 +1411,11 @@ export async function handleMcpRequest(
     {
       instructions: authentication.client.pullRequest
         ? PULL_REQUEST_INSTRUCTIONS
-        : authentication.client.timesheetChat
-          ? TIMESHEET_CHAT_INSTRUCTIONS
-          : AJOUR_INSTRUCTIONS,
+        : authentication.client.timesheetChat?.run !== undefined
+          ? TASK_CHAT_INSTRUCTIONS
+          : authentication.client.timesheetChat
+            ? TIMESHEET_CHAT_INSTRUCTIONS
+            : AJOUR_INSTRUCTIONS,
     },
   );
   const body =
