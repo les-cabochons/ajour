@@ -44,10 +44,13 @@ container-only design too heavy as the default.
      read it. That replaces the copied sign-in Alex accepted on 2026-12-02.
    - No Linux build of the agent is needed. The first download is about
      80–140 MB (the runtime plus the base image) instead of about 325 MB.
-   - It covers Claude Code and Codex. It can't cover T3 Code, whose agent
-     keeps full access on the host, unless T3 adds a per-thread mode flag
-     to `t3 thread start`. Running all of T3 inside the container, through
-     a paired `t3 serve`, is the heavier fallback.
+   - **The agent never runs in the sandbox** (Alex, 2026-12-03). It is the
+     user's own tool, the one they'd use anyway, so it stays on the host.
+     Only the pull request's code goes in the container.
+   - It covers Claude Code and Codex. It can't enforce anything for T3
+     Code: its agent keeps the project's mode on the host, and is only
+     asked to run commands through `run`. That changes only if T3 adds a
+     per-thread mode flag to `t3 thread start`.
    - Ajour can bundle the runtime but must never depend on it (Alex,
      2026-12-03). Ajour installs, starts and reviews without it, falls
      back to the default above when it's missing or broken, and keeps
@@ -454,8 +457,8 @@ run without a sandbox does no harm, though it may build nothing.
 > in the container, the sign-in is no longer copied in, and the agents'
 > Linux builds drop out of the size table. The wall itself is unchanged:
 > the runtime, the copied code, the internal network, the proxy and the
-> run flags. T3 inside the container, through a paired `t3 serve`, is
-> kept only as the fallback for T3.
+> run flags. Running T3 inside the container, through a paired
+> `t3 serve`, is dropped: the agent never runs in the sandbox.
 
 Sources: Podman 6.2.1 (2026-11-24), Podman Desktop 1.31.0, both
 Apache-2.0. The repository moved to
@@ -637,10 +640,11 @@ own copy of the tool, because that one is the Windows build.
    sudo off? A Podman machine is the fallback if it doesn't.
 2. The MCP path from a container to Ajour's API, through the proxy or a
    relay only.
-3. Claude Code and Codex headless in the image, with a copied sign-in,
-   reaching only allowed hosts and reviewing through MCP.
-4. T3 Code: `t3 serve` in the container, paired from the host, and a
-   thread started with `podman exec`.
+3. Claude Code and Codex on the host with read-only tools, running every
+   command through Ajour's MCP `run` in the container: does Codex allow
+   the MCP calls in read-only mode without asking, and does the review
+   still find what a shell would?
+4. The proxy: only the allowed hosts reachable from the container.
 5. Toolchains: a real repository on the base image, with `mise`
    installing the versions it declares and the agent installing what's
    missing, all behind the proxy.
