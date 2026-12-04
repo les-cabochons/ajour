@@ -141,6 +141,10 @@ export async function getPullRequestContent(connection, request) {
     : request.number === 42
       ? [{ path: "rewritten/lock.json", status: "modified" }, { path: "src/api.ts", status: "modified" }]
     : request.number === 43 ? [{ path: "huge500/0-500.ts", status: "modified" }]
+    : request.number === 45
+      ? [{ path: "many/0.ts", status: "modified" }, { path: "many/unread.ts", status: "modified" }]
+    : request.number === 44
+      ? Array.from({ length: 50 }, (_, index) => ({ path: "many/" + index + ".ts", status: "modified" }))
     : CHANGED_FILES;
   return {
     headSha: globalThis.deckHeads?.[request.number] ?? "head",
@@ -196,6 +200,9 @@ export async function getFileContent(connection, request) {
     const lines = Array.from({ length: 4200 }, (_, index) =>
       '  "' + (request.sha === "head" && index >= 100 && index < 4100 ? "b" : "a") + "-" + index + '": "value number ' + index + '",');
     return { kind: "text", content: lines.join("\\n") + "\\n" };
+  }
+  if (request.path.startsWith("many/")) {
+    return { kind: "text", content: request.sha + " " + request.path + "\\n" };
   }
   if (request.path.startsWith("pr")) {
     return { kind: "text", content: "export const value = 1;\\n" };
@@ -1010,6 +1017,98 @@ describe("opening a pull request in Deck", () => {
   });
 });
 
+/**
+ * The test plugin with `getFileContents` (#1008): each batch's versions
+ * read as `getFileContent` reads them, and a path with "unread" in it
+ * left for Deck to read alone.
+ */
+const batchedPluginSource = `${pluginSource}
+export async function getFileContents(connection, request) {
+  (globalThis.deckBatches ??= []).push(request.files.length);
+  return {
+    files: await Promise.all(request.files.map((file) =>
+      file.path.includes("unread")
+        ? { kind: "unread" }
+        : getFileContent(connection, { repository: request.repository, ...file }))),
+  };
+}
+`;
+
+describe("reading a pull request's files in batches (#1008)", () => {
+  const batchReads = (api: { events: { name: string; kind: string }[] }) =>
+    api.events.filter(
+      (event) =>
+        event.name === "pull_request.load_files" &&
+        event.kind === "plugin_operation",
+    ).length;
+  afterEach(() => {
+    delete (globalThis as { deckBatches?: number[] }).deckBatches;
+  });
+
+  it("opens the same diff as one read per file, in one run of the plugin", async () => {
+    const one = await startDeck();
+    const batched = await startDeck(batchedPluginSource);
+
+    const expected = await one.open();
+    const opened = await batched.open();
+
+    expect(opened.status).toBe(200);
+    expect(opened.body).toEqual(expected.body);
+    expect(batchReads(batched.api)).toBe(1);
+    expect(batched.fileReads()).toBe(0);
+    expect((globalThis as { deckBatches?: number[] }).deckBatches).toEqual([8]);
+  });
+
+  it("asks for at most 40 versions a run", async () => {
+    const { api, open, fileReads } = await startDeck(batchedPluginSource);
+
+    const opened = await open(44);
+
+    expect(opened.status).toBe(200);
+    expect(opened.body.files).toHaveLength(50);
+    expect(
+      [...((globalThis as { deckBatches?: number[] }).deckBatches ?? [])].sort(
+        (a, b) => a - b,
+      ),
+    ).toEqual([20, 40, 40]);
+    expect(batchReads(api)).toBe(3);
+    expect(fileReads()).toBe(0);
+  });
+
+  it("reads alone a version the batch left unread", async () => {
+    // Both versions of many/unread.ts come back unread, and many/0.ts's read.
+    const { open, fileReads } = await startDeck(batchedPluginSource);
+
+    const opened = await open(45);
+
+    expect(opened.status).toBe(200);
+    expect(
+      opened.body.files.map((file: { path: string }) => file.path),
+    ).toEqual(["many/0.ts", "many/unread.ts"]);
+    expect(fileReads()).toBe(2);
+  });
+
+  it("reads one file at a time from a plugin without batches, and asks it for a batch once", async () => {
+    const { api, open, fileReads } = await startDeck();
+
+    expect((await open()).status).toBe(200);
+    expect((await open(8)).status).toBe(200);
+
+    expect(batchReads(api)).toBe(1);
+    expect(fileReads()).toBe(9);
+  });
+
+  it("fails the open with the plugin's error when a batch fails", async () => {
+    const { open, fileReads } = await startDeck(batchedPluginSource);
+
+    await expect(open(9)).resolves.toMatchObject({
+      status: 502,
+      body: { error: "GitHub request failed (500)." },
+    });
+    expect(fileReads()).toBe(0);
+  });
+});
+
 describe("the checks of a pull request in Deck", () => {
   const withChecks = `${pluginSource}
 export async function getChecks(connection, request) {
@@ -1766,7 +1865,10 @@ describe("the guide of a pull request opened in Deck", () => {
     guides.hold("pr20");
 
     const first = open(20);
-    await expect.poll(() => guides.started).toEqual(["pr20"]);
+    // An older plugin is asked for a batch first, one more run.
+    await expect
+      .poll(() => guides.started, { timeout: 5_000 })
+      .toEqual(["pr20"]);
     const second = await open(21);
 
     await expect(first).resolves.toEqual({

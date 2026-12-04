@@ -3105,6 +3105,12 @@ export const catalog = defineCatalog({
       reasons: pluginRequestReasons,
       fields: { ...requestFields, ...pluginOperationFields },
     },
+    /** Several file versions in one run, as Deck opens a pull request (#1008). */
+    "pull_request.load_files": {
+      kinds: ["command", "request", "plugin_operation"],
+      reasons: pluginRequestReasons,
+      fields: { ...requestFields, ...pluginOperationFields },
+    },
     "pull_request.load_conversation": {
       kinds: ["command", "request", "plugin_operation"],
       reasons: pluginRequestReasons,

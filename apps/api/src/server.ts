@@ -2544,6 +2544,36 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
   });
 
   /**
+   * The plugin versions that don't export `getFileContents` (#1008), as
+   * older versions of a plugin: Deck reads their files one by one, and
+   * doesn't start a run each time to learn it again.
+   */
+  const deckUnbatched = new Set<string>();
+  const deckRun =
+    (
+      plugin: { id: string; version: string },
+      run: DeckCodeHost["run"],
+    ): DeckCodeHost["run"] =>
+    async (operation, request) => {
+      const key = JSON.stringify([plugin.id, plugin.version]);
+      const batch = operation === "getFileContents";
+      if (batch && deckUnbatched.has(key)) {
+        throw new PluginExportMissing(
+          "The plugin doesn't read files in batches.",
+          "plugin_error",
+        );
+      }
+      try {
+        return await run(operation, request);
+      } catch (error) {
+        if (batch && error instanceof PluginExportMissing) {
+          deckUnbatched.add(key);
+        }
+        throw error;
+      }
+    };
+
+  /**
    * The code host a Deck pull request reads through, outside a route (#981):
    * its plugin and connection, with the user's access choices checked as
    * an open's are. Refused with a sentence for the agent.
@@ -2564,7 +2594,11 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     if (!connection) {
       throw new DeckReadRefused("The pull request's connection was removed.");
     }
-    for (const operation of ["getPullRequestContent", "getFileContent"]) {
+    for (const operation of [
+      "getPullRequestContent",
+      "getFileContent",
+      "getFileContents",
+    ]) {
       if (connectionAccessRefusal(plugin, connection, operation)) {
         throw new DeckReadRefused(
           "The user's access choices don't let Ajour read this pull request's code.",
@@ -2573,7 +2607,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     }
     const call = admittedCall(plugin, connection.secrets);
     return {
-      run: (operation, operationRequest) =>
+      run: deckRun(plugin, (operation, operationRequest) =>
         pluginManager.runCodeHostOperation(
           source.pluginId,
           operation,
@@ -2581,6 +2615,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           operationRequest,
           call.admit,
         ),
+      ),
       generation,
     };
   }
@@ -7167,6 +7202,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     for (const operation of [
       "getPullRequestContent",
       "getFileContent",
+      "getFileContents",
       ...operations,
     ]) {
       if (refuseAccessOff(response, unit, plugin, connection, operation)) {
@@ -7175,7 +7211,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     }
     const call = admittedCall(plugin, connection.secrets);
     const codeHost: DeckCodeHost = {
-      run: (operation, operationRequest) =>
+      run: deckRun(plugin, (operation, operationRequest) =>
         pluginManager.runCodeHostOperation(
           pluginId,
           operation,
@@ -7183,6 +7219,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           operationRequest,
           call.admit,
         ),
+      ),
       generation,
     };
     return {

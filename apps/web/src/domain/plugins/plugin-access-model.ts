@@ -129,6 +129,7 @@ const OPERATION_LABELS: Record<string, string> = {
   syncPullRequests: "sync pull requests",
   getPullRequestContent: "read pull request changes",
   getFileContent: "read files",
+  getFileContents: "read files",
   getPullRequestConversation: "read pull request conversations",
   getChecks: "read pull request checks",
   getLinkedTickets: "read pull request linked tickets",

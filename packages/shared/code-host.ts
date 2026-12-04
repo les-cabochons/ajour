@@ -308,6 +308,44 @@ export type CodeHostFileContentResult = z.infer<
   typeof codeHostFileContentResultSchema
 >;
 
+/** The most file versions one `getFileContents` call names (#1008). */
+export const CODE_HOST_FILE_BATCH_LIMIT = 50;
+
+/**
+ * Several file versions read in one operation (#1008), so a pull request
+ * opens without starting a plugin run for each file. Deck reads a version
+ * the plugin answers `unread` alone, with `getFileContent`.
+ */
+export const codeHostFileContentsRequestSchema = z.object({
+  repository: repositorySchema,
+  files: z
+    .array(z.object({ sha: shaSchema, path: pathSchema }))
+    .min(1)
+    .max(CODE_HOST_FILE_BATCH_LIMIT),
+});
+export type CodeHostFileContentsRequest = z.infer<
+  typeof codeHostFileContentsRequestSchema
+>;
+
+/**
+ * One answer per file version asked for, in the same order. `unread` is a
+ * version the plugin didn't read, as one that would take its answer past
+ * the size an operation may return.
+ */
+export const codeHostFileContentsResultSchema = z.object({
+  files: z
+    .array(
+      z.union([
+        codeHostFileContentResultSchema,
+        z.object({ kind: z.literal("unread") }),
+      ]),
+    )
+    .max(CODE_HOST_FILE_BATCH_LIMIT),
+});
+export type CodeHostFileContentsResult = z.infer<
+  typeof codeHostFileContentsResultSchema
+>;
+
 export const codeHostThreadCommentSchema = z.object({
   id: idSchema,
   author: codeHostUserSchema,
@@ -720,6 +758,10 @@ export const codeHostOperations = {
   getFileContent: {
     request: codeHostFileContentRequestSchema,
     result: codeHostFileContentResultSchema,
+  },
+  getFileContents: {
+    request: codeHostFileContentsRequestSchema,
+    result: codeHostFileContentsResultSchema,
   },
   getPullRequestConversation: {
     request: codeHostConversationRequestSchema,
