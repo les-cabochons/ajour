@@ -205,6 +205,29 @@ describe("one event per unit of work", () => {
     ]);
   });
 
+  it("names a library's production error by the code in its fixed message", () => {
+    const { events, recorded } = recordingEmitter();
+    const messages = [
+      "Minified React error #185; visit https://react.dev/errors/185 for the full message or use the non-minified dev environment for full errors and additional helpful warnings.",
+      "Base UI error #31; visit https://base-ui.com/production-error?code=31 for the full message.",
+      // Only a message that starts with the library's own words.
+      "Saved “Base UI error #31; notes”",
+    ];
+
+    for (const message of messages) {
+      events
+        .start("backlog.sync", { kind: "job", trigger: "user" })
+        .fail(new Error(message))
+        .end();
+    }
+
+    expect(recorded.map((event) => event.error?.code)).toEqual([
+      "react#185",
+      "base-ui#31",
+      undefined,
+    ]);
+  });
+
   it("ends an async unit when its work settles, in every path", async () => {
     let now = 0;
     const { events, recorded } = recordingEmitter({ now: () => now });

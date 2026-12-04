@@ -663,6 +663,27 @@ it("keeps the open chat across a close, and Escape and Cmd+J close it", async ()
   expect(textOf(screen.getByTestId("open"))).toContain("false");
 });
 
+it("lists the recent chats under the header's title, and opens one", async () => {
+  const panel = await renderPanel();
+  type("Fill my week");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  await waitFor(() => expect(api.startTimesheetChat).toHaveBeenCalled());
+  send({ type: "ended", ...ids, outcome: "done" });
+  fireEvent.click(within(panel).getByRole("button", { name: "New chat" }));
+
+  // The menu's "Recent" label once crashed the app: a group label outside
+  // its group throws in Base UI.
+  fireEvent.click(within(panel).getByRole("button", { name: /recent chats/ }));
+  const menu = await screen.findByRole("menu");
+  const recent = within(menu).getByRole("group", { name: "Recent" });
+  fireEvent.click(
+    within(recent).getByRole("menuitem", { name: "Fill my week" }),
+  );
+
+  const log = await within(panel).findByRole("log", { name: "Messages" });
+  expect(textOf(log)).toContain("Fill my week");
+});
+
 it("is a full-height sheet in the narrow view", async () => {
   stubNarrowView(true);
   await renderRoutes({

@@ -2,7 +2,10 @@ import React, { useEffect } from "react";
 import ReactDOM from "react-dom/client";
 import { Toaster } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { installAppErrorHandler } from "@/features/feedback/app-error-handler";
+import {
+  installAppErrorHandler,
+  recordCaughtError,
+} from "@/features/feedback/app-error-handler";
 import { startAppBoot } from "@/lib/app-boot";
 import { AppRouter } from "@/router";
 import "@/styles.css";
@@ -23,6 +26,9 @@ ReactDOM.createRoot(document.getElementById("root")!, {
     boot.failed(error);
     globalThis.reportError(error);
   },
+  // The router's error page catches a render error before the window sees
+  // it, so the window's handler can't record it.
+  onCaughtError: recordCaughtError,
 }).render(
   <React.StrictMode>
     <TooltipProvider>

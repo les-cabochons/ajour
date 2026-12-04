@@ -788,7 +788,11 @@ one launch. Each field is checked and falls back on its own: the web build,
 or a main process that hands none over, makes its own launch ID, and the web
 build reports the `web` channel. Each window load gets its own window ID.
 The renderer knows neither the home folder nor the user data folder, so its
-events keep an error's type and code but leave its message out. Its sink
+events keep an error's type and code but leave its message out. React and
+Base UI replace their messages with a fixed sentence and a number in
+production, so an error of theirs without a code of its own gets that
+number as its code, such as `base-ui#31` (`errorIdentity` in
+`packages/wide-events/lib/errors.ts`). Its sink
 also passes on only the fields the catalog declares for each event, so a
 field without a privacy class never leaves the renderer, whatever set it,
 and a field holds only what the shared privacy filter allows it (see
@@ -868,7 +872,11 @@ developer sets `AJOUR_WIDE_EVENTS=console`.
   handler also shows a refused write as a toast, and the event then says
   `handled_by: toast` (else `none`). It names the store command that threw.
   An error event without an error, such as a ResizeObserver warning, is
-  noise and emits nothing.
+  noise and emits nothing. A render error that the router's error page
+  catches never reaches the window, so the React root's `onCaughtError`
+  (`recordCaughtError`) records it, with `origin: error_boundary` and
+  `handled_by: error_page`. The router renders the page again after each
+  load, and each try that throws is one more event.
 
 - **Local API calls** (#310). Every client function in `lib/app-api.ts`
   names its event in `APP_API_CLIENT`: the request event of the route it

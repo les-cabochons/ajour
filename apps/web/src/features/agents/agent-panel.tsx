@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -129,18 +130,21 @@ function PanelHeader({
           <DropdownMenuContent className="w-72">
             <DropdownMenuItem onClick={onNewChat}>New chat</DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuLabel>Recent</DropdownMenuLabel>
-            {recent.map((chat) => (
-              <DropdownMenuItem
-                key={chat.id}
-                aria-current={chat.id === openId ? "true" : undefined}
-                onClick={() => openTimesheetChat(chat.id)}
-              >
-                <span className="truncate">
-                  {chat.title || "Untitled chat"}
-                </span>
-              </DropdownMenuItem>
-            ))}
+            {/* Base UI throws for a group label outside its group. */}
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Recent</DropdownMenuLabel>
+              {recent.map((chat) => (
+                <DropdownMenuItem
+                  key={chat.id}
+                  aria-current={chat.id === openId ? "true" : undefined}
+                  onClick={() => openTimesheetChat(chat.id)}
+                >
+                  <span className="truncate">
+                    {chat.title || "Untitled chat"}
+                  </span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuGroup>
           </DropdownMenuContent>
         </DropdownMenu>
       ) : (
