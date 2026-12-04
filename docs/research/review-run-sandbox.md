@@ -16,62 +16,52 @@ Windows 11 Home 25H2, build 26200.10075, with WSL 3.0.5.
 
 ## Recommendation
 
-Alex asked for one sandbox that works the same everywhere, such as
-containers, and asked about Podman. This recommendation follows that
-direction (2026-12-02).
+Decided with Alex on 2026-12-03, after the sizes under option E made a
+container-only design too heavy as the default.
 
-1. **The floor: reads only, until a container is ready.** A run builds or
-   runs the pull request's code only inside a review container that Ajour
-   started. Without one, it reads only, and a prompt instruction doesn't
-   count as a sandbox:
-   - Claude Code starts with `--tools Read,Grep,Glob`, as Deck's asks
-     already do. It has no Bash, so nothing runs, whatever the pull
-     request's text says.
-   - Codex starts in its `read-only` sandbox with approval policy `never`.
-   - A review the user starts asks each time between "Read only" (the
-     default) and "Build and test as you", which says plainly that the
-     author's code runs with the user's rights.
+1. **The default: each tool's own sandbox, or reads only.** Containers are
+   off unless the user turns them on.
 
+   | Tool | macOS, Linux, WSL | Native Windows |
+   |---|---|---|
+   | Codex | Its own sandbox: `workspace-write`, approval `never`, the home and data folders denied, the network through its proxy | The same, on its Windows backend. Under MXC the sandboxed code can still reach every `127.0.0.1` port, Ajour's API included |
+   | Claude Code | Its own sandbox (Seatbelt or bubblewrap) with `failIfUnavailable` and `allowUnsandboxedCommands:false` (option B) | No sandbox exists, so it is reads only (`--tools Read,Grep,Glob`) |
+   | T3 Code | Ajour can't limit it: `t3 thread start` has no mode flag, and a thread starts at the project's default mode, usually full access | Same |
+
+   A review the user starts can still choose "Build and test as you", which
+   runs with the user's rights and says so. The review bot never does.
    This ships with #998, which already adds the per-run launch arguments.
-2. **The target: review containers on Podman** (option E below). It is one
-   recipe on Windows, macOS and Linux:
-   - Ajour keeps its own Podman machine, which is a VM.
-   - The pull request's code is copied in. The user's clone is never
-     mounted.
-   - The tool runs inside, from an image Ajour chooses, never the
-     repository's Dockerfile or `devcontainer.json`.
-   - The container sits on an internal network whose only way out is
-     Ajour's proxy. The proxy allows the shipped registries, the code host,
-     the model API and Ajour's MCP.
+2. **The option: review containers, off by default.** They are for users
+   who want protection against prompt injection in a pull request. Alex
+   doesn't expect to use them himself. The agent stays on the host, and
+   only its commands run in the container:
+   - The tool runs as today, with read-only tools on the host and no shell
+     there.
+   - Ajour's MCP adds `run(command)` and `write_file`. Ajour carries them
+     out in a container that holds a copy of the pull request, on an
+     internal network behind Ajour's proxy (option E's wall).
+   - The tool's sign-in stays on the host, so the author's code can't
+     read it. That replaces the copied sign-in Alex accepted on 2026-12-02.
+   - No Linux build of the agent is needed. The first download is about
+     80–140 MB (the runtime plus the base image) instead of about 325 MB.
+   - It covers Claude Code and Codex. It can't cover T3 Code, whose agent
+     keeps full access on the host, unless T3 adds a per-thread mode flag
+     to `t3 thread start`. Running all of T3 inside the container, through
+     a paired `t3 serve`, is the heavier fallback.
+   - Ajour can bundle the runtime but must never depend on it (Alex,
+     2026-12-03). Ajour installs, starts and reviews without it, falls
+     back to the default above when it's missing or broken, and keeps
+     Podman behind one seam (`prepare`, `start`, `exec`, `remove`) that no
+     other module reaches past.
+3. **OS jails owned by Ajour stay out** (option C). MXC, Seatbelt and
+   bubblewrap each need their own Ajour policy, and they still leave Claude
+   Code on native Windows without builds.
 
-   Podman is free (Apache-2.0), rootless and daemonless. It installs per
-   user on Windows 11 Home over WSL, with no admin rights. Its internal
-   networks are stricter than Docker's: no gateway, and no outside DNS.
-   Docker can come later, with the same `run` flags plus a rule for its
-   gateway.
-
-   **Ajour can bundle the runtime, but must never depend on it** (Alex,
-   2026-12-03). In practice:
-   - Containers are an add-on that downloads when the user turns it on.
-     Ajour installs, starts and reviews without it.
-   - When the runtime is missing, broken or unsupported (for example
-     no WSL2, an Intel Mac, or a failed download), runs fall back to the
-     reads-only floor. A user-started review can still choose "Build and
-     test as you".
-   - Podman stays behind one seam, a review sandbox with roughly
-     `prepare`, `start`, `exec` and `remove`. No other Ajour module calls
-     `podman` or knows a container exists. That keeps the runtime
-     replaceable by Apple's `container`, Docker or something else, and
-     lets it be removed.
-3. **Don't build on the tools' own sandboxes or the OS jails** (options B
-   and C). Each OS has its own mechanism: MXC on Windows, Seatbelt on macOS
-   and bubblewrap on Linux. Claude Code has none on native Windows. They
-   stay useful inside the container, as a second layer where a tool
-   supports one.
-
-What the container route costs, and what needs a prototype, is under option
-E. The biggest open point is how a container on Windows reaches Ajour's
-`127.0.0.1` without opening every localhost port to every WSL distribution.
+Open for the prototype: whether Codex allows MCP calls in its read-only
+mode without asking each time, whether agents review well when every
+command goes through `run`, and how a container on Windows reaches
+Ajour's `127.0.0.1` without opening every localhost port to every WSL
+distribution.
 
 ## What runs today
 
@@ -383,7 +373,7 @@ run without a sandbox does no harm, though it may build nothing.
 - **Cons:** reviews find less without tests, and on Windows that covers
   every Claude Code run.
 
-### B. The tools' own sandboxes, through agent-handoff
+### B. The tools' own sandboxes, through agent-handoff (the default)
 
 - **What:** declared review commands with fixed sandbox literals:
   - Claude Code: `--settings` with
@@ -455,7 +445,17 @@ run without a sandbox does no harm, though it may build nothing.
     tracking would change.
   - macOS needs a different answer anyway.
 
-### E. Review containers on Podman (recommended)
+### E. Review containers on Podman (the opt-in, off by default)
+
+> **Revised 2026-12-03.** The agent now stays on the host and only its
+> commands run in the container, through Ajour's MCP `run` and
+> `write_file` (see the Recommendation). That replaces three parts of
+> "How it changes the handoff" below: the agent no longer runs headless
+> in the container, the sign-in is no longer copied in, and the agents'
+> Linux builds drop out of the size table. The wall itself is unchanged:
+> the runtime, the copied code, the internal network, the proxy and the
+> run flags. T3 inside the container, through a paired `t3 serve`, is
+> kept only as the fallback for T3.
 
 Sources: Podman 6.2.1 (2026-11-24), Podman Desktop 1.31.0, both
 Apache-2.0. The repository moved to
