@@ -19,18 +19,21 @@ Windows 11 Home 25H2, build 26200.10075, with WSL 3.0.5.
 Decided with Alex on 2026-12-03, after the sizes under option E made a
 container-only design too heavy as the default.
 
-1. **The default: each tool's own sandbox, or reads only.** Containers are
-   off unless the user turns them on.
+1. **The default: agents always run the build, in each tool's own
+   sandbox where it has one** (Alex, 2026-12-03: "agents need to be able
+   to run the build"). Containers are off unless the user turns them on.
+   Reads only is no longer the default.
 
    | Tool | macOS, Linux, WSL | Native Windows |
    |---|---|---|
    | Codex | Its own sandbox: `workspace-write`, approval `never`, the home and data folders denied, the network through its proxy | The same, on its Windows backend. Under MXC the sandboxed code can still reach every `127.0.0.1` port, Ajour's API included |
-   | Claude Code | Its own sandbox (Seatbelt or bubblewrap) with `failIfUnavailable` and `allowUnsandboxedCommands:false` (option B) | No sandbox exists, so it is reads only (`--tools Read,Grep,Glob`) |
+   | Claude Code | Its own sandbox (Seatbelt or bubblewrap) with `failIfUnavailable` and `allowUnsandboxedCommands:false` (option B) | No sandbox exists, so the build runs with the user's rights, as today. The review view says so |
    | T3 Code | Ajour can't limit it: `t3 thread start` has no mode flag, and a thread starts at the project's default mode, usually full access | Same |
 
-   A review the user starts can still choose "Build and test as you", which
-   runs with the user's rights and says so. The review bot never does.
-   This ships with #998, which already adds the per-run launch arguments.
+   Where a tool has no sandbox, the build runs unsandboxed and the review
+   view says so before the start. Whether the review bot, which starts
+   without the user, may also run unsandboxed is still open. The launch
+   arguments ship with #998.
 2. **The option: review containers, off by default.** They are for users
    who want protection against prompt injection in a pull request. Alex
    doesn't expect to use them himself. The agent stays on the host, and
