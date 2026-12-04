@@ -49,6 +49,20 @@ direction (2026-12-02).
    networks are stricter than Docker's: no gateway, and no outside DNS.
    Docker can come later, with the same `run` flags plus a rule for its
    gateway.
+
+   **Ajour can bundle the runtime, but must never depend on it** (Alex,
+   2026-12-03). In practice:
+   - Containers are an add-on that downloads when the user turns it on.
+     Ajour installs, starts and reviews without it.
+   - When the runtime is missing, broken or unsupported (for example
+     no WSL2, an Intel Mac, or a failed download), runs fall back to the
+     reads-only floor. A user-started review can still choose "Build and
+     test as you".
+   - Podman stays behind one seam, a review sandbox with roughly
+     `prepare`, `start`, `exec` and `remove`. No other Ajour module calls
+     `podman` or knows a container exists. That keeps the runtime
+     replaceable by Apple's `container`, Docker or something else, and
+     lets it be removed.
 3. **Don't build on the tools' own sandboxes or the OS jails** (options B
    and C). Each OS has its own mechanism: MXC on Windows, Seatbelt on macOS
    and bubblewrap on Linux. Claude Code has none on native Windows. They
