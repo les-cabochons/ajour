@@ -3242,6 +3242,8 @@ export const catalog = defineCatalog({
           guide_built: operational<boolean>(),
           /** True when the pull request has more hunks than a guide is built for, so the pipeline didn't run. */
           guide_skipped: operational<boolean>(),
+          /** True when the open answered before its guide was built, and the page reads the guide after (#1008). */
+          guide_pending: operational<boolean>(),
         },
       },
     },

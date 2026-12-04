@@ -593,7 +593,9 @@ export function cancelAgentTurn(turnId: string) {
 /**
  * Opens a pull request in Deck: its diff from the merge base to the head,
  * which the local API builds from both versions of each changed file, and
- * its guide, built from the code by Review Deck's pipeline.
+ * its guide, built from the code by Review Deck's pipeline. The answer
+ * comes once the diff is written (#1008): a guide still being built comes
+ * back as `guidePending`, for `readDeckGuide`.
  */
 export function openDeckPullRequest(
   pluginId: string,
@@ -606,7 +608,7 @@ export function openDeckPullRequest(
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(pullRequest),
+      body: JSON.stringify({ ...pullRequest, guideLater: true }),
     },
     deckOpenedPullRequestSchema,
     (unit) =>

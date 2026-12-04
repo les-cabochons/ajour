@@ -1859,6 +1859,47 @@ describe("the guide of a pull request opened in Deck", () => {
     ).toMatchObject({ outcome: "ok", deck: { guide_built: false } });
   });
 
+  it("answers with the diff before the guide when the page asks so, and gives the guide once built (#1008)", async () => {
+    const guides = heldGuides();
+    const deck = await startDeck(undefined, guides.runtime);
+    const release = guides.hold("pr20");
+    // The guide is read at a head, which is a commit ID.
+    push(20, "abc1234");
+    const path = `/api/deck/github/connections/${deck.connectionId}`;
+    const ref = { repository: "acme/api", number: 20 };
+
+    const opened = await apiRequest(deck.api.baseUrl, `${path}/open`, {
+      ...ref,
+      guideLater: true,
+    });
+
+    expect(opened.status).toBe(200);
+    expect(opened.body).toMatchObject({ guide: null, guidePending: true });
+    expect(opened.body.files).toHaveLength(1);
+    expect(
+      deck.api.events.find(
+        (event) => event.name === "deck.open" && event.kind === "request",
+      ),
+    ).toMatchObject({ deck: { guide_built: false, guide_pending: true } });
+    const guide = apiRequest(deck.api.baseUrl, `${path}/guide`, {
+      ...ref,
+      head: opened.body.headSha,
+    });
+    release();
+    await expect(guide).resolves.toMatchObject({
+      status: 200,
+      body: { guide: { madeWith: "code" } },
+    });
+
+    // Built, the next open answers it at once.
+    const again = await apiRequest(deck.api.baseUrl, `${path}/open`, {
+      ...ref,
+      guideLater: true,
+    });
+    expect(again.body.guidePending).toBeUndefined();
+    expect(again.body.guide).toMatchObject({ madeWith: "code" });
+  });
+
   it("stops the guide build of a pull request replaced on screen", async () => {
     const guides = heldGuides();
     const { api, open } = await startDeck(undefined, guides.runtime);

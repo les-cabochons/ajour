@@ -5843,6 +5843,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             concern_count: opened.guide?.concerns.length,
             guide_built: opened.guide !== null,
             guide_skipped: opened.guideSkipped !== undefined,
+            guide_pending: opened.guidePending === true,
           },
         });
         writeJson(response, 200, opened);

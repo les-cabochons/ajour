@@ -45,6 +45,7 @@ import { DeckPage } from "./deck-page";
 vi.mock("@/lib/app-api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/app-api")>()),
   openDeckPullRequest: vi.fn(),
+  readDeckGuide: vi.fn(),
   readPullRequestConversation: vi.fn(),
   readPullRequestChecks: vi.fn(),
   readPullRequestVersions: vi.fn(),
@@ -286,6 +287,56 @@ async function renderReviewPage() {
 async function showOverview() {
   fireEvent.click(await screen.findByRole("tab", { name: "Overview" }));
 }
+
+it("shows the files A–Z while the guide is built, then the guide (#1008)", async () => {
+  vi.mocked(api.openDeckPullRequest).mockResolvedValue({
+    ...DIFF,
+    guidePending: true,
+  });
+  let built!: (answer: { guide: DeckOpenedPullRequest["guide"] }) => void;
+  vi.mocked(api.readDeckGuide).mockReturnValue(
+    new Promise((resolve) => {
+      built = resolve;
+    }),
+  );
+
+  await renderReviewPage();
+
+  const changes = screen.getByRole("region", { name: "Changes" });
+  await within(changes).findByText("Building the guide…");
+  expect(within(changes).getByRole("heading", { level: 2 }).textContent).toBe(
+    "Files3",
+  );
+  expect(within(changes).queryByRole("group", { name: "Order" })).toBeNull();
+  expect(api.readDeckGuide).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.any(String),
+    expect.objectContaining({ head: "head" }),
+  );
+
+  await act(async () => built({ guide: GUIDED.guide }));
+
+  expect(within(changes).queryByText("Building the guide…")).toBeNull();
+  expect(within(changes).getByRole("group", { name: "Order" })).toBeTruthy();
+  expect(
+    within(changes).getByRole("heading", { level: 2 }).textContent,
+  ).toMatch(/^Guide/);
+});
+
+it("shows the files A–Z when the guide built after the open can't be read", async () => {
+  vi.mocked(api.openDeckPullRequest).mockResolvedValue({
+    ...DIFF,
+    guidePending: true,
+  });
+  vi.mocked(api.readDeckGuide).mockRejectedValue(new Error("Gone."));
+
+  await renderReviewPage();
+
+  const changes = screen.getByRole("region", { name: "Changes" });
+  await within(changes).findByText(
+    "The guide couldn't be built, so the files show A–Z.",
+  );
+});
 
 it("opens the pull request and shows its title and every hunk, files A–Z, without a guide", async () => {
   vi.mocked(api.openDeckPullRequest).mockResolvedValue(DIFF);

@@ -729,6 +729,22 @@ const sameHead = (key: DeckCacheKey, at: Omit<DeckCacheKey, "baseSha">) =>
   deckCacheKeyString({ ...key, baseSha: "" }) ===
   deckCacheKeyString({ ...at, baseSha: "" });
 
+/** A promise not settled yet, as `settledNow` answers it. */
+const PENDING = Symbol("pending");
+
+/**
+ * What `promise` settled with, or `PENDING` when it hasn't: a promise
+ * already settled, its `then` chain included, settles before the
+ * immediate does.
+ */
+const settledNow = <T>(promise: Promise<T>) =>
+  Promise.race([
+    promise,
+    new Promise<typeof PENDING>((resolve) => {
+      setImmediate(() => resolve(PENDING));
+    }),
+  ]);
+
 /** A failed build gives no guide, and the page shows the files A–Z. A cancelled one stays a rejection. */
 const guideOrNull = (built: Promise<DeckGuide>): Promise<DeckGuide | null> =>
   built.catch((error: unknown) => {
@@ -873,34 +889,48 @@ export function createDeckService(options: {
     return next;
   };
 
-  /** The entry's diff and guide, once both are ready. */
+  /**
+   * The entry's diff and guide, once both are ready. With `later` (#1008),
+   * once the diff is: a guide not built yet answers `guidePending`, and the
+   * page reads it with `held`.
+   */
   const answer = async (
     entry: Entry,
     facts: Omit<DeckOpened, "opened">,
+    later: boolean,
   ): Promise<DeckOpened> => {
     const diff = await entry.diff;
     const building = entry.guide;
-    let guide: DeckGuide | null;
+    const guideSkipped = guideSkippedFor(diff);
+    // The pull request stays on screen, and kept from eviction, without a
+    // guide; opening it again builds the guide again. One with too many
+    // hunks never gets one.
+    const failed = (guide: DeckGuide | null) => {
+      if (guide === null && !guideSkipped && entry.guide === building) {
+        entry.guideFailed = true;
+      }
+    };
+    let guide: DeckGuide | null | typeof PENDING;
     try {
-      guide = await building;
+      guide = await (later ? settledNow(building) : building);
     } catch (error) {
       if (error instanceof GuideBuildCancelled)
         throw stopped(entry.stop.signal);
       throw error;
     }
     if (entry.stop.signal.aborted) throw stopped(entry.stop.signal);
-    const guideSkipped = guideSkippedFor(diff);
-    // The pull request stays on screen, and kept from eviction, without a
-    // guide; opening it again builds the guide again. One with too many
-    // hunks never gets one.
-    if (guide === null && !guideSkipped && entry.guide === building) {
-      entry.guideFailed = true;
+    if (guide === PENDING) {
+      building.then(failed, () => {});
+    } else {
+      failed(guide);
     }
+    const pending = guide === PENDING && !entry.agentGuide;
     return {
       opened: {
         ...diff,
-        guide: entry.agentGuide ?? guide,
+        guide: entry.agentGuide ?? (guide === PENDING ? null : guide),
         ...(guideSkipped ? { guideSkipped } : {}),
+        ...(pending ? { guidePending: true as const } : {}),
       },
       ...facts,
     };
@@ -914,6 +944,7 @@ export function createDeckService(options: {
     entry: Entry,
     facts: Omit<DeckOpened, "opened">,
     tickets: TicketSource,
+    later: boolean,
   ): Promise<DeckOpened> => {
     if (entry.guideFailed) {
       entry.guideFailed = false;
@@ -926,7 +957,7 @@ export function createDeckService(options: {
       );
     }
     entry.guide.catch(() => {});
-    return answer(entry, facts);
+    return answer(entry, facts, later);
   };
 
   /**
@@ -938,6 +969,7 @@ export function createDeckService(options: {
     facts: Omit<DeckOpened, "opened" | "cached">,
     stop: AbortController,
     tickets: TicketSource,
+    later: boolean,
   ) => {
     onScreen?.stop.abort();
     const entry: Entry = {
@@ -961,7 +993,7 @@ export function createDeckService(options: {
     };
     entry.guide.catch(() => {});
     show(entry);
-    return answer(entry, { ...facts, cached: true });
+    return answer(entry, { ...facts, cached: true }, later);
   };
 
   async function openPullRequest(
@@ -1008,6 +1040,7 @@ export function createDeckService(options: {
     const tickets: TicketSource = { codeHost, check };
     const none = { fileReadCount: 0, kept: false, cached: false };
     const ref = { repository: request.repository, number: request.number };
+    const later = request.guideLater === true;
 
     // At the head the last sync saw, the cache answers without the code host.
     if (request.headSha) {
@@ -1018,13 +1051,20 @@ export function createDeckService(options: {
           onScreen,
           { ...none, kept: true, listed: false },
           tickets,
+          later,
         );
       }
       const found = await cache.find(at);
       check();
       if (found) {
         doneReading();
-        return openCached(found, { ...none, listed: false }, stop, tickets);
+        return openCached(
+          found,
+          { ...none, listed: false },
+          stop,
+          tickets,
+          later,
+        );
       }
     }
 
@@ -1040,13 +1080,13 @@ export function createDeckService(options: {
     const listed = { ...none, listed: true };
     if (onScreen?.id === id) {
       doneReading();
-      return answerKept(onScreen, { ...listed, kept: true }, tickets);
+      return answerKept(onScreen, { ...listed, kept: true }, tickets, later);
     }
     const found = await cache.get(key);
     check();
     if (found) {
       doneReading();
-      return openCached(found, listed, stop, tickets);
+      return openCached(found, listed, stop, tickets, later);
     }
     // Its reads and its guide build stop.
     onScreen?.stop.abort();
@@ -1081,7 +1121,7 @@ export function createDeckService(options: {
     try {
       const { fileReadCount } = await built;
       doneReading();
-      return await answer(entry, { ...listed, fileReadCount });
+      return await answer(entry, { ...listed, fileReadCount }, later);
     } catch (error) {
       if (onScreen === entry) show(undefined);
       throw error;
