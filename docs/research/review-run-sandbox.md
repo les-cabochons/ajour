@@ -592,11 +592,35 @@ Apache-2.0. The repository moved to
     as T3's pairing: the host calls the container, and the container never
     calls the host.
 
+**Users don't install Podman** (Alex, 2026-12-03). Installing Podman is
+fine for the prototype, but in production Ajour brings its own runtime.
+Nothing is added to Ajour's installer. The runtime downloads the first
+time a user turns review containers on, and is cached afterwards.
+
+Sizes measured on 2026-12-03:
+
+| Part | Download | On disk | When |
+|---|---|---|---|
+| Windows: Ajour's own WSL distribution (Alpine 3.22, Podman, crun, netavark, passt, git) | ~39 MB | ~99 MB | Once. Ajour imports it with `wsl --import` and runs `wsl -d <distro> podman …`. Ajour doesn't need `podman.exe` or a Podman machine. Compare Podman's own WSL image at 289 MB |
+| macOS: Apple's `container` (macOS 26, Apple silicon) | 161 MB | — | Once. Podman's macOS installer is 73 MB, plus an 892 MB machine image |
+| Linux: rootless Podman | Distribution package | — | Ajour can't bundle it. It asks the user to install it, or uses bubblewrap |
+| Base review image (Debian slim 27 MB, mise 61 MB, git, curl) | ~100 MB | ~300 MB | Once, then on Ajour updates |
+| Claude Code, Linux build | 186 MB | ~405 MB | Once per version, only if it's used |
+| Codex, Linux build | 150 MB | ~404 MB | Once per version, only if it's used |
+| Toolchains and database images | ~30 MB (Node) to ~200 MB (.NET SDK) | | When a repository needs them, cached by version |
+
+So a Windows user reviewing with Claude Code downloads about 325 MB the
+first time and keeps about 800 MB on disk, before any toolchains. The
+agent's Linux build is the largest part. It weighs more than the
+runtime, so the sandbox's own cost is small. It can't reuse the user's
+own copy of the tool, because that one is the Windows build.
+
 **Prototype first, before a spec** (Alex, 2026-12-02), on a
 `prototype/review-containers` branch:
 
-1. A locked Podman machine on Windows Home: does `podman run` still work
-   with automount, interop and sudo off?
+1. Ajour's own Alpine WSL distribution on Windows Home, imported with
+   `wsl --import`: does `podman run` work with automount, interop and
+   sudo off? A Podman machine is the fallback if it doesn't.
 2. The MCP path from a container to Ajour's API, through the proxy or a
    relay only.
 3. Claude Code and Codex headless in the image, with a copied sign-in,
