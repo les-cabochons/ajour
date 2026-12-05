@@ -258,6 +258,21 @@ Then("no figure runs out of its cell", async ({ page }) => {
   expect(spilling).toEqual([]);
 });
 
+// Settings › General
+
+Given("Negative entries is on in Settings", async ({ page }) => {
+  // Runs after the seed's own init script, so it edits the seeded state.
+  await page.addInitScript(() => {
+    const key = "ajour.local-state.v2";
+    const state = JSON.parse(window.localStorage.getItem(key) ?? "{}");
+    state.userPreferences = {
+      ...state.userPreferences,
+      allowNegativeEntries: true,
+    };
+    window.localStorage.setItem(key, JSON.stringify(state));
+  });
+});
+
 // Settings › General capacity
 
 When("I open Settings General", async ({ page }) => {

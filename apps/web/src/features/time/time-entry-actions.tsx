@@ -9,6 +9,7 @@ import {
 } from "@/domain/actions/object-actions";
 import type { LocalTimesheetEntry } from "@/domain/local-state";
 import { getDateLockReason, isDateLocked } from "@/domain/time/locked-weeks";
+import { isNegativeEntry } from "@/domain/time/time-rounding";
 import { isTimesheetEntryCommitted } from "@/domain/time/timesheet-commit";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
@@ -142,6 +143,7 @@ export function useTimeEntryActions({
       }),
       {
         ...options,
+        isNegative: target.kind === "entry" && isNegativeEntry(target.entry),
         lockedReason:
           options.lockedReason ??
           (target.kind === "entry"

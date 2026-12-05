@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { NEGATIVE_ENTRY_OFF_ERROR } from "@/domain/time/duration";
 import type { LocalTimesheetEntry } from "@/domain/local-state";
 import { commitWeekGridCellText } from "@/domain/time/week-grid-cell";
 
@@ -95,5 +96,45 @@ describe("typing hours in a Week Grid cell", () => {
     expect(
       commitWeekGridCellText({ text: ".5", row, localDate }),
     ).toMatchObject({ kind: "create", values: { durationMs: 30 * 60_000 } });
+  });
+});
+
+describe("typing negative hours in a Week Grid cell", () => {
+  it("creates a negative entry while negative entries are on", () => {
+    expect(
+      commitWeekGridCellText({
+        text: "-1:30",
+        row,
+        localDate,
+        allowNegativeEntries: true,
+      }),
+    ).toEqual({
+      kind: "create",
+      values: {
+        localDate,
+        projectId: "project-1",
+        taskId: "task-1",
+        durationMs: -1.5 * HOUR,
+      },
+    });
+  });
+
+  it("keeps the cell editing with a message while they are off", () => {
+    expect(commitWeekGridCellText({ text: "-1:30", row, localDate })).toEqual({
+      kind: "invalid",
+      error: NEGATIVE_ENTRY_OFF_ERROR,
+    });
+  });
+
+  it("leaves a negative entry unchanged when its text is unchanged", () => {
+    const negative = { ...entry, durationMs: -HOUR };
+    expect(
+      commitWeekGridCellText({
+        text: "-1:00",
+        entry: negative,
+        row,
+        localDate,
+      }),
+    ).toEqual({ kind: "unchanged" });
   });
 });

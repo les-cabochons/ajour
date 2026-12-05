@@ -70,6 +70,7 @@ import {
   type ActionKeys,
 } from "@/lib/item-keys";
 import { matchEntryClipboard } from "@/lib/entry-clipboard";
+import { useUserPreferences } from "@/lib/local-hooks";
 import { localStore } from "@/lib/local-store";
 import { leavesContextMenuToSystem } from "@/lib/native-context-menu";
 import { ProjectIcon } from "@/lib/project-icons";
@@ -291,6 +292,8 @@ export function WeekGrid({
   today: string;
   weekDates: string[];
 }) {
+  const allowNegativeEntries =
+    useUserPreferences().allowNegativeEntries === true;
   const [editing, setEditing] = useState<{
     cellId: string;
     initialText?: string;
@@ -495,6 +498,7 @@ export function WeekGrid({
       entry: model.entries[0],
       row,
       localDate: model.cell.localDate,
+      allowNegativeEntries,
     });
     // Hours it can't save keep the cell editing with the message, also when
     // focus leaves it: the typed draft never disappears silently.
@@ -561,6 +565,7 @@ export function WeekGrid({
       entry: model.entries[0],
       row,
       localDate: model.cell.localDate,
+      allowNegativeEntries,
     });
     if (result.kind === "invalid") {
       if (beginEdit(model, text)) {

@@ -80,6 +80,9 @@ describe("durations", () => {
     expect(formatClock(0)).toBe("0:00");
     expect(formatClock(84)).toBe("1:24");
     expect(formatClock(600)).toBe("10:00");
+    // A negative entry, a correction, keeps its sign.
+    expect(formatClock(-90)).toBe("-1:30");
+    expect(formatClock(-0.2)).toBe("0:00");
   });
 
   it("shows seconds as h:mm:ss", () => {

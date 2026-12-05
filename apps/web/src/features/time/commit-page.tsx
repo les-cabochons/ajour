@@ -551,7 +551,8 @@ export function CommitPage({
   const [paceCheckOpen, setPaceCheckOpen] = useState(false);
   const progress =
     summary.targetMs > 0
-      ? Math.min(100, (summary.totalMs / summary.targetMs) * 100)
+      ? // A week of corrections can total below zero: the bar stays empty.
+        Math.max(0, Math.min(100, (summary.totalMs / summary.targetMs) * 100))
       : 100;
 
   function markCommitted() {
@@ -855,7 +856,7 @@ export function CommitPage({
                 setChangesChecked(weekOf, [entryId], checked)
               }
             />
-            {summary.local.durationMs > 0 ? (
+            {summary.local.items.length > 0 ? (
               <p className="commit-local-time">
                 Not sent: {formatNotSentNames(summary.local)}{" "}
                 <Value>{formatClockDuration(summary.local.durationMs)}</Value>

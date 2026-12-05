@@ -439,6 +439,7 @@ export function TimeEntryEditorForm({
       lockReasonFor: runningTimer ? undefined : lockReasonFor,
       allowEmptyDuration: target.kind === "create",
       isRunning: Boolean(runningTimer),
+      allowNegative: state.userPreferences.allowNegativeEntries === true,
       // A switch drops a new entry the user left as it opened, prefilled task included.
       prefill: target.kind === "create" ? seed.fields : undefined,
     });

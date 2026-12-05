@@ -3,6 +3,7 @@ import { RiPlayFill, RiStopFill } from "@remixicon/react";
 import type { LocalTimer, LocalTimesheetEntry } from "@/domain/local-state";
 import { Value } from "@/components/ui/value";
 import { formatClockDuration } from "@/domain/time/duration";
+import { isNegativeEntry } from "@/domain/time/time-rounding";
 import {
   summarizeRunningEntry,
   type RunningEntrySummary,
@@ -59,7 +60,13 @@ const EntryRowView = memo(function EntryRowView({
       </button>
       <Value>{formatClockDuration(row.duration)}</Value>
       <TrackButton
-        label={running ? "Stop timer" : "Continue entry"}
+        label={
+          running
+            ? "Stop timer"
+            : row.target.kind === "edit" && isNegativeEntry(row.target.entry)
+              ? "Start entry"
+              : "Continue entry"
+        }
         onClick={() => {
           if (running) {
             if (

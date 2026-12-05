@@ -783,3 +783,27 @@ describe("timer and timesheet entry lifecycle", () => {
     ).toBe(state);
   });
 });
+
+describe("Continue on a negative entry", () => {
+  it("leaves the correction as is and starts a new entry from zero", () => {
+    const correction = createEntry({
+      localDate: TODAY,
+      durationMs: -90 * 60_000,
+    });
+    const continued = continueTimesheetEntry(
+      createState({ timesheetEntries: [correction] }),
+      correction._id,
+      TODAY,
+      createFactories(),
+    );
+    expect(continued.timers).toHaveLength(1);
+    expect(continued.timers[0]).toMatchObject({
+      accumulatedDurationMs: 0,
+      projectId: correction.projectId,
+      taskId: correction.taskId,
+      note: correction.note,
+    });
+    expect(continued.timers[0]?.entryId).toBeUndefined();
+    expect(continued.timesheetEntries).toEqual([correction]);
+  });
+});

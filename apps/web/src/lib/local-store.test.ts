@@ -1441,6 +1441,31 @@ describe("localStore workflow state sync", () => {
   });
 
   it.each([undefined, false, "true", 1])(
+    "defaults allowNegativeEntries to false for a missing or invalid value %s",
+    async (allowNegativeEntries) => {
+      window.localStorage.setItem(
+        "ajour.local-state.v2",
+        JSON.stringify({ userPreferences: { allowNegativeEntries } }),
+      );
+      const { localStore } = await import("./local-store");
+      expect(localStore.snapshot().userPreferences.allowNegativeEntries).toBe(
+        false,
+      );
+    },
+  );
+
+  it("keeps allowNegativeEntries on through a reload", async () => {
+    window.localStorage.setItem(
+      "ajour.local-state.v2",
+      JSON.stringify({ userPreferences: { allowNegativeEntries: true } }),
+    );
+    const { localStore } = await import("./local-store");
+    expect(localStore.snapshot().userPreferences.allowNegativeEntries).toBe(
+      true,
+    );
+  });
+
+  it.each([undefined, false, "true", 1])(
     "defaults hideNonWorkingDays to false for a missing or invalid value %s",
     async (hideNonWorkingDays) => {
       window.localStorage.setItem(
