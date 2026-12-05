@@ -32,6 +32,21 @@ import {
   getProjectEndedOn,
 } from "@/domain/projects/project-dates";
 import { isManagedProject } from "@/domain/projects/project-transitions";
+import type { ProjectBudgetFormat } from "@ajour/shared";
+import {
+  isMonthlyFormat,
+  PROJECT_BUDGET_AMOUNT_LABELS,
+  PROJECT_BUDGET_FORMAT_LABELS,
+  projectBudgetFigures,
+  projectBudgetFormat,
+  projectBudgetPatch,
+  type ProjectBudgetChange,
+} from "@/domain/projects/project-budget";
+import {
+  formatCompactDuration,
+  PLANNED_HOURS_LIMIT,
+  readDurationInput,
+} from "@/domain/time/duration";
 import {
   getDuplicateProjectNameWarning,
   normalizeProjectCode,
@@ -54,6 +69,7 @@ import { ProjectIconField } from "@/features/projects/project-icon-field";
 import {
   LockedValue,
   OpenInSourceAction,
+  SourceValueControl,
 } from "@/features/projects/project-source-ui";
 import { useTaskPropertyPlugins } from "@/features/projects/commits-as";
 import {
@@ -422,6 +438,208 @@ function ProjectRoundingRows({
   );
 }
 
+const BUDGET_FORMAT_OPTIONS: SelectOption<ProjectBudgetFormat | "none">[] = [
+  { value: "none", label: "None" },
+  { value: "perTask", label: PROJECT_BUDGET_FORMAT_LABELS.perTask },
+  { value: "monthly", label: PROJECT_BUDGET_FORMAT_LABELS.monthly },
+  { value: "fixed", label: PROJECT_BUDGET_FORMAT_LABELS.fixed },
+];
+
+/** Changes the project's budget with Undo. A change that changes nothing saves nothing. */
+function changeProjectBudget(
+  project: LocalProject,
+  change: ProjectBudgetChange,
+  today: string,
+  title: string,
+) {
+  const patch = projectBudgetPatch(project, change, today);
+  const unchanged = (Object.keys(patch) as (keyof typeof patch)[]).every(
+    (key) => JSON.stringify(patch[key]) === JSON.stringify(project[key]),
+  );
+  if (unchanged) return;
+  offerUndo(localStore.updateProjectWithUndo(project._id, patch), {
+    title,
+    subject: "project",
+  });
+}
+
+/** Typed hours, or the sentence that refuses them. Empty is none. */
+function readBudgetHours(text: string, signed: boolean) {
+  if (text.trim() === "") return { ok: true as const, durationMs: undefined };
+  return readDurationInput(text, PLANNED_HOURS_LIMIT, { signed });
+}
+
+/** "+1h30" or "-2h": an adjustment as the figures show it. */
+function formatSignedHours(durationMs: number) {
+  return `${durationMs < 0 ? "-" : "+"}${formatCompactDuration(Math.abs(durationMs))}`;
+}
+
+/**
+ * Budget, its hours and the adjustment. The format is the source's on a
+ * managed project that gives one, locked; else the user picks it. The hours
+ * are the month's for a monthly or per task budget and the whole for a fixed
+ * one. On a managed project the source's hours show with a link until the
+ * user types their own, then a revert, as on a task (#816). The adjustment
+ * adds to the used hours, in the budget's month for a monthly or per task one.
+ */
+function ProjectBudgetRows({
+  project,
+  sourceLabel,
+  readOnly,
+  today,
+}: {
+  project: LocalProject;
+  sourceLabel: string | undefined;
+  readOnly: boolean;
+  today: string;
+}) {
+  const sourceId = useId();
+  const format = projectBudgetFormat(project);
+  const sourceBudget = project.source ? project.budget : undefined;
+  const sourceFormat = sourceBudget?.format;
+  // A money budget is the source's status only: no hours to type over it.
+  const moneyOnly = sourceBudget?.unit === "money";
+  const figures = projectBudgetFigures(project, [], today);
+  const budgetMs = figures?.budgetMs;
+  const perMonth = format !== undefined && isMonthlyFormat(format);
+  const budgetText =
+    budgetMs === undefined ? "" : formatCompactDuration(budgetMs);
+  const adjustmentMs = figures?.adjustmentMs ?? 0;
+  return (
+    <>
+      <PropertyRow label="Budget">
+        {sourceFormat ? (
+          <LockedValue label={sourceLabel}>
+            {PROJECT_BUDGET_FORMAT_LABELS[sourceFormat]}
+          </LockedValue>
+        ) : readOnly ? (
+          format ? (
+            PROJECT_BUDGET_FORMAT_LABELS[format]
+          ) : (
+            "None"
+          )
+        ) : (
+          <OptionSelect
+            label="Budget format"
+            className={PICKER_CLASS_NAME}
+            value={format ?? "none"}
+            options={BUDGET_FORMAT_OPTIONS}
+            onChange={(next) =>
+              changeProjectBudget(
+                project,
+                { format: next === "none" ? null : next },
+                today,
+                next === "none" ? "Budget removed" : "Budget format changed",
+              )
+            }
+          />
+        )}
+      </PropertyRow>
+      {format && !moneyOnly ? (
+        <>
+          <PropertyRow label={PROJECT_BUDGET_AMOUNT_LABELS[format]}>
+            <span className="flex w-full min-w-0 items-center gap-1">
+              <InlineText
+                value={budgetText}
+                label={`${PROJECT_BUDGET_AMOUNT_LABELS[format]} hours`}
+                placeholder="0h"
+                readOnly={readOnly}
+                renderValue={
+                  perMonth && budgetText
+                    ? ({ className, onClick }) => (
+                        <button
+                          type="button"
+                          aria-label={`Edit ${PROJECT_BUDGET_AMOUNT_LABELS[format].toLowerCase()} hours, ${budgetText} a month`}
+                          aria-describedby={sourceBudget ? sourceId : undefined}
+                          disabled={readOnly}
+                          className={cn(
+                            "-mx-1 flex w-full min-w-0 items-center gap-1 px-1 text-left disabled:cursor-default",
+                            className,
+                          )}
+                          onClick={onClick}
+                        >
+                          <span className="min-w-0 truncate">
+                            {budgetText}
+                            <span className="text-muted-foreground">
+                              {" "}
+                              a month
+                            </span>
+                          </span>
+                          {readOnly ? null : (
+                            <RiPencilLine
+                              aria-hidden
+                              className="ml-auto size-3 shrink-0 text-muted-foreground"
+                            />
+                          )}
+                        </button>
+                      )
+                    : undefined
+                }
+                validate={(text) => {
+                  const typed = readBudgetHours(text, false);
+                  return typed.ok ? null : typed.error;
+                }}
+                onSave={(text) => {
+                  const typed = readBudgetHours(text, false);
+                  if (!typed.ok) return;
+                  changeProjectBudget(
+                    project,
+                    { budget: { budgetMs: typed.durationMs } },
+                    today,
+                    "Project budget changed",
+                  );
+                }}
+              />
+              {sourceBudget && !readOnly ? (
+                <SourceValueControl
+                  label={sourceLabel}
+                  id={sourceId}
+                  sourceValue={
+                    figures?.sourceBudgetMs === undefined
+                      ? "no budget"
+                      : formatCompactDuration(figures.sourceBudgetMs)
+                  }
+                  changed={project.budgetMs !== undefined}
+                  onRevert={() =>
+                    changeProjectBudget(
+                      project,
+                      { budget: { budgetMs: figures?.sourceBudgetMs } },
+                      today,
+                      "Project budget reverted",
+                    )
+                  }
+                />
+              ) : null}
+            </span>
+          </PropertyRow>
+          <PropertyRow label="Adjustment">
+            <InlineText
+              value={adjustmentMs ? formatSignedHours(adjustmentMs) : ""}
+              label="Adjustment"
+              placeholder="0h"
+              readOnly={readOnly}
+              validate={(text) => {
+                const typed = readBudgetHours(text, true);
+                return typed.ok ? null : typed.error;
+              }}
+              onSave={(text) => {
+                const typed = readBudgetHours(text, true);
+                if (!typed.ok) return;
+                changeProjectBudget(
+                  project,
+                  { adjustment: { adjustmentMs: typed.durationMs } },
+                  today,
+                  "Budget adjustment changed",
+                );
+              }}
+            />
+          </PropertyRow>
+        </>
+      ) : null}
+    </>
+  );
+}
+
 /** Makes the project Local only, or commit again, with Undo. */
 function setLocalOnly(project: LocalProject, localOnly: boolean) {
   if (Boolean(project.localOnly) === localOnly) return;
@@ -616,6 +834,12 @@ export function ProjectPropertiesCard({
             <LockedValue label={sourceLabel}>{dates}</LockedValue>
           </PropertyRow>
         ) : null}
+        <ProjectBudgetRows
+          project={project}
+          sourceLabel={sourceLabel}
+          readOnly={isArchived}
+          today={today}
+        />
         <PropertyRow label="Color">
           {isArchived ? (
             <ColorSwatch color={project.color} />

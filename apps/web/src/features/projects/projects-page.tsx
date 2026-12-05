@@ -8,11 +8,6 @@ import {
   useState,
 } from "react";
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
-import {
   RiAddLine as Plus,
   RiDownloadLine as Download,
   RiFileTransferLine as FileTransfer,
@@ -100,9 +95,18 @@ import {
   PinnedSlotDialog,
 } from "@/features/projects/pinned-slot";
 import { ProjectFormDialog } from "@/features/projects/project-form-dialog";
-import { ProjectBudgetCard } from "@/features/projects/project-budget-card";
+import {
+  BudgetBar,
+  BudgetFigureGroup,
+  HelpLabel,
+  ProjectBudgetGroup,
+  ProjectHoursNote,
+  SourceBudgetStatus,
+} from "@/features/projects/project-budget-figures";
+import { useTodayIsoDate } from "@/lib/use-now";
 import {
   budgetEntries as budgetEntriesOf,
+  projectBudgetFigures,
   sourceTaskUsage,
   type SourceTaskUsage,
 } from "@/domain/projects/project-budget";
@@ -305,30 +309,6 @@ function getProjectBudget(
     );
   }
   return { budgetMs, consumedMs };
-}
-
-/** The bar's tone for a consumed share of a budget. */
-function budgetTone(ratio: number) {
-  if (ratio > 1) return "is-danger";
-  if (ratio >= 0.8) return "is-warning";
-  return "";
-}
-
-function BudgetBar({
-  ratio,
-  className,
-}: {
-  ratio: number;
-  className?: string;
-}) {
-  return (
-    <span
-      aria-hidden="true"
-      className={cn("project-progress", budgetTone(ratio), className)}
-    >
-      <i style={{ width: `${Math.min(100, Math.round(ratio * 100))}%` }} />
-    </span>
-  );
 }
 
 /** "-1:30" for a negative adjustment that outweighs the tracked time. */
@@ -681,8 +661,8 @@ function ProjectDetail({
   entries: LocalTimesheetEntry[];
   /**
    * For a managed project, its entries, those whose committed copy is on it
-   * and the deleted ones whose committed copy was, which the budget card
-   * counts.
+   * and the deleted ones whose committed copy was, which its budget
+   * figures count.
    */
   budgetEntries: readonly LocalTimesheetEntry[];
   /** A managed project's source record: its label and the user's hours. */
@@ -716,6 +696,8 @@ function ProjectDetail({
   const taskDragStateRef = useRef<TaskDragState | null>(null);
   const suppressTaskClickUntilRef = useRef(0);
   const [isImporting, setIsImporting] = useState(false);
+  // The month a project's own budget covers follows the local date.
+  const today = useTodayIsoDate();
   const [importMessage, setImportMessage] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [pressedTaskId, setPressedTaskId] = useState<string | null>(null);
@@ -1333,18 +1315,32 @@ function ProjectDetail({
     );
   }
 
-  // On a managed project the budget card replaces the task budgets: the
-  // source writes the budget, and the card shows it with what Ajour adds.
-  const budget = project.source
-    ? { budgetMs: 0, consumedMs: 0 }
-    : getProjectBudget(project, taskMetrics);
-  const budgetCard = project.source ? (
-    <ProjectBudgetCard
-      project={project}
-      entries={budgetEntries}
-      source={projectSource}
-    />
-  ) : null;
+  // The project's own budget, when it has a format: on a managed project the
+  // source writes it, and the figures add what Ajour knows. It replaces the
+  // task budgets in the figures; the task rows keep theirs.
+  const projectBudget = useMemo(
+    () =>
+      projectBudgetFigures(
+        project,
+        project.source ? budgetEntries : entries,
+        today,
+      ),
+    [project, budgetEntries, entries, today],
+  );
+  // A managed project's money budget, which only the source can read.
+  const moneyBudget =
+    !projectBudget && project.source && project.budget?.unit === "money"
+      ? project.budget
+      : undefined;
+  // Task budgets add up on a project of the user's own without a budget of
+  // its own. A managed project's task budgets are the source's.
+  const taskBudget =
+    projectBudget || project.source
+      ? { budgetMs: 0, consumedMs: 0 }
+      : getProjectBudget(project, taskMetrics);
+  const hasBudgetBar = projectBudget
+    ? projectBudget.budgetMs !== undefined
+    : taskBudget.budgetMs > 0;
   const [tab, setTab] = useState<"tasks" | "entries">("tasks");
   // The Time entries tab renders the newest whole days only, and "Show more"
   // adds the next page. The page is keyed by project, so another project
@@ -1441,83 +1437,62 @@ function ProjectDetail({
         <div className="flex min-w-0 flex-col gap-4">
           {/* "This week" is the page's one 28px figure; the budget figures
               form a group with their bar under them only (council round
-              11). */}
+              11). The project's own budget reads here, so the page has no
+              budget card (#1007). */}
           <FigureRow className="items-end">
             {/* Lifted by the budget bar and its gap, so every value shares
                 one baseline. */}
             <Figure
               label="This week"
               size="figure"
-              className={budget.budgetMs > 0 ? "mb-[13px]" : undefined}
+              className={hasBudgetBar ? "mb-[13px]" : undefined}
             >
               {formatClockDuration(weekMs)}
             </Figure>
             <Figure
               label="All time"
-              className={budget.budgetMs > 0 ? "mb-[13px]" : undefined}
+              className={hasBudgetBar ? "mb-[13px]" : undefined}
             >
               {formatClockDuration(metrics.durationMs)}
             </Figure>
-            {budget.budgetMs > 0 ? (
-              <div className="flex flex-col gap-2.5">
-                <FigureRow>
-                  {/* Named for what they count, so "Budget used" never reads
-                      as All time (council round 4). Part, part, whole: the
-                      bar fills with the first, Budget used (council round
-                      25). */}
-                  <Figure label="Budget used">
-                    <span
-                      className={cn(
-                        // Plain like the other figures; amber and red only warn.
-                        "project-figure-consumed",
-                        budgetTone(budget.consumedMs / budget.budgetMs),
-                      )}
-                    >
-                      {formatClockDuration(budget.consumedMs)}
-                    </span>
-                  </Figure>
-                  <Figure label="Budget left">
-                    {formatClockDuration(
-                      Math.max(0, budget.budgetMs - budget.consumedMs),
-                    )}
-                  </Figure>
-                  <Figure
-                    label={
-                      // The caption that explained the group is its label's
-                      // tooltip (council round 16).
-                      <Tooltip>
-                        <TooltipTrigger
-                          render={
-                            <span
-                              tabIndex={0}
-                              className="cursor-help underline decoration-dotted underline-offset-2"
-                            />
-                          }
-                        >
-                          Task budgets
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          Budget figures count the active tasks that have a
-                          budget.
-                        </TooltipContent>
-                      </Tooltip>
-                    }
-                  >
-                    {formatClockDuration(budget.budgetMs)}
-                  </Figure>
-                </FigureRow>
-                <BudgetBar
-                  ratio={budget.consumedMs / budget.budgetMs}
-                  className="project-progress-wide"
-                />
-              </div>
+            {projectBudget ? (
+              <ProjectBudgetGroup
+                figures={projectBudget}
+                sourceLabel={sourceLabel}
+                startsOn={project.startsOn}
+              />
+            ) : moneyBudget ? (
+              <SourceBudgetStatus
+                budget={moneyBudget}
+                sourceLabel={sourceLabel}
+              />
+            ) : taskBudget.budgetMs > 0 ? (
+              <BudgetFigureGroup
+                usedMs={taskBudget.consumedMs}
+                leftMs={Math.max(
+                  0,
+                  taskBudget.budgetMs - taskBudget.consumedMs,
+                )}
+                budgetMs={taskBudget.budgetMs}
+                budgetLabel={
+                  // The caption that explained the group is its label's
+                  // tooltip (council round 16).
+                  <HelpLabel help="Budget figures count the active tasks that have a budget.">
+                    Task budgets
+                  </HelpLabel>
+                }
+              />
             ) : (
               <Figure label="Active tasks">{summary.active}</Figure>
             )}
           </FigureRow>
-          {/* The narrow view stacks the side cards under the tabs, so the
-              budget card follows the figures there instead. */}
-          {isNarrowView ? budgetCard : null}
+          {project.source ? (
+            <ProjectHoursNote
+              project={project}
+              entries={budgetEntries}
+              source={projectSource}
+            />
+          ) : null}
 
           <Tabs
             value={tab}
@@ -1722,7 +1697,6 @@ function ProjectDetail({
           <RepositoryFoldersSection projectId={project._id} />
         </div>
         <div className="project-side-cards">
-          {isNarrowView ? null : budgetCard}
           <ProjectPropertiesCard
             project={project}
             sourceLabel={sourceLabel}
@@ -2338,8 +2312,8 @@ export function ProjectsPage() {
     // waits until the page renders them.
   }, Boolean(teamState?.team));
 
-  // A managed project's budget card also counts the entries committed on it
-  // that moved elsewhere since.
+  // A managed project's budget figures also count the entries committed on
+  // it that moved elsewhere since.
   const managedProjectId = selectedProject?.source
     ? selectedProject._id
     : undefined;

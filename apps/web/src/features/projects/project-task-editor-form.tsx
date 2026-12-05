@@ -394,7 +394,7 @@ export function ProjectTaskEditorForm({
             </span>{" "}
             for everyone · Not counted yet{" "}
             <span className="font-mono text-foreground">
-              {/* One minus sign (U+2212), as the budget card writes it. */}
+              {/* One minus sign (U+2212), as the project's budget figures write it. */}
               {sourceHours.notCountedMs < 0 &&
               formatDurationHoursInput(-sourceHours.notCountedMs) !== "0:00"
                 ? "\u2212"

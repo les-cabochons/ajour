@@ -1069,6 +1069,51 @@ describe("a budget the user overrode", () => {
   });
 });
 
+describe("a project budget the user typed over the source's", () => {
+  const HOUR = 3_600_000;
+
+  /** Acme after a first sync, with the user's budget `budgetMs` over the source's 40h. */
+  function overridden(budgetMs: number) {
+    const synced = sync(stateWith([]));
+    projectNamed(synced, "Acme - Support").budgetMs = budgetMs;
+    return synced;
+  }
+
+  it("keeps the user's budget through a sync, while the source's moves under it", () => {
+    const next = sync(
+      overridden(50 * HOUR),
+      snapshot((copy) => {
+        copy.projects[0]!.budget!.total = 45;
+      }),
+    );
+
+    expect(projectNamed(next, "Acme - Support")).toMatchObject({
+      budgetMs: 50 * HOUR,
+      budget: { total: 45 },
+    });
+  });
+
+  it("drops the user's budget once the source's reads the same", () => {
+    const next = sync(
+      overridden(50 * HOUR),
+      snapshot((copy) => {
+        copy.projects[0]!.budget!.total = 50;
+      }),
+    );
+
+    expect(projectNamed(next, "Acme - Support").budgetMs).toBeUndefined();
+  });
+
+  it("makes the source's budget and format the project's own when the source goes", () => {
+    const next = disconnectProjectSource(sync(stateWith([])), "c1");
+
+    expect(projectNamed(next, "Acme - Support")).toMatchObject({
+      budgetFormat: "fixed",
+      budgetMs: 40 * HOUR,
+    });
+  });
+});
+
 describe("disconnectProjectSource", () => {
   it("turns the connection's managed projects into local ones and forgets the connection", () => {
     const local = localProject("other", { name: "Mine" });

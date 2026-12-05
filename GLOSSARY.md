@@ -23,7 +23,7 @@ A task or project the user starred so it shows first in the task menu. Unlike a 
 _Avoid_: Bookmark, starred item
 
 **Shared project**:
-A project that belongs to exactly one team. Its name, code, status, color, icon, tasks and task budgets follow the team; pinned slots, favorites, plugin properties, order and the budget adjustment stay personal.
+A project that belongs to exactly one team. Its name, code, status, color, icon, tasks and task budgets follow the team; pinned slots, favorites, plugin properties, order, the budget adjustment and the project's own budget stay personal.
 _Avoid_: Synced project, remote project, team project (in user-facing text)
 
 **Local project**:
@@ -31,8 +31,12 @@ A project that belongs to no team and no project source.
 _Avoid_: Private project, unshared project
 
 **Managed project**:
-A project that a project source brought. Its full name, code, client, dates, tasks and budget follow the source and are locked, except that the user may type their own budget over a task's; its display name, color, icon, favorites, pins and plugin properties stay personal. A project is managed or shared, never both. See ADR 0016.
+A project that a project source brought. Its full name, code, client, dates, tasks and budget follow the source and are locked, except that the user may type their own budget over the project's or a task's, and add an adjustment; its display name, color, icon, favorites, pins and plugin properties stay personal. A project is managed or shared, never both. See ADR 0016.
 _Avoid_: Synced project, imported project, source project (that is a backlog item's project in its source tool)
+
+**Budget format**:
+How a project's budget counts. **Per task**: billed per task, each task with its own budget, and the project's budget is the hours expected in the month (a forecast). **Monthly**: a retainer of hours for each month. **Fixed cost**: one total for the whole contract. A monthly or per task budget counts the month's time, and an adjustment in its month only; a fixed one counts all the time.
+_Avoid_: Tracking mode (the source's word), billing type, budget type
 
 **Not counted yet**:
 The user's time on a managed project, or on one of its tasks, that the project source cannot have yet: entries not committed, or committed after the time the source's hours are from. For a stale entry, only the difference from its committed copy counts, which can be negative when time moved off the project. Ajour computes it and never stores it.
