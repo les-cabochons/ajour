@@ -3110,6 +3110,12 @@ export const catalog = defineCatalog({
       reasons: pluginRequestReasons,
       fields: { ...requestFields, ...pluginOperationFields },
     },
+    /** Several file versions in one run, as Deck opens a pull request (#1008). */
+    "pull_request.load_files": {
+      kinds: ["command", "request", "plugin_operation"],
+      reasons: pluginRequestReasons,
+      fields: { ...requestFields, ...pluginOperationFields },
+    },
     "pull_request.load_conversation": {
       kinds: ["command", "request", "plugin_operation"],
       reasons: pluginRequestReasons,
@@ -3241,6 +3247,8 @@ export const catalog = defineCatalog({
           guide_built: operational<boolean>(),
           /** True when the pull request has more hunks than a guide is built for, so the pipeline didn't run. */
           guide_skipped: operational<boolean>(),
+          /** True when the open answered before its guide was built, and the page reads the guide after (#1008). */
+          guide_pending: operational<boolean>(),
         },
       },
     },

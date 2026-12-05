@@ -1,5 +1,6 @@
 import type {
   CodeHostChangedFile,
+  CodeHostFileContentResult,
   CodeHostLinkedTicket,
   CodeHostOperationRequest,
   CodeHostOperationResult,
@@ -41,7 +42,10 @@ import {
   type DeckDiffs,
 } from "./deck-diffs.ts";
 import { guideOf, withTickets } from "./deck-summary.ts";
-import { PluginOperationRefused } from "./plugin-operation-lifetime.ts";
+import {
+  PluginExportMissing,
+  PluginOperationRefused,
+} from "./plugin-operation-lifetime.ts";
 import {
   changedSinceReview,
   diffSignatures,
@@ -68,6 +72,7 @@ import {
 export type DeckOperation =
   | "getPullRequestContent"
   | "getFileContent"
+  | "getFileContents"
   | "getLinkedTickets"
   | "getPullRequestVersions";
 
@@ -140,12 +145,20 @@ async function written<T>(writing: Promise<T>, signal: AbortSignal) {
 }
 
 /**
- * Files read at once. The plugin host runs at most 4 operations of a plugin
- * at a time and refuses the rest, so one slot stays free for a sync. A
- * preload reads one at a time, and waits while a pull request opens.
+ * File reads at once: batches of `FILE_BATCH_SIZE` versions, or single
+ * files from a plugin that reads no batch. The plugin host runs at most 4
+ * operations of a plugin at a time and refuses the rest, so one slot stays
+ * free for a sync. A preload reads one at a time, and waits while a pull
+ * request opens.
  */
 const FILE_READS_AT_ONCE = 3;
 const PRELOAD_READS_AT_ONCE = 1;
+/**
+ * The file versions one `getFileContents` call reads (#1008). Each plugin
+ * run starts its own worker, so a pull request of 40 changed files opens
+ * in two runs instead of 80.
+ */
+const FILE_BATCH_SIZE = 40;
 /** How often, and after how long, an operation the host refused for capacity is tried again. */
 const BUSY_RETRIES = 40;
 const BUSY_RETRY_MS = 250;
@@ -218,6 +231,94 @@ async function runWhenFree<Operation extends DeckOperation>(
   }
 }
 
+/** A file at a commit, as Deck asks the code host for it. */
+interface FileVersion {
+  sha: string;
+  path: string;
+}
+
+/** How a read runs: how many at once, and what waits before each starts. */
+interface ReadPace {
+  atOnce: number;
+  beforeEach?: () => Promise<void>;
+}
+
+/**
+ * Reads `versions` through the code host, in the same order: in batches of
+ * `FILE_BATCH_SIZE` with `getFileContents` (#1008), and one by one with
+ * `getFileContent` when the plugin doesn't export it, as an older version
+ * of a plugin. A version a batch left `unread` is read alone too.
+ */
+async function readVersions(
+  codeHost: DeckCodeHost,
+  repository: string,
+  versions: readonly FileVersion[],
+  pace: ReadPace,
+  check: () => void,
+  signal: AbortSignal,
+): Promise<CodeHostFileContentResult[]> {
+  const results: (CodeHostFileContentResult | undefined)[] = new Array(
+    versions.length,
+  );
+  let batches = true;
+  const indexes = versions.map((_, index) => index);
+  const chunks: number[][] = [];
+  for (let start = 0; start < indexes.length; start += FILE_BATCH_SIZE) {
+    chunks.push(indexes.slice(start, start + FILE_BATCH_SIZE));
+  }
+  await withConcurrency(
+    chunks.map((chunk) => async () => {
+      if (!batches) return;
+      let read: CodeHostOperationResult<"getFileContents">;
+      try {
+        read = await runWhenFree(
+          codeHost,
+          "getFileContents",
+          { repository, files: chunk.map((index) => versions[index]!) },
+          check,
+        );
+      } catch (error) {
+        if (!(error instanceof PluginExportMissing)) throw error;
+        batches = false;
+        return;
+      }
+      if (read.files.length !== chunk.length) {
+        throw new Error(
+          "The code host answered for other files than Deck asked for.",
+        );
+      }
+      read.files.forEach((file, at) => {
+        if (file.kind !== "unread") results[chunk[at]!] = file;
+      });
+    }),
+    pace.atOnce,
+    signal,
+    pace.beforeEach,
+  );
+  const alone = indexes.filter((index) => !results[index]);
+  const read = await withConcurrency(
+    alone.map(
+      (index) => () =>
+        runWhenFree(
+          codeHost,
+          "getFileContent",
+          {
+            repository,
+            ...versions[index]!,
+          },
+          check,
+        ),
+    ),
+    pace.atOnce,
+    signal,
+    pace.beforeEach,
+  );
+  alone.forEach((index, at) => {
+    results[index] = read[at]!;
+  });
+  return results as CodeHostFileContentResult[];
+}
+
 /**
  * The most hunks Deck builds a guide for (#790). Above it the pipeline
  * doesn't run: its syntax parsing and pair scoring would take over 10
@@ -283,42 +384,39 @@ async function buildPullRequestDiff(
   content: CodeHostOperationResult<"getPullRequestContent">,
   writeDiff: WriteDiff,
   signal: AbortSignal,
-  reads: { atOnce: number; beforeEach?: () => Promise<void> } = {
-    atOnce: FILE_READS_AT_ONCE,
-  },
+  reads: ReadPace = { atOnce: FILE_READS_AT_ONCE },
 ) {
   const files = [...content.files].sort(byPath);
-  let fileReadCount = 0;
-  const fileReads = files.flatMap((file) =>
-    versionsOf(file, content).map((version) => async (): Promise<Side> => {
-      if (!version) return ABSENT;
-      fileReadCount += 1;
-      const read = await runWhenFree(
-        codeHost,
-        "getFileContent",
-        { repository, sha: version.sha, path: version.path },
-        () => {
-          if (signal.aborted) throw stopped(signal);
-        },
-      );
-      // The file list says this version exists. Without it the diff would
-      // show the whole file added or removed, so the open fails instead.
-      if (read.kind === "missing") {
-        throw new Error(
-          "The code host has no version of a changed file at a commit the pull request names.",
-        );
-      }
-      return read.kind === "binary"
-        ? { text: null, binary: true }
-        : { text: read.content, binary: false };
-    }),
+  const wanted = files.flatMap((file) => versionsOf(file, content));
+  const versions = wanted.filter(
+    (version): version is FileVersion => version !== null,
   );
-  const sides = await withConcurrency(
-    fileReads,
-    reads.atOnce,
+  const read = await readVersions(
+    codeHost,
+    repository,
+    versions,
+    reads,
+    () => {
+      if (signal.aborted) throw stopped(signal);
+    },
     signal,
-    reads.beforeEach,
   );
+  let next = 0;
+  const sides = wanted.map((version): Side => {
+    if (!version) return ABSENT;
+    const found = read[next++]!;
+    // The file list says this version exists. Without it the diff would
+    // show the whole file added or removed, so the open fails instead.
+    if (found.kind === "missing") {
+      throw new Error(
+        "The code host has no version of a changed file at a commit the pull request names.",
+      );
+    }
+    return found.kind === "binary"
+      ? { text: null, binary: true }
+      : { text: found.content, binary: false };
+  });
+  const fileReadCount = versions.length;
 
   const changes = files.map((file) => ({
     path: file.path,
@@ -499,38 +597,49 @@ async function versionDiff(
   signal: AbortSignal,
   counted: { fileReadCount: number },
 ) {
-  const read = (sha: string, path: string) => {
-    const at = `${sha}\u0000${path}`;
-    let found = reads.get(at);
-    if (!found) {
-      counted.fileReadCount += 1;
-      found = runWhenFree(
-        codeHost,
-        "getFileContent",
-        { repository, sha, path },
-        check,
-      ).then((result): Side =>
-        result.kind === "text"
+  const at = ({ sha, path }: FileVersion) => `${sha}\u0000${path}`;
+  const wanted = files.map((file) => [
+    { sha: version.baseSha, path: file.previousPath ?? file.path },
+    { sha: version.headSha, path: file.path },
+  ]);
+  // Each version not read yet in this comparison, once.
+  const unread = new Map<string, FileVersion>();
+  for (const side of wanted.flat()) {
+    if (!reads.has(at(side))) unread.set(at(side), side);
+  }
+  if (unread.size) {
+    const versions = [...unread.values()];
+    counted.fileReadCount += versions.length;
+    const read = readVersions(
+      codeHost,
+      repository,
+      versions,
+      { atOnce: FILE_READS_AT_ONCE },
+      check,
+      signal,
+    );
+    versions.forEach((side, index) => {
+      const found = read.then((results): Side => {
+        const result = results[index]!;
+        return result.kind === "text"
           ? { text: result.content, binary: false }
           : result.kind === "binary"
             ? { text: null, binary: true }
-            : ABSENT,
-      );
-      reads.set(at, found);
-    }
-    return found;
-  };
-  const sides = await withConcurrency(
-    files.map((file) => async () => {
-      const basePath = file.previousPath ?? file.path;
-      return [
-        await read(version.baseSha, basePath),
-        await read(version.headSha, file.path),
-      ] as const;
-    }),
-    FILE_READS_AT_ONCE,
-    signal,
+            : ABSENT;
+      });
+      found.catch(() => {});
+      reads.set(at(side), found);
+    });
+  }
+  const sides = await Promise.all(
+    wanted.map(
+      ([base, head]) =>
+        Promise.all([reads.get(at(base!))!, reads.get(at(head!))!]) as Promise<
+          readonly [Side, Side]
+        >,
+    ),
   );
+  if (signal.aborted) throw stopped(signal);
   const changes: FileChange[] = [];
   const contents = new Map<string, FileContents>();
   files.forEach((file, index) => {
@@ -619,6 +728,22 @@ const keyOf = (
 const sameHead = (key: DeckCacheKey, at: Omit<DeckCacheKey, "baseSha">) =>
   deckCacheKeyString({ ...key, baseSha: "" }) ===
   deckCacheKeyString({ ...at, baseSha: "" });
+
+/** A promise not settled yet, as `settledNow` answers it. */
+const PENDING = Symbol("pending");
+
+/**
+ * What `promise` settled with, or `PENDING` when it hasn't: a promise
+ * already settled, its `then` chain included, settles before the
+ * immediate does.
+ */
+const settledNow = <T>(promise: Promise<T>) =>
+  Promise.race([
+    promise,
+    new Promise<typeof PENDING>((resolve) => {
+      setImmediate(() => resolve(PENDING));
+    }),
+  ]);
 
 /** A failed build gives no guide, and the page shows the files A–Z. A cancelled one stays a rejection. */
 const guideOrNull = (built: Promise<DeckGuide>): Promise<DeckGuide | null> =>
@@ -764,34 +889,48 @@ export function createDeckService(options: {
     return next;
   };
 
-  /** The entry's diff and guide, once both are ready. */
+  /**
+   * The entry's diff and guide, once both are ready. With `later` (#1008),
+   * once the diff is: a guide not built yet answers `guidePending`, and the
+   * page reads it with `held`.
+   */
   const answer = async (
     entry: Entry,
     facts: Omit<DeckOpened, "opened">,
+    later: boolean,
   ): Promise<DeckOpened> => {
     const diff = await entry.diff;
     const building = entry.guide;
-    let guide: DeckGuide | null;
+    const guideSkipped = guideSkippedFor(diff);
+    // The pull request stays on screen, and kept from eviction, without a
+    // guide; opening it again builds the guide again. One with too many
+    // hunks never gets one.
+    const failed = (guide: DeckGuide | null) => {
+      if (guide === null && !guideSkipped && entry.guide === building) {
+        entry.guideFailed = true;
+      }
+    };
+    let guide: DeckGuide | null | typeof PENDING;
     try {
-      guide = await building;
+      guide = await (later ? settledNow(building) : building);
     } catch (error) {
       if (error instanceof GuideBuildCancelled)
         throw stopped(entry.stop.signal);
       throw error;
     }
     if (entry.stop.signal.aborted) throw stopped(entry.stop.signal);
-    const guideSkipped = guideSkippedFor(diff);
-    // The pull request stays on screen, and kept from eviction, without a
-    // guide; opening it again builds the guide again. One with too many
-    // hunks never gets one.
-    if (guide === null && !guideSkipped && entry.guide === building) {
-      entry.guideFailed = true;
+    if (guide === PENDING) {
+      building.then(failed, () => {});
+    } else {
+      failed(guide);
     }
+    const pending = guide === PENDING && !entry.agentGuide;
     return {
       opened: {
         ...diff,
-        guide: entry.agentGuide ?? guide,
+        guide: entry.agentGuide ?? (guide === PENDING ? null : guide),
         ...(guideSkipped ? { guideSkipped } : {}),
+        ...(pending ? { guidePending: true as const } : {}),
       },
       ...facts,
     };
@@ -805,6 +944,7 @@ export function createDeckService(options: {
     entry: Entry,
     facts: Omit<DeckOpened, "opened">,
     tickets: TicketSource,
+    later: boolean,
   ): Promise<DeckOpened> => {
     if (entry.guideFailed) {
       entry.guideFailed = false;
@@ -817,7 +957,7 @@ export function createDeckService(options: {
       );
     }
     entry.guide.catch(() => {});
-    return answer(entry, facts);
+    return answer(entry, facts, later);
   };
 
   /**
@@ -829,6 +969,7 @@ export function createDeckService(options: {
     facts: Omit<DeckOpened, "opened" | "cached">,
     stop: AbortController,
     tickets: TicketSource,
+    later: boolean,
   ) => {
     onScreen?.stop.abort();
     const entry: Entry = {
@@ -852,7 +993,7 @@ export function createDeckService(options: {
     };
     entry.guide.catch(() => {});
     show(entry);
-    return answer(entry, { ...facts, cached: true });
+    return answer(entry, { ...facts, cached: true }, later);
   };
 
   async function openPullRequest(
@@ -899,6 +1040,7 @@ export function createDeckService(options: {
     const tickets: TicketSource = { codeHost, check };
     const none = { fileReadCount: 0, kept: false, cached: false };
     const ref = { repository: request.repository, number: request.number };
+    const later = request.guideLater === true;
 
     // At the head the last sync saw, the cache answers without the code host.
     if (request.headSha) {
@@ -909,13 +1051,20 @@ export function createDeckService(options: {
           onScreen,
           { ...none, kept: true, listed: false },
           tickets,
+          later,
         );
       }
       const found = await cache.find(at);
       check();
       if (found) {
         doneReading();
-        return openCached(found, { ...none, listed: false }, stop, tickets);
+        return openCached(
+          found,
+          { ...none, listed: false },
+          stop,
+          tickets,
+          later,
+        );
       }
     }
 
@@ -931,13 +1080,13 @@ export function createDeckService(options: {
     const listed = { ...none, listed: true };
     if (onScreen?.id === id) {
       doneReading();
-      return answerKept(onScreen, { ...listed, kept: true }, tickets);
+      return answerKept(onScreen, { ...listed, kept: true }, tickets, later);
     }
     const found = await cache.get(key);
     check();
     if (found) {
       doneReading();
-      return openCached(found, listed, stop, tickets);
+      return openCached(found, listed, stop, tickets, later);
     }
     // Its reads and its guide build stop.
     onScreen?.stop.abort();
@@ -972,7 +1121,7 @@ export function createDeckService(options: {
     try {
       const { fileReadCount } = await built;
       doneReading();
-      return await answer(entry, { ...listed, fileReadCount });
+      return await answer(entry, { ...listed, fileReadCount }, later);
     } catch (error) {
       if (onScreen === entry) show(undefined);
       throw error;

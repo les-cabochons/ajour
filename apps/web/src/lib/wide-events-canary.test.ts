@@ -270,6 +270,10 @@ export async function getFileContent(connection, request) {
   }
   return { kind: "text", content: "File " + MARKER };
 }
+export async function getFileContents(connection, request) {
+  await check(connection);
+  return { files: request.files.map(() => ({ kind: "text", content: "File " + MARKER })) };
+}
 export async function getPullRequestConversation(connection) {
   await check(connection);
   return {
@@ -1370,6 +1374,13 @@ describe("the privacy canary", () => {
         "getFileContent",
         { repository: REPOSITORY, sha: "sha7", path: CHANGED_PATH },
       ],
+      [
+        "getFileContents",
+        {
+          repository: REPOSITORY,
+          files: [{ sha: "sha7", path: CHANGED_PATH }],
+        },
+      ],
       ["getPullRequestConversation", pull],
       ["getLinkedTickets", pull],
       [
@@ -1439,6 +1450,7 @@ describe("the privacy canary", () => {
           "load_versions",
           "load",
           "load_file",
+          "load_files",
           "load_conversation",
           "browse",
           "submit_review",

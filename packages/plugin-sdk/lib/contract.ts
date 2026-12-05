@@ -934,6 +934,17 @@ export type CodeHostOperations = {
       | { kind: "binary" }
       | { kind: "missing" };
   };
+  readonly getFileContents: {
+    request: { files: { path: string; sha: string }[]; repository: string };
+    result: {
+      files: (
+        | { kind: "text"; content: string }
+        | { kind: "binary" }
+        | { kind: "missing" }
+        | { kind: "unread" }
+      )[];
+    };
+  };
   readonly getPullRequestConversation: {
     request: { number: number; repository: string };
     result: {

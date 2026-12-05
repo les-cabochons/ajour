@@ -45,14 +45,19 @@ export interface ReviewSection {
 }
 
 /**
- * Why the page shows the files A–Z with no Guide toggle: the guide wasn't
- * built for a pull request with too many hunks (#790), or it couldn't be
- * built. Undefined while there is a guide.
+ * Why the page shows the files A–Z with no Guide toggle: the guide is
+ * still being built (#1008), it wasn't built for a pull request with too
+ * many hunks (#790), or it couldn't be built. Undefined while there is a
+ * guide.
  */
 export function noGuideNote(
-  pullRequest: Pick<DeckOpenedPullRequest, "guide" | "guideSkipped">,
+  pullRequest: Pick<
+    DeckOpenedPullRequest,
+    "guide" | "guideSkipped" | "guidePending"
+  >,
 ): string | undefined {
   if (pullRequest.guide) return undefined;
+  if (pullRequest.guidePending) return "Building the guide…";
   const skipped = pullRequest.guideSkipped;
   return skipped
     ? `This pull request has more than ${skipped.hunkLimit.toLocaleString("en-US")} hunks, too many to build a guide, so the files show A–Z.`

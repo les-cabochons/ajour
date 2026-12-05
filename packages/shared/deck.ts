@@ -90,6 +90,12 @@ export type DeckPullRequestDiff = z.infer<typeof deckPullRequestDiffSchema>;
  */
 export const deckOpenRequestSchema = codeHostPullRequestRefSchema.extend({
   headSha: z.string().trim().min(1).max(120).optional(),
+  /**
+   * Answer once the diff is written, without waiting for the guide (#1008):
+   * a guide still being built comes back as `guidePending`, and the page
+   * reads it with `…/guide`.
+   */
+  guideLater: z.literal(true).optional(),
 });
 export type DeckOpenRequest = z.infer<typeof deckOpenRequestSchema>;
 
@@ -235,11 +241,13 @@ export type DeckGuideSkipped = z.infer<typeof deckGuideSkippedSchema>;
  * An opened pull request: its diff and its guide. The guide is null when
  * the pipeline failed, or didn't run because the pull request has more
  * hunks than a guide is built for, which `guideSkipped` says. Either way
- * the page shows the files A–Z.
+ * the page shows the files A–Z. Opened with `guideLater`, it is also null
+ * while the guide is still being built, which `guidePending` says.
  */
 export const deckOpenedPullRequestSchema = deckPullRequestDiffSchema.extend({
   guide: deckGuideSchema.nullable(),
   guideSkipped: deckGuideSkippedSchema.optional(),
+  guidePending: z.literal(true).optional(),
 });
 export type DeckOpenedPullRequest = z.infer<typeof deckOpenedPullRequestSchema>;
 
