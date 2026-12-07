@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { SettingsLink } from "@/features/settings/settings-link";
 import { RiDeleteBinLine as Trash2 } from "@remixicon/react";
-import { MessagePanel, ResultLine } from "@/components/app-surface";
+import { AppPanel, MessagePanel, ResultLine } from "@/components/app-surface";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -64,7 +64,7 @@ function VaultRowView({ row }: { row: VaultRow }) {
     <div
       role="group"
       aria-label={`${row.owner}, ${row.kind}`}
-      className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border py-3 last:border-b-0"
+      className="flex flex-wrap items-center gap-x-3 gap-y-1"
     >
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium break-words text-foreground">
@@ -235,11 +235,11 @@ export function SettingsVaultPage() {
               />
             )}
           </div>
-          <div>
+          <AppPanel>
             {group.rows.map((row) => (
               <VaultRowView key={row.key} row={row} />
             ))}
-          </div>
+          </AppPanel>
         </section>
       ))}
 

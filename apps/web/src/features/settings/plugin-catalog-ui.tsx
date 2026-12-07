@@ -3,6 +3,7 @@ import {
   RiArrowRightLine as ArrowRight,
   RiPuzzle2Line as Puzzle,
 } from "@remixicon/react";
+import { AppPanel } from "@/components/app-surface";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import {
@@ -283,7 +284,7 @@ function PluginCapabilityBand({ entry }: { entry: PluginCatalogEntry }) {
 
 function PluginCapabilityList({ entry }: { entry: PluginCatalogEntry }) {
   return (
-    <div className="flex flex-col gap-4">
+    <AppPanel>
       {entry.features.map((feature) => (
         <div key={feature} className="flex items-start gap-3">
           <Puzzle
@@ -301,7 +302,7 @@ function PluginCapabilityList({ entry }: { entry: PluginCatalogEntry }) {
           </div>
         </div>
       ))}
-    </div>
+    </AppPanel>
   );
 }
 
@@ -437,17 +438,17 @@ function PluginInfoList({
   ];
 
   return (
-    <dl className="flex flex-col gap-3">
+    <AppPanel as="dl">
       {rows.map(([label, value]) => (
         <div
           key={label}
-          className="grid gap-1 desktop:grid-cols-[8rem_minmax(0,1fr)] desktop:gap-4"
+          className="grid gap-1 desktop:grid-cols-[8rem_minmax(0,1fr)] desktop:items-baseline desktop:gap-4"
         >
           <dt className="text-xs text-[var(--text-tertiary)]">{label}</dt>
           <dd className="min-w-0 text-sm text-foreground">{value}</dd>
         </div>
       ))}
-    </dl>
+    </AppPanel>
   );
 }
 

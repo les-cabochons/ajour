@@ -65,14 +65,11 @@ export function SettingsDiagnosticsPage() {
 
   return (
     <section className="settings-section">
-      <h1 className="text-lg font-semibold text-foreground">Diagnostics</h1>
-      <p className="settings-section-desc mt-1">
+      <p className="settings-section-desc">
         What Ajour records about its own work, on this computer.
       </p>
       {!hasLocalLogsBridge() ? (
-        <p className="settings-section-desc mt-4">
-          {DIAGNOSTICS_NEEDS_DESKTOP_APP}
-        </p>
+        <p className="settings-section-desc">{DIAGNOSTICS_NEEDS_DESKTOP_APP}</p>
       ) : tab === null ? null : (
         <Tabs
           value={tab}
@@ -83,7 +80,7 @@ export function SettingsDiagnosticsPage() {
               { replace: true },
             )
           }
-          className="mt-4"
+          className="mt-1"
         >
           <TabsList variant="line" aria-label="Diagnostics" className="mb-4">
             {tabs.map((tab) => (

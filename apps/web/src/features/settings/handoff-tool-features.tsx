@@ -4,7 +4,7 @@ import {
   handoffToolFeatures,
   type HandoffCloseKind,
 } from "@ajour/shared/handoffs";
-import { SettingRow } from "@/components/app-surface";
+import { AppPanel, SettingRow } from "@/components/app-surface";
 import { Switch } from "@/components/ui/switch";
 import { HANDOFF_TOOLS_SECTION } from "@/domain/handoffs/handoffs";
 import {
@@ -120,25 +120,27 @@ export function PluginHandoffTools({
           each tool that is on.
         </p>
       </div>
-      {tools.map((tool) => {
-        const on = enabled?.includes(tool.id) ?? false;
-        return (
-          <SettingRow
-            key={tool.id}
-            label={tool.label}
-            description={handoffToolFeatures(tool)
-              .map((feature) => handoffToolFeatureLabels[feature])
-              .join(" · ")}
-          >
-            <Switch
-              checked={on}
-              disabled={!enabled || saving !== undefined}
-              aria-label={`Use ${tool.label}`}
-              onCheckedChange={(value) => void toggle(tool.id, value)}
-            />
-          </SettingRow>
-        );
-      })}
+      <AppPanel>
+        {tools.map((tool) => {
+          const on = enabled?.includes(tool.id) ?? false;
+          return (
+            <SettingRow
+              key={tool.id}
+              label={tool.label}
+              description={handoffToolFeatures(tool)
+                .map((feature) => handoffToolFeatureLabels[feature])
+                .join(" · ")}
+            >
+              <Switch
+                checked={on}
+                disabled={!enabled || saving !== undefined}
+                aria-label={`Use ${tool.label}`}
+                onCheckedChange={(value) => void toggle(tool.id, value)}
+              />
+            </SettingRow>
+          );
+        })}
+      </AppPanel>
       {error ? (
         <p role="alert" className="text-sm text-destructive">
           {error}

@@ -7,7 +7,7 @@ import {
   type PluginOverviewGroup,
   type SwitchableCapability,
 } from "@ajour/shared";
-import { SettingRow } from "@/components/app-surface";
+import { AppPanel, SettingRow } from "@/components/app-surface";
 import { Switch } from "@/components/ui/switch";
 
 const capabilityDescriptions: Record<SwitchableCapability, string> = {
@@ -52,24 +52,26 @@ export function PluginCapabilitySwitches({
           Turn each part on or off. Its connections and imported data stay.
         </p>
       </div>
-      {pluginSwitchableCapabilities(group.plugin).map((capability) => {
-        const on = isCapabilitySwitchedOn(group, capability);
-        const label = switchableCapabilityLabels[capability];
-        return (
-          <SettingRow
-            key={capability}
-            label={label}
-            description={capabilityDescriptions[capability]}
-          >
-            <Switch
-              checked={on}
-              disabled={disabled || !group.enabled}
-              aria-label={`${on ? "Deactivate" : "Activate"} ${label.toLowerCase()} for ${title}`}
-              onCheckedChange={(enabled) => onChange(capability, enabled)}
-            />
-          </SettingRow>
-        );
-      })}
+      <AppPanel>
+        {pluginSwitchableCapabilities(group.plugin).map((capability) => {
+          const on = isCapabilitySwitchedOn(group, capability);
+          const label = switchableCapabilityLabels[capability];
+          return (
+            <SettingRow
+              key={capability}
+              label={label}
+              description={capabilityDescriptions[capability]}
+            >
+              <Switch
+                checked={on}
+                disabled={disabled || !group.enabled}
+                aria-label={`${on ? "Deactivate" : "Activate"} ${label.toLowerCase()} for ${title}`}
+                onCheckedChange={(enabled) => onChange(capability, enabled)}
+              />
+            </SettingRow>
+          );
+        })}
+      </AppPanel>
     </section>
   );
 }

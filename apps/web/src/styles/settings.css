@@ -159,6 +159,28 @@
     display: none !important;
   }
 
+  /* A card in a card's cell, such as the form that edits a connection in
+     place of its row, reads as more cells of the outer card. */
+  .settings-panel > :has(> .settings-panel) {
+    padding: 0;
+  }
+
+  .settings-panel .settings-panel {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  /* The frame of a card whose content lays out its own rows: a table, a
+     chart or a list with columns, as Diagnostics shows. */
+  .settings-card {
+    min-width: 0;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--card);
+  }
+
   .settings-row {
     display: flex;
     flex-wrap: wrap;

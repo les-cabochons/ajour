@@ -1,5 +1,5 @@
 import type { PluginOverviewGroup } from "@ajour/shared";
-import { SettingRow } from "@/components/app-surface";
+import { AppPanel, SettingRow } from "@/components/app-surface";
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
 export function UnsignedProcessSwitch({
@@ -51,17 +51,19 @@ export function PluginProcessAcceptance({
   return (
     <div className="flex flex-col gap-2">
       <p className="text-sm text-muted-foreground">{reason}</p>
-      <SettingRow
-        label="Allow this plugin to start processes"
-        description="Applies to this package and version. An update clears your acceptance. Withdrawing access stops new starts, but does not end processes already running."
-      >
-        <Checkbox
-          aria-label="Allow this plugin to start processes"
-          checked={gate.accepted}
-          disabled={disabled || gate.reason === "package_unverified"}
-          onCheckedChange={onChange}
-        />
-      </SettingRow>
+      <AppPanel>
+        <SettingRow
+          label="Allow this plugin to start processes"
+          description="Applies to this package and version. An update clears your acceptance. Withdrawing access stops new starts, but does not end processes already running."
+        >
+          <Checkbox
+            aria-label="Allow this plugin to start processes"
+            checked={gate.accepted}
+            disabled={disabled || gate.reason === "package_unverified"}
+            onCheckedChange={onChange}
+          />
+        </SettingRow>
+      </AppPanel>
     </div>
   );
 }
