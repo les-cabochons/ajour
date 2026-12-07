@@ -89,6 +89,8 @@ await session({ name: "light" }, async (page, shot) => {
   await page.keyboard.press("Escape");
   for (const settingsPage of [
     "general",
+    "appearance",
+    "time",
     "plugins",
     "workflow",
     "backlog",

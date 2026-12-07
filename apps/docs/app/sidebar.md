@@ -64,13 +64,13 @@ In the desktop app, the Settings window shows Ajour's version at the bottom left
 
 ## Group by project
 
-In **Settings › General › Sidebar**, set **Grouping** to **By project** to list your items in one section per project. Each section's header shows the project and what its items have left. The project with your most urgent item comes first, and items without a project come last. Click a header to collapse its section. Drag items to reorder them within their project. **One list**, the default, lists every item in one order.
+In **Settings › Appearance › Sidebar**, set **Grouping** to **By project** to list your items in one section per project. Each section's header shows the project and what its items have left. The project with your most urgent item comes first, and items without a project come last. Click a header to collapse its section. Drag items to reorder them within their project. **One list**, the default, lists every item in one order.
 
 <Shot name="sidebar-by-project" alt="The sidebar grouped by project, each section headed by the project and what its items have left" />
 
 ## Density and width
 
-Choose **Comfortable** or **Compact** rows in **Settings › General › Sidebar**. Comfortable rows show the state, the title and the remaining estimate, with the project under the title. Compact rows show the title only, in a narrower sidebar. On macOS, **View › Compact or comfortable sidebar** in the menu bar switches it too.
+Choose **Comfortable** or **Compact** rows in **Settings › Appearance › Sidebar**. Comfortable rows show the state, the title and the remaining estimate, with the project under the title. Compact rows show the title only, in a narrower sidebar. On macOS, **View › Compact or comfortable sidebar** in the menu bar switches it too.
 
 Drag the sidebar's edge to resize it, between 200 and 400 pixels. Double-click the edge to reset it. Dragging it well past the 200 pixel minimum hides the sidebar.
 

@@ -23,6 +23,18 @@ export const SettingsGeneralPage = lazy(
     return { default: module.SettingsGeneralPage };
   }),
 );
+export const SettingsAppearancePage = lazy(
+  trackPageChunk(async () => {
+    const module = await import("@/features/settings/settings-appearance-page");
+    return { default: module.SettingsAppearancePage };
+  }),
+);
+export const SettingsTimePage = lazy(
+  trackPageChunk(async () => {
+    const module = await import("@/features/settings/settings-time-page");
+    return { default: module.SettingsTimePage };
+  }),
+);
 export const SettingsPluginsPage = lazy(
   trackPageChunk(async () => {
     const module = await import("@/features/settings/settings-plugins-page");
@@ -144,6 +156,10 @@ export function settingsPageElement(location: SettingsLocation) {
   switch (page) {
     case "general":
       return <SettingsGeneralPage />;
+    case "appearance":
+      return <SettingsAppearancePage />;
+    case "time":
+      return <SettingsTimePage />;
     case "plugins":
       return <SettingsPluginsPage />;
     case "vault":

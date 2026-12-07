@@ -258,10 +258,10 @@ Then("no figure runs out of its cell", async ({ page }) => {
   expect(spilling).toEqual([]);
 });
 
-// Settings › General capacity
+// Settings › Time capacity
 
-When("I open Settings General", async ({ page }) => {
-  await page.goto("/settings/general");
+When("I open Settings Time", async ({ page }) => {
+  await page.goto("/settings/time");
 });
 
 When(

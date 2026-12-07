@@ -62,7 +62,7 @@ async function expectWorkingDayStrip(page: Page) {
 When(
   "I enable hiding non-working days with Wednesday off and Saturday working",
   async ({ page }) => {
-    await page.goto("/settings/general");
+    await page.goto("/settings/time");
     const toggle = page.getByRole("switch", {
       name: "Hide non-working days",
       exact: true,
@@ -119,7 +119,7 @@ Then(
 
 When("I disable hiding non-working days", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/settings/general");
+  await page.goto("/settings/time");
   await page
     .getByRole("switch", { name: "Hide non-working days", exact: true })
     .uncheck();

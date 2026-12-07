@@ -12,9 +12,9 @@ Next to the switch, **Week total** adds up the week. A submitted week also shows
 
 ## Totals and capacity
 
-Hover a day's total, or the week total, to see it against your capacity target, such as `91% of capacity`. With **Over-capacity warning** on in [Settings](/app/settings#general), a warning icon marks a day more than 50% over its target, such as 13 hours on an 8-hour day, and a week over its target.
+Hover a day's total, or the week total, to see it against your capacity target, such as `91% of capacity`. With **Over-capacity warning** on in [Settings › Time](/app/settings#time), a warning icon marks a day more than 50% over its target, such as 13 hours on an 8-hour day, and a week over its target.
 
-To leave out weekends and other days with no capacity, turn on **Settings › General › Hide non-working days**. Time logged on hidden days still counts in the totals.
+To leave out weekends and other days with no capacity, turn on **Settings › Time › Hide non-working days**. Time logged on hidden days still counts in the totals.
 
 ## Grid
 

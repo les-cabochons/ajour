@@ -35,7 +35,7 @@ Given(
 When(
   "I pick {string} for Rounding in Settings",
   async ({ page }, rule: string) => {
-    await page.goto("/settings/general");
+    await page.goto("/settings/time");
     await page.getByRole("combobox", { name: "Rounding", exact: true }).click();
     await page.getByRole("option", { name: rule, exact: true }).click();
     await expect(

@@ -3806,16 +3806,14 @@ Then(
     }
   },
 );
-When("I open Settings General on the phone", async ({ page }) => {
+When("I open Settings Appearance on the phone", async ({ page }) => {
   await page.keyboard.press("Escape");
-  await page.goto("/settings/general");
+  await page.goto("/settings/appearance");
 });
 Then(
-  "General offers Changes end a snooze early and no Sidebar section",
+  "Appearance offers the color mode and no Sidebar section",
   async ({ page }) => {
-    await expect(
-      page.getByRole("switch", { name: "Changes end a snooze early" }),
-    ).toBeVisible();
+    await expect(page.getByRole("group", { name: "Theme" })).toBeVisible();
     await expect(
       page.getByRole("heading", { name: "Sidebar", exact: true }),
     ).toHaveCount(0);

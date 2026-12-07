@@ -8,7 +8,9 @@ import {
   RiInboxLine as Inbox,
   RiKey2Line as Vault,
   RiListCheck3 as ListTodo,
+  RiPaletteLine as Palette,
   RiPuzzle2Line as Puzzle,
+  RiTimeLine as Time,
   RiRobot2Line as Agents,
   RiSettings3Line as Settings,
   RiSparkling2Line as Sparkle,
@@ -49,10 +51,9 @@ export function getSettingsGroups(
       label: "App",
       pages: [
         { to: "/settings/general", label: "General", icon: Settings },
+        { to: "/settings/appearance", label: "Appearance", icon: Palette },
         { to: "/settings/plugins", label: "Plugins", icon: Puzzle },
         { to: "/settings/vault", label: "Vault", icon: Vault },
-        { to: "/settings/mcp", label: "MCP", icon: Agents },
-        { to: "/settings/agents", label: "Agents", icon: Terminal },
         ...(hasDiagnostics
           ? [
               {
@@ -69,13 +70,10 @@ export function getSettingsGroups(
       ],
     },
     {
-      label: "Work",
+      label: "Agents",
       pages: [
-        { to: "/settings/backlog", label: "Backlog", icon: ListTodo },
-        { to: "/settings/workflow", label: "Workflow", icon: Workflow },
-        view === "narrow"
-          ? { to: "/projects", label: "Projects", icon: FolderKanban }
-          : { to: "/settings/projects", label: "Projects", icon: FolderKanban },
+        { to: "/settings/agents", label: "Agents", icon: Terminal },
+        { to: "/settings/mcp", label: "MCP", icon: Agents },
         ...(hasWorktreesPage
           ? [
               {
@@ -85,6 +83,17 @@ export function getSettingsGroups(
               } as const,
             ]
           : []),
+      ],
+    },
+    {
+      label: "Work",
+      pages: [
+        { to: "/settings/time", label: "Time", icon: Time },
+        { to: "/settings/backlog", label: "Backlog", icon: ListTodo },
+        { to: "/settings/workflow", label: "Workflow", icon: Workflow },
+        view === "narrow"
+          ? { to: "/projects", label: "Projects", icon: FolderKanban }
+          : { to: "/settings/projects", label: "Projects", icon: FolderKanban },
         ...(hasCalendar
           ? [
               {
@@ -129,6 +138,18 @@ export function getSettingsPages(
     hasDiagnostics,
     hasWorktreesPage,
   ).flatMap((group) => group.pages);
+}
+
+/**
+ * The settings page at `pathname` or above it, for the narrow view's title:
+ * `/settings/plugins/jira` is Plugins, and `/settings/time-entries` is Time
+ * entries, not Time.
+ */
+export function settingsPageAt(pathname: string) {
+  return [
+    ...getSettingsPages("wide", true, true, true),
+    ...unlistedSettingsPages,
+  ].find((page) => pathname === page.to || pathname.startsWith(`${page.to}/`));
 }
 
 /**

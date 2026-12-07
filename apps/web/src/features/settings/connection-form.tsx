@@ -229,7 +229,7 @@ export function PluginConnectionForm({
   const sections = sectionConnectionBlocks(groupConnectionFields(shownFields));
 
   return (
-    <AppPanel className="connection-form pb-4">
+    <AppPanel className="connection-form">
       <div>
         <div className="flex flex-wrap items-center gap-2">
           {/* The form's title outranks its section headings. */}

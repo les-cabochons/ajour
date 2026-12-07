@@ -19,6 +19,7 @@ import {
 } from "@/features/settings/settings-location";
 import {
   SettingsAgentsPage,
+  SettingsAppearancePage,
   SettingsBacklogPage,
   SettingsCalendarPage,
   SettingsDebugPage,
@@ -30,6 +31,7 @@ import {
   SettingsProjectsPage,
   SettingsStoragePage,
   SettingsSyncReviewPage,
+  SettingsTimePage,
   SettingsTimeEntriesPage,
   SettingsVaultPage,
   SettingsWhatsNewPage,
@@ -296,6 +298,26 @@ const settingsGeneralRoute = createRoute({
   ),
 });
 
+const settingsAppearanceRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/appearance",
+  component: () => (
+    <RouteSuspense>
+      <SettingsAppearancePage />
+    </RouteSuspense>
+  ),
+});
+
+const settingsTimeRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/time",
+  component: () => (
+    <RouteSuspense>
+      <SettingsTimePage />
+    </RouteSuspense>
+  ),
+});
+
 const settingsPluginsRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/plugins",
@@ -500,6 +522,8 @@ const routeTree = rootRoute.addChildren([
     settingsRoute.addChildren([
       settingsIndexRoute,
       settingsGeneralRoute,
+      settingsAppearanceRoute,
+      settingsTimeRoute,
       settingsPluginsRoute,
       settingsPluginDetailRoute,
       settingsVaultRoute,

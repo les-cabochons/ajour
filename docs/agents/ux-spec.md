@@ -129,25 +129,29 @@ The app is not in production. The rename ships with no migration code, no redire
 
 Each nav label matches its page title. Old routes are removed, not redirected. In wide windows a `/settings/...` route opens the settings window over the last page outside Settings (see App shell); in the narrow view it is a page.
 
-The pages sit in three groups, **App**, **Work** and **Data**, in this order. Calendar appears under Work only while a calendar plugin is on, and Worktrees only in the desktop app. Deck is a view, not a settings page (see Deck).
+The pages sit in four groups, **App**, **Agents**, **Work** and **Data**, in this order, as in T3 Code. Each page has one topic: General holds what the app itself does, Appearance how it looks, and Time the targets and rounding of time entries. Calendar appears under Work only while a calendar plugin is on, and Worktrees only in the desktop app. Deck is a view, not a settings page (see Deck).
 
-| Group | Nav label    | Page title                     | Route                    |
-| ----- | ------------ | ------------------------------ | ------------------------ |
-| App   | General      | General                        | `/settings/general`      |
-| App   | Plugins      | Plugins                        | `/settings/plugins`      |
-| App   | Vault        | Vault                          | `/settings/vault`        |
-| App   | MCP          | MCP                            | `/settings/mcp`          |
-| App   | Agents       | Agents                         | `/settings/agents`       |
-| App   | Diagnostics  | Diagnostics                    | `/settings/diagnostics`  |
-| App   | Debug        | Debug                          | `/settings/debug`        |
-| Work  | Backlog      | Backlog                        | `/settings/backlog`      |
-| Work  | Workflow     | Workflow                       | `/settings/workflow`     |
-| Work  | Projects     | Projects                       | `/settings/projects`     |
-| Work  | Worktrees    | Worktrees                      | `/settings/worktrees`    |
-| Work  | Calendar     | Calendar                       | `/settings/calendar`     |
-| Data  | Time entries | Import and export time entries | `/settings/time-entries` |
-| Data  | Sync review  | Sync review                    | `/settings/sync-review`  |
-| Data  | Storage      | Storage                        | `/settings/storage`      |
+Each page is a column of sections. A section is a heading, an optional one-line description, then one card: a bordered group whose settings are rows split by hairlines, the label and description leading and the control trailing.
+
+| Group  | Nav label    | Page title                     | Route                    |
+| ------ | ------------ | ------------------------------ | ------------------------ |
+| App    | General      | General                        | `/settings/general`      |
+| App    | Appearance   | Appearance                     | `/settings/appearance`   |
+| App    | Plugins      | Plugins                        | `/settings/plugins`      |
+| App    | Vault        | Vault                          | `/settings/vault`        |
+| App    | Diagnostics  | Diagnostics                    | `/settings/diagnostics`  |
+| App    | Debug        | Debug                          | `/settings/debug`        |
+| Agents | Agents       | Agents                         | `/settings/agents`       |
+| Agents | MCP          | MCP                            | `/settings/mcp`          |
+| Agents | Worktrees    | Worktrees                      | `/settings/worktrees`    |
+| Work   | Time         | Time                           | `/settings/time`         |
+| Work   | Backlog      | Backlog                        | `/settings/backlog`      |
+| Work   | Workflow     | Workflow                       | `/settings/workflow`     |
+| Work   | Projects     | Projects                       | `/settings/projects`     |
+| Work   | Calendar     | Calendar                       | `/settings/calendar`     |
+| Data   | Time entries | Import and export time entries | `/settings/time-entries` |
+| Data   | Sync review  | Sync review                    | `/settings/sync-review`  |
+| Data   | Storage      | Storage                        | `/settings/storage`      |
 
 Worktrees is listed only in the desktop app, which is where hand offs run; in the web build its address opens General. The local API keeps everything on the page on this computer, and none of it syncs. A pick saves at once, with no Save button. It has three sections ([#864](https://github.com/les-cabochons/ajour/issues/864)). See [Hand off to a coding tool](#hand-off-to-a-coding-tool).
 
@@ -336,7 +340,7 @@ The form is the same in every host. Only its container changes.
 
 ## Hours fields
 
-Every field where hours are typed reads them the same way: Hours in the entry editor, Grid cells, a task's budget and adjustment, a backlog item's estimates in the composer and on its page, and the daily capacity in Settings › General.
+Every field where hours are typed reads them the same way: Hours in the entry editor, Grid cells, a task's budget and adjustment, a backlog item's estimates in the composer and on its page, and the daily capacity in Settings › Time.
 
 - A bare number is hours: "8" is 8:00.
 - They read the formats the app shows and the common ones: "1:30", "1.5", "1,5", ".5" and ",5" (0:30), ":45" (0:45), "1h30", "1h 30m", "2h", "0.5h", "90m" and "45min". Letter case and spaces don't matter. Scientific notation such as "1e2" is refused.
@@ -425,7 +429,7 @@ Buttons read Start, Continue and Stop, and the titlebar pill reads Running. User
 
 ## Non-working days
 
-A non-working day is a weekday whose Time capacity in Settings › General is 0:00: Saturday and Sunday by default. When no weekday has any capacity, no day is a non-working day. Hide non-working days uses the same days.
+A non-working day is a weekday whose capacity in Settings › Time is 0:00: Saturday and Sunday by default. When no weekday has any capacity, no day is a non-working day. Hide non-working days uses the same days.
 
 - The Commit page keeps their time out of the commit until the user moves it to a working day or deletes it (see [Submit timesheet](#submit-timesheet)). Ajour still records time on them.
 
@@ -461,7 +465,7 @@ Decided in [Adding and changing time in the week view](https://github.com/les-ca
 
 ### Over-capacity warning
 
-- While Settings › General › Over-capacity warning is on, a day total more than 50% over its capacity target shows a warning icon: past 12 hours on an 8-hour day. The week total shows it once the week passes its target.
+- While Settings › Time › Over-capacity warning is on, a day total more than 50% over its capacity target shows a warning icon: past 12 hours on an 8-hour day. The week total shows it once the week passes its target.
 - An hour or two past the target is a normal day and shows nothing. Hovering a total still shows its exact share of the target.
 
 ## Feedback
@@ -1057,8 +1061,8 @@ The sidebar holds the nav rows, the search row, the work itself in one scroll, t
 Decided after the prototype on branch `prototype/backlog-sidebar`: variant B is the default and variant A is the compact layout. Variant C's Up next card was removed; the idle timer dock starts an empty entry.
 
 - Density has two values. Comfortable is the default. Compact fits more items.
-- Density lives in a "Sidebar" group in Settings > General and as a View menu entry next to Show or Hide sidebar. It is saved per device. The narrow view, which has no sidebar, does not show the group. Changes end a snooze early, which applies to every list, sits in its own Snoozing group above it.
-- Grouping has two values, One list (the default) and By project. It lives in the same Sidebar group of Settings > General, below Density, and nowhere else: no menu entry, shortcut or sidebar control, so one list stays the way the sidebar reads. It is saved per device.
+- Density lives in a "Sidebar" group in Settings > Appearance, under the Theme group, and as a View menu entry next to Show or Hide sidebar. It is saved per device. The narrow view, which has no sidebar, does not show the group. Changes end a snooze early, which applies to every list, sits in its own Snoozing group in Settings > General.
+- Grouping has two values, One list (the default) and By project. It lives in the same Sidebar group of Settings > Appearance, below Density, and nowhere else: no menu entry, shortcut or sidebar control, so one list stays the way the sidebar reads. It is saved per device.
 - By project splits the backlog items into one section per project, each headed by the project's icon and name and, in the estimate column, what its items have left, ruled like a ledger subtotal. The projects come in the order of their first item in the list, so the one with the most urgent work, or a pinned item, leads, and the items without a project, or whose project is gone, come last under "No project". Inside a section the rows keep the sidebar's ordering, and its pinned items come first. A Comfortable row's second line shows the workflow state's name instead of the project.
 - Clicking a section's header collapses it, and its chevron shows on hover and focus, and while collapsed. Each section's state is saved per device. Search and the project filter hide the sections with no match.
 - Under By project a drag or Alt+Up and Alt+Down reorders within a project, and within its pinned items or the rest, never across projects: a drop elsewhere puts the row back. Under Priority ordering the level labels don't show and a row moves within its level, so no drop changes a priority. The Settle zone works as in one list.
@@ -1663,10 +1667,10 @@ Decided in [Settings and Sync review under the new conventions](https://github.c
 - A plugin that tries a way out its sandbox closes, such as its own `fetch` instead of `ajour.http`, is not stopped: the attempt fails inside the plugin and counts as a blocked attempt for the plugin's Access review, which says "Tried to connect directly, blocked" (#394).
 - Sync review keeps its list with selection, "Sync selected to backlog", and Dismiss. Dismiss shows the Undo toast instead of asking.
 - The Debug page only exists in development builds.
-- Settings > General's daily capacity fields save on Enter or when focus leaves them. Hours they refuse stay typed, with the message under the field, and the saved target doesn't change (see Hours fields).
+- Settings > Time's daily capacity fields save on Enter or when focus leaves them. Hours they refuse stay typed, with the message under the field, and the saved target doesn't change (see Hours fields).
 - A number field in Settings, such as Calendar's "Refresh every", can be empty or half-typed while the user types: nothing snaps back to 0 or keeps an old digit. Enter or leaving the field saves a value in range; any other text stays as typed with why under it, such as "Enter a whole number of minutes from 1 to 1440.", and nothing is saved. Escape puts the saved value back. Pace tolerance saves each valid keystroke, so its range follows, and a plugin's number field hands each valid number to its form.
-- Settings > General's Pace tolerance says "Ask before submitting when the time logged is this far from the targets through today. Going over the week's target always asks." Under its field, "Week through today: 18:00–27:00" shows the range that keeps pace this week, from the user's own targets and the typed percent; it updates as either changes and is hidden while every target is zero (council rounds 20 to 22).
-- Settings > General's Time capacity section ends with the rounding rows ([#975](https://github.com/les-cabochons/ajour/issues/975), layout C of spec [#973](https://github.com/les-cabochons/ajour/issues/973)). **Rounding** is a menu: Exact, to the second · Nearest minute (the default) · Nearest 5 minutes · Nearest 15 minutes · Up to 5 minutes · Up to 15 minutes · Down to 15 minutes · Custom…. Custom… shows "Round [up to] [10 min]" under the menu, whose direction is up to, down to or to the nearest, and whose step is 1, 5, 10 or 15 min; picking it from Exact starts on up to 10 min. Its description says "How each entry's time saves and commits. Ajour keeps the exact time, so a change re-rounds the weeks not submitted yet." Under the menu, "0:07 saves as 0:15 · 0:52 as 1:00" shows what two sample timers save as, and is hidden when the rule leaves both as they are. **Minimum per entry** offers None, 5 min, 10 min, 15 min, 30 min and 1 h, with "A shorter entry saves as this. An empty entry stays empty." **Round typed hours too** ([#976](https://github.com/les-cabochons/ajour/issues/976)), a switch, on by default, says "Hours typed in an entry, and those from agents, imports, calendar suggestions and time sync, round the same way. Off, they stay as given." On, typing 1:07 under "Up to 5 minutes" saves and shows 1:10; off, 1:07 stays, and a rule change leaves such entries alone. An entry whose hours are saved unchanged, from the editor or a Grid cell, keeps its exact time. An entry logged in another tool through time sync rounds too, and the rounded minutes go back to that tool once. Each pick saves at once and re-rounds the entries of the weeks not submitted from their exact time: a committed entry whose time changes shows as updated, and a submitted week never changes. A stopped timer saves the rounded time, which rows, totals, the editor, the Commit page, time sync, agents and the CLI all read; the running entry still counts with seconds, and Continue counts on from the exact time, so 0:03 and then 0:04 under "Up to 15 minutes" save 0:15, not 0:30. The exact time never shows.
+- Settings > Time's Pace tolerance, in its Warnings group, says "Ask before submitting when the time logged is this far from the targets through today. Going over the week's target always asks." Under its field, "Week through today: 18:00–27:00" shows the range that keeps pace this week, from the user's own targets and the typed percent; it updates as either changes and is hidden while every target is zero (council rounds 20 to 22).
+- Settings > Time ends with the Rounding group ([#975](https://github.com/les-cabochons/ajour/issues/975), layout C of spec [#973](https://github.com/les-cabochons/ajour/issues/973)). **Rounding** is a menu: Exact, to the second · Nearest minute (the default) · Nearest 5 minutes · Nearest 15 minutes · Up to 5 minutes · Up to 15 minutes · Down to 15 minutes · Custom…. Custom… shows "Round [up to] [10 min]" under the menu, whose direction is up to, down to or to the nearest, and whose step is 1, 5, 10 or 15 min; picking it from Exact starts on up to 10 min. Its description says "How each entry's time saves and commits. Ajour keeps the exact time, so a change re-rounds the weeks not submitted yet." Under the menu, "0:07 saves as 0:15 · 0:52 as 1:00" shows what two sample timers save as, and is hidden when the rule leaves both as they are. **Minimum per entry** offers None, 5 min, 10 min, 15 min, 30 min and 1 h, with "A shorter entry saves as this. An empty entry stays empty." **Round typed hours too** ([#976](https://github.com/les-cabochons/ajour/issues/976)), a switch, on by default, says "Hours typed in an entry, and those from agents, imports, calendar suggestions and time sync, round the same way. Off, they stay as given." On, typing 1:07 under "Up to 5 minutes" saves and shows 1:10; off, 1:07 stays, and a rule change leaves such entries alone. An entry whose hours are saved unchanged, from the editor or a Grid cell, keeps its exact time. An entry logged in another tool through time sync rounds too, and the rounded minutes go back to that tool once. Each pick saves at once and re-rounds the entries of the weeks not submitted from their exact time: a committed entry whose time changes shows as updated, and a submitted week never changes. A stopped timer saves the rounded time, which rows, totals, the editor, the Commit page, time sync, agents and the CLI all read; the running entry still counts with seconds, and Continue counts on from the exact time, so 0:03 and then 0:04 under "Up to 15 minutes" save 0:15, not 0:30. The exact time never shows.
 - Settings > Backlog lists, for each connection, the source projects seen in syncs, each with its settle rule. See the Backlog sidebar section.
 - A connection whose plugin provides comments or writes descriptions has Ajour's own "Agent access" select, after the plugin's fields: None (the default), Read, or Read and write (map #234, spec #301). A plugin cannot declare or preset it. While it is not None, the connection's row shows what agents may do: "Agents read comments", "Agents read and write comments", "Agents read and write comments and descriptions", or "Agents change descriptions" for a plugin without comments. The MCP tools check it at each call: `list_work_item_comments` needs Read, and `post_work_item_comment` and `settle_work_item`'s `comment` need Read and write. `edit_work_item`'s change to a synced description needs Read and write, and goes through the user's save: the read-only rule, the length limit, then the read, merge and write with no Undo for the text, reported in `descriptionSave` as written, merged, unchanged, conflict or failed. Lossy text is refused unless the connection has Allow lossy conversion on, which then stands for Save anyway. The checks run on the item after reading the settings; a change to the description meanwhile refuses the edit, and resending the text of a description in conflict reports the conflict. The call's other fields and what the timelog sets share one Undo, taken after the write. An agent's description read and write carry `agent=1` too, and the API checks Read and write before the plugin runs. An agent's comment waits for its own Undo toast, titled "<Client>: Commented on a backlog item", and a refused post, or access taken back before it goes, keeps it as the item's comment draft. Every check reads the connection from the local API at that moment, never a cached overview, and the local API enforces it too: an agent's comment call carries `agent=1`, and the API checks the stored access before the plugin runs and, for a read, again before the text leaves.
 - A connection whose plugin lets it be marked on-premises (`network.baseAddress.allowOnPremises`) has Ajour's own "On-premises" switch, right after the address field, off by default ([#647](https://github.com/les-cabochons/ajour/issues/647)). A plugin cannot declare or preset it. It lets the connection reach a server on this computer or the user's own network, and use an `http://` address. Editing the connection shows the saved choice. Without it, an `http://` address is refused with "The connection's address must start with https://. To use http://, turn on On-premises in the connection's settings."; a plugin that doesn't allow on-premises gets only the first sentence.
