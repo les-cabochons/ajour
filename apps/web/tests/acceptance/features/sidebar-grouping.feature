@@ -1,5 +1,5 @@
 Feature: Sidebar grouped by project
-  Settings > General can group the sidebar's backlog items by project. Each
+  Settings > Appearance can group the sidebar's backlog items by project. Each
   project is a section headed by its name and what its items have left,
   ordered by its first item in the list, with the items without a project
   last. A drag reorders within a project, never across projects. One list

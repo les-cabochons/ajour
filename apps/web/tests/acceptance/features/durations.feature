@@ -79,7 +79,7 @@ Feature: Typed durations
 
   Scenario: Daily capacity commits on Enter and stops at a day
     Given I have no saved Ajour workspace
-    When I open Settings General
+    When I open Settings Time
     And I type "6" in the Monday capacity and press Enter
     Then the Monday capacity is saved as "6:00"
     When I type "25" in the Monday capacity and press Enter

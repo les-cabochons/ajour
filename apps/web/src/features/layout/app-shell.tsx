@@ -73,10 +73,7 @@ import {
   MAIN_CONTENT_ID,
   SkipToContent,
 } from "@/features/layout/skip-to-content";
-import {
-  getSettingsPages,
-  unlistedSettingsPages,
-} from "@/features/settings/settings-navigation";
+import { settingsPageAt } from "@/features/settings/settings-navigation";
 import {
   useOpenSettings,
   useSettingsWindowLocation,
@@ -598,12 +595,7 @@ export function AppShell() {
   );
   const isNarrowView = useIsNarrowView();
   const narrowSettingsPage =
-    isNarrowView && isSettingsActive
-      ? [
-          ...getSettingsPages("wide", true, true, true),
-          ...unlistedSettingsPages,
-        ].find((page) => pathname.startsWith(page.to))
-      : undefined;
+    isNarrowView && isSettingsActive ? settingsPageAt(pathname) : undefined;
   // In wide windows Settings is a window over the page (`SettingsWindow`),
   // open while the page's search names a settings page. Cmd/Ctrl+B waits
   // while it is open.

@@ -438,6 +438,8 @@ const shots = [
   // Settings
   ...[
     "general",
+    "appearance",
+    "time",
     "plugins",
     "mcp",
     "backlog",

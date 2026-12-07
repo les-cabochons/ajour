@@ -34,16 +34,17 @@
     min-height: calc(100vh - 60px);
   }
 
+  /* One centered column, as in T3 Code: every page's cards share its width,
+     so a label and its control stay within 832px. */
   .settings-content {
-    max-width: 960px;
-    margin: 0;
-    padding: 1.5rem var(--page-gutter);
+    max-width: calc(52rem + 2 * var(--page-gutter));
+    margin: 0 auto;
+    padding: 1.5rem var(--page-gutter) 3rem;
   }
 
-  /* A settings page of rows keeps its labels and controls close: the eye
-     travels 672px, not the content's width. */
+  /* Kept for pages of rows; the column already sets the measure. */
   .settings-measure {
-    max-width: 42rem;
+    max-width: none;
   }
 
   .settings-content-shell {
@@ -76,31 +77,35 @@
   .settings-sections {
     display: flex;
     flex-direction: column;
-    gap: 3rem;
+    gap: 2.25rem;
   }
 
+  /* A section, as in T3 Code: its heading and description outside, then
+     its settings in one card. */
   .settings-section {
     display: flex;
     flex-direction: column;
-    gap: 1.25rem;
+    gap: 0.75rem;
   }
 
   .settings-section-title {
-    font-size: 16px;
+    padding-inline: 0.125rem;
+    font-size: 15px;
     font-weight: 600;
     color: var(--text);
     line-height: 1.3;
   }
 
   .settings-section-desc {
-    max-width: 62ch;
+    max-width: 72ch;
+    padding-inline: 0.125rem;
     font-size: var(--text-sm);
     line-height: 1.5;
     color: var(--text-secondary);
   }
 
   .settings-section-title + .settings-section-desc {
-    margin-top: -0.875rem;
+    margin-top: -0.5rem;
   }
 
   .settings-subsection-title {
@@ -110,12 +115,48 @@
     margin-top: 0.5rem;
   }
 
+  /* The card: a bordered group whose direct children, rows or anything
+     else, are its cells, split by hairlines. Rows carry no border of their
+     own. */
   .settings-panel {
     display: flex;
     flex-direction: column;
-    gap: 1.25rem;
+    min-width: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--card);
     font-size: 13px;
     color: var(--text-secondary);
+  }
+
+  .settings-panel > * {
+    padding: 0.875rem 1rem;
+  }
+
+  .settings-panel > * + * {
+    border-top: 1px solid var(--border-row);
+  }
+
+  /* A card that opens with a count title and its line, as Sync review's
+     do, shows them as one header cell. */
+  .settings-panel > .settings-subsection-title {
+    margin-top: 0;
+  }
+
+  .settings-panel > .settings-subsection-title:has(+ p) {
+    padding-bottom: 0;
+  }
+
+  .settings-panel > .settings-subsection-title + p {
+    padding-top: 0.25rem;
+    border-top: 0;
+  }
+
+  /* A cell with nothing in it yet, such as an import's outcome, takes no
+     room. Important: such cells set their display with a utility, and
+     utilities outrank this layer. */
+  .settings-panel > :empty {
+    display: none !important;
   }
 
   .settings-row {
@@ -159,11 +200,14 @@
     color: var(--text-secondary);
   }
 
+  /* Never wider than its cell, so a wide control such as Custom rounding
+     wraps inside the card on a phone. */
   .settings-row-control {
     display: flex;
     flex-shrink: 0;
     align-items: center;
     gap: 0.5rem;
+    max-width: 100%;
   }
 
   .settings-row[data-stacked] .settings-row-control {
@@ -290,9 +334,6 @@
   .settings-content {
     flex: 1;
     min-width: 0;
-    max-width: 960px;
-    margin: 0;
-    padding: 1.5rem var(--page-gutter);
   }
 }
 
@@ -481,11 +522,14 @@
   padding-bottom: 0.25rem;
 }
 
+/* The page under the cards: the app's background, so a card stands out
+   from it in dark mode, as in T3 Code. */
 .settings-window-body {
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  background: var(--background);
 }
 
 .settings-window-header {

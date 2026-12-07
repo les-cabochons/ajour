@@ -8,7 +8,7 @@ Committing copies your week's changes into your company's timesheet tool, such a
 
 Click **Commit week** in the Day or Week title bar. From any other page, such as the Backlog, open the command palette and choose **Commit week**. In a [narrow window](/app/narrow-windows), it sits at the end of the toggle at the bottom left. It opens the Commit page for the week on screen: the week of the day you are on, or the last day you picked on the Time page.
 
-When your saved time reaches the week's target, Ajour asks **Week complete**, such as "You logged 37:30 of 37:30 for the week of Oct 12 to 18. Commit and lock it now?". Press **Commit** to open the Commit page, or **Later** to close the question. Ajour asks once per week, whatever you answer. A running entry counts once you stop it. The target is the sum of your **Time capacity** in [Settings](/app/settings), and a week with no capacity never asks. A [submitted week](#submit-the-week) never asks either.
+When your saved time reaches the week's target, Ajour asks **Week complete**, such as "You logged 37:30 of 37:30 for the week of Oct 12 to 18. Commit and lock it now?". Press **Commit** to open the Commit page, or **Later** to close the question. Ajour asks once per week, whatever you answer. A running entry counts once you stop it. The target is the sum of your **Capacity** in [Settings › Time](/app/settings#time), and a week with no capacity never asks. A [submitted week](#submit-the-week) never asks either.
 
 ## Review the week
 
@@ -21,7 +21,7 @@ The top of the page shows the week total against your target, with a progress ba
 
 ## Non-working days
 
-A day with 0 hours of **Time capacity** in [Settings](/app/settings#general), such as Saturday and Sunday by default, is a non-working day. Time on a non-working day stays out of the commit. Its change shows a **Non-working day** label, its checkbox stays unchecked and greyed out, and it has no line under **Lines**. Move the entry to a working day or delete it, and **Submit week** can go ahead. If you did work that day and it belongs in your timesheet, give the day some hours in **Time capacity**.
+A day with 0 hours of **Capacity** in [Settings › Time](/app/settings#time), such as Saturday and Sunday by default, is a non-working day. Time on a non-working day stays out of the commit. Its change shows a **Non-working day** label, its checkbox stays unchecked and greyed out, and it has no line under **Lines**. Move the entry to a working day or delete it, and **Submit week** can go ahead. If you did work that day and it belongs in your timesheet, give the day some hours in **Capacity**.
 
 ## Local time
 
@@ -59,7 +59,7 @@ To mark several entries at once, [select them](./entries.md#select-copy-and-past
 
 ## Submit the week
 
-When every change is committed, press **Submit week**. When the week is behind its targets, or over them, Ajour asks first, such as **Submit a week under pace?** with **Review** and **Submit anyway**. **Pace tolerance** in [Settings](/app/settings) sets how far off the week may be, and turning off **Under-target submit warning** skips the question for a week behind its targets. A toast offers **Undo**.
+When every change is committed, press **Submit week**. When the week is behind its targets, or over them, Ajour asks first, such as **Submit a week under pace?** with **Review** and **Submit anyway**. **Pace tolerance** in [Settings › Time](/app/settings#time) sets how far off the week may be, and turning off **Under-target submit warning** skips the question for a week behind its targets. A toast offers **Undo**.
 
 **Submit week** is greyed out with **Commit your changes first** while a change is not committed, and with **Stop the running entry first** while an entry runs in the week.
 
