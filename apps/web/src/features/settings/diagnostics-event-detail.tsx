@@ -132,7 +132,10 @@ export function EventDetail({
   const { app, device, error } = event;
 
   return (
-    <section aria-label="Event details" className="flex min-w-0 flex-col">
+    <section
+      aria-label="Event details"
+      className="settings-card flex flex-col self-start p-4"
+    >
       <h3 className="flex min-w-0 items-center gap-2 text-sm font-medium">
         <OutcomeDot outcome={event.outcome} />
         <span className="truncate">{event.name}</span>

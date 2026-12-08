@@ -9,7 +9,7 @@ import type {
   commandAccessSchema,
   CommandMode,
 } from "@ajour/shared/command-modes";
-import { SettingRow } from "@/components/app-surface";
+import { AppPanel, SettingRow } from "@/components/app-surface";
 import { Button } from "@/components/ui/button";
 import { OptionSelect } from "@/components/ui/option-select";
 import { getCommandAccess, updateCommandAccess } from "@/lib/app-api";
@@ -25,22 +25,24 @@ export function CommandAccessControls({
 }) {
   return (
     <div className="flex flex-col gap-3">
-      <SettingRow
-        label="Undeclared commands"
-        description="Choose when this plugin must ask before running a command."
-      >
-        <OptionSelect
-          label="Command mode"
-          value={access.mode}
-          disabled={disabled}
-          onChange={(mode) => onChange({ mode })}
-          options={[
-            { value: "always-ask", label: "Always ask" },
-            { value: "auto", label: "Auto" },
-            { value: "accept-everything", label: "Accept everything" },
-          ]}
-        />
-      </SettingRow>
+      <AppPanel>
+        <SettingRow
+          label="Undeclared commands"
+          description="Choose when this plugin must ask before running a command."
+        >
+          <OptionSelect
+            label="Command mode"
+            value={access.mode}
+            disabled={disabled}
+            onChange={(mode) => onChange({ mode })}
+            options={[
+              { value: "always-ask", label: "Always ask" },
+              { value: "auto", label: "Auto" },
+              { value: "accept-everything", label: "Accept everything" },
+            ]}
+          />
+        </SettingRow>
+      </AppPanel>
       <p role="note" className="text-sm text-muted-foreground">
         Process access is outside G1. G1 guarantees that plugins which start no
         process cannot obtain any credential, their own or another plugin's.
@@ -60,12 +62,9 @@ export function CommandAccessControls({
           No remembered approvals.
         </p>
       ) : (
-        <ul>
+        <AppPanel as="ul">
           {access.approvals.map((a) => (
-            <li
-              key={a.id}
-              className="flex items-start justify-between gap-3 border-b py-2"
-            >
+            <li key={a.id} className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <pre
                   dir="ltr"
@@ -98,7 +97,7 @@ export function CommandAccessControls({
               </Button>
             </li>
           ))}
-        </ul>
+        </AppPanel>
       )}
     </div>
   );
