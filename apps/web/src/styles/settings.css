@@ -424,17 +424,18 @@
 /* Settings in wide windows: a window over the page, as in T3 Code. The
    page behind stays where it was, blurred and dimmed. This is the one
    backdrop blur in the app (ui-rules); a reduced-transparency setting
-   turns it off. */
+   turns it off. The prefixed property comes first: the minifier keeps
+   only the last of the two, and the standard one must survive. */
 .settings-window-backdrop {
   background: var(--overlay-scrim);
-  backdrop-filter: blur(var(--overlay-blur));
   -webkit-backdrop-filter: blur(var(--overlay-blur));
+  backdrop-filter: blur(var(--overlay-blur));
 }
 
 @media (prefers-reduced-transparency: reduce) {
   .settings-window-backdrop {
-    backdrop-filter: none;
     -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
 
