@@ -810,7 +810,8 @@ Lifecycle facts only, never a URL, a page title or anything a page shows
   paths.
 - **`browser_mcp.request`** is one request to `/mcp/browser`, with
   `mcp.method`, `agent.client_id`, `browser_mcp.tool` (the tool's name when
-  it is a `browser_*` tool, otherwise `other`) and
+  it is one of the bundled Playwright MCP's own tools, otherwise `other`,
+  so a name a caller makes up is never recorded) and
   `browser_mcp.session_opened`. A request refused before Playwright sees it
   ends `refused` with its reason: `browser_origin` (a browser page's
   request), `token_missing`, `token_unknown` or `token_revoked`,

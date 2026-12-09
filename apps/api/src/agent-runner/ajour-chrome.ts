@@ -66,6 +66,8 @@ interface Running {
   ownerPages: Map<string, ChromePage>;
   /** Set once Ajour closes it, so its close event knows why. */
   closing?: ChromeCloseReason;
+  /** Ajour's close of it, once begun: a new start waits for it. */
+  closed?: Promise<void>;
   toolCalls: number;
   opens: number;
   clients: number;
@@ -122,7 +124,7 @@ export class AjourChrome {
    * same one: a second start never opens the profile twice.
    */
   async context(): Promise<ChromeContext> {
-    return (await this.start("agent")).context;
+    return (await this.start("agent")).running.context;
   }
 
   /**
@@ -134,7 +136,7 @@ export class AjourChrome {
    * never takes over another owner's page or the user's.
    */
   async session(owner: string): Promise<ChromeSession> {
-    const running = await this.start("agent");
+    const { running } = await this.start("agent");
     const { context, ownerPages } = running;
     const page = await this.pageOf(running, owner);
     /** The pages in the order Playwright MCP first saw them. */
@@ -197,8 +199,7 @@ export class AjourChrome {
    * this call started Chrome.
    */
   async open(): Promise<{ started: boolean }> {
-    const started = this.running === null;
-    const running = await this.start("user");
+    const { running, started } = await this.start("user");
     running.opens += 1;
     const pages = running.context.pages().filter((page) => !page.isClosed());
     const page = pages.at(-1) ?? (await running.context.newPage());
@@ -244,13 +245,27 @@ export class AjourChrome {
     await this.close("shutdown");
   }
 
-  private async start(by: "agent" | "user"): Promise<Running> {
-    if (this.stopped) throw new AjourChromeStoppedError();
-    if (this.running) return this.running;
-    this.launching ??= this.launch(by).finally(() => {
+  /**
+   * The running Chrome, launched when there is none. A Chrome that Ajour is
+   * closing is never handed out: the start waits for it to end, then
+   * launches again. `started` is true only for the call that launched.
+   */
+  private async start(
+    by: "agent" | "user",
+  ): Promise<{ running: Running; started: boolean }> {
+    for (;;) {
+      if (this.stopped) throw new AjourChromeStoppedError();
+      const { running } = this;
+      if (!running) break;
+      if (!running.closing) return { running, started: false };
+      await running.closed;
+    }
+    if (this.launching)
+      return { running: await this.launching, started: false };
+    this.launching = this.launch(by).finally(() => {
       this.launching = null;
     });
-    return this.launching;
+    return { running: await this.launching, started: true };
   }
 
   private async launch(by: "agent" | "user"): Promise<Running> {
@@ -337,18 +352,21 @@ export class AjourChrome {
     this.idleTimer.unref?.();
   }
 
-  private async close(reason: ChromeCloseReason) {
+  private close(reason: ChromeCloseReason): Promise<void> {
     const { running } = this;
-    if (!running) return;
+    if (!running) return Promise.resolve();
     running.closing ??= reason;
-    try {
-      await running.context.close();
-    } catch (error) {
-      // Chrome that already ended: its close event ends the unit.
-      running.unit.fail(withoutContent(error));
-    }
-    // A context that closed without its event still counts as closed.
-    this.closed(running);
+    running.closed ??= (async () => {
+      try {
+        await running.context.close();
+      } catch (error) {
+        // Chrome that already ended: its close event ends the unit.
+        running.unit.fail(withoutContent(error));
+      }
+      // A context that closed without its event still counts as closed.
+      this.closed(running);
+    })();
+    return running.closed;
   }
 
   /** Chrome is gone: by Ajour's close, the user's, or on its own. */

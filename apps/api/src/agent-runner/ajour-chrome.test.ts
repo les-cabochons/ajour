@@ -54,6 +54,16 @@ describe("AjourChrome", () => {
     expect(launched).toHaveLength(1);
   });
 
+  it("says it started Chrome to only one of two opens at once", async () => {
+    const { chrome, launched } = setup();
+    const results = await Promise.all([chrome.open(), chrome.open()]);
+    expect(launched).toHaveLength(1);
+    expect(results.map((result) => result.started).sort()).toEqual([
+      false,
+      true,
+    ]);
+  });
+
   it("opens Chrome from Settings, showing the newest page and opening one only when there is none", async () => {
     const { chrome, launched } = setup();
     expect(await chrome.open()).toEqual({ started: true });
@@ -171,6 +181,31 @@ describe("AjourChrome", () => {
       },
     });
     expect(JSON.stringify(event)).not.toContain("agent-browser-profile");
+  });
+
+  it("never hands out a Chrome that is closing: a start meanwhile waits for it to end, then starts a new one", async () => {
+    vi.useFakeTimers();
+    const { chrome, launched } = setup({ idleMs: 1000 });
+    await chrome.context();
+    let finishClose!: () => void;
+    launched[0]!.closeGate = new Promise((resolve) => {
+      finishClose = resolve;
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(launched[0]!.closed).toBe(false);
+
+    const next = chrome.session("chat:timesheet");
+    const opened = chrome.open();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(launched).toHaveLength(1);
+    finishClose();
+
+    const session = await next;
+    expect(launched[0]!.closed).toBe(true);
+    expect(launched).toHaveLength(2);
+    expect(session.context.pages()[0]).toBe(launched[1]!.openPages[0]);
+    expect(await opened).toEqual({ started: false });
+    expect(launched[1]!.closed).toBe(false);
   });
 
   it("stays open while a run or chat holds it, and idles out from when the last lets go", async () => {

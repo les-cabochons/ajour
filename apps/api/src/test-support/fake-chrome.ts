@@ -82,7 +82,11 @@ export class FakeChrome extends EventEmitter implements ChromeContext {
   async route() {}
   async unroute() {}
   async addInitScript() {}
+  /** When set, `close()` waits for it, as a slow Chrome takes its time to end. */
+  closeGate: Promise<void> | undefined;
   async close() {
+    if (this.closed) return;
+    await this.closeGate;
     if (this.closed) return;
     this.closed = true;
     this.emit("close");

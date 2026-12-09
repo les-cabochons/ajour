@@ -312,6 +312,31 @@ describe("/mcp/browser", () => {
     );
   });
 
+  it("records a tool name only when it is one of Playwright's own, never a name a caller made up", async () => {
+    const api = await setup();
+    const run = await api.agentClient("Workday run");
+    api.browser.allow(run.id, { run: "r-1" });
+    const response = await api.post(
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: {
+          name: "browser_customer_alice_private_project",
+          arguments: {},
+        },
+      },
+      { Authorization: `Bearer ${run.token}` },
+    );
+    expect(response.status).toBe(400);
+    const event = api.requestEvents().at(-1)!;
+    expect(event).toMatchObject({
+      outcome_reason: "unknown_session",
+      browser_mcp: { tool: "other" },
+    });
+    expect(JSON.stringify(api.sink.events)).not.toContain("alice");
+  });
+
   it("never lets one client use another client's session", async () => {
     const api = await setup();
     const run = await api.agentClient("Workday run");
