@@ -14,7 +14,8 @@ const { WindowCaptureError } = require("./electron/window-capture.cjs");
 /*
  * The `window_capture.capture` wide event as main.cjs records it, with the
  * registered handler run against a recording sink (#1046, ADR 0011): it
- * counts the keys pressed, and never holds which.
+ * counts the keys pressed, before and after the capture, says why the keys
+ * after failed, and never holds which.
  */
 
 async function setUp(capture: (request: unknown) => Promise<unknown>) {
@@ -110,6 +111,79 @@ describe("the window_capture.capture event", () => {
     const text = JSON.stringify(recorded);
     expect(text).not.toContain("Ctrl");
     expect(text).not.toContain("Calendar");
+  });
+
+  it("counts the keys pressed after the capture, and why they failed, never which", async () => {
+    const { recorded, call } = await setUp(async () => ({
+      image: "data:image/png;base64,AAAA",
+      width: 1200,
+      height: 800,
+      launched: false,
+      restored: false,
+      keys: 1,
+      keysAfter: 0,
+      keysAfterFailure: "focus_lost",
+    }));
+    // A failure of the keys after never fails the run.
+    expect(
+      await call({
+        window: "Calendar",
+        keys: ["Ctrl+2"],
+        keysAfter: ["Ctrl+1"],
+      }),
+    ).toEqual({ image: "data:image/png;base64,AAAA" });
+    expect(recorded[0]).toMatchObject({
+      name: "window_capture.capture",
+      outcome: "ok",
+      window_capture: {
+        keys: 1,
+        keys_after: 0,
+        keys_after_failure: "focus_lost",
+      },
+    });
+    expect(recorded[0]!.outcome_reason).toBeUndefined();
+    expect(JSON.stringify(recorded)).not.toContain("Ctrl");
+  });
+
+  it("counts the keys pressed after a failed capture beside its reason", async () => {
+    const { recorded, call } = await setUp(async () => {
+      const error = new WindowCaptureError(
+        "not_found",
+        "Couldn't find Outlook's window",
+        1,
+      );
+      Object.assign(error, { keysAfter: 1 });
+      throw error;
+    });
+    expect(
+      await call({
+        window: "Calendar",
+        keys: ["Ctrl+2"],
+        keysAfter: ["Ctrl+1"],
+      }),
+    ).toEqual({ failed: "Couldn't find Outlook's window" });
+    expect(recorded[0]).toMatchObject({
+      outcome: "refused",
+      outcome_reason: "not_found",
+      window_capture: { keys: 1, keys_after: 1 },
+    });
+    expect(recorded[0]!.window_capture?.keys_after_failure).toBeUndefined();
+  });
+
+  it("says nothing of keys after when the task has none", async () => {
+    const { recorded, call } = await setUp(async () => ({
+      image: "data:image/png;base64,AAAA",
+      width: 1200,
+      height: 800,
+      launched: false,
+      restored: false,
+      keys: 0,
+    }));
+    await call({ window: "Calendar" });
+    expect(recorded[0]!.window_capture).not.toHaveProperty("keys_after");
+    expect(recorded[0]!.window_capture).not.toHaveProperty(
+      "keys_after_failure",
+    );
   });
 
   it("records no keys count for a failure before any press", async () => {

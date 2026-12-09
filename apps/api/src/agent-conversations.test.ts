@@ -2444,6 +2444,8 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
         { capture: null },
         // The keys it presses first are part of what it reads (#1046).
         { capture: { ...capture, keys: ["Ctrl+2"] } },
+        // And so are the keys it presses after.
+        { capture: { ...capture, keysAfter: ["Ctrl+1"] } },
       ]) {
         const { api, edit, start, lastRun } = await claimed("now", {
           capture,
@@ -2467,6 +2469,21 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       await api.waitForTurnEvent(
         "ended",
         (event) => event.turnId === started.body.id && event.outcome === "done",
+      );
+
+      // A start that names the keys it pressed, before and after, as its
+      // claim read them.
+      const pressing = {
+        ...capture,
+        keys: ["Ctrl+2"],
+        keysAfter: ["Ctrl+1"],
+      };
+      const withKeys = await claimed("now", { capture: pressing });
+      const pressed = await withKeys.start({ capture: pressing });
+      expect(pressed.status).toBe(201);
+      await withKeys.api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === pressed.body.id && event.outcome === "done",
       );
     });
 

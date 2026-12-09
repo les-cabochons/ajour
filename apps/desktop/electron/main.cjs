@@ -781,8 +781,8 @@ ipc.handle("ajour:set-terminal-app", async (event, value) => {
 
 // A scheduled task reads a desktop app by capturing its window only, never
 // the screen, and never clicks in it (window-capture.cjs, #1025). The only
-// keys it presses are the ones the user set in Settings, in that window
-// only (#1046). Main starts only an app the user picked in its own dialog,
+// keys it presses are the ones the user set in Settings, before and after
+// the capture, in that window only (#1046). Main starts only an app the user picked in its own dialog,
 // kept here.
 const captureAppsFile = () =>
   path.join(app.getPath("userData"), "capture-apps.json");
@@ -861,6 +861,8 @@ ipc.handle("ajour:capture-window", async (event, request) => {
         height: capture.height,
         // How many keys it pressed first, never which (#1046).
         keys: capture.keys,
+        // And after the capture, with why they failed: never the run's.
+        ...keysAfterFields(capture),
       },
     });
     return { image: capture.image };
@@ -869,10 +871,28 @@ ipc.handle("ajour:capture-window", async (event, request) => {
     if (error.keys !== undefined) {
       events.current()?.set({ window_capture: { keys: error.keys } });
     }
+    events.current()?.set({ window_capture: keysAfterFields(error) });
     events.current()?.refuse(error.reason);
     return { failed: error.message };
   }
 });
+
+/**
+ * How the keys after a capture went, as `window_capture.capture` records
+ * them: how many, and why they failed, never which (#1046). Nothing when
+ * the task has none.
+ * @param {{ keysAfter?: number, keysAfterFailure?: string }} capture
+ */
+function keysAfterFields(capture) {
+  return {
+    ...(capture.keysAfter === undefined
+      ? {}
+      : { keys_after: capture.keysAfter }),
+    ...(capture.keysAfterFailure === undefined
+      ? {}
+      : { keys_after_failure: capture.keysAfterFailure }),
+  };
+}
 
 // How a scheduled run went, while the window is hidden (#1026). A click
 // shows the window and opens the run's chat there.

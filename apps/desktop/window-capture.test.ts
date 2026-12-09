@@ -967,6 +967,302 @@ describe("the keys a task presses first (#1046)", () => {
   });
 });
 
+describe("the keys a task presses after the capture (#1046)", () => {
+  const outlook = JSON.stringify({
+    handle: 42,
+    width: 1200,
+    height: 800,
+    restored: false,
+  });
+  const outlookWindow = [source("window:42:0", "Mail - Outlook")];
+  /** The key script's answers, the first keys' then the keys after's. */
+  const answers = (...each: Array<string | (() => string)>) => {
+    let call = 0;
+    return () => {
+      const next = each[Math.min(call, each.length - 1)]!;
+      call += 1;
+      return typeof next === "function" ? next() : next;
+    };
+  };
+  const PRESSED = '{"result":"pressed","pressed":1}';
+  const request = {
+    window: "Calendar",
+    app: "Outlook",
+    keys: ["Ctrl+2"],
+    keysAfter: ["Ctrl+1"],
+  };
+
+  it("takes them in their one form only, at most 5, as the first keys", () => {
+    expect(
+      parseCaptureRequest(
+        { window: "Calendar", keys: ["Ctrl+2"], keysAfter: ["Ctrl+1", "Tab"] },
+        "win32",
+      ),
+    ).toEqual({
+      window: "Calendar",
+      keys: ["Ctrl+2"],
+      keysAfter: ["Ctrl+1", "Tab"],
+    });
+    expect(
+      parseCaptureRequest(
+        { window: "Calendar", keysAfter: ["Escape"] },
+        "win32",
+      ),
+    ).toEqual({ window: "Calendar", keysAfter: ["Escape"] });
+    for (const keysAfter of [
+      [],
+      "Ctrl+1",
+      ["ctrl+1"],
+      ["Enter"],
+      ["Delete"],
+      ["Backspace"],
+      ["Ctrl+1", "1", "2", "3", "4", "5"],
+      ["Cmd+1"],
+    ]) {
+      expect(
+        () => parseCaptureRequest({ window: "Calendar", keysAfter }, "win32"),
+        JSON.stringify(keysAfter),
+      ).toThrow(WindowCaptureError);
+    }
+  });
+
+  it("refuses keys after it can't press before looking for any window", async () => {
+    const { capture, execFile, getSources } = harness();
+    await expect(
+      capture.capture({ window: "Calendar", keysAfter: ["Enter"] }),
+    ).rejects.toMatchObject({ reason: "invalid_keys" });
+    expect(execFile).not.toHaveBeenCalled();
+    expect(getSources).not.toHaveBeenCalled();
+  });
+
+  it("on Windows, presses them in the same window once the image is taken, without bringing it back in front", async () => {
+    const { capture, steps, keyCalls } = harness({
+      script: outlook,
+      windows: outlookWindow,
+      pressed: answers(PRESSED, PRESSED),
+    });
+
+    const result = await capture.capture(request);
+
+    expect(result).toMatchObject({
+      image: "data:image/png;base64,window:42:0",
+      keys: 1,
+      keysAfter: 1,
+    });
+    expect(result.keysAfterFailure).toBeUndefined();
+    expect(steps.slice(steps.indexOf("keys"))).toEqual([
+      "keys",
+      "sleep 1500",
+      "sources",
+      "keys",
+    ]);
+    const [first, after] = keyCalls();
+    expect(first![2].env).toMatchObject({
+      AJOUR_KEYS_WINDOW: "42",
+      AJOUR_KEYS: "17,50",
+      AJOUR_KEYS_RAISE: "1",
+    });
+    expect(after![2].env).toMatchObject({
+      AJOUR_KEYS_WINDOW: "42",
+      AJOUR_KEYS: "17,49",
+      AJOUR_KEYS_RAISE: "0",
+    });
+  });
+
+  it("presses them after a capture that failed once it reached the window, and still fails the run", async () => {
+    const { capture, steps } = harness({
+      script: outlook,
+      // The window is there, but its capture comes back empty.
+      windows: [source("window:42:0", "Mail - Outlook", true)],
+      pressed: answers(PRESSED, PRESSED),
+    });
+    const failure = await capture
+      .capture(request)
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(WindowCaptureError);
+    expect(failure).toMatchObject({ reason: "not_found", keysAfter: 1 });
+    expect(steps.filter((step) => step === "keys")).toHaveLength(2);
+  });
+
+  it("presses none when the first keys didn't all go in", async () => {
+    for (const first of [
+      '{"result":"focus_lost","pressed":0}',
+      '{"result":"focus_lost","pressed":1}',
+      '{"result":"failed","pressed":0}',
+    ]) {
+      const { capture, keyCalls } = harness({
+        script: outlook,
+        windows: outlookWindow,
+        pressed: answers(first, PRESSED),
+      });
+      const failure = await capture
+        .capture({ ...request, keys: ["Ctrl+2", "Tab"] })
+        .catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(WindowCaptureError);
+      expect(failure).not.toHaveProperty("keysAfter");
+      expect(keyCalls()).toHaveLength(1);
+    }
+  });
+
+  it("presses none when no window was reached", async () => {
+    const { capture, keyCalls } = harness({ script: "{}", windows: [] });
+    const failure = await capture
+      .capture({ window: "Calendar", keysAfter: ["Ctrl+1"] })
+      .catch((error: unknown) => error);
+    expect(failure).toMatchObject({ reason: "not_found" });
+    expect(failure).not.toHaveProperty("keysAfter");
+    expect(keyCalls()).toEqual([]);
+  });
+
+  it("presses none behind a lock, and keeps the image taken before it", async () => {
+    let looks = 0;
+    const { capture, keyCalls } = harness({
+      script: outlook,
+      windows: outlookWindow,
+      pressed: answers(PRESSED, PRESSED),
+      // The search, the keys, the capture and the image are unlocked; the
+      // screen locks once the image is taken.
+      idle: () => (++looks > 4 ? "locked" : "active"),
+    });
+    const result = await capture.capture(request);
+    expect(result).toMatchObject({
+      image: "data:image/png;base64,window:42:0",
+      keys: 1,
+      keysAfter: 0,
+      keysAfterFailure: "locked",
+    });
+    expect(keyCalls()).toHaveLength(1);
+  });
+
+  it("presses none behind a lock that failed the capture", async () => {
+    let looks = 0;
+    const { capture, keyCalls } = harness({
+      script: outlook,
+      windows: outlookWindow,
+      pressed: answers(PRESSED, PRESSED),
+      // Locked once the first keys are pressed.
+      idle: () => (++looks > 2 ? "locked" : "active"),
+    });
+    const failure = await capture
+      .capture(request)
+      .catch((error: unknown) => error);
+    expect(failure).toMatchObject({
+      reason: "locked",
+      keysAfter: 0,
+      keysAfterFailure: "locked",
+    });
+    expect(keyCalls()).toHaveLength(1);
+  });
+
+  it("never fails the run, nor discards the image, when they fail", async () => {
+    for (const [after, reason, pressed] of [
+      ['{"result":"focus_lost","pressed":0}', "focus_lost", 0],
+      ['{"result":"focus_lost","pressed":1}', "focus_lost", 1],
+      ['{"result":"failed","pressed":0}', "keys_failed", 0],
+      ['{"result":"gone","pressed":0}', "not_found", 0],
+      ["not json", "keys_failed", 0],
+      [
+        () => {
+          throw new Error("PowerShell couldn't run");
+        },
+        "keys_failed",
+        0,
+      ],
+    ] as const) {
+      const { capture } = harness({
+        script: outlook,
+        windows: outlookWindow,
+        pressed: answers(PRESSED, after),
+      });
+      const result = await capture.capture({
+        ...request,
+        keysAfter: ["Ctrl+1", "Tab"],
+      });
+      expect(result, reason).toMatchObject({
+        image: "data:image/png;base64,window:42:0",
+        keys: 1,
+        keysAfter: pressed,
+        keysAfterFailure: reason,
+      });
+    }
+  });
+
+  it("with no first keys, presses them after the capture of the window it reached, and may bring it in front", async () => {
+    const { capture, steps, keyCalls } = harness({
+      script: outlook,
+      windows: outlookWindow,
+    });
+    const result = await capture.capture({
+      window: "Calendar",
+      keysAfter: ["Escape"],
+    });
+    expect(result).toMatchObject({ keys: 0, keysAfter: 1 });
+    expect(steps).not.toContain("sleep 1500");
+    expect(steps.at(-1)).toBe("keys");
+    expect(keyCalls()).toHaveLength(1);
+    expect(keyCalls()[0]![2].env).toMatchObject({
+      AJOUR_KEYS: "27",
+      AJOUR_KEYS_RAISE: "1",
+    });
+  });
+
+  it("without keys after, runs the key script once and says nothing of them", async () => {
+    const { capture, keyCalls } = harness({
+      script: outlook,
+      windows: outlookWindow,
+    });
+    const result = await capture.capture({
+      window: "Calendar",
+      keys: ["Ctrl+2"],
+    });
+    expect(keyCalls()).toHaveLength(1);
+    expect(result).not.toHaveProperty("keysAfter");
+    expect(result).not.toHaveProperty("keysAfterFailure");
+  });
+
+  it("on macOS, presses them to the window's app without bringing it back, and an Accessibility refusal doesn't fail the run", async () => {
+    const { capture, keyCalls } = harness({
+      platform: "darwin",
+      owners: { "8": "Microsoft Outlook" },
+      windows: [source("window:8:0", "Microsoft Outlook")],
+      pressed: answers(PRESSED, PRESSED),
+    });
+    const result = await capture.capture({
+      window: "Calendar",
+      app: "Outlook",
+      keys: ["Cmd+2"],
+      keysAfter: ["Cmd+1"],
+    });
+    expect(result).toMatchObject({ keys: 1, keysAfter: 1 });
+    const [, after] = keyCalls();
+    expect(after![0]).toBe("osascript");
+    expect(after![2].env).toMatchObject({
+      AJOUR_KEYS_WINDOW: "8",
+      AJOUR_KEYS: JSON.stringify([{ key: "1", using: ["command down"] }]),
+      AJOUR_KEYS_RAISE: "0",
+    });
+
+    const refused = harness({
+      platform: "darwin",
+      trusted: false,
+      owners: { "8": "Microsoft Outlook" },
+      windows: [source("window:8:0", "Microsoft Outlook")],
+    });
+    expect(
+      await refused.capture.capture({
+        window: "Calendar",
+        app: "Outlook",
+        keysAfter: ["Cmd+1"],
+      }),
+    ).toMatchObject({
+      image: "data:image/png;base64,window:8:0",
+      keysAfter: 0,
+      keysAfterFailure: "no_permission",
+    });
+    expect(refused.keyCalls()).toEqual([]);
+  });
+});
+
 describe("the screen's lock", () => {
   it("discards the image when the screen locks during the last window query", async () => {
     const lockDuring = harnessLockingDuringCapture();
@@ -1152,7 +1448,25 @@ describe("the scripts check the keys again (#1046)", () => {
       PATH: "/usr/bin",
       AJOUR_KEYS_WINDOW: "8",
       AJOUR_KEYS: JSON.stringify([{ key: "2", using: ["command down"] }]),
+      AJOUR_KEYS_RAISE: "1",
     });
+    // The keys after a capture never bring the window back in front.
+    expect(
+      macPressKeysCommand(8, ["Cmd+1"], {}, false).options.env,
+    ).toMatchObject({ AJOUR_KEYS_RAISE: "0" });
+    expect(
+      pressKeysCommand(8, ["Ctrl+1"], {}, false).options.env,
+    ).toMatchObject({ AJOUR_KEYS_RAISE: "0" });
+    expect(pressKeysCommand(8, ["Ctrl+1"], {}).options.env).toMatchObject({
+      AJOUR_KEYS_RAISE: "1",
+    });
+    // Each script brings the window in front only when told to.
+    expect(PRESS_KEYS_SCRIPT).toContain(
+      "if ($front -ne $handle -and $env:AJOUR_KEYS_RAISE -eq '1') {",
+    );
+    expect(MAC_PRESS_KEYS_SCRIPT).toContain(
+      "if (read('AJOUR_KEYS_RAISE') === '1' && !inFront()) {",
+    );
   });
 });
 
@@ -1211,6 +1525,7 @@ function runMacScript({
   frontPid = windows[0]?.kCGWindowOwnerPID ?? 0,
   layout = US_LAYOUT,
   activates = true,
+  raise = true,
   onPost,
 }: {
   presses: unknown;
@@ -1219,10 +1534,12 @@ function runMacScript({
   layout?: Record<number, string>;
   /** Whether the window's app comes in front when the script asks. */
   activates?: boolean;
+  /** Whether the script may bring the window in front (the first keys). */
+  raise?: boolean;
   onPost?: (world: MacWorld, count: number) => void;
 }) {
   const world: MacWorld = { windows, frontPid, posted: [], activated: [] };
-  const command = macPressKeysCommand(5, ["Cmd+2"], {});
+  const command = macPressKeysCommand(5, ["Cmd+2"], {}, raise);
   const env: Record<string, string> = {
     ...command.options.env,
     AJOUR_KEYS: JSON.stringify(presses),
@@ -1362,6 +1679,31 @@ describe("the macOS script delivers the keys to the window's app only (#1046)", 
     expect(world.posted.every((one) => one.pid === 77)).toBe(true);
   });
 
+  it("for the keys after a capture, never brings the window back in front: presses nothing when it isn't", () => {
+    for (const world of [
+      { windows: [outlookOnTop], frontPid: 100 },
+      { windows: [ajourOnTop, outlookOnTop], frontPid: 100 },
+    ]) {
+      const { answer, world: after } = runMacScript({
+        presses: macKeyPresses(["Cmd+1"]),
+        raise: false,
+        ...world,
+      });
+      expect(after.activated).toEqual([]);
+      expect(answer).toEqual({ result: "focus_lost", pressed: 0 });
+      expect(after.posted).toEqual([]);
+    }
+    // Still in front: pressed, to the window owner's process only.
+    const { answer, world } = runMacScript({
+      presses: macKeyPresses(["Cmd+1"]),
+      raise: false,
+      windows: [outlookOnTop],
+    });
+    expect(answer).toEqual({ result: "pressed", pressed: 1 });
+    expect(world.activated).toEqual([]);
+    expect(world.posted.every((one) => one.pid === 77)).toBe(true);
+  });
+
   it("presses nothing when the window isn't on top, or its app isn't the frontmost", () => {
     for (const world of [
       // Ajour's window is over Outlook's, in Outlook's app.
@@ -1440,8 +1782,10 @@ describe.runIf(process.platform === "win32")(
       answers = [],
       frontFor = 999,
       throwOn = [],
+      raise = true,
     }: {
       keys: string;
+      raise?: boolean;
       answers?: number[];
       frontFor?: number;
       throwOn?: number[];
@@ -1469,7 +1813,7 @@ $global:throwOn = @(${throwOn.join(",")})
       const marker = "$handle = [IntPtr][long]$env:AJOUR_KEYS_WINDOW";
       expect(PRESS_KEYS_SCRIPT).toContain(marker);
       const script = PRESS_KEYS_SCRIPT.replace(marker, `${stub}${marker}`);
-      const command = pressKeysCommand(1, ["Ctrl+2"], process.env);
+      const command = pressKeysCommand(1, ["Ctrl+2"], process.env, raise);
       return import("node:child_process").then(
         ({ execFile }) =>
           new Promise<{ sends: string[]; answer: unknown; failed: boolean }>(
@@ -1550,6 +1894,27 @@ $global:throwOn = @(${throwOn.join(",")})
         expect(run.sends).toEqual(["17d 50d 50u 17u", "50u", "17u"]);
         expect(run.failed).toBe(true);
         expect(run.answer).toBeNull();
+      },
+    );
+
+    it(
+      "for the keys after a capture, never brings the window back in front, and presses nothing when it isn't",
+      { timeout: 120_000 },
+      async () => {
+        // `Front` never answers the window: the raise would run, but must not.
+        expect(
+          await runWindows({ keys: "17,49", frontFor: 0, raise: false }),
+        ).toEqual({
+          sends: [],
+          answer: { result: "focus_lost", pressed: 0 },
+          failed: false,
+        });
+        // Still in front: pressed.
+        expect(await runWindows({ keys: "17,49", raise: false })).toEqual({
+          sends: ["17d 49d 49u 17u"],
+          answer: { result: "pressed", pressed: 1 },
+          failed: false,
+        });
       },
     );
 

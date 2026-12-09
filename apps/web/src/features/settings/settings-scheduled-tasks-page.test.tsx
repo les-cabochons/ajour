@@ -689,10 +689,7 @@ describe("what a run reads (#1025)", () => {
 
     const save = within(dialog).getByRole("button", { name: "Save" });
     for (const [typed, message] of [
-      [
-        "ctrl+3, enter",
-        "Ajour never presses Enter, Delete or Backspace, so no press can send or delete a message.",
-      ],
+      ["ctrl+3, enter", "Ajour never presses Enter, Delete or Backspace."],
       ["Cmd+2", "Cmd is a macOS key: use Ctrl."],
       [
         "Ctrl+Q+W",
@@ -725,6 +722,93 @@ describe("what a run reads (#1025)", () => {
     );
   });
 
+  it("presses keys after reading the window, under the first keys, with the same checks (#1046)", async () => {
+    window.ajourDesktop = {
+      captureWindow: vi.fn(),
+      runtime: { platform: "win32" },
+    } as unknown as typeof window.ajourDesktop;
+    const capture = { window: "Calendar", app: "Outlook", keys: ["Ctrl+2"] };
+    kept = [task({ capture: { ...capture, keysAfter: ["Ctrl+1"] } })];
+    await renderPage();
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Edit Daily commits" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Edit scheduled task",
+    });
+
+    const first = within(dialog).getByLabelText("Keys to press first");
+    const after = within(dialog).getByLabelText(
+      "Keys to press after",
+    ) as HTMLInputElement;
+    // Right under the first keys.
+    expect(
+      first.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(after.value).toBe("Ctrl+1");
+    expect(
+      textOf(document.getElementById(after.getAttribute("aria-describedby")!)),
+    ).toBe(
+      "Ajour presses these after reading the window, to put the app back, such as Ctrl+1 for Outlook's Mail.",
+    );
+
+    const save = within(dialog).getByRole("button", { name: "Save" });
+    for (const [typed, message] of [
+      ["ctrl+1 backspace", "Ajour never presses Enter, Delete or Backspace."],
+      ["Cmd+1", "Cmd is a macOS key: use Ctrl."],
+      ["1 2 3 4 5 6", "At most 5 presses."],
+    ] as const) {
+      fireEvent.change(after, { target: { value: typed } });
+      fireEvent.click(save);
+      await waitFor(() =>
+        expect(after.getAttribute("aria-invalid")).toBe("true"),
+      );
+      expect(first.getAttribute("aria-invalid")).toBeNull();
+      expect(within(dialog).getByText(message)).toBeTruthy();
+      expect(after.getAttribute("aria-describedby")).toContain(
+        within(dialog).getByText(message).id,
+      );
+      expect(document.activeElement).toBe(after);
+    }
+    expect(api.updateScheduledTask).not.toHaveBeenCalled();
+
+    fireEvent.change(after, { target: { value: "ctrl + 1, escape" } });
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(api.updateScheduledTask).toHaveBeenCalledWith(
+        "daily",
+        expect.objectContaining({
+          capture: { ...capture, keysAfter: ["Ctrl+1", "Escape"] },
+        }),
+      ),
+    );
+  });
+
+  it("saves keys after with none first", async () => {
+    window.ajourDesktop = {
+      captureWindow: vi.fn(),
+      runtime: { platform: "win32" },
+    } as unknown as typeof window.ajourDesktop;
+    const capture = { window: "Calendar", app: "Outlook" };
+    kept = [task({ capture: { ...capture, keysAfter: ["Ctrl+1"] } })];
+    await renderPage();
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Edit Daily commits" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Edit scheduled task",
+    });
+    const after = within(dialog).getByLabelText("Keys to press after");
+    fireEvent.change(after, { target: { value: "Escape" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(api.updateScheduledTask).toHaveBeenLastCalledWith(
+        "daily",
+        expect.objectContaining({
+          capture: { ...capture, keysAfter: ["Escape"] },
+        }),
+      ),
+    );
+  });
+
   it("presses no key when the field is empty", async () => {
     window.ajourDesktop = {
       captureWindow: vi.fn(),
@@ -740,6 +824,10 @@ describe("what a run reads (#1025)", () => {
     });
     const keys = within(dialog).getByLabelText("Keys to press first");
     expect((keys as HTMLInputElement).value).toBe("Cmd+2");
+    expect(
+      (within(dialog).getByLabelText("Keys to press after") as HTMLInputElement)
+        .value,
+    ).toBe("");
 
     fireEvent.change(keys, { target: { value: " " } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));

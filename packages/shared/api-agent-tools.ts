@@ -94,7 +94,8 @@ export const agentScheduledTaskSchema = z.object({
   /**
    * The desktop app window its runs read (#1025), as Settings set it. The
    * app it may start stays on the computer, and so do the keys it presses
-   * first (#1046): `pressesKeys` only says that it does.
+   * before and after the capture (#1046): `pressesKeys` only says that it
+   * does.
    */
   capture: z
     .object({

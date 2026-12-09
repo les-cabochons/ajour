@@ -80,7 +80,10 @@ export const scheduledRunSchema = z.object({
 });
 export type ScheduledRun = z.infer<typeof scheduledRunSchema>;
 
-/** The most key presses a capture makes before it reads the window (#1046). */
+/**
+ * The most key presses a capture makes before it reads the window, and
+ * again after it (#1046).
+ */
 export const SCHEDULED_KEYS_MAX = 5;
 
 /** The modifiers a press may hold, in the order its one form names them. */
@@ -128,11 +131,13 @@ const NAMED_KEYS: Readonly<Record<string, string>> = {
   esc: "Escape",
 };
 
-/** Keys never pressed: no press can send or delete a message. */
+/**
+ * Keys never pressed. The user chooses the others, and what they do in
+ * their app is theirs: Alt+S sends a draft in classic Outlook.
+ */
 const REFUSED_KEYS = new Set(["enter", "return", "delete", "del", "backspace"]);
 
-const REFUSED_KEY_MESSAGE =
-  "Ajour never presses Enter, Delete or Backspace, so no press can send or delete a message.";
+const REFUSED_KEY_MESSAGE = "Ajour never presses Enter, Delete or Backspace.";
 
 const unreadable = (press: string) =>
   `Ajour can't press "${press}". Press a letter, a digit, F1–F12, an arrow, Home, End, Page Up, Page Down, Tab or Escape, with Ctrl, Alt or Shift.`;
@@ -166,8 +171,8 @@ function readKeyPress(press: string): { press: string } | { error: string } {
 }
 
 /**
- * The keys a task presses in the app's window before reading it (#1046),
- * as typed in Settings: presses apart by commas or spaces, each a key with
+ * The keys a task presses in the app's window before reading it, or after
+ * it (#1046), as typed in Settings: presses apart by commas or spaces, each a key with
  * optional modifiers, "Ctrl+2, Tab". Answers each in its one form
  * ("Ctrl+2"), or the first reason one can't be pressed. `mac: false`
  * refuses Cmd, which only macOS has; left out, Cmd is read.
@@ -253,14 +258,24 @@ export const scheduledTaskCaptureSchema = z
       .min(1)
       .max(SCHEDULED_KEYS_MAX)
       .optional(),
+    /**
+     * Keys Ajour presses in the same window once the capture is over
+     * (#1046), to put the app back, such as "Ctrl+1" for Outlook's mail.
+     * The same rules as `keys`, and only Settings sets them.
+     */
+    keysAfter: z
+      .array(scheduledKeyPressSchema)
+      .min(1)
+      .max(SCHEDULED_KEYS_MAX)
+      .optional(),
   })
   .strict();
 export type ScheduledTaskCapture = z.infer<typeof scheduledTaskCaptureSchema>;
 
 /**
  * Whether two captures read the same window: an edit of the window's words,
- * the app, the app to start or the keys it presses makes a run's claim
- * stale, as a prompt's does.
+ * the app, the app to start or the keys it presses, before or after,
+ * makes a run's claim stale, as a prompt's does.
  */
 export function sameScheduledCapture(
   left: Partial<ScheduledTaskCapture> | undefined,
@@ -271,7 +286,8 @@ export function sameScheduledCapture(
     left.window === right.window &&
     left.app === right.app &&
     left.launch === right.launch &&
-    (left.keys ?? []).join(" ") === (right.keys ?? []).join(" ")
+    (left.keys ?? []).join(" ") === (right.keys ?? []).join(" ") &&
+    (left.keysAfter ?? []).join(" ") === (right.keysAfter ?? []).join(" ")
   );
 }
 

@@ -215,6 +215,8 @@ export const scheduledStartSchema = z
         launch: z.string().max(1024).optional(),
         /** The keys it pressed first (#1046), in their one form. */
         keys: z.array(z.string().max(40)).max(5).optional(),
+        /** The keys it presses once the capture is over (#1046). */
+        keysAfter: z.array(z.string().max(40)).max(5).optional(),
       })
       .strict()
       .optional(),

@@ -1,4 +1,11 @@
-import { useId, useRef, useState, type FormEvent } from "react";
+import {
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import {
   RiArrowDownSLine as ChevronDown,
   RiWindowLine as WindowIcon,
@@ -114,6 +121,57 @@ export function ScheduledTaskDialog({
   );
 }
 
+/**
+ * Keys Ajour presses in the app's window (#1046), first or after: a plain
+ * field with its help line, and its error under it once Save was pressed.
+ */
+function KeysField({
+  label,
+  help,
+  placeholder,
+  value,
+  onChange,
+  error,
+  inputRef,
+}: {
+  label: string;
+  help: ReactNode;
+  placeholder: string;
+  value: string;
+  onChange: (value: string) => void;
+  error: string;
+  inputRef: RefObject<HTMLInputElement | null>;
+}) {
+  const id = useId();
+  const helpId = useId();
+  const errorId = useId();
+  return (
+    <div className="grid min-w-0 gap-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <Input
+        id={id}
+        ref={inputRef}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `${helpId} ${errorId}` : helpId}
+        value={value}
+        maxLength={120}
+        autoComplete="off"
+        spellCheck={false}
+        placeholder={placeholder}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <p id={helpId} className="text-sm text-muted-foreground">
+        {help}
+      </p>
+      {error ? (
+        <p id={errorId} className="text-sm text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 /** A path's last part, as the dialog names the app it starts. */
 const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
 
@@ -216,18 +274,19 @@ function ScheduledTaskForm({
   const [captureApp, setCaptureApp] = useState(initialCapture?.app ?? "");
   const [launch, setLaunch] = useState(initialCapture?.launch);
   const [launchError, setLaunchError] = useState("");
-  // Keys Ajour presses in the app's window before reading it (#1046). Cmd
-  // is read only on macOS.
+  // Keys Ajour presses in the app's window before reading it, and after it
+  // to put the app back (#1046). Cmd is read only on macOS.
+  const onMac = window.ajourDesktop?.runtime?.platform === "darwin";
   const [keysText, setKeysText] = useState(
     formatScheduledKeys(initialCapture?.keys ?? []),
   );
-  const keysId = useId();
-  const keysHelpId = useId();
-  const keysErrorId = useId();
   const keysRef = useRef<HTMLInputElement>(null);
-  const parsedKeys = parseScheduledKeys(keysText, {
-    mac: window.ajourDesktop?.runtime?.platform === "darwin",
-  });
+  const parsedKeys = parseScheduledKeys(keysText, { mac: onMac });
+  const [keysAfterText, setKeysAfterText] = useState(
+    formatScheduledKeys(initialCapture?.keysAfter ?? []),
+  );
+  const keysAfterRef = useRef<HTMLInputElement>(null);
+  const parsedKeysAfter = parseScheduledKeys(keysAfterText, { mac: onMac });
   const startWithId = useId();
   const launchNameId = useId();
   const launchErrorId = useId();
@@ -265,6 +324,8 @@ function ScheduledTaskForm({
       ? problemOf(scheduledTaskCaptureSchema.shape.window, captureWindow)
       : "",
     keys: readsApp && "error" in parsedKeys ? parsedKeys.error : "",
+    keysAfter:
+      readsApp && "error" in parsedKeysAfter ? parsedKeysAfter.error : "",
   };
   /** A problem shows only once Save was pressed. */
   const shown = (field: keyof typeof problems) =>
@@ -275,6 +336,7 @@ function ScheduledTaskForm({
   const daysError = shown("days");
   const windowError = shown("window");
   const keysError = shown("keys");
+  const keysAfterError = shown("keysAfter");
   const nameErrorId = useId();
   const promptErrorId = useId();
   const timeErrorId = useId();
@@ -291,6 +353,7 @@ function ScheduledTaskForm({
         ["days", daysRef],
         ["window", windowRef],
         ["keys", keysRef],
+        ["keysAfter", keysAfterRef],
       ] as const
     ).find(([field]) => problems[field]);
     if (firstInvalid || parsedTime === undefined) {
@@ -319,6 +382,9 @@ function ScheduledTaskForm({
                 ...(launch ? { launch } : {}),
                 ...("keys" in parsedKeys && parsedKeys.keys.length > 0
                   ? { keys: parsedKeys.keys }
+                  : {}),
+                ...("keys" in parsedKeysAfter && parsedKeysAfter.keys.length > 0
+                  ? { keysAfter: parsedKeysAfter.keys }
                   : {}),
               },
             }
@@ -568,28 +634,24 @@ function ScheduledTaskForm({
                   {launchError}
                 </p>
               ) : null}
-              <div className="grid min-w-0 gap-1.5">
-                <Label htmlFor={keysId}>Keys to press first</Label>
-                <Input
-                  id={keysId}
-                  ref={keysRef}
-                  aria-invalid={keysError ? true : undefined}
-                  aria-describedby={
-                    keysError ? `${keysHelpId} ${keysErrorId}` : keysHelpId
-                  }
-                  value={keysText}
-                  maxLength={120}
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder="Ctrl+2"
-                  onChange={(event) => setKeysText(event.target.value)}
-                />
-                <p id={keysHelpId} className="text-sm text-muted-foreground">
-                  Ajour presses these in the app's window before reading it,
-                  such as Ctrl+2 for Outlook's calendar.
-                </p>
-                {fieldError(keysErrorId, keysError)}
-              </div>
+              <KeysField
+                label="Keys to press first"
+                help="Ajour presses these in the app's window before reading it, such as Ctrl+2 for Outlook's calendar."
+                placeholder="Ctrl+2"
+                value={keysText}
+                onChange={setKeysText}
+                error={keysError}
+                inputRef={keysRef}
+              />
+              <KeysField
+                label="Keys to press after"
+                help="Ajour presses these after reading the window, to put the app back, such as Ctrl+1 for Outlook's Mail."
+                placeholder="Ctrl+1"
+                value={keysAfterText}
+                onChange={setKeysAfterText}
+                error={keysAfterError}
+                inputRef={keysAfterRef}
+              />
             </div>
           ) : null}
         </div>

@@ -112,7 +112,7 @@ describe("the keys a task presses first (#1046)", () => {
     expect(parseScheduledKeys("   ")).toEqual({ keys: [] });
   });
 
-  it("refuses Enter, Delete and Backspace, so no press sends or deletes a message", () => {
+  it("refuses Enter, Delete and Backspace", () => {
     for (const text of [
       "Enter",
       "Ctrl+Enter",
@@ -122,8 +122,7 @@ describe("the keys a task presses first (#1046)", () => {
       "Backspace",
     ]) {
       expect(parseScheduledKeys(text), text).toEqual({
-        error:
-          "Ajour never presses Enter, Delete or Backspace, so no press can send or delete a message.",
+        error: "Ajour never presses Enter, Delete or Backspace.",
       });
     }
   });
@@ -177,6 +176,62 @@ describe("the keys a task presses first (#1046)", () => {
         JSON.stringify(keys),
       ).toBe(false);
     }
+  });
+
+  it("keeps the presses after the capture as it keeps the first ones (#1046)", () => {
+    const capture = { window: "Calendar", app: "Outlook" };
+    expect(
+      scheduledTaskCaptureSchema.parse({
+        ...capture,
+        keys: ["ctrl+2"],
+        keysAfter: ["ctrl + 1"],
+      }),
+    ).toEqual({ ...capture, keys: ["Ctrl+2"], keysAfter: ["Ctrl+1"] });
+    // Only presses after, with none first.
+    expect(
+      scheduledTaskCaptureSchema.parse({ ...capture, keysAfter: ["Escape"] })
+        .keysAfter,
+    ).toEqual(["Escape"]);
+    // Older tasks have none, and still parse.
+    expect(scheduledTaskCaptureSchema.parse(capture).keysAfter).toBeUndefined();
+    for (const keysAfter of [
+      [],
+      ["Enter"],
+      ["Backspace"],
+      ["Ctrl+1", "1", "2", "3", "4", "5"],
+      "Ctrl+1",
+    ]) {
+      expect(
+        scheduledTaskCaptureSchema.safeParse({ ...capture, keysAfter }).success,
+        JSON.stringify(keysAfter),
+      ).toBe(false);
+    }
+  });
+
+  it("makes a run's capture stale when its presses after change", () => {
+    const capture = { window: "Calendar", app: "Outlook", keys: ["Ctrl+2"] };
+    expect(
+      sameScheduledCapture(
+        { ...capture, keysAfter: ["Ctrl+1"] },
+        { ...capture, keysAfter: ["Ctrl+1"] },
+      ),
+    ).toBe(true);
+    expect(
+      sameScheduledCapture({ ...capture, keysAfter: ["Ctrl+1"] }, capture),
+    ).toBe(false);
+    expect(
+      sameScheduledCapture(
+        { ...capture, keysAfter: ["Ctrl+1"] },
+        { ...capture, keysAfter: ["Ctrl+3"] },
+      ),
+    ).toBe(false);
+    // The same presses before and after are not the same capture.
+    expect(
+      sameScheduledCapture(
+        { window: "Calendar", keys: ["Ctrl+1"] },
+        { window: "Calendar", keysAfter: ["Ctrl+1"] },
+      ),
+    ).toBe(false);
   });
 
   it("makes a run's capture stale when its presses change", () => {

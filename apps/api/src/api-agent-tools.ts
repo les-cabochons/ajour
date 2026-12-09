@@ -68,8 +68,8 @@ export function scheduledTaskForAgent(task: ScheduledTask): AgentScheduledTask {
           capture: {
             window: task.capture.window,
             ...(task.capture.app ? { app: task.capture.app } : {}),
-            // That it presses keys, never which (#1046).
-            ...(task.capture.keys?.length
+            // That it presses keys, before or after, never which (#1046).
+            ...(task.capture.keys?.length || task.capture.keysAfter?.length
               ? { pressesKeys: true as const }
               : {}),
           },
@@ -152,7 +152,7 @@ export function createApiAgentTools(options: ApiAgentToolsOptions) {
         days: dayNumbersOf(input.days),
         timeZone: input.timeZone ?? (options.timeZone ?? localTimeZone)(),
         // Never `capture`: only Settings picks a window, the app to start and
-        // the keys to press there.
+        // the keys to press there, before and after.
         ...(input.browser ? { browser: true } : {}),
       });
       if (!parsed.success) {

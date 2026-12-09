@@ -951,8 +951,9 @@ export const catalog = defineCatalog({
     /**
      * One window captured for a scheduled run (#1025): whether the app was
      * started or its window restored, how many keys were pressed in it
-     * first (#1046), and the capture's size, never the window's title, its
-     * app, which keys or the image (ADR 0011).
+     * first and after the capture (#1046), why the keys after failed, and
+     * the capture's size, never the window's title, its app, which keys or
+     * the image (ADR 0011).
      */
     "window_capture.capture": {
       kinds: ["ipc"],
@@ -986,6 +987,20 @@ export const catalog = defineCatalog({
           height: operational<number>(),
           /** How many keys were pressed before the capture, never which. */
           keys: operational<number>(),
+          /**
+           * How many keys were pressed once the capture was over, when the
+           * task has some, never which. Their failure never fails the run.
+           */
+          keys_after: operational<number>(),
+          /** Why not all the keys after were pressed. */
+          keys_after_failure: operational<
+            | "locked"
+            | "unverified"
+            | "not_found"
+            | "focus_lost"
+            | "no_permission"
+            | "keys_failed"
+          >(),
         },
       },
     },
