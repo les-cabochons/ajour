@@ -49,7 +49,7 @@ export interface ApiAgentToolsOptions {
 }
 
 type Undo =
-  | { change: "created"; taskId: string }
+  | { change: "created"; task: ScheduledTask }
   | { change: "deleted"; task: ScheduledTask };
 
 export function scheduledTaskForAgent(task: ScheduledTask): AgentScheduledTask {
@@ -156,7 +156,7 @@ export function createApiAgentTools(options: ApiAgentToolsOptions) {
       if (turn) {
         receipt(turn, `Scheduled ${task.name} · ${describeSchedule(task)}`, {
           change: "created",
-          taskId: task.id,
+          task,
         });
       }
       await changed();
@@ -197,8 +197,9 @@ export function createApiAgentTools(options: ApiAgentToolsOptions) {
       ),
 
     /**
-     * Undo on a receipt: removes the task a create added, or puts back the
-     * one a delete removed, its times counting from now. Each token works once. Answers the
+     * Undo on a receipt: removes the task a create added, unless the user
+     * edited it since, or puts back the one a delete removed, its times
+     * counting from now. Each token works once. Answers the
      * tasks after it.
      */
     async undo(token: string): Promise<ScheduledTask[]> {
@@ -211,7 +212,7 @@ export function createApiAgentTools(options: ApiAgentToolsOptions) {
         );
       }
       if (undo.change === "created") {
-        await storage.removeScheduledTask(undo.taskId);
+        await storage.removeScheduledTask(undo.task.id, undo.task);
       } else {
         await storage.restoreScheduledTask(undo.task);
       }

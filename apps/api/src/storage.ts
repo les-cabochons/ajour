@@ -2339,8 +2339,13 @@ export class AppApiStorage {
   }
 
   /** Removes a scheduled task, and answers it as it was. */
-  async removeScheduledTask(id: string): Promise<ScheduledTask> {
-    return this.changeScheduledTask((tasks) => removeScheduledTask(tasks, id));
+  async removeScheduledTask(
+    id: string,
+    unchangedSince?: ScheduledTask,
+  ): Promise<ScheduledTask> {
+    return this.changeScheduledTask((tasks) =>
+      removeScheduledTask(tasks, id, unchangedSince),
+    );
   }
 
   /** Puts back a removed task, counting its times from now, for a receipt's Undo (#1023). */

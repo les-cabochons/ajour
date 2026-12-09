@@ -89,7 +89,7 @@ describe("list_commits' git reading", () => {
     expect(answer).toMatchObject({ truncated: false, errors: [] });
   });
 
-  it("still returns the in-range commits when newer ones fill the folder's cap", async () => {
+  it("says it's truncated when newer commits fill the folder's cap before the range", async () => {
     const root = await repository();
     await commit(root, EMAIL, "2026-03-10T09:00:00", "in range");
     for (let day = 1; day <= 5; day++) {
@@ -102,7 +102,39 @@ describe("list_commits' git reading", () => {
       { perFolderMax: 3 },
     );
 
-    expect(answer.commits.map((entry) => entry.subject)).toEqual(["in range"]);
+    expect(answer.commits).toEqual([]);
+    expect(answer.truncated).toBe(true);
+  });
+
+  it("finds a commit on the day it was authored, though it was rebased days later", async () => {
+    const root = await repository();
+    await git(
+      root,
+      [
+        "-c",
+        `user.email=${EMAIL}`,
+        "-c",
+        "user.name=Someone",
+        "commit",
+        "--allow-empty",
+        "-q",
+        "-m",
+        "written early",
+      ],
+      {
+        GIT_AUTHOR_DATE: "2026-03-10T09:00:00",
+        GIT_COMMITTER_DATE: "2026-03-20T09:00:00",
+      },
+    );
+
+    const answer = await listCommits([folderAt(root)], {
+      from: "2026-03-10",
+      to: "2026-03-10",
+    });
+
+    expect(answer.commits.map((entry) => entry.subject)).toEqual([
+      "written early",
+    ]);
     expect(answer.truncated).toBe(false);
   });
 

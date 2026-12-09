@@ -162,11 +162,12 @@ async function readFolder(
       };
     }
     // Local branches only: the user's own work, without remote copies,
-    // tags or stash entries. `--since` and `--until` read the committer
-    // date, which a commit never has before its author date, so they only
-    // narrow the walk, a day wider after `to` for a commit amended or
-    // rebased later; the author dates are checked below. Bounded at both
-    // ends, a range in the past isn't crowded out by newer commits.
+    // tags or stash entries. `--since` reads the committer date, which a
+    // commit never has before its author date, so it only narrows the walk.
+    // There is no `--until`: a commit rebased or amended days after it was
+    // written still belongs to the day it was authored, so the walk goes up
+    // to now and the author dates are checked below. When newer commits fill
+    // the folder's cap first, the answer says it is truncated.
     const log = await git.run(
       [
         "log",
@@ -177,7 +178,6 @@ async function readFolder(
         "--regexp-ignore-case",
         `--author=${user}`,
         `--since=${new Date(range.start).toISOString()}`,
-        `--until=${new Date(range.end + DAY_MS).toISOString()}`,
         `--max-count=${options.perFolderMax}`,
         `--format=%H${FIELD}%aI${FIELD}%ae${FIELD}%S${FIELD}%s${RECORD}`,
       ],

@@ -135,10 +135,38 @@ export function updateScheduledTask(
 export function removeScheduledTask(
   tasks: readonly ScheduledTask[],
   id: string,
+  unchangedSince?: ScheduledTask,
 ): { tasks: ScheduledTask[]; task: ScheduledTask } {
   const task = tasks.find((candidate) => candidate.id === id);
   if (!task) throw notFound();
+  if (unchangedSince && scheduledTaskEdited(unchangedSince, task)) {
+    throw new ScheduledTaskRefused(
+      "That scheduled task changed since, so Undo leaves it.",
+      409,
+      "undo_expired",
+    );
+  }
   return { tasks: tasks.filter((candidate) => candidate !== task), task };
+}
+
+/**
+ * Whether the user changed what a task is or when it runs since `before`
+ * (#1023): a receipt's Undo of its creation then leaves it. Its runs don't
+ * count as a change.
+ */
+export function scheduledTaskEdited(
+  before: ScheduledTask,
+  after: ScheduledTask,
+): boolean {
+  return (
+    before.name !== after.name ||
+    before.prompt !== after.prompt ||
+    before.time !== after.time ||
+    before.days.join() !== after.days.join() ||
+    before.timeZone !== after.timeZone ||
+    before.enabled !== after.enabled ||
+    before.browser !== after.browser
+  );
 }
 
 /**
@@ -152,7 +180,7 @@ export function restoreScheduledTask(
   removed: ScheduledTask,
   now: number,
 ): { tasks: ScheduledTask[]; task: ScheduledTask } {
-  if (tasks.some((candidate) => candidate.id === task.id)) {
+  if (tasks.some((candidate) => candidate.id === removed.id)) {
     throw new ScheduledTaskRefused(
       "That scheduled task is back already.",
       409,
