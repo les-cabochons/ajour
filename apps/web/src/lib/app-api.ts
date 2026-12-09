@@ -598,6 +598,19 @@ export function cancelAgentTurn(turnId: string) {
 }
 
 /**
+ * Whether the local API still has a turn going for the timesheet chat: the
+ * authority on a scheduled run whose end the window may have missed.
+ */
+export function chatTurnGoing(chat: string) {
+  return appApiRequest(
+    "chatTurnGoing",
+    `/api/agent-chats/${encodeURIComponent(chat)}/turn`,
+    undefined,
+    z.object({ going: z.boolean() }),
+  ).then((answer) => answer.going);
+}
+
+/**
  * Opens a pull request in Deck: its diff from the merge base to the head,
  * which the local API builds from both versions of each changed file, and
  * its guide, built from the code by Review Deck's pipeline. The answer
@@ -2959,11 +2972,7 @@ export function removeScheduledTask(id: string) {
  * when that time already has a run, or a run of the task still goes: the
  * window then runs nothing.
  */
-export function claimScheduledRun(
-  id: string,
-  claim: ScheduledRunClaim,
-  options: { runNow?: boolean } = {},
-) {
+export function claimScheduledRun(id: string, claim: ScheduledRunClaim) {
   return appApiRequest(
     "claimScheduledRun",
     `${scheduledTaskPath(id)}/occurrences`,
@@ -2974,7 +2983,7 @@ export function claimScheduledRun(
         scheduled_task: {
           id,
           outcome: claim.outcome,
-          run_now: options.runNow === true,
+          run_now: claim.kind === "now",
         },
       });
     },

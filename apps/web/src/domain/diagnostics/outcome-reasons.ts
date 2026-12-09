@@ -56,6 +56,8 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
   capacity:
     "The plugin host was already running as many operations as it allows, so this one didn't start.",
   capture_incomplete: "The command's output couldn't be captured in full.",
+  changed:
+    "The scheduled task's times changed after the window read them, so its old time didn't run.",
   changed_since:
     "The record changed after this action, so undoing it would overwrite newer work.",
   chat_turn_ended:
@@ -91,6 +93,7 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
   development_build: "This development build of Ajour doesn't do this.",
   digest_mismatch:
     "The download didn't match its published checksum, so it wasn't used.",
+  disabled: "The scheduled task was turned off, so its time didn't run.",
   disconnected: "The local API closed the window's agent connection for good.",
   dismissed: "The agent session was dismissed.",
   duplicate_id: "The agent sent a request with an id it was already using.",

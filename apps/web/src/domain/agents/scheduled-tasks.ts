@@ -33,6 +33,16 @@ export const SCHEDULED_RUN_LEFT_LIMIT_MS = SCHEDULED_RUN_BUSY_MS + 5 * 60_000;
 export const busyWaitOver = (claimedAt: number, now: number) =>
   now - claimedAt >= SCHEDULED_RUN_BUSY_MS;
 
+/** How long a run goes before the window asks the API whether its turn does. */
+export const SCHEDULED_RUN_RECHECK_MS = 60_000;
+
+/** Whether a run claimed at `claimedAt` is old enough to ask the API about. */
+export const runRecheckDue = (claimedAt: number, now: number) =>
+  now - claimedAt > SCHEDULED_RUN_RECHECK_MS;
+
+/** Why a run ends when the API has no turn left for its chat. */
+export const LOST_REPLY_REASON = "Lost the agent's reply";
+
 /** Whether a left run, last recorded at `at`, can no longer be going. */
 export const leftRunExpired = (at: number, now: number) =>
   now - at > SCHEDULED_RUN_LEFT_LIMIT_MS;
@@ -145,13 +155,21 @@ const offsetAt = (instant: number, timeZone: string) =>
   wallClock(instant, timeZone) - Math.floor(instant / 1000) * 1000;
 
 /**
- * The instant the wall clock of `timeZone` reads `wall` (UTC fields). A
- * time the clock skips, as 02:30 when daylight saving time starts, comes
- * out an hour off, and a time it repeats comes out once.
+ * The instant the wall clock of `timeZone` reads `wall` (UTC fields), as
+ * Temporal's "compatible" choice. A time the clock skips, as 02:30 when
+ * daylight saving time starts, runs after the gap, shifted by its length
+ * (03:30). A time the clock repeats, as 01:30 when it ends, runs at the
+ * first of its two instants.
  */
 function instantOf(wall: number, timeZone: string): number {
-  const first = wall - offsetAt(wall, timeZone);
-  return wall - offsetAt(first, timeZone);
+  // The offsets a day before and after hold either side of a change.
+  const before = offsetAt(wall - DAY_MS, timeZone);
+  const after = offsetAt(wall + DAY_MS, timeZone);
+  const fits = [...new Set([before, after])]
+    .map((offset) => wall - offset)
+    .filter((instant) => wall - offsetAt(instant, timeZone) === instant);
+  // No instant reads it: the gap, where the offset before it shifts it on.
+  return fits.length > 0 ? Math.min(...fits) : wall - before;
 }
 
 type ScheduleOf = Pick<ScheduledTask, "time" | "days" | "timeZone">;

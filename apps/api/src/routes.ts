@@ -313,6 +313,11 @@ export const ROUTES = {
     path: "/api/agent-turns/:turnId/cancel",
     name: "agent_turn.cancel",
   },
+  agentChatTurn: {
+    method: "GET",
+    path: "/api/agent-chats/:chat/turn",
+    name: "agent_chat.turn",
+  },
   mcpStatus: { method: "GET", path: "/api/mcp/settings", name: "mcp.status" },
   mcpConfigure: {
     method: "POST",

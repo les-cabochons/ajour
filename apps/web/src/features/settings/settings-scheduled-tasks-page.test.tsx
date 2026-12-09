@@ -284,10 +284,10 @@ it("runs a task now as a chat Ajour starts, and shows it running", async () => {
     expect(api.claimScheduledRun).toHaveBeenCalledWith(
       "daily",
       expect.objectContaining({
+        kind: "now",
         occurrence: new Date(NOON).toISOString(),
         outcome: "running",
       }),
-      { runNow: true },
     ),
   );
   await waitFor(() =>

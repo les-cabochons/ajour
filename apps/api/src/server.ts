@@ -4254,6 +4254,12 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       writeJson(response, 200, agentSessions.snapshot());
     },
 
+    agentChatTurn: ({ response, params }) => {
+      writeJson(response, 200, {
+        going: agentRunner.chatTurnGoing(params.chat),
+      });
+    },
+
     agentTurnCancel: ({ response, params, unit }) => {
       unit.set({ agent: { turn_id: params.turnId } });
       if (!agentRunner.cancelTurn(params.turnId)) {

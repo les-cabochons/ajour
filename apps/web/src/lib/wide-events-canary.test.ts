@@ -1196,16 +1196,19 @@ describe("the privacy canary", () => {
     });
     // A skipped time with a reason, then a run that ends with a summary.
     await appApi.claimScheduledRun(task.id, {
+      kind: "scheduled",
+      activeFrom: task.activeFrom,
       occurrence: new Date(Date.now() - 3_600_000).toISOString(),
       outcome: "skipped",
       reason: `Skipped ${MARKER}`,
     });
     const occurrence = new Date(Date.now() - 60_000).toISOString();
-    await appApi.claimScheduledRun(
-      task.id,
-      { occurrence, outcome: "running", chat: "canary-chat" },
-      { runNow: true },
-    );
+    await appApi.claimScheduledRun(task.id, {
+      kind: "now",
+      occurrence,
+      outcome: "running",
+      chat: "canary-chat",
+    });
     await appApi.endScheduledRun(task.id, {
       occurrence,
       outcome: "failed",

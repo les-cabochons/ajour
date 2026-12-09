@@ -95,22 +95,41 @@ describe("latestOccurrence", () => {
     );
   });
 
-  it("runs once on a day whose time the clock skips or repeats", () => {
-    // 02:30 doesn't exist on March 8 in Montreal: it runs once that day.
+  it("runs a time the clock skips after the gap, and a repeated one at its first", () => {
+    const at = (value: string) => Date.parse(value);
+    // Montreal, March 8, 2026: 02:00 jumps to 03:00, so 02:30 runs at 03:30 EDT.
     const early = task({ time: "02:30", days: [0] });
-    const skipped = latestOccurrence(early, Date.parse("2026-03-08T12:00:00Z"));
-    expect(skipped).toBeGreaterThan(Date.parse("2026-03-08T05:00:00Z"));
-    expect(skipped).toBeLessThan(Date.parse("2026-03-08T08:00:00Z"));
-    // 01:30 comes twice on November 1: one occurrence.
+    expect(latestOccurrence(early, at("2026-03-08T12:00:00Z"))).toBe(
+      at("2026-03-08T07:30:00Z"),
+    );
+    // November 1: 01:30 comes twice, first in EDT, then in EST.
     const repeated = task({ time: "01:30", days: [0] });
-    const once = latestOccurrence(
-      repeated,
-      Date.parse("2026-11-01T12:00:00Z"),
-    )!;
-    expect([
-      Date.parse("2026-11-01T05:30:00Z"),
-      Date.parse("2026-11-01T06:30:00Z"),
-    ]).toContain(once);
+    expect(latestOccurrence(repeated, at("2026-11-01T12:00:00Z"))).toBe(
+      at("2026-11-01T05:30:00Z"),
+    );
+    // The southern hemisphere: Sydney, October 4, 2026, 02:00 jumps to 03:00.
+    const sydneyGap = task({
+      time: "02:30",
+      days: [0],
+      timeZone: "Australia/Sydney",
+    });
+    expect(latestOccurrence(sydneyGap, at("2026-10-04T12:00:00Z"))).toBe(
+      at("2026-10-03T16:30:00Z"),
+    );
+    // And April 5, 2026: 03:00 falls back to 02:00, so 02:30 comes twice.
+    const sydneyOverlap = task({
+      time: "02:30",
+      days: [0],
+      timeZone: "Australia/Sydney",
+    });
+    expect(latestOccurrence(sydneyOverlap, at("2026-04-05T12:00:00Z"))).toBe(
+      at("2026-04-04T15:30:00Z"),
+    );
+    // An ordinary time next to a change is unmoved.
+    const nine = task({ time: "03:30", days: [0] });
+    expect(latestOccurrence(nine, at("2026-03-08T12:00:00Z"))).toBe(
+      at("2026-03-08T07:30:00Z"),
+    );
   });
 });
 

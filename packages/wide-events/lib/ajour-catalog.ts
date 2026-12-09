@@ -179,7 +179,7 @@ const requestReasons = [
 /**
  * Why the local API refused a change to a scheduled task (#1021): it is
  * gone, its time already has a run, no run of it goes, the time hasn't
- * come, or the list is full. `ScheduledTaskRefused` in the local API.
+ * come, it is off or changed since the window read it, or the list is full. `ScheduledTaskRefused` in the local API.
  */
 const scheduledTaskReasons = [
   ...requestReasons,
@@ -187,6 +187,8 @@ const scheduledTaskReasons = [
   "already_claimed",
   "not_running",
   "not_due",
+  "disabled",
+  "changed",
   "full",
 ] as const;
 
@@ -767,6 +769,12 @@ export const catalog = defineCatalog({
       kinds: ["command", "request"],
       reasons: ["not_running", ...requestReasons],
       fields: { ...requestFields, agent: { turn_id: operational() } },
+    },
+    /** Whether a timesheet chat's turn is still going (#1022). */
+    "agent_chat.turn": {
+      kinds: ["request", "command", "job"],
+      reasons: requestReasons,
+      fields: { ...requestFields },
     },
     "agent_run.stop": {
       kinds: ["command", "request"],

@@ -537,6 +537,21 @@ export class AgentConversations {
   }
 
   /**
+   * Whether a turn of the timesheet chat is running or waiting for the
+   * agent: what a scheduled run's window asks when its reply's end got lost.
+   */
+  chatTurnGoing(chat: string): boolean {
+    const { conversation } = this;
+    return (
+      conversation !== null &&
+      !conversation.closing &&
+      conversation.subject.kind === "timesheet-chat" &&
+      conversation.subject.binding.chat === chat &&
+      conversation.turns.length > 0
+    );
+  }
+
+  /**
    * The turn running now in the conversation whose client is `clientId`,
    * once it is sent to its CLI: what a call of that client's tools is part
    * of. Undefined between turns, once the turn is being stopped, and for

@@ -138,6 +138,14 @@ export type ScheduledTaskChange = z.output<typeof scheduledTaskUpdateSchema>;
  */
 export const scheduledRunClaimSchema = z
   .object({
+    /**
+     * `scheduled` for a time the window found due, or a missed one it
+     * records as skipped; `now` for Run now. A scheduled claim names the
+     * task's `activeFrom` the window read, and the local API refuses it
+     * once the task is off or its times changed since.
+     */
+    kind: z.enum(["scheduled", "now"]),
+    activeFrom: z.number().optional(),
     occurrence: z.string().datetime(),
     outcome: z.enum(["running", "skipped"]),
     chat: chatIdSchema.optional(),

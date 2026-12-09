@@ -7,7 +7,9 @@ import {
   BUSY_REASON,
   busyWaitOver,
   leftRunExpired,
+  LOST_REPLY_REASON,
   note,
+  runRecheckDue,
   scheduledChatTitle,
   scheduledRunEnding,
   scheduledTaskDecision,
@@ -18,6 +20,7 @@ import { chatGoing } from "@/domain/agents/timesheet-chat";
 import {
   appApiErrorStatus,
   asPoll,
+  chatTurnGoing,
   claimScheduledRun,
   endScheduledRun,
   listScheduledTasks,
@@ -160,9 +163,14 @@ function follow(run: HeldRun) {
 
 /**
  * Starts the run's chat, or leaves it waiting while the agent is busy. A
- * run that waited 30 minutes fails as "Busy".
+ * run that waited 30 minutes fails as "Busy", checked before each try, so
+ * one woken from sleep never starts that late.
  */
 async function attemptStart(run: HeldRun, now: number) {
+  if (busyWaitOver(run.claimedAt, now)) {
+    await finish(run, { outcome: "failed", reason: BUSY_REASON });
+    return;
+  }
   try {
     await startScheduledChat({
       chatId: run.chatId,
@@ -182,12 +190,7 @@ async function attemptStart(run: HeldRun, now: number) {
     run.going = true;
     follow(run);
   } catch (error) {
-    if (appApiErrorStatus(error) === 409) {
-      if (busyWaitOver(run.claimedAt, now)) {
-        await finish(run, { outcome: "failed", reason: BUSY_REASON });
-      }
-      return;
-    }
+    if (appApiErrorStatus(error) === 409) return;
     await finish(run, {
       outcome: "failed",
       chat: run.chatId,
@@ -214,11 +217,13 @@ export async function runScheduledTask(
   const iso = new Date(occurrence).toISOString();
   let claimed: ScheduledTask;
   try {
-    claimed = await claimScheduledRun(
-      task.id,
-      { occurrence: iso, outcome: "running", chat: chatId },
-      options,
-    );
+    claimed = await claimScheduledRun(task.id, {
+      kind: options.runNow ? "now" : "scheduled",
+      activeFrom: task.activeFrom,
+      occurrence: iso,
+      outcome: "running",
+      chat: chatId,
+    });
   } catch (error) {
     if (appApiErrorStatus(error) === 409) return false;
     throw error;
@@ -226,6 +231,15 @@ export async function runScheduledTask(
     claiming.delete(task.id);
   }
   putScheduledTask(claimed);
+  // The API refuses a due time of an off task; this is the same rule for an
+  // answer that says otherwise. Run now runs an off task.
+  if (!options.runNow && !claimed.enabled) {
+    await finish(
+      { task: claimed, occurrence: iso, chatId, claimedAt: 0, going: false },
+      { outcome: "stopped", chat: chatId },
+    );
+    return false;
+  }
   const run: HeldRun = {
     task: claimed,
     occurrence: iso,
@@ -248,6 +262,8 @@ export async function skipScheduledTask(
   try {
     putScheduledTask(
       await claimScheduledRun(task.id, {
+        kind: "scheduled",
+        activeFrom: task.activeFrom,
         occurrence: new Date(occurrence).toISOString(),
         outcome: "skipped",
         reason: SKIPPED_CLOSED_REASON,
@@ -257,6 +273,18 @@ export async function skipScheduledTask(
     // Refused when another window recorded it first; its event says so.
   } finally {
     claiming.delete(task.id);
+  }
+}
+
+/**
+ * Whether the local API still has a turn for the chat. A question that
+ * fails counts as yes: nothing is ended on a guess.
+ */
+async function turnStillGoing(chat: string): Promise<boolean> {
+  try {
+    return await asPoll(() => chatTurnGoing(chat));
+  } catch {
+    return true;
   }
 }
 
@@ -279,6 +307,9 @@ async function settleLeftRun(task: ScheduledTask, now: number) {
     ending = { outcome: "stopped" };
   }
   if (!ending) return;
+  // Another window's live reply is stored as stopped, so the chat can't say
+  // this run is over: only the local API's turn can.
+  if (run.chat && (await turnStillGoing(run.chat))) return;
   try {
     putScheduledTask(
       await endScheduledRun(task.id, {
@@ -299,7 +330,22 @@ async function settleLeftRun(task: ScheduledTask, now: number) {
 export async function tickScheduledTasks(now = Date.now()) {
   const tasks = await refreshScheduledTasks({ poll: true });
   for (const run of [...held.values()]) {
-    if (run.going) continue;
+    if (run.going) {
+      // A crash of the API or a broken stream can lose the turn's end: the
+      // API's turn state decides, so the task never stays "Running".
+      if (
+        runRecheckDue(run.claimedAt, now) &&
+        !(await turnStillGoing(run.chatId)) &&
+        held.get(run.task.id) === run
+      ) {
+        await finish(run, {
+          outcome: "failed",
+          chat: run.chatId,
+          reason: LOST_REPLY_REASON,
+        });
+      }
+      continue;
+    }
     // A task removed while its run waited, or whose run another window
     // ended, starts nothing; one turned off ends the run as stopped.
     const current = tasks.find((task) => task.id === run.task.id);

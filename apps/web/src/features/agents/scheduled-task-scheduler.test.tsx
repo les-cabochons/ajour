@@ -11,6 +11,7 @@ import * as api from "@/lib/app-api";
 import { receiveAgentTurnEvent } from "@/lib/agent-turns";
 import {
   resetScheduledTasksForTests,
+  runScheduledTask,
   tickScheduledTasks,
 } from "@/lib/scheduled-tasks";
 import {
@@ -40,6 +41,7 @@ vi.mock("@/lib/app-api", async (importOriginal) => ({
   endScheduledRun: vi.fn(),
   startTimesheetChat: vi.fn(),
   cancelAgentTurn: vi.fn(),
+  chatTurnGoing: vi.fn(),
 }));
 
 beforeAll(installDomShims);
@@ -77,6 +79,13 @@ function apiKeeps(...tasks: ScheduledTask[]) {
   vi.mocked(api.claimScheduledRun).mockImplementation(
     async (id: string, claim: ScheduledRunClaim) => {
       const found = kept.find((one) => one.id === id)!;
+      // As the local API refuses a due time of a task that changed.
+      if (
+        claim.kind === "scheduled" &&
+        (!found.enabled || found.activeFrom !== claim.activeFrom)
+      ) {
+        throw new api.AppApiError("That task changed.", 409);
+      }
       if (
         found.lastRun?.outcome === "running" ||
         (found.lastRun &&
@@ -84,7 +93,8 @@ function apiKeeps(...tasks: ScheduledTask[]) {
       ) {
         throw new api.AppApiError("That time already has a run.", 409);
       }
-      found.lastRun = { ...claim, at: Date.now() };
+      const { kind: _kind, activeFrom: _from, ...run } = claim;
+      found.lastRun = { ...run, at: Date.now() };
       return structuredClone(found);
     },
   );
@@ -120,6 +130,8 @@ beforeEach(() => {
     state: "running",
   }));
   vi.mocked(api.cancelAgentTurn).mockResolvedValue({ cancelled: true });
+  // The local API still has the chat's turn going, unless a test says not.
+  vi.mocked(api.chatTurnGoing).mockResolvedValue(true);
 });
 
 afterEach(() => {
@@ -136,6 +148,8 @@ it("runs a task at its time as a chat Ajour starts, without opening it, and reco
   const claim = vi.mocked(api.claimScheduledRun).mock.calls[0]!;
   expect(claim[0]).toBe("daily");
   expect(claim[1]).toMatchObject({
+    kind: "scheduled",
+    activeFrom: kept[0]!.activeFrom,
     occurrence: new Date(FRIDAY_SIX).toISOString(),
     outcome: "running",
   });
@@ -192,6 +206,8 @@ it("records a time it sees more than 5 minutes late as skipped, and starts nothi
   await tickScheduledTasks();
 
   expect(api.claimScheduledRun).toHaveBeenCalledWith("daily", {
+    kind: "scheduled",
+    activeFrom: kept[0]!.activeFrom,
     occurrence: new Date(FRIDAY_SIX).toISOString(),
     outcome: "skipped",
     reason: "Ajour was closed",
@@ -300,6 +316,124 @@ it("starts nothing for a waiting run whose task was removed", async () => {
   await tickScheduledTasks();
 
   expect(api.startTimesheetChat).toHaveBeenCalledTimes(1);
+  expect(api.endScheduledRun).not.toHaveBeenCalled();
+});
+
+it("starts nothing when another window turned the task off or moved it between the read and the claim", async () => {
+  apiKeeps(task(), task({ id: "moved", name: "Moved" }));
+  const read = vi.mocked(api.listScheduledTasks).getMockImplementation()!;
+  vi.mocked(api.listScheduledTasks).mockImplementationOnce(async () => {
+    const snapshot = await read();
+    kept[0]!.enabled = false;
+    kept[1]!.time = "20:00";
+    kept[1]!.activeFrom = FRIDAY_SIX + MINUTE;
+    return snapshot;
+  });
+
+  await tickScheduledTasks();
+
+  expect(api.claimScheduledRun).toHaveBeenCalledTimes(2);
+  expect(api.startTimesheetChat).not.toHaveBeenCalled();
+  expect(kept.map((one) => one.lastRun)).toEqual([undefined, undefined]);
+});
+
+it("starts nothing when the claim comes back for a task that is off, unless it is Run now", async () => {
+  apiKeeps(task());
+  const off = { ...task(), enabled: false };
+  vi.mocked(api.claimScheduledRun).mockImplementation(async (_id, claim) => ({
+    ...off,
+    lastRun: { ...claim, at: Date.now() },
+  }));
+
+  expect(await runScheduledTask(task(), FRIDAY_SIX)).toBe(false);
+  expect(api.startTimesheetChat).not.toHaveBeenCalled();
+  expect(api.endScheduledRun).toHaveBeenCalledWith(
+    "daily",
+    expect.objectContaining({ outcome: "stopped" }),
+  );
+
+  expect(await runScheduledTask(task(), FRIDAY_SIX, { runNow: true })).toBe(
+    true,
+  );
+  expect(api.startTimesheetChat).toHaveBeenCalledTimes(1);
+});
+
+it("fails a run claimed while busy as Busy, without starting it, when its next try comes after 30 minutes", async () => {
+  apiKeeps(task());
+  vi.mocked(api.startTimesheetChat).mockRejectedValue(
+    new api.AppApiError("Another agent turn or run is going.", 409),
+  );
+  await tickScheduledTasks();
+  expect(api.startTimesheetChat).toHaveBeenCalledTimes(1);
+
+  // The computer slept; the agent is free when it wakes, 40 minutes later.
+  vi.mocked(api.startTimesheetChat).mockClear();
+  vi.setSystemTime(FRIDAY_SIX + 41 * MINUTE);
+  await tickScheduledTasks();
+
+  expect(api.startTimesheetChat).not.toHaveBeenCalled();
+  expect(api.endScheduledRun).toHaveBeenCalledWith("daily", {
+    occurrence: new Date(FRIDAY_SIX).toISOString(),
+    outcome: "failed",
+    reason: "Busy",
+  });
+});
+
+it("ends a run whose reply's end was lost once the local API has no turn for its chat", async () => {
+  apiKeeps(task());
+  await tickScheduledTasks();
+  const chatId = vi.mocked(api.claimScheduledRun).mock.calls[0]![1].chat!;
+
+  // Under a minute: no question yet. Then the API still has the turn.
+  vi.setSystemTime(FRIDAY_SIX + MINUTE + 30_000);
+  await tickScheduledTasks();
+  expect(api.chatTurnGoing).not.toHaveBeenCalled();
+  vi.setSystemTime(FRIDAY_SIX + 3 * MINUTE);
+  await tickScheduledTasks();
+  expect(api.chatTurnGoing).toHaveBeenCalledWith(chatId);
+  expect(api.endScheduledRun).not.toHaveBeenCalled();
+
+  // The API crashed or the stream broke: its turn is gone, the end never came.
+  vi.mocked(api.chatTurnGoing).mockResolvedValue(false);
+  vi.setSystemTime(FRIDAY_SIX + 4 * MINUTE);
+  await tickScheduledTasks();
+  expect(api.endScheduledRun).toHaveBeenCalledWith("daily", {
+    occurrence: new Date(FRIDAY_SIX).toISOString(),
+    outcome: "failed",
+    chat: chatId,
+    reason: "Lost the agent's reply",
+  });
+  // The task is free again: its next time can run, and Run now.
+  expect(kept[0]!.lastRun).toMatchObject({ outcome: "failed" });
+});
+
+it("leaves another window's live run alone, and settles a left run only once the local API has no turn", async () => {
+  apiKeeps(task());
+  await tickScheduledTasks();
+  const chatId = vi.mocked(api.claimScheduledRun).mock.calls[0]![1].chat!;
+  // This window now only reads the run, as a second window does: it holds
+  // nothing, and its copy of the chat says the reply ended.
+  resetScheduledTasksForTests();
+  send({ type: "ended", ...turnIds, outcome: "done" });
+  vi.mocked(api.endScheduledRun).mockClear();
+
+  vi.setSystemTime(FRIDAY_SIX + 2 * MINUTE);
+  await tickScheduledTasks();
+  expect(api.chatTurnGoing).toHaveBeenCalledWith(chatId);
+  expect(api.endScheduledRun).not.toHaveBeenCalled();
+
+  vi.mocked(api.chatTurnGoing).mockResolvedValue(false);
+  await tickScheduledTasks();
+  expect(api.endScheduledRun).toHaveBeenCalledWith(
+    "daily",
+    expect.objectContaining({ outcome: "done", chat: chatId }),
+  );
+
+  // A question that fails settles nothing.
+  kept[0]!.lastRun = { ...kept[0]!.lastRun!, outcome: "running" };
+  vi.mocked(api.endScheduledRun).mockClear();
+  vi.mocked(api.chatTurnGoing).mockRejectedValue(new Error("offline"));
+  await tickScheduledTasks();
   expect(api.endScheduledRun).not.toHaveBeenCalled();
 });
 

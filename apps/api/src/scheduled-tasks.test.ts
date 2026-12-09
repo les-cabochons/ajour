@@ -188,12 +188,12 @@ describe("a scheduled task's runs", () => {
     const api = await start();
     const task = (await apiRequest(api.baseUrl, "/api/scheduled-tasks", INPUT))
       .body as ScheduledTask;
+    // Run now by default: a claim of a time the window found due says so.
     const claim = (body: object) =>
-      apiRequest(
-        api.baseUrl,
-        `/api/scheduled-tasks/${task.id}/occurrences`,
-        body,
-      );
+      apiRequest(api.baseUrl, `/api/scheduled-tasks/${task.id}/occurrences`, {
+        kind: "now",
+        ...body,
+      });
     const end = (body: object) =>
       apiRequest(
         api.baseUrl,
@@ -300,6 +300,7 @@ describe("a scheduled task's runs", () => {
     expect(
       (
         await apiRequest(api.baseUrl, "/api/scheduled-tasks/gone/occurrences", {
+          kind: "now",
           occurrence: minutesAgo(1),
           outcome: "running",
         })
@@ -310,5 +311,40 @@ describe("a scheduled task's runs", () => {
         .filter((event) => event.name === "scheduled_task.claim")
         .map((event) => event.outcome_reason),
     ).toEqual(["not_due", "not_found"]);
+  });
+
+  it("refuses a scheduled claim once the task is off or its times changed, but not Run now", async () => {
+    const { api, task, claim } = await withTask();
+    const update = (body: object) =>
+      apiRequest(api.baseUrl, `/api/scheduled-tasks/${task.id}`, body);
+    const scheduled = (activeFrom: number | undefined, minutes: number) =>
+      claim({
+        kind: "scheduled",
+        ...(activeFrom === undefined ? {} : { activeFrom }),
+        occurrence: minutesAgo(minutes),
+        outcome: "running",
+      });
+
+    // Another window turned it off after this one read it.
+    const off = (await update({ enabled: false })).body as ScheduledTask;
+    const refusedOff = await scheduled(task.activeFrom, 4);
+    expect(refusedOff.status).toBe(409);
+    expect(
+      (await claim({ occurrence: minutesAgo(4), outcome: "skipped" })).status,
+    ).toBe(200);
+
+    // On again, and moved to 20:00: the old read no longer counts.
+    const back = (await update({ enabled: true, time: "20:00" }))
+      .body as ScheduledTask;
+    expect(back.activeFrom).toBeGreaterThanOrEqual(off.activeFrom);
+    expect((await scheduled(task.activeFrom, 3)).status).toBe(409);
+    expect((await scheduled(undefined, 3)).status).toBe(409);
+    expect((await scheduled(back.activeFrom, 3)).status).toBe(200);
+
+    expect(
+      api.events
+        .filter((event) => event.name === "scheduled_task.claim")
+        .map((event) => event.outcome_reason),
+    ).toEqual(["disabled", undefined, "changed", "changed", undefined]);
   });
 });

@@ -330,6 +330,10 @@ export class AgentRunner {
   }
 
   /** Stops a turn that waits or runs. False when it isn't going. */
+  chatTurnGoing(chat: string): boolean {
+    return this.conversations.chatTurnGoing(chat);
+  }
+
   cancelTurn(turnId: string): boolean {
     return this.conversations.cancelTurn(turnId);
   }

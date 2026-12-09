@@ -13,14 +13,22 @@ import {
  * the list the state file keeps. The window decides when a task is due;
  * these rules make each occurrence run once: a claim is recorded only when
  * no run of the task goes and the occurrence is later than the one last
- * recorded, and an end is recorded only on the run it claimed.
+ * recorded, and an end is recorded only on the run it claimed. A claim of
+ * a time the window found due is recorded only while the task is on and
+ * its times are the ones that window read.
  */
 
 /** Why a change was refused, with the status and event reason it answers. */
 export class ScheduledTaskRefused extends Error {
   readonly status: 404 | 409 | 400;
   readonly reason:
-    "not_found" | "already_claimed" | "not_running" | "not_due" | "full";
+    | "not_found"
+    | "already_claimed"
+    | "not_running"
+    | "not_due"
+    | "disabled"
+    | "changed"
+    | "full";
 
   constructor(
     message: string,
@@ -130,7 +138,10 @@ export function removeScheduledTask(
  * Records a window's claim of an occurrence, to run or as skipped. Refused
  * while a run of the task goes, for an occurrence no later than the last
  * recorded one, so two windows or a restart never run it twice, and for an
- * occurrence still to come.
+ * occurrence still to come. A `scheduled` claim is also refused when the
+ * task is off, or its `activeFrom` is not the one the window read: it was
+ * turned on again, or its time, days or zone changed. Run now (`now`) is
+ * exempt from both.
  */
 export function claimScheduledRun(
   tasks: readonly ScheduledTask[],
@@ -140,6 +151,22 @@ export function claimScheduledRun(
 ): { tasks: ScheduledTask[]; task: ScheduledTask } {
   const occurrence = Date.parse(claim.occurrence);
   return replace(tasks, id, (task) => {
+    if (claim.kind === "scheduled") {
+      if (!task.enabled) {
+        throw new ScheduledTaskRefused(
+          "That scheduled task is off.",
+          409,
+          "disabled",
+        );
+      }
+      if (claim.activeFrom !== task.activeFrom) {
+        throw new ScheduledTaskRefused(
+          "That scheduled task changed since its time was read.",
+          409,
+          "changed",
+        );
+      }
+    }
     if (task.lastRun?.outcome === "running") {
       throw new ScheduledTaskRefused(
         "A run of this task is still going.",

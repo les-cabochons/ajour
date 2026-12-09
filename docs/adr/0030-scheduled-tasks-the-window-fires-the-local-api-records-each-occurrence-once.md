@@ -10,6 +10,10 @@ A scheduled task is a name, a prompt, a time of day ("HH:mm"), the days of the w
 
 **A run never stops the user's turn.** The scheduled chat's message is sent with `whenIdle`: the local API refuses it with 409 while any turn goes or an agent run holds the slot, instead of replacing the conversation as a new chat otherwise does. The window keeps the claimed run waiting and tries again on each tick; after 30 minutes it records the run as failed, "Busy". A run whose task was turned off or removed while it waited starts nothing: it ends as stopped, or is dropped. A run the API still records as going that no window holds, as after a reload, ends with its chat's outcome, or as stopped once the wait could no longer last.
 
+**Clock changes.** A time the clock skips when daylight saving time starts runs after the gap, shifted by its length (02:30 on 2026-03-08 in America/Montreal runs at 03:30), and a time it repeats when it ends runs at the first of its two instants (Temporal's "compatible" choice).
+
+**Claims carry what the window read.** A claim says whether it is for a due time (`scheduled`) or Run now (`now`). A `scheduled` claim names the task's `activeFrom` as the window read it, and the API refuses it with 409 when the task is off or `activeFrom` changed (turned on again, or its time, days or zone moved), so a stale read never runs. And a run whose reply's end is lost (the API crashed, the stream broke) is ended by asking the API whether it still has a turn for the chat (`GET /api/agent-chats/:chat/turn`); a second window settles a left run only when the API has none.
+
 ## Considered options
 
 - **A ticker in the local API that starts the run itself** (the spec's first plan). Rejected for now: the run is a timesheet chat, whose records and tools live in the window, and a run without a window would fail anyway. The API keeps what has to be single: the record of each time.

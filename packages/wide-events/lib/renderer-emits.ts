@@ -106,6 +106,7 @@ export const APP_API_CLIENT = {
   guardBotReview: "review_bot.guard",
   startReviewHandoff: "handoff.start",
   cancelAgentTurn: "agent_turn.cancel",
+  chatTurnGoing: "agent_chat.turn",
   getProjectDataShapePlugins: "schema.list",
   exportProjectsWithDataShape: "project.export",
   importProjectsWithDataShape: "project.import",

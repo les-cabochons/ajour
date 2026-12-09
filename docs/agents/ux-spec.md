@@ -1696,6 +1696,8 @@ A scheduled task is a prompt Ajour sends to the agent at a time of day (#1020, #
 - A task runs once per time. Run now runs it at once, and counts as that day's run when the day's time already passed, or when it was still going at that time (a Run now at 17:58 that lasts past 18:05 stands for 18:00, which is not skipped).
 - A time Ajour sees more than 5 minutes late, because it was quit or the computer slept, is skipped and the row says "Skipped, Ajour was closed". It is never caught up.
 - While another chat's reply, Deck's or an agent task holds the agent, the run waits and starts when it is free; after 30 minutes of waiting it fails as "Busy". A run never stops the user's own reply.
+- A time the clock skips when daylight saving time starts runs after the gap: 02:30 on March 8 in Montreal runs at 3:30. A time the clock repeats when it ends runs once, at its first occurrence.
+- Turning a task off, or moving its time, before a time's run starts runs nothing: the old time never runs. A run whose reply was lost, as when Ajour's background process crashed, fails within a minute or so as "Lost the agent's reply" instead of staying "Running…".
 - Turning a task off while its run waits for the agent ends the run as stopped, without starting it.
 - When the reply ends, the row's last run follows it: done with how many entries its writes changed, failed with why, or stopped.
 

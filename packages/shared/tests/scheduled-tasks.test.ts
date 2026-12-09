@@ -41,18 +41,41 @@ describe("the schemas", () => {
     }
   });
 
-  it("claims an occurrence only as running or skipped", () => {
+  it("says whether a claim is for a due time or Run now", () => {
     const occurrence = new Date(FRIDAY_SIX).toISOString();
+    expect(
+      scheduledRunClaimSchema.safeParse({
+        kind: "scheduled",
+        activeFrom: 1,
+        occurrence,
+        outcome: "running",
+      }).success,
+    ).toBe(true);
     expect(
       scheduledRunClaimSchema.safeParse({ occurrence, outcome: "running" })
         .success,
+    ).toBe(false);
+  });
+
+  it("claims an occurrence only as running or skipped", () => {
+    const occurrence = new Date(FRIDAY_SIX).toISOString();
+    expect(
+      scheduledRunClaimSchema.safeParse({
+        kind: "now",
+        occurrence,
+        outcome: "running",
+      }).success,
     ).toBe(true);
     expect(
-      scheduledRunClaimSchema.safeParse({ occurrence, outcome: "done" })
-        .success,
+      scheduledRunClaimSchema.safeParse({
+        kind: "now",
+        occurrence,
+        outcome: "done",
+      }).success,
     ).toBe(false);
     expect(
       scheduledRunClaimSchema.safeParse({
+        kind: "now",
         occurrence: "Friday",
         outcome: "skipped",
       }).success,

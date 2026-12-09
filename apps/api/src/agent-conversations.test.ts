@@ -2306,6 +2306,29 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
   );
 
   it(
+    "says whether a chat's turn still goes, as the window's authority on a lost reply (#1022)",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(({ index }) => [
+        { session: `s-${index}` },
+        { wait: 1500 },
+        ...answer(`Answer ${index}`),
+        { readTurn: true },
+      ]);
+      const going = async (chat: string) =>
+        (await apiRequest(api.baseUrl, `/api/agent-chats/${chat}/turn`)).body
+          .going;
+
+      expect(await going("chat-1")).toBe(false);
+      const turn = (await api.chat("chat-1")).body;
+      expect(await going("chat-1")).toBe(true);
+      expect(await going("chat-2")).toBe(false);
+      await api.waitForTurnEvent("ended", (event) => event.turnId === turn.id);
+      expect(await going("chat-1")).toBe(false);
+    },
+  );
+
+  it(
     "refuses a chat id the window can't have made",
     { timeout: 20_000 },
     async () => {
