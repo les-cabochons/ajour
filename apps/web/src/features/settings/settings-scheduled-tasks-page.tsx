@@ -32,7 +32,10 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { showErrorToast } from "@/components/ui/toast";
 import {
-  DAILY_COMMITS_STARTER,
+  SCHEDULED_TASK_STARTERS,
+  type ScheduledTaskDraft,
+} from "@/domain/agents/scheduled-task-starters";
+import {
   describeLastRun,
   describeNextRun,
   describeSchedule,
@@ -55,10 +58,7 @@ import {
 } from "@/lib/scheduled-tasks";
 import { openTimesheetChat, useTimesheetChats } from "@/lib/timesheet-chats";
 import { useNow } from "@/lib/use-now";
-import {
-  ScheduledTaskDialog,
-  type ScheduledTaskDraft,
-} from "./scheduled-task-dialog";
+import { ScheduledTaskDialog } from "./scheduled-task-dialog";
 
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : "The local API didn't answer.";
@@ -237,6 +237,8 @@ export function SettingsScheduledTasksPage() {
           time: input.time,
           days: input.days,
           timeZone: input.timeZone,
+          browser: input.browser ?? false,
+          ...(input.capture !== undefined ? { capture: input.capture } : {}),
         })
       : await addScheduledTask(input);
     putScheduledTask(saved);
@@ -282,19 +284,23 @@ export function SettingsScheduledTasksPage() {
               <EmptyTitle>No scheduled task yet</EmptyTitle>
               <EmptyDescription>
                 Add one to have Ajour send a prompt every day, or start from
-                this one.
+                one of these.
               </EmptyDescription>
             </EmptyHeader>
-            <EmptyContent>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  setDialog({ open: true, draft: DAILY_COMMITS_STARTER })
-                }
-              >
-                Turn today's commits into entries
-              </Button>
+            {/* Starters fill the Add dialog, to change before saving (#1025). */}
+            <EmptyContent className="flex-row flex-wrap">
+              {SCHEDULED_TASK_STARTERS.map((starter) => (
+                <Button
+                  key={starter.id}
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    setDialog({ open: true, draft: starter.draft })
+                  }
+                >
+                  {starter.label}
+                </Button>
+              ))}
             </EmptyContent>
           </Empty>
         ) : tasks.kind === "ready" ? (

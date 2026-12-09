@@ -100,7 +100,7 @@ function fakeStorage({
       };
     },
     rebindMcpClient: async () => true,
-    admitScheduledStart: async () => undefined,
+    admitScheduledStart: async () => ({ browser: false }),
     revokeMcpClient: async (clientId: string) => {
       await whileRevoking?.();
       if (revokeError) throw revokeError;

@@ -1,5 +1,6 @@
 import type {
   ScheduledStart,
+  ScheduledStartAdmission,
   ScheduledStartRefusal,
 } from "../../../packages/shared/agent-runs.ts";
 import {
@@ -101,7 +102,8 @@ export function addScheduledTask(
     days: parsed.days,
     timeZone: parsed.timeZone,
     enabled: parsed.enabled ?? true,
-    browser: false,
+    browser: parsed.browser ?? false,
+    ...(parsed.capture ? { capture: parsed.capture } : {}),
     createdBy: options.createdBy,
     createdAt: options.now,
     activeFrom: options.now,
@@ -121,7 +123,11 @@ export function updateScheduledTask(
   now: number,
 ): { tasks: ScheduledTask[]; task: ScheduledTask } {
   return replace(tasks, id, (task) => {
-    const next: ScheduledTask = { ...task, ...update };
+    const { capture, ...rest } = update;
+    const next: ScheduledTask = { ...task, ...rest };
+    // Null takes the desktop app away; absent leaves it.
+    if (capture === null) delete next.capture;
+    else if (capture) next.capture = capture;
     const rescheduled =
       (next.enabled && !task.enabled) ||
       next.time !== task.time ||
@@ -165,7 +171,18 @@ export function scheduledTaskEdited(
     before.days.join() !== after.days.join() ||
     before.timeZone !== after.timeZone ||
     before.enabled !== after.enabled ||
-    before.browser !== after.browser
+    before.browser !== after.browser ||
+    !sameCapture(before.capture, after.capture)
+  );
+}
+
+/** Whether two tasks read the same window, matched and started alike. */
+export function sameCapture(
+  a: ScheduledTask["capture"],
+  b: ScheduledTask["capture"],
+): boolean {
+  return (
+    a?.window === b?.window && a?.app === b?.app && a?.launch === b?.launch
   );
 }
 
@@ -317,14 +334,15 @@ const STOP_NOTES: Record<Exclude<ScheduledStartRefusal, "gone">, string> = {
  * records as going. A refusal is final: it also ends that run as
  * stopped, so the task never stays "Running". The window asks on every try,
  * in one step with the admission, so an edit made while its claim was on
- * the way is never overtaken by the old prompt.
+ * the way is never overtaken by the old prompt. An admitted start says what
+ * the record allows the run: the browser only when the task has it on.
  */
 export function checkScheduledStart(
   tasks: readonly ScheduledTask[],
   start: ScheduledStart,
   message: string,
 ):
-  | { refusal?: undefined }
+  | Extract<ScheduledStartAdmission, { refusal?: undefined }>
   | { refusal: ScheduledStartRefusal; tasks: ScheduledTask[] } {
   const task = tasks.find((candidate) => candidate.id === start.taskId);
   if (!task) return { refusal: "gone", tasks: [...tasks] };
@@ -339,7 +357,7 @@ export function checkScheduledStart(
     if (!task.enabled) refusal = "disabled";
     else if (start.activeFrom !== task.activeFrom) refusal = "changed";
   }
-  if (!refusal) return {};
+  if (!refusal) return { browser: task.browser };
   // Another run's record is never overwritten.
   if (!goes || refusal === "gone") return { refusal, tasks: [...tasks] };
   return {

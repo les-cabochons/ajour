@@ -238,6 +238,30 @@ describe("Claude Code conversation", () => {
     expect(files["prompt.md"]).toBe("Review pull request pr-1.");
   });
 
+  const playwright = {
+    command: "/Ajour app/Ajour",
+    args: ["/Ajour app/playwright/cli.js", "--extension"],
+    env: { ELECTRON_RUN_AS_NODE: "1" },
+  };
+
+  it("adds Playwright MCP and allows its tools only for a chat with the browser (#1025)", () => {
+    const { args, files } = conversation.buildInvocation({
+      ...conversationInput,
+      playwright,
+    });
+    expect(args).toEqual(
+      expect.arrayContaining([
+        "--allowedTools",
+        "mcp__ajour",
+        "mcp__playwright",
+      ]),
+    );
+    expect(JSON.parse(files["mcp.json"]!).mcpServers.playwright).toEqual({
+      type: "stdio",
+      ...playwright,
+    });
+  });
+
   it("reads a clone's worktree with its read-only file tools only, and nothing without one", () => {
     const without = conversation.buildInvocation(conversationInput).args;
     expect(without[without.indexOf("--tools") + 1]).toBe("");

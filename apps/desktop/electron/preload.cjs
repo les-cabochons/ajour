@@ -224,6 +224,19 @@ const desktopApi = {
         throw error;
       });
   },
+  listCaptureWindows: (trace) =>
+    invoke("ajour:list-capture-windows", ...traced(trace)),
+  chooseCaptureApp: (trace) =>
+    invoke("ajour:choose-capture-app", ...traced(trace)),
+  captureWindow: (request, trace) =>
+    invoke("ajour:capture-window", request, ...traced(trace)),
+  showNotice: (notice, trace) =>
+    invoke("ajour:show-notice", notice, ...traced(trace)),
+  onNoticeClicked: (callback) => {
+    const listener = (_event, notice) => callback(notice);
+    ipcRenderer.on("ajour:notice-clicked", listener);
+    return () => ipcRenderer.removeListener("ajour:notice-clicked", listener);
+  },
   forwardWideEvents: (batch) =>
     ipcRenderer.send("ajour:forward-wide-events", batch),
   onWideEventsForwarding: (callback) => {

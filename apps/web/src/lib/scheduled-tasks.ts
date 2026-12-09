@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { TimesheetChatImage } from "@ajour/shared/agent-runs";
 import type {
   ScheduledRunEnding,
   ScheduledTask,
@@ -6,6 +7,7 @@ import type {
 import {
   BUSY_REASON,
   busyWaitOver,
+  captureLabel,
   leftRunExpired,
   LOST_REPLY_REASON,
   note,
@@ -34,7 +36,9 @@ import {
   startScheduledChat,
   subscribeTimesheetChats,
 } from "@/lib/timesheet-chats";
+import { noticeScheduledRun } from "@/lib/scheduled-run-notice";
 import { todayIsoDate } from "@/lib/utils";
+import { captureTaskWindow } from "@/lib/window-capture";
 
 /*
  * Scheduled tasks in the window (#1021, #1022, ADR 0030): the list Settings
@@ -43,7 +47,9 @@ import { todayIsoDate } from "@/lib/utils";
  * `ScheduledTaskScheduler`'s tick or Run now), claims it, and runs it as a
  * timesheet chat Ajour starts. A run waits while the agent is busy and
  * fails as "Busy" after 30 minutes. When its chat's reply ends, the run's
- * outcome goes back to the API as the task's last run.
+ * outcome goes back to the API as the task's last run, and a notice says
+ * how it went (#1026). A task that reads a desktop app captures its window
+ * first, and a capture that fails ends the run with its reason (#1025).
  */
 
 /** Scheduled tasks run only in the desktop app, where the local API lives. */
@@ -148,6 +154,11 @@ interface HeldRun {
   kind: "scheduled" | "now";
   /** The task's `activeFrom` the claim read. */
   activeFrom: number;
+  /**
+   * The capture of the desktop app the task reads, taken at the first try
+   * and kept for the next ones while the agent is busy.
+   */
+  image?: TimesheetChatImage;
   /** Stops following its chat. */
   unfollow?: () => void;
 }
@@ -165,6 +176,7 @@ export function holdsScheduledRun(taskId: string): boolean {
 async function finish(run: HeldRun, ending: ScheduledRunEnding) {
   run.unfollow?.();
   held.delete(run.task.id);
+  noticeScheduledRun(run.task.name, ending);
   try {
     putScheduledTask(
       await endScheduledRun(run.task.id, {
@@ -210,6 +222,18 @@ async function attemptStart(run: HeldRun, now: number) {
     await finish(run, { outcome: "failed", reason: BUSY_REASON });
     return;
   }
+  const { capture } = run.task;
+  if (capture && !run.image) {
+    const captured = await captureTaskWindow(capture).catch(() => ({
+      failed: `Couldn't read ${captureLabel(capture)}'s window`,
+    }));
+    if ("failed" in captured) {
+      // No chat starts: the row and the notice say why.
+      await finish(run, { outcome: "failed", reason: note(captured.failed) });
+      return;
+    }
+    run.image = captured.image;
+  }
   try {
     await startScheduledChat({
       chatId: run.chatId,
@@ -231,7 +255,10 @@ async function attemptStart(run: HeldRun, now: number) {
         kind: run.kind,
         ...(run.kind === "scheduled" ? { activeFrom: run.activeFrom } : {}),
       },
+      ...(run.image ? { images: [run.image] } : {}),
     });
+    // Sent: the capture lives on in the agent's turn only.
+    run.image = undefined;
     run.going = true;
     follow(run);
   } catch (error) {

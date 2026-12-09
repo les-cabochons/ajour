@@ -1,7 +1,13 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import {
+  RiArrowDownSLine as ChevronDown,
+  RiWindowLine as WindowIcon,
+} from "@remixicon/react";
+import {
+  SCHEDULED_CAPTURE_MATCH_MAX,
   SCHEDULED_TASK_NAME_MAX,
   SCHEDULED_TASK_PROMPT_MAX,
+  scheduledTaskCaptureSchema,
   scheduledTaskDaysSchema,
   scheduledTaskSchema,
   type ScheduledTask,
@@ -16,15 +22,29 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Toggle } from "@/components/ui/toggle";
+import type { ScheduledTaskDraft } from "@/domain/agents/scheduled-task-starters";
 import {
+  captureMatchOf,
   DEFAULT_SCHEDULED_DAYS,
   parseTypedTime,
   WEEK_DAYS,
 } from "@/domain/agents/scheduled-tasks";
+import {
+  chooseCaptureApp,
+  hasWindowCapture,
+  listCaptureWindows,
+} from "@/lib/window-capture";
 
 /** The time a new task offers: the end of a working day. */
 const DEFAULT_TIME = "18:00";
@@ -48,19 +68,15 @@ function problemOf(
   return result.success ? "" : (result.error?.issues[0]?.message ?? "");
 }
 
-/** What a new task's form starts with, such as a starter's. */
-export type ScheduledTaskDraft = Pick<
-  ScheduledTask,
-  "name" | "prompt" | "time"
-> & { days: readonly number[] };
-
 /**
  * Add scheduled task, or Edit on a row: a name, the prompt Ajour sends,
  * the time, typed as HH:MM as Snooze's custom time is, and the days,
  * weekdays by default. Each day is a toggle button named with its full
  * name. A field the schemas refuse says why beside itself once Save was
  * pressed, and Save answers the task, or the refusal the API gives, shown
- * in the dialog. Editing keeps the task's time zone.
+ * in the dialog. Editing keeps the task's time zone. Use the browser and
+ * Read a desktop app (#1025) say what each run may read; a starter fills
+ * a new task's fields (`draft`).
  */
 export function ScheduledTaskDialog({
   open,
@@ -85,13 +101,72 @@ export function ScheduledTaskDialog({
             // A fresh draft each time the dialog opens on a task.
             key={task?.id ?? "new"}
             task={task}
-            draft={draft}
+            draft={task ? undefined : draft}
             onCancel={() => onOpenChange(false)}
             onSave={onSave}
           />
         ) : null}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** A path's last part, as the dialog names the app it starts. */
+const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
+
+/**
+ * Pick an open window: the windows open now, by title and app icon. A
+ * window picked fills the title's words and the app.
+ */
+function WindowPicker({ onPick }: { onPick: (title: string) => void }) {
+  const [windows, setWindows] = useState<
+    { title: string; icon?: string }[] | "loading" | "error"
+  >("loading");
+  const load = (open: boolean) => {
+    if (!open) return;
+    setWindows("loading");
+    listCaptureWindows().then(setWindows, () => setWindows("error"));
+  };
+  return (
+    <DropdownMenu onOpenChange={load}>
+      <DropdownMenuTrigger
+        render={<Button type="button" variant="outline" size="sm" />}
+      >
+        <WindowIcon aria-hidden />
+        Pick an open window
+        <ChevronDown data-icon="inline-end" aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        className="max-h-72 w-auto max-w-[min(28rem,calc(100vw-2rem))]"
+        aria-label="Open windows"
+      >
+        {windows === "loading" ? (
+          <DropdownMenuItem disabled>
+            Reading the open windows…
+          </DropdownMenuItem>
+        ) : windows === "error" ? (
+          <DropdownMenuItem disabled>
+            Couldn't read the open windows.
+          </DropdownMenuItem>
+        ) : windows.length === 0 ? (
+          <DropdownMenuItem disabled>No window is open.</DropdownMenuItem>
+        ) : (
+          windows.map((window, index) => (
+            <DropdownMenuItem
+              key={`${index}-${window.title}`}
+              onClick={() => onPick(window.title)}
+            >
+              {window.icon ? (
+                <img src={window.icon} alt="" className="size-4 shrink-0" />
+              ) : (
+                <WindowIcon aria-hidden />
+              )}
+              <span className="min-w-0 truncate">{window.title}</span>
+            </DropdownMenuItem>
+          ))
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -110,12 +185,31 @@ function ScheduledTaskForm({
   const promptId = useId();
   const timeId = useId();
   const daysId = useId();
-  const start = task ?? draft;
-  const [name, setName] = useState(start?.name ?? "");
-  const [prompt, setPrompt] = useState(start?.prompt ?? "");
-  const [time, setTime] = useState(start?.time ?? DEFAULT_TIME);
+  const browserId = useId();
+  const browserHelpId = useId();
+  const readsAppId = useId();
+  const readsAppHelpId = useId();
+  const windowId = useId();
+  const appId = useId();
+  const windowErrorId = useId();
+  const [name, setName] = useState(task?.name ?? draft?.name ?? "");
+  const [prompt, setPrompt] = useState(task?.prompt ?? draft?.prompt ?? "");
+  const [browser, setBrowser] = useState(
+    task?.browser ?? draft?.browser ?? false,
+  );
+  const initialCapture = task ? task.capture : draft?.capture;
+  const [readsApp, setReadsApp] = useState(initialCapture !== undefined);
+  const [captureWindow, setCaptureWindow] = useState(
+    initialCapture?.window ?? "",
+  );
+  const [captureApp, setCaptureApp] = useState(initialCapture?.app ?? "");
+  const [launch, setLaunch] = useState(initialCapture?.launch);
+  const [launchError, setLaunchError] = useState("");
+  // A task that reads a desktop app shows it, even where none can be read.
+  const captureShown = hasWindowCapture() || initialCapture !== undefined;
+  const [time, setTime] = useState(task?.time ?? draft?.time ?? DEFAULT_TIME);
   const [days, setDays] = useState<readonly number[]>(
-    start?.days ?? DEFAULT_SCHEDULED_DAYS,
+    task?.days ?? draft?.days ?? DEFAULT_SCHEDULED_DAYS,
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -124,6 +218,7 @@ function ScheduledTaskForm({
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const timeRef = useRef<HTMLInputElement>(null);
   const daysRef = useRef<HTMLDivElement>(null);
+  const windowRef = useRef<HTMLInputElement>(null);
 
   const toggleDay = (day: number, pressed: boolean) =>
     setDays((current) =>
@@ -142,6 +237,9 @@ function ScheduledTaskForm({
         ? problemOf(scheduledTaskSchema.shape.time, time.trim())
         : "",
     days: problemOf(scheduledTaskDaysSchema, days),
+    window: readsApp
+      ? problemOf(scheduledTaskCaptureSchema.shape.window, captureWindow)
+      : "",
   };
   /** A problem shows only once Save was pressed. */
   const shown = (field: keyof typeof problems) =>
@@ -150,6 +248,7 @@ function ScheduledTaskForm({
   const promptError = shown("prompt");
   const timeError = shown("time");
   const daysError = shown("days");
+  const windowError = shown("window");
   const nameErrorId = useId();
   const promptErrorId = useId();
   const timeErrorId = useId();
@@ -164,6 +263,7 @@ function ScheduledTaskForm({
         ["prompt", promptRef],
         ["time", timeRef],
         ["days", daysRef],
+        ["window", windowRef],
       ] as const
     ).find(([field]) => problems[field]);
     if (firstInvalid || parsedTime === undefined) {
@@ -183,6 +283,18 @@ function ScheduledTaskForm({
         days: [...days],
         // An edit keeps the zone the task runs in.
         timeZone: task?.timeZone ?? localTimeZone(),
+        browser,
+        ...(readsApp
+          ? {
+              capture: {
+                window: captureWindow.trim(),
+                ...(captureApp.trim() ? { app: captureApp.trim() } : {}),
+                ...(launch ? { launch } : {}),
+              },
+            }
+          : task?.capture
+            ? { capture: null }
+            : {}),
       });
     } catch (saveError) {
       setError(
@@ -193,6 +305,27 @@ function ScheduledTaskForm({
     } finally {
       setSaving(false);
     }
+  };
+
+  const chooseLaunch = () => {
+    setLaunchError("");
+    chooseCaptureApp().then(
+      (chosen) => {
+        if (chosen) setLaunch(chosen);
+      },
+      (chooseError: unknown) =>
+        setLaunchError(
+          chooseError instanceof Error
+            ? chooseError.message
+            : "Ajour couldn't open the file dialog.",
+        ),
+    );
+  };
+
+  const pickWindow = (title: string) => {
+    const match = captureMatchOf(title);
+    setCaptureWindow(match.window);
+    setCaptureApp(match.app ?? "");
   };
 
   const fieldError = (id: string, message: string) =>
@@ -294,6 +427,105 @@ function ScheduledTaskForm({
         </div>
         {fieldError(daysErrorId, daysError)}
       </div>
+      <div className="flex min-w-0 items-start justify-between gap-3">
+        <div className="grid min-w-0 gap-0.5">
+          <Label htmlFor={browserId}>Use the browser</Label>
+          <p id={browserHelpId} className="text-sm text-muted-foreground">
+            The agent can open web pages in Chrome, such as your web mail and
+            calendar, as a plugin's agent task does.
+          </p>
+        </div>
+        <Switch
+          id={browserId}
+          aria-describedby={browserHelpId}
+          checked={browser}
+          onCheckedChange={setBrowser}
+        />
+      </div>
+      {captureShown ? (
+        <div className="grid min-w-0 gap-3">
+          <div className="flex min-w-0 items-start justify-between gap-3">
+            <div className="grid min-w-0 gap-0.5">
+              <Label htmlFor={readsAppId}>Read a desktop app</Label>
+              <p id={readsAppHelpId} className="text-sm text-muted-foreground">
+                At each run, Ajour brings up the app's window and sends a
+                screenshot of that window only with the prompt. The agent reads
+                the screenshot; it never clicks or types in the app. A locked
+                screen fails the run.
+              </p>
+            </div>
+            <Switch
+              id={readsAppId}
+              aria-describedby={readsAppHelpId}
+              checked={readsApp}
+              onCheckedChange={setReadsApp}
+            />
+          </div>
+          {readsApp ? (
+            <div className="grid min-w-0 gap-3">
+              {hasWindowCapture() ? <WindowPicker onPick={pickWindow} /> : null}
+              <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+                <div className="grid min-w-0 gap-1.5">
+                  <Label htmlFor={windowId}>Window title holds</Label>
+                  <Input
+                    id={windowId}
+                    ref={windowRef}
+                    aria-invalid={windowError ? true : undefined}
+                    aria-describedby={windowError ? windowErrorId : undefined}
+                    value={captureWindow}
+                    maxLength={SCHEDULED_CAPTURE_MATCH_MAX}
+                    placeholder="Calendar"
+                    onChange={(event) => setCaptureWindow(event.target.value)}
+                  />
+                  {fieldError(windowErrorId, windowError)}
+                </div>
+                <div className="grid min-w-0 gap-1.5">
+                  <Label htmlFor={appId}>App</Label>
+                  <Input
+                    id={appId}
+                    value={captureApp}
+                    maxLength={SCHEDULED_CAPTURE_MATCH_MAX}
+                    placeholder="Outlook"
+                    onChange={(event) => setCaptureApp(event.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+                <span className="text-sm font-medium">Start it with</span>
+                <span
+                  className="min-w-0 truncate text-sm text-muted-foreground"
+                  title={launch}
+                >
+                  {launch ? fileName(launch) : "Not set"}
+                </span>
+                {hasWindowCapture() ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={chooseLaunch}
+                  >
+                    {launch ? "Change" : "Choose app"}
+                  </Button>
+                ) : null}
+                {launch ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setLaunch(undefined)}
+                  >
+                    Remove
+                  </Button>
+                ) : null}
+              </div>
+              {launchError ? (
+                <p className="text-sm text-destructive">{launchError}</p>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       <p role="alert" className="min-h-5 text-sm text-destructive">
         {error}
       </p>

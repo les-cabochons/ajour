@@ -4,6 +4,9 @@ import {
   type ScheduledTask,
 } from "@ajour/shared/scheduled-tasks";
 import {
+  captureLabel,
+  captureMatchOf,
+  scheduledRunNotice,
   busyWaitOver,
   DAILY_COMMITS_STARTER,
   describeLastRun,
@@ -493,5 +496,53 @@ describe("DAILY_COMMITS_STARTER (#1024)", () => {
     expect(prompt).toContain("Group the commits by project");
     expect(prompt).toContain("never add time that is already entered");
     expect(prompt).toContain("summary");
+  });
+});
+
+describe("the notice of how a run ended (#1026)", () => {
+  it("says what a run added, why it failed, or that it stopped", () => {
+    expect(
+      scheduledRunNotice("Daily commits", {
+        outcome: "done",
+        summary: "6 entries",
+      }),
+    ).toEqual({ title: "Daily commits added 6 entries" });
+    expect(scheduledRunNotice("Daily commits", { outcome: "done" })).toEqual({
+      title: "Daily commits is done",
+    });
+    expect(
+      scheduledRunNotice("Meetings", {
+        outcome: "failed",
+        reason: "Your screen was locked",
+      }),
+    ).toEqual({ title: "Meetings failed", body: "Your screen was locked" });
+    expect(scheduledRunNotice("Meetings", { outcome: "failed" })).toEqual({
+      title: "Meetings failed",
+    });
+    expect(scheduledRunNotice("Meetings", { outcome: "stopped" })).toEqual({
+      title: "Meetings stopped",
+    });
+  });
+});
+
+describe("the desktop app a task reads (#1025)", () => {
+  it("suggests the title's first part and its app from a picked window", () => {
+    expect(captureMatchOf("Calendar - alex@acme.com - Outlook")).toEqual({
+      window: "Calendar",
+      app: "Outlook",
+    });
+    expect(captureMatchOf("Calendar — Thunderbird")).toEqual({
+      window: "Calendar",
+      app: "Thunderbird",
+    });
+    expect(captureMatchOf("Notepad")).toEqual({ window: "Notepad" });
+    expect(captureMatchOf("x".repeat(200)).window).toHaveLength(120);
+  });
+
+  it("names a capture by its app, else by its window", () => {
+    expect(captureLabel({ window: "Calendar", app: "Outlook" })).toBe(
+      "Outlook",
+    );
+    expect(captureLabel({ window: "Calendar" })).toBe("Calendar");
   });
 });

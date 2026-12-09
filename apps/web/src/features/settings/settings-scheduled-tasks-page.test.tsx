@@ -6,7 +6,15 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type {
   ScheduledRunClaim,
   ScheduledTask,
@@ -14,6 +22,10 @@ import type {
 } from "@ajour/shared/scheduled-tasks";
 import { Toaster } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import {
+  CALENDAR_STARTER_PROMPT,
+  OUTLOOK_STARTER_PROMPT,
+} from "@/domain/agents/scheduled-task-starters";
 import * as api from "@/lib/app-api";
 import { DAILY_COMMITS_STARTER } from "@/domain/agents/scheduled-tasks";
 import {
@@ -82,9 +94,11 @@ beforeEach(() => {
   );
   vi.mocked(api.addScheduledTask).mockImplementation(
     async (input: ScheduledTaskInput) => {
+      const { capture, ...rest } = input;
       const added = task({
         id: `task-${kept.length + 1}`,
-        ...input,
+        ...rest,
+        ...(capture ? { capture } : {}),
         days: [...input.days].sort(),
         enabled: true,
       });
@@ -209,6 +223,7 @@ it("adds a task on weekdays by default, with day toggles named in full", async (
       time: "09:00",
       days: [1, 2, 3, 4],
       timeZone: expect.any(String),
+      browser: false,
     }),
   );
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -448,6 +463,150 @@ it("keeps a task's time zone when an edit only changes its name", async () => {
       time: "18:00",
       days: [1, 2, 3, 4, 5],
       timeZone: "Europe/Paris",
+      browser: false,
     }),
   );
+});
+
+describe("what a run reads (#1025)", () => {
+  const OUTLOOK = "C:\\Program Files\\Microsoft Office\\OUTLOOK.EXE";
+
+  it("offers starters on an empty page that fill the dialog, the calendar's with the browser on", async () => {
+    await renderPage();
+    await screen.findByText(/No scheduled task yet/);
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Add today's meetings from my calendar",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Add scheduled task",
+    });
+    expect(
+      (within(dialog).getByLabelText("Name") as HTMLInputElement).value,
+    ).toBe("Today's meetings");
+    expect(
+      within(dialog)
+        .getByRole("switch", { name: "Use the browser" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Add scheduled task" }),
+    );
+
+    await waitFor(() =>
+      expect(api.addScheduledTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "Today's meetings",
+          prompt: CALENDAR_STARTER_PROMPT,
+          browser: true,
+        }),
+      ),
+    );
+    expect(vi.mocked(api.addScheduledTask).mock.calls[0]![0].capture).toBe(
+      undefined,
+    );
+  });
+
+  it("reads Outlook's window: picks an open window and the app to start, and says the agent never clicks or types in it", async () => {
+    const listCaptureWindows = vi.fn(async () => [
+      { title: "Calendar - alex@acme.com - Outlook" },
+      { title: "Untitled - Notepad" },
+    ]);
+    const chooseCaptureApp = vi.fn(async () => OUTLOOK);
+    window.ajourDesktop = {
+      listCaptureWindows,
+      chooseCaptureApp,
+      captureWindow: vi.fn(),
+    };
+    await renderPage();
+    await screen.findByText(/No scheduled task yet/);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add today's meetings from Outlook" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Add scheduled task",
+    });
+    const readsApp = within(dialog).getByRole("switch", {
+      name: "Read a desktop app",
+    });
+    expect(readsApp.getAttribute("aria-checked")).toBe("true");
+    expect(
+      textOf(
+        document.getElementById(readsApp.getAttribute("aria-describedby")!),
+      ),
+    ).toContain("it never clicks or types in the app");
+    const windowField = within(dialog).getByLabelText(
+      "Window title holds",
+    ) as HTMLInputElement;
+    const appField = within(dialog).getByLabelText("App") as HTMLInputElement;
+    expect([windowField.value, appField.value]).toEqual([
+      "Calendar",
+      "Outlook",
+    ]);
+
+    fireEvent.change(windowField, { target: { value: "" } });
+    fireEvent.change(appField, { target: { value: "" } });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /Pick an open window/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", {
+        name: "Calendar - alex@acme.com - Outlook",
+      }),
+    );
+    expect([windowField.value, appField.value]).toEqual([
+      "Calendar",
+      "Outlook",
+    ]);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Choose app" }));
+    await waitFor(() => expect(chooseCaptureApp).toHaveBeenCalled());
+    await within(dialog).findByText("OUTLOOK.EXE");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Add scheduled task" }),
+    );
+
+    await waitFor(() =>
+      expect(api.addScheduledTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          prompt: OUTLOOK_STARTER_PROMPT,
+          browser: false,
+          capture: { window: "Calendar", app: "Outlook", launch: OUTLOOK },
+        }),
+      ),
+    );
+    delete window.ajourDesktop;
+  });
+
+  it("asks for the window's words, and an edit that stops reading the app takes it away", async () => {
+    kept = [task({ capture: { window: "Calendar", app: "Outlook" } })];
+    await renderPage();
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Edit Daily commits" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Edit scheduled task",
+    });
+
+    const windowField = within(dialog).getByLabelText("Window title holds");
+    fireEvent.change(windowField, { target: { value: " " } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(windowField.getAttribute("aria-invalid")).toBe("true"),
+    );
+    expect(api.updateScheduledTask).not.toHaveBeenCalled();
+
+    fireEvent.click(
+      within(dialog).getByRole("switch", { name: "Read a desktop app" }),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(api.updateScheduledTask).toHaveBeenCalledWith(
+        "daily",
+        expect.objectContaining({ capture: null, browser: false }),
+      ),
+    );
+  });
 });

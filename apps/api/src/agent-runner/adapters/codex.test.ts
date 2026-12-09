@@ -129,6 +129,28 @@ describe("Codex conversation", () => {
   const config = (args: string[]) =>
     args.flatMap((arg, index) => (args[index - 1] === "--config" ? [arg] : []));
 
+  const playwright = {
+    command: "/Ajour app/Ajour",
+    args: ["/Ajour app/playwright/cli.js", "--extension"],
+    env: { ELECTRON_RUN_AS_NODE: "1" },
+  };
+
+  it("adds Playwright MCP, its tools approved, only for a chat with the browser (#1025)", () => {
+    expect(
+      config(conversation.buildInvocation(conversationInput).args).join(" "),
+    ).not.toContain("playwright");
+    const settings = config(
+      conversation.buildInvocation({ ...conversationInput, playwright }).args,
+    );
+    expect(settings).toEqual(
+      expect.arrayContaining([
+        'mcp_servers.playwright.command="/Ajour app/Ajour"',
+        'mcp_servers.playwright.default_tools_approval_mode="approve"',
+        'mcp_servers.playwright.env.ELECTRON_RUN_AS_NODE="1"',
+      ]),
+    );
+  });
+
   it("runs one isolated process per turn, with only Ajour's server and the turn on stdin", () => {
     expect(conversation.mode).toBe("per-turn");
     const { args, env, files } =

@@ -551,6 +551,21 @@ describe("OpenCode conversation", () => {
     expect(conversation.readsFiles).toBe(true);
   });
 
+  it("adds Playwright MCP and allows its tools only for a chat with the browser (#1025)", () => {
+    const config = JSON.parse(
+      conversation.buildInvocation({
+        ...conversationInput,
+        playwright: input.playwright,
+      }).files["opencode.json"]!,
+    );
+    expect(config.mcp.playwright).toEqual({
+      type: "local",
+      command: [input.playwright.command, ...input.playwright.args],
+      environment: input.playwright.env,
+    });
+    expect(config.permission["playwright_*"]).toBe("allow");
+  });
+
   it("sets the model in the config when one is set", () => {
     const { files } = conversation.buildInvocation({
       ...conversationInput,

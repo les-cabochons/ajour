@@ -547,6 +547,17 @@ export interface ScheduledChatStart {
   context: TimesheetChatContext;
   /** The run's claim, which the local API checks on every try. */
   scheduled: ScheduledStart;
+  /**
+   * The capture of the desktop app the task reads (#1025), sent as the
+   * first message's image.
+   */
+  images?: readonly TimesheetChatImage[];
+}
+
+/** An image the chat shows under its message, from the bytes it sent. */
+function imageUrl(image: TimesheetChatImage): string {
+  const bytes = Uint8Array.from(atob(image.data), (char) => char.charCodeAt(0));
+  return URL.createObjectURL(new Blob([bytes], { type: image.mediaType }));
 }
 
 /**
@@ -561,9 +572,10 @@ export interface ScheduledChatStart {
 export async function startScheduledChat(start: ScheduledChatStart) {
   const now = Date.now();
   const messageId = crypto.randomUUID();
+  const images = start.images ?? [];
   const sent = sendChatMessage(
     { ...newChat(start.chatId, now), title: start.title, origin: start.origin },
-    { id: messageId, text: start.text, now },
+    { id: messageId, text: start.text, now, images: images.length },
   );
   if (!sent) throw new Error("The scheduled task has no prompt.");
   let turn;
@@ -575,6 +587,7 @@ export async function startScheduledChat(start: ScheduledChatStart) {
       context: start.context,
       whenIdle: true,
       scheduled: start.scheduled,
+      ...(images.length ? { images: [...images] } : {}),
     });
   } catch (error) {
     if (appApiErrorStatus(error) !== 409) {
@@ -588,6 +601,24 @@ export async function startScheduledChat(start: ScheduledChatStart) {
       );
     }
     throw error;
+  }
+  const urls = images.flatMap((image) => {
+    try {
+      return [imageUrl(image)];
+    } catch {
+      return [];
+    }
+  });
+  if (urls.length > 0) {
+    // The chat shows what the agent read, for this session only.
+    const current = getState();
+    publish(
+      {
+        ...current,
+        sentImages: { ...current.sentImages, [messageId]: urls },
+      },
+      { persist: false },
+    );
   }
   putChat(chatReplyStarted(sent, messageId, turn.id, turn.conversationId));
   watch(sent.id, turn.id);

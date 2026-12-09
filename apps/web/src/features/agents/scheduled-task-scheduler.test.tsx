@@ -1,6 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type { AgentTurnEvent } from "@ajour/shared/agent-runs";
 import type {
   ScheduledRunClaim,
@@ -44,6 +52,14 @@ vi.mock("@/lib/app-api", async (importOriginal) => ({
   startTimesheetChat: vi.fn(),
   cancelAgentTurn: vi.fn(),
   chatTurnGoing: vi.fn(),
+}));
+
+// jsdom draws no image: the capture's encoding is the pasted image's own.
+vi.mock("@/lib/chat-image-encode", () => ({
+  encodeChatImage: vi.fn(async (blob: Blob) => ({
+    mediaType: "image/png",
+    data: btoa(`encoded-${blob.size}`),
+  })),
 }));
 
 beforeAll(installDomShims);
@@ -140,6 +156,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.resetAllMocks();
+  delete window.ajourDesktop;
 });
 
 it("runs a task at its time as a chat Ajour starts, without opening it, and records how it went", async () => {
@@ -509,4 +526,89 @@ it("ticks every 30 seconds, one tick at a time", async () => {
   await act(async () => answer([]));
   await act(() => vi.advanceTimersByTimeAsync(SCHEDULED_TASK_POLL_MS));
   expect(api.listScheduledTasks).toHaveBeenCalledTimes(4);
+});
+
+describe("a task that reads a desktop app (#1025)", () => {
+  const OUTLOOK = { window: "Calendar", app: "Outlook" };
+  const PNG = `data:image/png;base64,${btoa("png bytes")}`;
+
+  beforeEach(() => {
+    // jsdom has no object URLs: the chat shows the capture by one.
+    URL.createObjectURL = vi.fn(() => "blob:capture");
+    URL.revokeObjectURL = vi.fn();
+  });
+
+  function desktop(answer: { image: string } | { failed: string }) {
+    const captureWindow = vi.fn(
+      async (_request: unknown, _trace?: unknown) => answer,
+    );
+    window.ajourDesktop = { captureWindow };
+    return captureWindow;
+  }
+
+  it("captures the app's window and sends it as the first message's image", async () => {
+    const captureWindow = desktop({ image: PNG });
+    apiKeeps(task({ capture: OUTLOOK }));
+
+    await tickScheduledTasks();
+
+    expect(captureWindow.mock.calls[0]![0]).toEqual(OUTLOOK);
+    expect(api.startTimesheetChat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        images: [{ mediaType: "image/png", data: btoa("encoded-9") }],
+      }),
+    );
+    const { chats, sentImages } = getTimesheetChats();
+    expect(chats[0]!.entries[0]).toMatchObject({ kind: "message", images: 1 });
+    expect(Object.values(sentImages)).toEqual([["blob:capture"]]);
+  });
+
+  it("captures once while the agent is busy, and sends that capture once it is free", async () => {
+    const captureWindow = desktop({ image: PNG });
+    apiKeeps(task({ capture: OUTLOOK }));
+    vi.mocked(api.startTimesheetChat).mockRejectedValueOnce(
+      new api.AppApiError("Another agent turn or run is going.", 409),
+    );
+
+    await tickScheduledTasks();
+    vi.setSystemTime(FRIDAY_SIX + 2 * MINUTE);
+    await tickScheduledTasks();
+
+    expect(captureWindow).toHaveBeenCalledTimes(1);
+    expect(api.startTimesheetChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ images: [expect.any(Object)] }),
+    );
+  });
+
+  it("ends the run as failed with the capture's reason, and starts no chat, when the screen is locked", async () => {
+    desktop({ failed: "Your screen was locked" });
+    apiKeeps(task({ capture: OUTLOOK }));
+
+    await tickScheduledTasks();
+
+    await vi.waitFor(() =>
+      expect(api.endScheduledRun).toHaveBeenCalledWith("daily", {
+        occurrence: new Date(FRIDAY_SIX).toISOString(),
+        outcome: "failed",
+        reason: "Your screen was locked",
+      }),
+    );
+    expect(api.startTimesheetChat).not.toHaveBeenCalled();
+    expect(getTimesheetChats().chats).toEqual([]);
+    expect(holdsScheduledRun("daily")).toBe(false);
+  });
+
+  it("fails the run when Ajour runs without the desktop app's capture", async () => {
+    apiKeeps(task({ capture: OUTLOOK }));
+
+    await tickScheduledTasks();
+
+    await vi.waitFor(() =>
+      expect(api.endScheduledRun).toHaveBeenCalledWith(
+        "daily",
+        expect.objectContaining({ outcome: "failed" }),
+      ),
+    );
+    expect(api.startTimesheetChat).not.toHaveBeenCalled();
+  });
 });

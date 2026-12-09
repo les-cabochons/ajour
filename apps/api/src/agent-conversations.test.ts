@@ -2439,6 +2439,60 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       );
     });
 
+    it(
+      "gives the chat Playwright MCP only when the task's record has Use the browser on, and keeps it for the chat's next turn (#1025)",
+      { timeout: 30_000 },
+      async () => {
+        const api = await startConversationApi(({ index }) => [
+          { session: `s-${index}` },
+          ...answer(`Answer ${index}`),
+          ...answer(`Again ${index}`),
+          { readTurn: true },
+        ]);
+        const run = async (browser: boolean, chat: string) => {
+          const task = (
+            await apiRequest(api.baseUrl, "/api/scheduled-tasks", {
+              ...TASK,
+              name: chat,
+              browser,
+            })
+          ).body;
+          expect(task.browser).toBe(browser);
+          const occurrence = new Date(Date.now() - 60_000).toISOString();
+          await apiRequest(
+            api.baseUrl,
+            `/api/scheduled-tasks/${task.id}/occurrences`,
+            { kind: "now", occurrence, outcome: "running", chat },
+          );
+          const started = await api.chat(chat, {
+            whenIdle: true,
+            message: TASK.prompt,
+            scheduled: { taskId: task.id, occurrence, kind: "now" },
+          });
+          expect(started.status).toBe(201);
+          await api.waitForTurnEvent(
+            "ended",
+            (event) => event.turnId === started.body.id,
+          );
+        };
+        const usesBrowser = (launch: Launch) =>
+          launch.argv.includes("mcp__playwright");
+
+        await run(false, "plain-1");
+        await run(true, "browser-1");
+        // The user's next message in that chat keeps it; the window's word
+        // can't give another chat the browser.
+        const next = await api.chat("browser-1", { continues: true });
+        await api.waitForTurnEvent(
+          "ended",
+          (event) => event.turnId === next.body.id,
+        );
+
+        const launches = await api.launches();
+        expect(launches.map(usesBrowser)).toEqual([false, true]);
+      },
+    );
+
     it("keeps a busy answer retryable, then refuses it for good once the task was turned off", async () => {
       const api = await startConversationApi(({ index }) => [
         { session: `s-${index}` },

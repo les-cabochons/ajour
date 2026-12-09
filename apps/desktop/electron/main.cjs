@@ -16,6 +16,7 @@ const {
   app,
   BrowserWindow,
   clipboard,
+  desktopCapturer,
   dialog,
   Menu,
   nativeImage,
@@ -93,6 +94,11 @@ const {
   selectDevelopmentPluginDirectory,
 } = require("./development-plugin-settings.cjs");
 const { createIpcListeners, refusedSender } = require("./ipc-listeners.cjs");
+const {
+  createWindowCapture,
+  WindowCaptureError,
+} = require("./window-capture.cjs");
+const { createSystemNotices } = require("./system-notices.cjs");
 const {
   closeActionOf,
   createTrayController,
@@ -770,6 +776,104 @@ ipc.handle("ajour:get-terminal-app", async (event) => {
 ipc.handle("ajour:set-terminal-app", async (event, value) => {
   assertActiveDesktopWindow(event, "set the terminal app");
   return terminalPreferences().save(value);
+});
+
+// A scheduled task reads a desktop app by capturing its window only, never
+// the screen, and never clicks or types in it (window-capture.cjs, #1025).
+// Main starts only an app the user picked in its own dialog, kept here.
+const captureAppsFile = () =>
+  path.join(app.getPath("userData"), "capture-apps.json");
+const windowCapture = createWindowCapture({
+  platform: process.platform,
+  desktopCapturer,
+  openPath: (target) => shell.openPath(target),
+  execFile: (file, args, options) =>
+    new Promise((resolve, reject) =>
+      execFile(file, args, options, (error, stdout) =>
+        error ? reject(error) : resolve({ stdout: String(stdout) }),
+      ),
+    ),
+  idleState: () => powerMonitor.getSystemIdleState(1),
+  display: () => {
+    const display = screen.getPrimaryDisplay();
+    return {
+      width: display.size.width,
+      height: display.size.height,
+      scaleFactor: display.scaleFactor,
+    };
+  },
+  ownSourceIds: () =>
+    mainWindow && !mainWindow.isDestroyed()
+      ? [mainWindow.getMediaSourceId()]
+      : [],
+  readAllowedApps: async () => {
+    try {
+      const saved = JSON.parse(
+        await fsPromises.readFile(captureAppsFile(), "utf8"),
+      );
+      return Array.isArray(saved)
+        ? saved.filter((one) => typeof one === "string")
+        : [];
+    } catch {
+      return [];
+    }
+  },
+  writeAllowedApps: (apps) =>
+    fsPromises.writeFile(captureAppsFile(), JSON.stringify(apps), "utf8"),
+  showOpenDialog: ({ owner: _owner, ...options }) =>
+    mainWindow
+      ? dialog.showOpenDialog(mainWindow, options)
+      : dialog.showOpenDialog(options),
+});
+ipc.handle("ajour:list-capture-windows", async (event) => {
+  assertActiveDesktopWindow(event, "list the windows to read");
+  const windows = await windowCapture.listWindows();
+  events.current()?.set({ window_capture: { count: windows.length } });
+  return windows;
+});
+ipc.handle("ajour:choose-capture-app", async (event) => {
+  assertActiveDesktopWindow(event, "choose the app to start");
+  const chosen = await windowCapture.chooseApp(mainWindow);
+  events.current()?.set({ window_capture: { chosen: chosen !== null } });
+  if (chosen === null) events.current()?.cancel();
+  return chosen;
+});
+ipc.handle("ajour:capture-window", async (event, request) => {
+  assertActiveDesktopWindow(event, "read a window");
+  try {
+    const capture = await windowCapture.capture(request);
+    events.current()?.set({
+      window_capture: {
+        launched: capture.launched,
+        restored: capture.restored,
+        width: capture.width,
+        height: capture.height,
+      },
+    });
+    return { image: capture.image };
+  } catch (error) {
+    if (!(error instanceof WindowCaptureError)) throw error;
+    events.current()?.refuse(error.reason);
+    return { failed: error.message };
+  }
+});
+
+// How a scheduled run went, while the window is hidden (#1026). A click
+// shows the window and opens the run's chat there.
+const systemNotices = createSystemNotices({
+  Notification,
+  onClick: ({ chatId }) => {
+    showMainWindow();
+    if (chatId && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("ajour:notice-clicked", { chatId });
+    }
+  },
+});
+ipc.handle("ajour:show-notice", (event, notice) => {
+  assertActiveDesktopWindow(event, "show a notice");
+  const shown = systemNotices.show(notice);
+  events.current()?.set({ notice: { outcome: notice.outcome, shown } });
+  return shown;
 });
 
 ipc.handle("ajour:get-cli-command", async (event) => {
@@ -2707,6 +2811,9 @@ if (!hasSingleInstanceLock) {
       powerMonitor.on("shutdown", () => {
         quitTrigger = "os";
       });
+      // A scheduled run never captures a locked screen (#1025).
+      powerMonitor.on("lock-screen", () => windowCapture.setLocked(true));
+      powerMonitor.on("unlock-screen", () => windowCapture.setLocked(false));
 
       // An install of the ajour command that a quit or a crash cut short
       // is finished first: rolled back, or kept if it committed.

@@ -1,9 +1,11 @@
 import {
+  SCHEDULED_CAPTURE_MATCH_MAX,
   SCHEDULED_RUN_NOTE_MAX,
   scheduledTaskTimeSchema,
   type ScheduledRun,
   type ScheduledRunEnding,
   type ScheduledTask,
+  type ScheduledTaskCapture,
 } from "@ajour/shared/scheduled-tasks";
 import { chatGoing, type TimesheetChat } from "./timesheet-chat";
 
@@ -385,6 +387,63 @@ export function scheduledRunEnding(
     chat: chat.id,
     ...(written > 0
       ? { summary: written === 1 ? "1 entry" : `${written} entries` }
+      : {}),
+  };
+}
+
+/**
+ * The notice of how a run ended (#1026): "Daily commits added 6 entries",
+ * "Daily commits failed" with its reason under it, "Daily commits stopped".
+ * A skipped time has none.
+ */
+export function scheduledRunNotice(
+  name: string,
+  ending: ScheduledRunEnding,
+): { title: string; body?: string } {
+  switch (ending.outcome) {
+    case "done":
+      return {
+        title: ending.summary
+          ? `${name} added ${ending.summary}`
+          : `${name} is done`,
+      };
+    case "failed":
+      return {
+        title: `${name} failed`,
+        ...(ending.reason ? { body: ending.reason } : {}),
+      };
+    case "stopped":
+      return { title: `${name} stopped` };
+  }
+}
+
+/** What a run that reads a desktop app names it by: its app, else its window. */
+export function captureLabel(capture: ScheduledTaskCapture): string {
+  return capture.app ?? capture.window;
+}
+
+/**
+ * The match a window picked in the dialog suggests: its title's first part
+ * as the window's words, and its last as the app, when the title has
+ * several, such as "Calendar - alex@acme.com - Outlook". The user can edit
+ * both.
+ */
+export function captureMatchOf(
+  title: string,
+): Pick<ScheduledTaskCapture, "window" | "app"> {
+  const parts = title
+    .split(/\s+[-–—|]\s+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const first = (parts[0] ?? title.trim()).slice(
+    0,
+    SCHEDULED_CAPTURE_MATCH_MAX,
+  );
+  const last = parts.length > 1 ? parts.at(-1) : undefined;
+  return {
+    window: first,
+    ...(last && last !== first
+      ? { app: last.slice(0, SCHEDULED_CAPTURE_MATCH_MAX) }
       : {}),
   };
 }

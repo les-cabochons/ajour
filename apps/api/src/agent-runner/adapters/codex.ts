@@ -4,6 +4,7 @@ import type {
   ConversationAdapter,
   ConversationEvent,
   RunnerEvent,
+  StdioServerSpec,
 } from "../adapter.ts";
 
 type ConfigValue = string | number | boolean | string[];
@@ -47,6 +48,22 @@ function isolatedConfig(
     "mcp_servers.ajour.required": true,
     "mcp_servers.ajour.default_tools_approval_mode": "approve",
   };
+}
+
+/** Playwright MCP, its tools approved, as a run and a browser chat get it. */
+function playwrightConfig(playwright: StdioServerSpec) {
+  const config: Record<string, ConfigValue> = {
+    "mcp_servers.playwright.command": playwright.command,
+    "mcp_servers.playwright.args": playwright.args,
+    "mcp_servers.playwright.required": true,
+    "mcp_servers.playwright.default_tools_approval_mode": "approve",
+  };
+  for (const [name, value] of Object.entries(playwright.env)) {
+    // Codex splits override paths on dots without parsing quoted keys.
+    // The host supplies portable environment names, such as ELECTRON_RUN_AS_NODE.
+    config[`mcp_servers.playwright.env.${name}`] = value;
+  }
+  return config;
 }
 
 function configArgs(config: Record<string, ConfigValue>): string[] {
@@ -104,6 +121,7 @@ const codexConversation: ConversationAdapter = {
         "--json",
         ...configArgs({
           ...isolatedConfig(input.workDirectory, input.ajourMcpUrl),
+          ...(input.playwright ? playwrightConfig(input.playwright) : {}),
           sandbox_mode: "read-only",
         }),
         ...(input.model ? ["--model", input.model] : []),
@@ -179,16 +197,8 @@ export const codexAdapter: AgentCliAdapter = {
   buildInvocation(input) {
     const config: Record<string, ConfigValue> = {
       ...isolatedConfig(input.workDirectory, input.ajourMcpUrl),
-      "mcp_servers.playwright.command": input.playwright.command,
-      "mcp_servers.playwright.args": input.playwright.args,
-      "mcp_servers.playwright.required": true,
-      "mcp_servers.playwright.default_tools_approval_mode": "approve",
+      ...playwrightConfig(input.playwright),
     };
-    for (const [name, value] of Object.entries(input.playwright.env)) {
-      // Codex splits override paths on dots without parsing quoted keys.
-      // The host supplies portable environment names, such as ELECTRON_RUN_AS_NODE.
-      config[`mcp_servers.playwright.env.${name}`] = value;
-    }
     return {
       command: input.executable,
       args: [

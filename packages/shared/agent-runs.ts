@@ -210,6 +210,15 @@ export type ScheduledStart = z.infer<typeof scheduledStartSchema>;
 export type ScheduledStartRefusal = "disabled" | "changed" | "gone";
 
 /**
+ * The local API's answer to a scheduled run's start: refused for good, or
+ * admitted with what the task's record allows the run, read there and never
+ * from the window: whether it gets the browser (#1025).
+ */
+export type ScheduledStartAdmission =
+  | { refusal: ScheduledStartRefusal; browser?: undefined }
+  | { refusal?: undefined; browser: boolean };
+
+/**
  * One message of an agent panel chat about the user's timesheet. Each chat
  * is its own conversation, keyed by `chat`, which the window makes up.
  */

@@ -1858,6 +1858,31 @@ its receipts changed), `failed` or `stopped`. Run now in Settings claims the
 moment it was pressed. Each route emits a `scheduled_task.*` request event
 with the task id and the run's outcome, never the name, prompt or summary.
 
+**What a scheduled run reads (#1025, #1026, ADR 0031).** A task's `browser`
+flag gives its chat Playwright MCP. The window never says so: the admission
+that starts the turn (`checkScheduledStart`) answers with the flag from the
+task's record, and `AgentConversations` opens the conversation with the
+`playwright` server (`ConversationInput.playwright`) and the browser guide in
+its prompt, and keeps it for the chat's later turns (`browserChats`, in
+memory). A task's `capture` (`{ window, app?, launch? }`) names a desktop app
+whose window the run reads. Before it starts the chat, the window asks main
+over `ajour:capture-window` (`window-capture.cjs`): a locked screen
+(`powerMonitor`) fails it; on Windows a fixed PowerShell script, run through
+`execFile` with no shell and the match passed in environment variables, finds
+the window by title or program name and restores it when minimised; an app
+that has no window is started with `shell.openPath` only when the user picked
+it in main's own file dialog (`ajour:choose-capture-app`, kept in
+`capture-apps.json` in the user data folder), then waited for 20 s; and
+`desktopCapturer` captures that one window by its handle, never the screen.
+The image goes to the chat's first message as an attachment and nowhere
+else. `ajour:list-capture-windows` lists the open windows for the dialog's
+picker, Ajour's own left out. When a run ends, `lib/scheduled-run-notice.ts`
+shows a toast while the window shows, or asks main over `ajour:show-notice`
+for a system `Notification` while it is hidden; main pushes
+`ajour:notice-clicked` with the chat id when it is clicked, after showing the
+window. The `window_capture.*` and `notice.show` events record reasons,
+sizes and outcomes, never a title, path, image or the notice's text.
+
 **Automatic clean up (#864).** The local API doesn't know when a backlog item
 is finished, so the window starts each round: `lib/worktree-clean-up.ts` runs
 one at launch and one an hour (`WorktreeCleanUpScheduler` in the app shell),

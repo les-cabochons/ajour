@@ -20,7 +20,7 @@ import type {
   DeckAgentTask,
   PluginTaskRunRequest,
   ScheduledStart,
-  ScheduledStartRefusal,
+  ScheduledStartAdmission,
 } from "../../../../packages/shared/agent-runs.ts";
 import {
   agentTaskSettingFields,
@@ -119,7 +119,7 @@ interface RunnerStorage {
   admitScheduledStart(
     start: ScheduledStart,
     message: string,
-  ): Promise<ScheduledStartRefusal | undefined>;
+  ): Promise<ScheduledStartAdmission>;
 }
 
 interface RunnerPlugins {
@@ -285,6 +285,11 @@ export class AgentRunner {
       loginShellPath: options.loginShellPath,
       tempRoot: options.tempRoot,
       ajourMcpUrl: options.ajourMcpUrl,
+      browser: {
+        chromeInstalled: options.chromeInstalled,
+        playwright: options.playwright,
+        profileDirectory: options.profileDirectory,
+      },
       events: options.events,
       publish: options.publishTurnEvent ?? (() => undefined),
       admits: options.admitsTurn ?? (async () => false),

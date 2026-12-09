@@ -104,16 +104,19 @@ export function showToast(title: string) {
 
 /**
  * Shows a toast with one action button, such as "Answer". It stays until the
- * user acts on it or dismisses it, or for `timeout`. Returns a function that
- * closes it.
+ * user acts on it or dismisses it, or for `timeout`. A toast with the `id`
+ * of one still showing replaces it in place instead of stacking. Returns a
+ * function that closes it.
  */
 export function showActionToast({
+  id: given,
   title,
   description,
   actionLabel,
   onAction,
   timeout = 0,
 }: {
+  id?: string;
   title: string;
   /** A muted line under the title. Line breaks show as separate lines. */
   description?: string;
@@ -123,6 +126,7 @@ export function showActionToast({
   timeout?: number;
 }) {
   const id = toastManager.add({
+    id: given,
     title,
     description,
     timeout,

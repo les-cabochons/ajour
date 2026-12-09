@@ -62,6 +62,15 @@ export function scheduledTaskForAgent(task: ScheduledTask): AgentScheduledTask {
     timeZone: task.timeZone,
     schedule: describeSchedule(task),
     enabled: task.enabled,
+    browser: task.browser,
+    ...(task.capture
+      ? {
+          capture: {
+            window: task.capture.window,
+            ...(task.capture.app ? { app: task.capture.app } : {}),
+          },
+        }
+      : {}),
     createdBy: task.createdBy,
     ...(task.lastRun
       ? {
@@ -138,6 +147,8 @@ export function createApiAgentTools(options: ApiAgentToolsOptions) {
         time: input.time,
         days: dayNumbersOf(input.days),
         timeZone: input.timeZone ?? (options.timeZone ?? localTimeZone)(),
+        // Never `capture`: only Settings picks a window, and the app to start.
+        ...(input.browser ? { browser: true } : {}),
       });
       if (!parsed.success) {
         throw new ApiToolRefused(

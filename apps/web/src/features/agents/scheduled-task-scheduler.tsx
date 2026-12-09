@@ -1,5 +1,9 @@
 import { useEffect, useRef } from "react";
+import { openAgentPanel } from "@/features/agents/agent-bridge-state";
+import { useCloseSettings } from "@/features/settings/settings-link";
+import { setScheduledRunChatOpener } from "@/lib/scheduled-run-notice";
 import { tickScheduledTasks } from "@/lib/scheduled-tasks";
+import { openTimesheetChat } from "@/lib/timesheet-chats";
 
 /** How often the window looks for a due scheduled task. */
 export const SCHEDULED_TASK_POLL_MS = 30_000;
@@ -53,6 +57,33 @@ export function ScheduledTaskScheduler() {
       if (state.timeoutId !== undefined) window.clearTimeout(state.timeoutId);
     };
   }, []);
+
+  return null;
+}
+
+/**
+ * Opens a scheduled run's chat from its notice (#1026): the toast's Open
+ * chat, or a click on the system notification main sends back while the
+ * window was hidden. Mounted in the app shell beside the scheduler.
+ */
+export function ScheduledRunNotices() {
+  const closeSettings = useCloseSettings();
+
+  useEffect(() => {
+    const open = (chatId: string) => {
+      openTimesheetChat(chatId);
+      openAgentPanel();
+      void closeSettings();
+    };
+    const unset = setScheduledRunChatOpener(open);
+    const unsubscribe = window.ajourDesktop?.onNoticeClicked?.(({ chatId }) =>
+      open(chatId),
+    );
+    return () => {
+      unset();
+      unsubscribe?.();
+    };
+  }, [closeSettings]);
 
   return null;
 }
