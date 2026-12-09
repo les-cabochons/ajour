@@ -212,9 +212,10 @@ describe("list_commits' git reading", () => {
         gitFor: async (folder, wsl) =>
           folder.name === "anon"
             ? {
-                run: async () => ({
-                  code: 1,
-                  stdout: "",
+                // A repository, whose `git config` finds no email.
+                run: async (args: readonly string[]) => ({
+                  code: args[0] === "rev-parse" ? 0 : 1,
+                  stdout: args[0] === "rev-parse" ? ".git" : "",
                   stderr: "",
                   timedOut: false,
                 }),
@@ -275,7 +276,11 @@ describe("list_commits' git reading", () => {
       // The folder wasn't looked up on Windows, and git got the distribution.
       expect(answer.errors).toEqual([]);
       expect(made).toEqual([{ distro: "Ubuntu", path: "/home/me/repo" }]);
-      expect(calls.map((args) => args[0])).toEqual(["config", "log"]);
+      expect(calls.map((args) => args[0])).toEqual([
+        "rev-parse",
+        "config",
+        "log",
+      ]);
     } finally {
       Object.defineProperty(process, "platform", platform);
     }

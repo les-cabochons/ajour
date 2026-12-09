@@ -147,6 +147,15 @@ async function readFolder(
   }
   if (!git) return { error: "Git isn't installed on this computer." };
   try {
+    // A repository first: outside one, `git config` still reads the user's
+    // global email, or finds none, and either would hide what's wrong.
+    const repository = await git.run(
+      ["rev-parse", "--git-dir"],
+      options.timeoutMs,
+    );
+    if (repository.timedOut || repository.code !== 0) {
+      return { error: failureReason(repository) };
+    }
     const email = await git.run(
       ["config", "--get", "user.email"],
       options.timeoutMs,
