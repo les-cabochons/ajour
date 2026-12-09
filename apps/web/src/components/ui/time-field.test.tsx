@@ -72,6 +72,35 @@ describe("TimeField (#1045)", () => {
     expect(active()).toBe("18:00");
   });
 
+  it("keeps a typed time on Enter, closes the list and lets the form submit", () => {
+    const onSubmit = vi.fn((event: { preventDefault(): void }) =>
+      event.preventDefault(),
+    );
+    render(
+      <form onSubmit={onSubmit}>
+        <Host />
+      </form>,
+    );
+    fireEvent.focus(field());
+    fireEvent.change(field(), { target: { value: "7:45" } });
+
+    const enter = fireEvent.keyDown(field(), { key: "Enter" });
+
+    expect(enter).toBe(true);
+    expect(value()).toBe("7:45");
+    expect(list()).toBeNull();
+  });
+
+  it("picks the hovered time on Enter", () => {
+    render(<Host />);
+    fireEvent.focus(field());
+    fireEvent.mouseEnter(screen.getByRole("option", { name: "09:00" }));
+
+    fireEvent.keyDown(field(), { key: "Enter" });
+
+    expect(value()).toBe("09:00");
+  });
+
   it("picks a time with the mouse", () => {
     render(<Host />);
     fireEvent.focus(field());

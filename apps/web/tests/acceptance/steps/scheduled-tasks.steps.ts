@@ -1,5 +1,6 @@
 import { expect, type Page, type Route } from "@playwright/test";
 import { createBdd } from "playwright-bdd";
+import { timeOfDayIndex } from "../../../src/domain/time/time-of-day";
 
 const { Given, When, Then } = createBdd();
 const apiUrl = "http://127.0.0.1:8787";
@@ -145,6 +146,42 @@ When(
     await expect(dialog.getByLabel("Time")).toBeFocused();
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.type(time);
+    await page.keyboard.press("Enter");
+  },
+);
+
+When(
+  "I add the scheduled task {string} with the prompt {string} picking {string} from the time list",
+  async ({ page }, name: string, prompt: string, time: string) => {
+    await page.getByRole("button", { name: "Add scheduled task" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add scheduled task" });
+    await dialog.getByLabel("Name").fill(name);
+    await dialog.getByLabel("Prompt").fill(prompt);
+    // Focus opens the list on the task's time, inside the window (#1045).
+    await dialog.getByLabel("Time").focus();
+    const list = page.getByRole("listbox", { name: "Times" });
+    await expect(list).toBeVisible();
+    await expect(list.getByRole("option", { name: "18:00" })).toBeInViewport();
+    const box = (await list.boundingBox())!;
+    const viewport = page.viewportSize()!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+    expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+    // Escape closes the list and leaves the dialog open.
+    await page.keyboard.press("Escape");
+    await expect(list).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+    // An arrow opens the list again on 18:00, the next ones walk it, and
+    // Enter picks.
+    await page.keyboard.press("ArrowDown");
+    const steps = timeOfDayIndex(time) - timeOfDayIndex("18:00");
+    for (let step = 0; step < Math.abs(steps); step += 1) {
+      await page.keyboard.press(steps > 0 ? "ArrowDown" : "ArrowUp");
+    }
+    await page.keyboard.press("Enter");
+    await expect(list).toHaveCount(0);
+    await expect(dialog.getByLabel("Time")).toHaveValue(time);
+    // With the list closed, Enter saves.
     await page.keyboard.press("Enter");
   },
 );

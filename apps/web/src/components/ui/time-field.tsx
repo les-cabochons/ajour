@@ -48,6 +48,10 @@ export function TimeField({
   const listId = useId();
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
+  // Whether the active time was reached with the arrows or the mouse. Only
+  // then does Enter pick it: after typing, Enter keeps the typed time and
+  // submits the form, so "7:45" never becomes 07:30.
+  const [chosen, setChosen] = useState(false);
   // Opening centers the active time; moving through the list keeps it seen.
   const [reveal, setReveal] = useState<"center" | "nearest">("center");
   const layout = useAnchoredLayout(open, inputRef, listRef, {
@@ -64,6 +68,7 @@ export function TimeField({
     if (props.disabled || open) return;
     setReveal("center");
     setActive(timeOfDayIndex(value, stepMinutes));
+    setChosen(false);
     setOpen(true);
   }
 
@@ -74,11 +79,13 @@ export function TimeField({
   }
 
   function move(step: 1 | -1) {
-    setReveal("nearest");
     if (!open) {
       openList();
+      setChosen(true);
       return;
     }
+    setReveal("nearest");
+    setChosen(true);
     setActive((current) =>
       current < 0 ? 0 : Math.min(Math.max(current + step, 0), times.length - 1),
     );
@@ -90,9 +97,14 @@ export function TimeField({
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       move(event.key === "ArrowDown" ? 1 : -1);
-    } else if (event.key === "Enter" && open && active >= 0) {
-      event.preventDefault();
-      pick(active);
+    } else if (event.key === "Enter" && open) {
+      if (chosen && active >= 0) {
+        event.preventDefault();
+        pick(active);
+      } else {
+        // The typed time stays, and Enter goes on to the form.
+        setOpen(false);
+      }
     } else if (event.key === "Escape" && open) {
       // The list closes, not the dialog around it.
       event.preventDefault();
@@ -141,6 +153,7 @@ export function TimeField({
           onChange(text);
           setReveal("center");
           setActive(timeOfDayIndex(text, stepMinutes));
+          setChosen(false);
           setOpen(true);
         }}
         onKeyDown={handleKeyDown}
@@ -178,7 +191,10 @@ export function TimeField({
                     "searchable-select-option time-field-option",
                     index === active && "is-active",
                   )}
-                  onMouseEnter={() => setActive(index)}
+                  onMouseEnter={() => {
+                    setActive(index);
+                    setChosen(true);
+                  }}
                   onClick={() => pick(index)}
                 >
                   {time}
