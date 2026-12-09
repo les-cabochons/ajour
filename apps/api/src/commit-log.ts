@@ -162,12 +162,12 @@ async function readFolder(
       };
     }
     // Local branches only: the user's own work, without remote copies,
-    // tags or stash entries. `--since` reads the committer date, which a
-    // commit never has before its author date, so it only narrows the walk.
-    // There is no `--until`: a commit rebased or amended days after it was
-    // written still belongs to the day it was authored, so the walk goes up
-    // to now and the author dates are checked below. When newer commits fill
-    // the folder's cap first, the answer says it is truncated.
+    // tags or stash entries. Neither `--since` nor `--until`: both read the
+    // committer date, and a commit belongs to the day it was authored, which
+    // a rebase or an amend moves away from, either way, and a skewed clock
+    // can put after it. So the walk goes from now, newest first, up to the
+    // folder's cap, and the author dates are checked below. When the cap
+    // ends the walk, the answer says it is truncated.
     const log = await git.run(
       [
         "log",
@@ -177,7 +177,6 @@ async function readFolder(
         "--fixed-strings",
         "--regexp-ignore-case",
         `--author=${user}`,
-        `--since=${new Date(range.start).toISOString()}`,
         `--max-count=${options.perFolderMax}`,
         `--format=%H${FIELD}%aI${FIELD}%ae${FIELD}%S${FIELD}%s${RECORD}`,
       ],

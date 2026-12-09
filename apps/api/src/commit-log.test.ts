@@ -106,6 +106,38 @@ describe("list_commits' git reading", () => {
     expect(answer.truncated).toBe(true);
   });
 
+  it("finds a commit authored after git says it was committed", async () => {
+    const root = await repository();
+    await git(
+      root,
+      [
+        "-c",
+        `user.email=${EMAIL}`,
+        "-c",
+        "user.name=Someone",
+        "commit",
+        "--allow-empty",
+        "-q",
+        "-m",
+        "skewed clock",
+      ],
+      {
+        GIT_AUTHOR_DATE: "2026-03-10T09:00:00",
+        GIT_COMMITTER_DATE: "2026-03-09T09:00:00",
+      },
+    );
+
+    const answer = await listCommits([folderAt(root)], {
+      from: "2026-03-10",
+      to: "2026-03-10",
+    });
+
+    expect(answer.commits.map((entry) => entry.subject)).toEqual([
+      "skewed clock",
+    ]);
+    expect(answer.truncated).toBe(false);
+  });
+
   it("finds a commit on the day it was authored, though it was rebased days later", async () => {
     const root = await repository();
     await git(
