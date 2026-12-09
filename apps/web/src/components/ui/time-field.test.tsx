@@ -162,6 +162,20 @@ describe("TimeField (#1045)", () => {
     expect(screen.getByRole("dialog")).not.toBeNull();
   });
 
+  it("leaves a list the user scrolled or hovered where they left it", () => {
+    render(<Host />);
+    fireEvent.click(field());
+    const scrolled = vi.mocked(Element.prototype.scrollIntoView);
+    expect(scrolled).toHaveBeenLastCalledWith({ block: "center" });
+    scrolled.mockClear();
+
+    fireEvent.scroll(list()!);
+    fireEvent.mouseMove(screen.getByRole("option", { name: "08:00" }));
+
+    expect(active()).toBe("08:00");
+    expect(scrolled).not.toHaveBeenCalled();
+  });
+
   it("closes the list when the field loses the focus", () => {
     render(<Host />);
     fireEvent.click(field());

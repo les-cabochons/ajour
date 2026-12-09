@@ -86,14 +86,23 @@ export function useAnchoredLayout(
 
     update();
 
+    // The list scrolling through its own rows doesn't move it.
+    function updateOnScroll(event: Event) {
+      const list = listRef.current;
+      if (list && event.target instanceof Node && list.contains(event.target)) {
+        return;
+      }
+      update();
+    }
+
     const viewport = window.visualViewport;
     window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
+    window.addEventListener("scroll", updateOnScroll, true);
     viewport?.addEventListener("resize", update);
     viewport?.addEventListener("scroll", update);
     return () => {
       window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
+      window.removeEventListener("scroll", updateOnScroll, true);
       viewport?.removeEventListener("resize", update);
       viewport?.removeEventListener("scroll", update);
     };

@@ -54,21 +54,30 @@ export function TimeField({
   // Only then does Enter pick it: after typing, Enter keeps the typed time
   // and submits the form, so "7:45" never becomes 07:30.
   const [chosen, setChosen] = useState(false);
-  // Opening centers the active time; moving through the list keeps it seen.
-  const [reveal, setReveal] = useState<"center" | "nearest">("center");
+  // A request to bring the active time into view, served once: opening
+  // and typing center it, the arrows keep it in sight. A mouse move or the
+  // user's own scrolling asks for nothing, so the list stays where they
+  // left it.
+  const [reveal, setReveal] = useState<{
+    block: "center" | "nearest";
+  } | null>(null);
   const layout = useAnchoredLayout(open, inputRef, listRef, {
     minWidth: LIST_MIN_WIDTH_PX,
     remeasure: [times.length],
   });
+  const placed = layout !== null;
 
   useEffect(() => {
-    if (!open || !layout || active < 0) return;
-    optionRefs.current[active]?.scrollIntoView({ block: reveal });
-  }, [active, layout, open, reveal]);
+    if (!open || !placed || !reveal) return;
+    if (active >= 0) {
+      optionRefs.current[active]?.scrollIntoView({ block: reveal.block });
+    }
+    setReveal(null);
+  }, [active, open, placed, reveal]);
 
   function openList() {
     if (props.disabled || open) return;
-    setReveal("center");
+    setReveal({ block: "center" });
     setActive(timeOfDayIndex(value, stepMinutes));
     setChosen(false);
     setOpen(true);
@@ -86,7 +95,7 @@ export function TimeField({
       setChosen(true);
       return;
     }
-    setReveal("nearest");
+    setReveal({ block: "nearest" });
     setChosen(true);
     setActive((current) =>
       current < 0 ? 0 : Math.min(Math.max(current + step, 0), times.length - 1),
@@ -149,7 +158,7 @@ export function TimeField({
         onChange={(event) => {
           const text = event.target.value;
           onChange(text);
-          setReveal("center");
+          setReveal({ block: "center" });
           setActive(timeOfDayIndex(text, stepMinutes));
           setChosen(false);
           setOpen(true);
