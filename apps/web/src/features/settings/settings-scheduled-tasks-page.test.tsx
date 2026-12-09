@@ -327,6 +327,14 @@ it("says beside the time field why a typed time can't be saved", async () => {
   const dialog = await screen.findByRole("dialog", {
     name: "Add scheduled task",
   });
+  // The dialog's own first focus lands before the field is checked, so it
+  // can't move focus off the invalid field afterwards on a slow machine.
+  await waitFor(() =>
+    expect(
+      document.activeElement !== dialog &&
+        dialog.contains(document.activeElement),
+    ).toBe(true),
+  );
   fireEvent.change(within(dialog).getByLabelText("Name"), {
     target: { value: "Daily commits" },
   });
