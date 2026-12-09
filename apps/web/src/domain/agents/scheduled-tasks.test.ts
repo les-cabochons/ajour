@@ -430,6 +430,24 @@ describe("waitingRunVerdict", () => {
       }),
     ).toBe("drop");
   });
+
+  it("says a run whose desktop app changed since its claim changed (#1025)", () => {
+    const outlook = { window: "Calendar", app: "Outlook" };
+    const reads = { ...run, capture: outlook };
+    expect(waitingRunVerdict(reads, { ...going(true), capture: outlook })).toBe(
+      "start",
+    );
+    expect(
+      waitingRunVerdict(reads, {
+        ...going(true),
+        capture: { ...outlook, window: "Inbox" },
+      }),
+    ).toBe("changed");
+    expect(waitingRunVerdict(reads, going(true))).toBe("changed");
+    expect(waitingRunVerdict(run, { ...going(true), capture: outlook })).toBe(
+      "changed",
+    );
+  });
 });
 
 describe("the run limits", () => {
@@ -504,23 +522,35 @@ describe("the notice of how a run ended (#1026)", () => {
     expect(
       scheduledRunNotice("Daily commits", {
         outcome: "done",
+        chat: "chat-1",
         summary: "6 entries",
       }),
-    ).toEqual({ title: "Daily commits added 6 entries" });
+    ).toEqual({
+      title: "Daily commits added 6 entries",
+      chatId: "chat-1",
+      outcome: "done",
+    });
     expect(scheduledRunNotice("Daily commits", { outcome: "done" })).toEqual({
       title: "Daily commits is done",
+      outcome: "done",
     });
     expect(
       scheduledRunNotice("Meetings", {
         outcome: "failed",
         reason: "Your screen was locked",
       }),
-    ).toEqual({ title: "Meetings failed", body: "Your screen was locked" });
+    ).toEqual({
+      title: "Meetings failed",
+      body: "Your screen was locked",
+      outcome: "failed",
+    });
     expect(scheduledRunNotice("Meetings", { outcome: "failed" })).toEqual({
       title: "Meetings failed",
+      outcome: "failed",
     });
     expect(scheduledRunNotice("Meetings", { outcome: "stopped" })).toEqual({
       title: "Meetings stopped",
+      outcome: "stopped",
     });
   });
 });

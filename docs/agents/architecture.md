@@ -1863,17 +1863,23 @@ flag gives its chat Playwright MCP. The window never says so: the admission
 that starts the turn (`checkScheduledStart`) answers with the flag from the
 task's record, and `AgentConversations` opens the conversation with the
 `playwright` server (`ConversationInput.playwright`) and the browser guide in
-its prompt, and keeps it for the chat's later turns (`browserChats`, in
-memory). A task's `capture` (`{ window, app?, launch? }`) names a desktop app
-whose window the run reads. Before it starts the chat, the window asks main
-over `ajour:capture-window` (`window-capture.cjs`): a locked screen
-(`powerMonitor`) fails it; on Windows a fixed PowerShell script, run through
-`execFile` with no shell and the match passed in environment variables, finds
-the window by title or program name and restores it when minimised; an app
-that has no window is started with `shell.openPath` only when the user picked
-it in main's own file dialog (`ajour:choose-capture-app`, kept in
-`capture-apps.json` in the user data folder), then waited for 20 s; and
-`desktopCapturer` captures that one window by its handle, never the screen.
+its prompt; a later turn of the chat gets it while the record still has it on (in
+memory: `scheduledChats` maps each chat to its task, and each later turn
+reads the record's flag again through `storage.scheduledTaskBrowser`). A
+task's `capture` (`{ window, app?, launch? }`) names a desktop app whose
+window the run reads. Right before each try to start the chat, the window
+asks main over `ajour:capture-window` (`window-capture.cjs`), and the start
+names the capture it used (`scheduled.capture`), which the admission compares
+with the record (`sameScheduledCapture`): a locked screen (`powerMonitor`)
+fails it; on Windows a fixed PowerShell script, run through `execFile` with
+no shell and the match and Ajour's process ids passed in environment
+variables, finds the window by title or program name, falling back to the
+app's main window, and restores it when minimised; an app that has no window
+(or on macOS a minimised one) is opened with `shell.openPath` only when the
+user picked its path in main's own file dialog (`ajour:choose-capture-app`,
+kept in `capture-apps.json` in the user data folder), then polled for with
+`desktopCapturer` for 20 s; and `desktopCapturer` captures that one window by
+its handle, never the screen.
 The image goes to the chat's first message as an attachment and nowhere
 else. `ajour:list-capture-windows` lists the open windows for the dialog's
 picker, Ajour's own left out. When a run ends, `lib/scheduled-run-notice.ts`

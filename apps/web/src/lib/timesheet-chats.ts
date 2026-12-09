@@ -36,7 +36,7 @@ import {
   cancelAgentTurn,
   startTimesheetChat,
 } from "@/lib/app-api";
-import { encodeChatImage } from "@/lib/chat-image-encode";
+import { base64Blob, encodeChatImage } from "@/lib/chat-image-encode";
 
 /*
  * The agent panel's chats about the timesheet (see "Agent panel" in
@@ -556,8 +556,7 @@ export interface ScheduledChatStart {
 
 /** An image the chat shows under its message, from the bytes it sent. */
 function imageUrl(image: TimesheetChatImage): string {
-  const bytes = Uint8Array.from(atob(image.data), (char) => char.charCodeAt(0));
-  return URL.createObjectURL(new Blob([bytes], { type: image.mediaType }));
+  return URL.createObjectURL(base64Blob(image.data, image.mediaType));
 }
 
 /**

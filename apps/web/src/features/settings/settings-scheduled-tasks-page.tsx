@@ -58,6 +58,7 @@ import {
 } from "@/lib/scheduled-tasks";
 import { openTimesheetChat, useTimesheetChats } from "@/lib/timesheet-chats";
 import { useNow } from "@/lib/use-now";
+import { hasWindowCapture } from "@/lib/window-capture";
 import { ScheduledTaskDialog } from "./scheduled-task-dialog";
 
 const errorText = (error: unknown) =>
@@ -289,7 +290,10 @@ export function SettingsScheduledTasksPage() {
             </EmptyHeader>
             {/* Starters fill the Add dialog, to change before saving (#1025). */}
             <EmptyContent className="flex-row flex-wrap">
-              {SCHEDULED_TASK_STARTERS.map((starter) => (
+              {SCHEDULED_TASK_STARTERS.filter(
+                // Only the desktop app reads a desktop app (ADR 0031).
+                (starter) => !starter.draft.capture || hasWindowCapture(),
+              ).map((starter) => (
                 <Button
                   key={starter.id}
                   variant="outline"

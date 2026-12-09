@@ -104,19 +104,16 @@ export function showToast(title: string) {
 
 /**
  * Shows a toast with one action button, such as "Answer". It stays until the
- * user acts on it or dismisses it, or for `timeout`. A toast with the `id`
- * of one still showing replaces it in place instead of stacking. Returns a
- * function that closes it.
+ * user acts on it or dismisses it, or for `timeout`. Returns a function that
+ * closes it.
  */
 export function showActionToast({
-  id: given,
   title,
   description,
   actionLabel,
   onAction,
   timeout = 0,
 }: {
-  id?: string;
   title: string;
   /** A muted line under the title. Line breaks show as separate lines. */
   description?: string;
@@ -126,7 +123,6 @@ export function showActionToast({
   timeout?: number;
 }) {
   const id = toastManager.add({
-    id: given,
     title,
     description,
     timeout,
@@ -148,6 +144,7 @@ export function showActionToast({
  * automatic backlog sync. It stays until the user dismisses it. A toast with
  * the `id` of one still showing replaces its text in place instead of
  * stacking a new toast; once dismissed, the same `id` shows a new one.
+ * Returns a function that closes it.
  */
 export function showErrorToast({
   id,
@@ -159,7 +156,7 @@ export function showErrorToast({
   /** Line breaks show as separate lines. */
   description?: string;
 }) {
-  toastManager.add({
+  const shown = toastManager.add({
     id,
     title,
     description,
@@ -167,6 +164,7 @@ export function showErrorToast({
     timeout: 0,
     priority: "high",
   });
+  return () => toastManager.close(shown);
 }
 
 /** True when keys typed in `target` edit text, so Cmd+Z belongs to the field. */

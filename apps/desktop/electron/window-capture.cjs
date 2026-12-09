@@ -101,11 +101,14 @@ const windowLabel = (/** @type {{ window: string, app?: string }} */ request) =>
 /**
  * Finds the window on Windows, also when minimised, and restores it: the
  * first process whose main window's title holds the words, and the app's
- * name when set, in its title or as its program's name. It answers the
- * window's handle and size in pixels, or `{}`. The words come in the
- * environment, never in the script, so nothing the user typed runs.
+ * name when set, in its title or as its program's name; with none, the
+ * main window of the app's program, such as Outlook showing its mail.
+ * Ajour's own processes are skipped. It answers the window's handle and
+ * size in pixels, or `{}`. The words come in the environment, never in the
+ * script, so nothing the user typed runs.
  */
 const RESTORE_WINDOW_SCRIPT = `$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -120,12 +123,20 @@ public static class AjourWindows {
 [void][AjourWindows]::SetProcessDPIAware()
 $words = [string]$env:AJOUR_CAPTURE_WINDOW
 $app = [string]$env:AJOUR_CAPTURE_APP
+$skip = @(([string]$env:AJOUR_CAPTURE_SKIP).Split(',', [StringSplitOptions]::RemoveEmptyEntries) | ForEach-Object { [int]$_ })
 $ignoreCase = [StringComparison]::OrdinalIgnoreCase
-$found = Get-Process | Where-Object {
-  $_.MainWindowHandle -ne [IntPtr]::Zero -and
+$windows = @(Get-Process | Where-Object {
+  $_.MainWindowHandle -ne [IntPtr]::Zero -and $skip -notcontains $_.Id
+})
+$found = $windows | Where-Object {
   $_.MainWindowTitle.IndexOf($words, $ignoreCase) -ge 0 -and
   ($app -eq '' -or $_.MainWindowTitle.IndexOf($app, $ignoreCase) -ge 0 -or $_.ProcessName.IndexOf($app, $ignoreCase) -ge 0)
 } | Select-Object -First 1
+if ($null -eq $found -and $app -ne '') {
+  $found = $windows | Where-Object {
+    $_.ProcessName.IndexOf($app, $ignoreCase) -ge 0 -or $_.MainWindowTitle.IndexOf($app, $ignoreCase) -ge 0
+  } | Select-Object -First 1
+}
 if ($null -eq $found) { '{}'; exit 0 }
 $handle = $found.MainWindowHandle
 $restored = $false
@@ -144,8 +155,9 @@ $rect = New-Object AjourWindows+Rect
  * words only in the environment.
  * @param {{ window: string, app?: string }} request
  * @param {Record<string, string | undefined>} env
+ * @param {readonly number[]} [skip] Ajour's own process ids.
  */
-function restoreWindowCommand(request, env) {
+function restoreWindowCommand(request, env, skip = []) {
   return {
     file: "powershell.exe",
     args: [
@@ -161,6 +173,7 @@ function restoreWindowCommand(request, env) {
         ...env,
         AJOUR_CAPTURE_WINDOW: request.window,
         AJOUR_CAPTURE_APP: request.app ?? "",
+        AJOUR_CAPTURE_SKIP: skip.join(","),
       },
       windowsHide: true,
       shell: false,
@@ -205,6 +218,7 @@ function captureSize(window, display) {
  *   idleState: () => string,
  *   display: () => { width: number, height: number, scaleFactor: number },
  *   ownSourceIds: () => string[],
+ *   ownProcessIds: () => number[],
  *   readAllowedApps: () => Promise<string[]>,
  *   writeAllowedApps: (apps: string[]) => Promise<void>,
  *   showOpenDialog: (options: object) => Promise<{ canceled: boolean, filePaths: string[] }>,
@@ -247,59 +261,81 @@ function createWindowCapture(deps) {
   }
 
   /**
-   * Finds the window and brings it up when it is minimised: on Windows
-   * through the fixed PowerShell script, which also finds a minimised
-   * window; on macOS by activating its app; elsewhere among the windows
-   * shown. Undefined when none matches.
-   * @param {{ window: string, app?: string, launch?: string }} request
-   * @returns {Promise<{ handle?: number, width?: number, height?: number, restored: boolean } | undefined>}
+   * The window `request` names among `list`, which gives each window's
+   * name only: its title, or its app's name when it has no title (macOS).
+   * One whose title holds the words and the app's name first. Outside
+   * Windows, where a title seldom holds its app's name, then one whose
+   * title holds the words. Last, one whose name holds the app's, such as
+   * Outlook on its mail: the starter's prompt has the agent add nothing
+   * then.
+   * @template {{ name: string }} T
+   * @param {T[]} list
+   * @param {{ window: string, app?: string }} request
    */
-  async function locate(request) {
-    if (deps.platform === "win32") {
-      const command = restoreWindowCommand(request, deps.env ?? process.env);
-      try {
-        const { stdout } = await deps.execFile(
-          command.file,
-          command.args,
-          command.options,
-        );
-        const found = JSON.parse(stdout.trim() || "{}");
-        if (typeof found.handle === "number") {
-          return {
-            handle: found.handle,
-            width: found.width,
-            height: found.height,
-            restored: found.restored === true,
-          };
-        }
-      } catch {
-        // PowerShell couldn't run.
-      }
-      // Not a program's main window, or no PowerShell: look among the
-      // windows shown.
-    }
-    const shown = (await sources({ width: 0, height: 0 })).find((source) =>
-      windowMatches({ title: source.name }, request),
+  function pick(list, request) {
+    const app = request.app;
+    return (
+      list.find((one) => windowMatches({ title: one.name }, request)) ??
+      (app && deps.platform !== "win32"
+        ? list.find((one) => holds(one.name, request.window))
+        : undefined) ??
+      (app ? list.find((one) => holds(one.name, app)) : undefined)
     );
-    if (!shown) return undefined;
-    if (deps.platform === "darwin" && (request.launch || request.app)) {
-      // Brings the app forward, and its window with it.
-      await deps
-        .execFile(
-          "open",
-          request.launch ? [request.launch] : ["-a", request.app ?? ""],
-          { shell: false },
-        )
-        .catch(() => undefined);
-      return { restored: true };
-    }
-    return { restored: false };
   }
 
-  /** Starts the app the user picked, and waits up to 20 s for its window. */
-  async function launch(
-    /** @type {{ window: string, app?: string, launch?: string }} */ request,
-  ) {
+  /**
+   * On Windows, finds the window through the fixed PowerShell script, also
+   * when minimised, and restores it. Undefined elsewhere, when none
+   * matches, or when PowerShell couldn't run.
+   * @param {{ window: string, app?: string }} request
+   * @returns {Promise<{ handle: number, width?: number, height?: number, restored: boolean } | undefined>}
+   */
+  async function restoreOnWindows(request) {
+    if (deps.platform !== "win32") return undefined;
+    const command = restoreWindowCommand(
+      request,
+      deps.env ?? process.env,
+      deps.ownProcessIds(),
+    );
+    try {
+      const { stdout } = await deps.execFile(
+        command.file,
+        command.args,
+        command.options,
+      );
+      const found = JSON.parse(stdout.trim() || "{}");
+      if (typeof found.handle !== "number") return undefined;
+      return {
+        handle: found.handle,
+        width: found.width,
+        height: found.height,
+        restored: found.restored === true,
+      };
+    } catch {
+      // PowerShell couldn't run: the windows shown still answer.
+      return undefined;
+    }
+  }
+
+  /**
+   * The window among those shown now. Undefined when none matches.
+   * @param {{ window: string, app?: string }} request
+   * @returns {Promise<{ sourceId: string, restored: boolean } | undefined>}
+   */
+  async function findShown(request) {
+    const shown = pick(await sources({ width: 0, height: 0 }), request);
+    return shown ? { sourceId: shown.id, restored: false } : undefined;
+  }
+
+  /**
+   * Starts the app the user picked, or on macOS opens it again, which
+   * brings back a minimised window, and waits up to 20 s for its window.
+   * The wait polls the windows shown only; on Windows, the script runs
+   * once more to restore the window found. Only a path the user picked in
+   * main's own dialog is ever started.
+   * @param {{ window: string, app?: string, launch?: string }} request
+   */
+  async function launch(request) {
     const target = /** @type {string} */ (request.launch);
     if (!(await deps.readAllowedApps()).includes(target)) {
       throw new WindowCaptureError(
@@ -315,13 +351,25 @@ function createWindowCapture(deps) {
       );
     }
     const deadline = now() + LAUNCH_WAIT_MS;
-    while (now() < deadline) {
+    for (;;) {
       await sleep(LAUNCH_POLL_MS);
-      const found = await locate(request);
-      if (found) return found;
+      const shown = await findShown(request);
+      if (shown) return (await restoreOnWindows(request)) ?? shown;
+      if (now() >= deadline) return undefined;
     }
-    return undefined;
   }
+
+  /** Why no window matched, as the task's row says it. */
+  const notFound = (
+    /** @type {{ window: string, app?: string, launch?: string }} */ request,
+  ) =>
+    new WindowCaptureError(
+      "not_found",
+      deps.platform === "darwin" && !request.launch
+        ? // macOS lists no minimised window: only opening its app brings it back.
+          `Couldn't find ${windowLabel(request)}'s window. If it's minimised, set Start it with so Ajour can bring it back`
+        : `Couldn't find ${windowLabel(request)}'s window`,
+    );
 
   return {
     /** The lock screen's events, which some systems report better. */
@@ -345,13 +393,12 @@ function createWindowCapture(deps) {
     },
 
     /**
-     * The system's file dialog to pick the app a capture starts. Main
-     * keeps what the user picked, and starts only such an app.
-     * @param {unknown} owner
+     * The system's file dialog to pick the app a capture starts, over
+     * Ajour's window. Main keeps what the user picked, and starts only
+     * such an app.
      */
-    async chooseApp(owner) {
+    async chooseApp() {
       const selected = await deps.showOpenDialog({
-        owner,
         title: "Choose the app to start",
         properties: ["openFile"],
         filters:
@@ -383,18 +430,15 @@ function createWindowCapture(deps) {
       if (locked()) {
         throw new WindowCaptureError("locked", "Your screen was locked");
       }
-      let found = await locate(request);
+      /** @type {{ handle?: number, sourceId?: string, width?: number, height?: number, restored: boolean } | undefined} */
+      let found =
+        (await restoreOnWindows(request)) ?? (await findShown(request));
       let launched = false;
       if (!found && request.launch) {
         found = await launch(request);
         launched = true;
       }
-      if (!found) {
-        throw new WindowCaptureError(
-          "not_found",
-          `Couldn't find ${windowLabel(request)}'s window`,
-        );
-      }
+      if (!found) throw notFound(request);
       // A window brought up or started needs a moment to draw.
       await sleep(SETTLE_MS);
       if (locked()) {
@@ -402,17 +446,16 @@ function createWindowCapture(deps) {
       }
       const size = captureSize(found, deps.display());
       const windows = await sources(size);
+      const { handle, sourceId } = found;
       const source =
-        (found.handle !== undefined
-          ? windows.find((one) => one.id.startsWith(`window:${found.handle}:`))
+        (handle !== undefined
+          ? windows.find((one) => one.id.startsWith(`window:${handle}:`))
           : undefined) ??
-        windows.find((one) => windowMatches({ title: one.name }, request));
-      if (!source || source.thumbnail.isEmpty()) {
-        throw new WindowCaptureError(
-          "not_found",
-          `Couldn't find ${windowLabel(request)}'s window`,
-        );
-      }
+        (sourceId !== undefined
+          ? windows.find((one) => one.id === sourceId)
+          : undefined) ??
+        pick(windows, request);
+      if (!source || source.thumbnail.isEmpty()) throw notFound(request);
       const { width, height } = source.thumbnail.getSize();
       return {
         image: source.thumbnail.toDataURL(),

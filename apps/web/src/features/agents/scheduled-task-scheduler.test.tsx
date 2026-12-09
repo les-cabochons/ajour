@@ -29,6 +29,7 @@ import {
   TIMESHEET_CHATS_STORAGE_KEY,
 } from "@/lib/timesheet-chats";
 import { chatGoing } from "@/domain/agents/timesheet-chat";
+import { noticeScheduledRun } from "@/lib/scheduled-run-notice";
 import { installDomShims } from "@/test-support/dom";
 import {
   ScheduledTaskScheduler,
@@ -54,8 +55,15 @@ vi.mock("@/lib/app-api", async (importOriginal) => ({
   chatTurnGoing: vi.fn(),
 }));
 
+// The notice of how a run ended: its toasts are tested on their own.
+vi.mock("@/lib/scheduled-run-notice", () => ({
+  noticeScheduledRun: vi.fn(),
+  setScheduledRunChatOpener: vi.fn(() => () => undefined),
+}));
+
 // jsdom draws no image: the capture's encoding is the pasted image's own.
-vi.mock("@/lib/chat-image-encode", () => ({
+vi.mock("@/lib/chat-image-encode", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/chat-image-encode")>()),
   encodeChatImage: vi.fn(async (blob: Blob) => ({
     mediaType: "image/png",
     data: btoa(`encoded-${blob.size}`),
@@ -217,6 +225,11 @@ it("runs a task at its time as a chat Ajour starts, without opening it, and reco
       summary: "6 entries",
     }),
   );
+  expect(noticeScheduledRun).toHaveBeenCalledWith("Daily commits", {
+    outcome: "done",
+    chat: chatId,
+    summary: "6 entries",
+  });
   // Once a day: the next tick runs nothing more.
   vi.setSystemTime(FRIDAY_SIX + 2 * MINUTE);
   await tickScheduledTasks();
@@ -320,6 +333,8 @@ it("ends a run as stopped, without starting it, when its task is turned off whil
   });
   expect(kept[0]!.lastRun).toMatchObject({ outcome: "stopped" });
   expect(getTimesheetChats().chats).toEqual([]);
+  // A run that never started its chat has nothing to tell.
+  expect(noticeScheduledRun).not.toHaveBeenCalled();
 });
 
 it("starts nothing for a waiting run whose task was removed", async () => {
@@ -563,8 +578,12 @@ describe("a task that reads a desktop app (#1025)", () => {
     expect(Object.values(sentImages)).toEqual([["blob:capture"]]);
   });
 
-  it("captures once while the agent is busy, and sends that capture once it is free", async () => {
-    const captureWindow = desktop({ image: PNG });
+  it("captures again right before each try while the agent is busy, with the claim's settings, and names them in the start", async () => {
+    let shots = 0;
+    const captureWindow = vi.fn(async () => ({
+      image: `data:image/png;base64,${btoa(`shot ${++shots}`)}`,
+    }));
+    window.ajourDesktop = { captureWindow };
     apiKeeps(task({ capture: OUTLOOK }));
     vi.mocked(api.startTimesheetChat).mockRejectedValueOnce(
       new api.AppApiError("Another agent turn or run is going.", 409),
@@ -574,10 +593,36 @@ describe("a task that reads a desktop app (#1025)", () => {
     vi.setSystemTime(FRIDAY_SIX + 2 * MINUTE);
     await tickScheduledTasks();
 
-    expect(captureWindow).toHaveBeenCalledTimes(1);
+    expect(captureWindow).toHaveBeenCalledTimes(2);
     expect(api.startTimesheetChat).toHaveBeenLastCalledWith(
-      expect.objectContaining({ images: [expect.any(Object)] }),
+      expect.objectContaining({
+        // The second shot: "shot 2" is 6 bytes.
+        images: [{ mediaType: "image/png", data: btoa("encoded-6") }],
+        scheduled: expect.objectContaining({ capture: OUTLOOK }),
+      }),
     );
+  });
+
+  it("stops a waiting run whose desktop app changed since its claim, capturing nothing more and telling nothing", async () => {
+    const captureWindow = desktop({ image: PNG });
+    apiKeeps(task({ capture: OUTLOOK }));
+    vi.mocked(api.startTimesheetChat).mockRejectedValueOnce(
+      new api.AppApiError("Another agent turn or run is going.", 409),
+    );
+    await tickScheduledTasks();
+
+    kept[0]!.capture = { window: "Inbox", app: "Outlook" };
+    vi.setSystemTime(FRIDAY_SIX + 2 * MINUTE);
+    await tickScheduledTasks();
+
+    expect(captureWindow).toHaveBeenCalledTimes(1);
+    expect(api.startTimesheetChat).toHaveBeenCalledTimes(1);
+    expect(api.endScheduledRun).toHaveBeenCalledWith("daily", {
+      occurrence: new Date(FRIDAY_SIX).toISOString(),
+      outcome: "stopped",
+      reason: "Changed before it started",
+    });
+    expect(noticeScheduledRun).not.toHaveBeenCalled();
   });
 
   it("ends the run as failed with the capture's reason, and starts no chat, when the screen is locked", async () => {
@@ -596,6 +641,10 @@ describe("a task that reads a desktop app (#1025)", () => {
     expect(api.startTimesheetChat).not.toHaveBeenCalled();
     expect(getTimesheetChats().chats).toEqual([]);
     expect(holdsScheduledRun("daily")).toBe(false);
+    expect(noticeScheduledRun).toHaveBeenCalledWith("Daily commits", {
+      outcome: "failed",
+      reason: "Your screen was locked",
+    });
   });
 
   it("fails the run when Ajour runs without the desktop app's capture", async () => {

@@ -108,6 +108,22 @@ export const scheduledTaskCaptureSchema = z
   .strict();
 export type ScheduledTaskCapture = z.infer<typeof scheduledTaskCaptureSchema>;
 
+/**
+ * Whether two captures read the same window: an edit of the window's words,
+ * the app or the app to start makes a run's claim stale, as a prompt's does.
+ */
+export function sameScheduledCapture(
+  left: Partial<ScheduledTaskCapture> | undefined,
+  right: Partial<ScheduledTaskCapture> | undefined,
+): boolean {
+  if (!left || !right) return !left && !right;
+  return (
+    left.window === right.window &&
+    left.app === right.app &&
+    left.launch === right.launch
+  );
+}
+
 export const scheduledTaskSchema = z.object({
   id: z.string().min(1).max(64),
   name: z

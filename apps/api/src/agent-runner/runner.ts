@@ -120,6 +120,7 @@ interface RunnerStorage {
     start: ScheduledStart,
     message: string,
   ): Promise<ScheduledStartAdmission>;
+  scheduledTaskBrowser(taskId: string): Promise<boolean>;
 }
 
 interface RunnerPlugins {

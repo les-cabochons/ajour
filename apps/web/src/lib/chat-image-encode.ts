@@ -26,6 +26,15 @@ async function base64Of(blob: Blob): Promise<string> {
   return btoa(binary);
 }
 
+/**
+ * The image whose base64 bytes are `data`, decoded here: the page's CSP may
+ * refuse to fetch a data URL. Throws when `data` isn't base64.
+ */
+export function base64Blob(data: string, mediaType: string): Blob {
+  const bytes = Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
+  return new Blob([bytes], { type: mediaType });
+}
+
 function draw(bitmap: ImageBitmap, width: number, height: number) {
   if (typeof OffscreenCanvas !== "undefined") {
     const canvas = new OffscreenCanvas(width, height);

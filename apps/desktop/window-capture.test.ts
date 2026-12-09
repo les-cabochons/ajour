@@ -52,10 +52,15 @@ function harness({
   idle = "active",
   allowed = [] as string[],
   openFailure = "",
+  afterPolls = 1,
 } = {}) {
   let clock = 0;
   let launched = false;
-  const getSources = vi.fn(async () => (launched ? afterLaunch : windows));
+  let polls = 0;
+  const getSources = vi.fn(async () => {
+    if (launched) polls += 1;
+    return launched && polls >= afterPolls ? afterLaunch : windows;
+  });
   const execFile = vi.fn(async () => ({
     stdout: typeof script === "function" ? script() : script,
   }));
@@ -72,6 +77,7 @@ function harness({
     idleState: () => idle,
     display: () => ({ width: 1920, height: 1080, scaleFactor: 1.5 }),
     ownSourceIds: () => ["window:1:0"],
+    ownProcessIds: () => [100, 101],
     readAllowedApps: async () => allowed,
     writeAllowedApps,
     showOpenDialog: async () => ({ canceled: false, filePaths: [OUTLOOK] }),
@@ -81,7 +87,14 @@ function harness({
     },
     now: () => clock,
   });
-  return { capture, getSources, execFile, openPath, writeAllowedApps };
+  return {
+    capture,
+    getSources,
+    execFile,
+    openPath,
+    writeAllowedApps,
+    elapsed: () => clock,
+  };
 }
 
 describe("what the window asks", () => {
@@ -172,6 +185,41 @@ describe("the PowerShell that restores a minimised window", () => {
     expect(RESTORE_WINDOW_SCRIPT).toContain("ShowWindow($handle, 9)");
     expect(RESTORE_WINDOW_SCRIPT).not.toMatch(/SendInput|mouse_event|keybd/i);
   });
+
+  it("skips Ajour's own processes, and falls back to the app's main window when no title holds the words", () => {
+    const command = restoreWindowCommand(
+      { window: "Calendar", app: "Outlook" },
+      {},
+      [100, 101],
+    );
+    expect(command.options.env.AJOUR_CAPTURE_SKIP).toBe("100,101");
+    expect(RESTORE_WINDOW_SCRIPT).toContain("$skip -notcontains $_.Id");
+    expect(RESTORE_WINDOW_SCRIPT).toMatch(
+      /if \(\$null -eq \$found -and \$app -ne ''\)/,
+    );
+  });
+
+  it.runIf(process.platform === "win32")(
+    "runs on Windows, and answers nothing when no window matches",
+    { timeout: 60_000 },
+    async () => {
+      const { execFile } = await import("node:child_process");
+      const command = restoreWindowCommand(
+        { window: "no window holds this 6f1f4fe0", app: "nor this 2d1a6ce3" },
+        process.env,
+        [process.pid],
+      );
+      const stdout = await new Promise<string>((resolve, reject) =>
+        execFile(
+          command.file,
+          command.args,
+          { ...command.options, timeout: 55_000 },
+          (error, out) => (error ? reject(error) : resolve(String(out))),
+        ),
+      );
+      expect(JSON.parse(stdout.trim())).toEqual({});
+    },
+  );
 });
 
 describe("the capture's size", () => {
@@ -246,15 +294,16 @@ describe("a capture", () => {
     ).rejects.toBeInstanceOf(WindowCaptureError);
   });
 
-  it("starts the app the user picked when no window matches, and waits for its window", async () => {
+  it("starts the app the user picked when no window matches, waits for its window among the shown ones, and runs PowerShell once more to restore it", async () => {
     let looks = 0;
-    const { capture, openPath } = harness({
+    const { capture, openPath, execFile } = harness({
       allowed: [OUTLOOK],
       script: () =>
-        ++looks < 4
+        ++looks < 2
           ? "{}"
           : JSON.stringify({ handle: 9, width: 900, height: 600 }),
       afterLaunch: [source("window:9:0", "Calendar - Outlook")],
+      afterPolls: 4,
     });
 
     const result = await capture.capture({
@@ -264,17 +313,71 @@ describe("a capture", () => {
     });
 
     expect(openPath).toHaveBeenCalledWith(OUTLOOK);
-    expect(result).toMatchObject({ launched: true, image: expect.any(String) });
+    expect(result).toMatchObject({
+      launched: true,
+      image: "data:image/png;base64,window:9:0",
+    });
+    // Once to look before starting it, once to restore what it showed: the
+    // wait itself polls the window list only.
+    expect(execFile).toHaveBeenCalledTimes(2);
   });
 
-  it("gives up 20 seconds after starting the app", async () => {
-    const { capture } = harness({ allowed: [OUTLOOK] });
+  it("gives up 20 seconds after starting the app, without PowerShell on each poll", async () => {
+    const { capture, execFile, elapsed } = harness({ allowed: [OUTLOOK] });
     await expect(
       capture.capture({ window: "Calendar", app: "Outlook", launch: OUTLOOK }),
     ).rejects.toMatchObject({
       reason: "not_found",
       message: "Couldn't find Outlook's window",
     });
+    expect(execFile).toHaveBeenCalledTimes(1);
+    expect(elapsed()).toBeLessThanOrEqual(20_000);
+    expect(elapsed()).toBeGreaterThanOrEqual(19_000);
+  });
+
+  it("falls back to the app's window when no title holds the words, as Outlook on its mail", async () => {
+    const { capture } = harness({
+      platform: "linux",
+      windows: [
+        source("window:3:0", "Notes"),
+        source("window:4:0", "Inbox - alex@acme.com - Outlook"),
+      ],
+    });
+    expect(
+      (await capture.capture({ window: "Calendar", app: "Outlook" })).image,
+    ).toBe("data:image/png;base64,window:4:0");
+
+    const both = harness({
+      platform: "linux",
+      windows: [
+        source("window:4:0", "Inbox - Outlook"),
+        source("window:5:0", "Calendar - Outlook"),
+      ],
+    });
+    expect(
+      (await both.capture.capture({ window: "Calendar", app: "Outlook" }))
+        .image,
+    ).toBe("data:image/png;base64,window:5:0");
+  });
+
+  it("outside Windows, where a title seldom names its app, takes the title's words before the app's other window", async () => {
+    const { capture } = harness({
+      platform: "darwin",
+      windows: [
+        source("window:4:0", "Microsoft Outlook"),
+        source("window:5:0", "Calendar"),
+      ],
+    });
+    expect(
+      (await capture.capture({ window: "Calendar", app: "Microsoft Outlook" }))
+        .image,
+    ).toBe("data:image/png;base64,window:5:0");
+
+    // Windows names the program: a title alone isn't the app's window.
+    const windows = harness({ windows: [source("window:5:0", "Calendar")] });
+    await expect(
+      windows.capture.capture({ window: "Calendar", app: "Outlook" }),
+    ).rejects.toMatchObject({ reason: "not_found" });
   });
 
   it("starts no app the user didn't pick on this computer", async () => {
@@ -315,7 +418,74 @@ describe("a capture", () => {
       ],
     });
     expect(await capture.listWindows()).toEqual([{ title: "Calendar" }]);
-    expect(await capture.chooseApp(undefined)).toBe(OUTLOOK);
+    expect(await capture.chooseApp()).toBe(OUTLOOK);
     expect(writeAllowedApps).toHaveBeenCalledWith([OUTLOOK]);
+  });
+});
+
+describe("what main starts or opens (ADR 0031)", () => {
+  const MAC_OUTLOOK = "/Applications/Microsoft Outlook.app";
+
+  it("on macOS, opens an app the user picked to bring its window back, and waits for it", async () => {
+    const { capture, openPath, execFile } = harness({
+      platform: "darwin",
+      allowed: [MAC_OUTLOOK],
+      afterLaunch: [source("window:8:0", "Calendar")],
+      afterPolls: 2,
+    });
+
+    const result = await capture.capture({
+      window: "Calendar",
+      app: "Microsoft Outlook",
+      launch: MAC_OUTLOOK,
+    });
+
+    expect(openPath).toHaveBeenCalledWith(MAC_OUTLOOK);
+    expect(execFile).not.toHaveBeenCalled();
+    expect(result.image).toBe("data:image/png;base64,window:8:0");
+  });
+
+  it("never opens a path the user didn't pick, on any system", async () => {
+    for (const platform of ["darwin", "win32", "linux"] as const) {
+      const { capture, openPath, execFile } = harness({
+        platform,
+        allowed: ["/Applications/Calculator.app"],
+      });
+      await expect(
+        capture.capture({
+          window: "Calendar",
+          app: "Microsoft Outlook",
+          launch: MAC_OUTLOOK,
+        }),
+      ).rejects.toMatchObject({ reason: "launch_refused" });
+      expect(openPath).not.toHaveBeenCalled();
+      expect(
+        execFile.mock.calls.filter(([file]) => file !== "powershell.exe"),
+      ).toEqual([]);
+    }
+  });
+
+  it("on macOS, never opens an app by the name the task holds, found or not", async () => {
+    const shown = harness({
+      platform: "darwin",
+      windows: [source("window:8:0", "Calendar - Microsoft Outlook")],
+    });
+    await shown.capture.capture({
+      window: "Calendar",
+      app: "Microsoft Outlook",
+    });
+    expect(shown.execFile).not.toHaveBeenCalled();
+    expect(shown.openPath).not.toHaveBeenCalled();
+
+    const missing = harness({ platform: "darwin" });
+    await expect(
+      missing.capture.capture({ window: "Calendar", app: "Microsoft Outlook" }),
+    ).rejects.toMatchObject({
+      reason: "not_found",
+      message:
+        "Couldn't find Microsoft Outlook's window. If it's minimised, set Start it with so Ajour can bring it back",
+    });
+    expect(missing.execFile).not.toHaveBeenCalled();
+    expect(missing.openPath).not.toHaveBeenCalled();
   });
 });

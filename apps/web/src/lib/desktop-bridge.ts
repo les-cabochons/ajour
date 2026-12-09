@@ -1,6 +1,7 @@
 import type { DeckClone, DeckCloneSource } from "@ajour/shared/deck";
 import type { RepositoryFolder } from "@ajour/shared/repository-folders";
 import type { ScheduledTaskCapture } from "@ajour/shared/scheduled-tasks";
+import type { SystemNotice } from "@/domain/agents/scheduled-tasks";
 import type {
   CatalogPluginDownloadResponse,
   PluginInstallResponse,
@@ -698,12 +699,7 @@ declare global {
        * False when the system has none.
        */
       showNotice?: (
-        notice: {
-          title: string;
-          body?: string;
-          chatId?: string;
-          outcome: "done" | "failed" | "stopped";
-        },
+        notice: SystemNotice,
         trace?: TraceCarrier,
       ) => Promise<boolean>;
       /** Runs `callback` with the chat of each notice the user clicked. */

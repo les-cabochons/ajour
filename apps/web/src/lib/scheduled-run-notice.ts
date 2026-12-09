@@ -11,12 +11,17 @@ import { traceCarrier } from "@/lib/wide-events";
  * the notice's event records the outcome only.
  */
 
-/** The one toast every run's notice uses, so two never stack. */
-export const SCHEDULED_RUN_NOTICE_ID = "scheduled-run-notice";
 /** How long a notice of a run that went well shows. A failure stays. */
 const DONE_NOTICE_MS = 12_000;
 
 let openChat: ((chatId: string) => void) | undefined;
+/**
+ * Closes the notice showing. The next notice closes it and shows its own
+ * toast, rather than reusing its id, which would keep the fields the new
+ * one doesn't set, such as Open chat on a failure or the error style on a
+ * done run.
+ */
+let closeShown: (() => void) | undefined;
 
 /**
  * Sets how Open chat, or a click on the system notification, opens a run's
@@ -36,38 +41,24 @@ export function openScheduledRunChat(chatId: string) {
 
 /** Says how the run of the task named `name` ended. */
 export function noticeScheduledRun(name: string, ending: ScheduledRunEnding) {
-  const { title, body } = scheduledRunNotice(name, ending);
-  const chatId = ending.chat;
+  const notice = scheduledRunNotice(name, ending);
+  const { title, body, chatId } = notice;
   const hidden =
     typeof document !== "undefined" && document.visibilityState === "hidden";
   const showNotice = window.ajourDesktop?.showNotice;
   if (hidden && showNotice) {
-    void showNotice(
-      {
+    void showNotice(notice, traceCarrier()).catch(() => undefined);
+    return;
+  }
+  closeShown?.();
+  closeShown = !chatId
+    ? // A run that failed before its chat started, such as a locked screen.
+      showErrorToast({ title, ...(body ? { description: body } : {}) })
+    : showActionToast({
         title,
-        ...(body ? { body } : {}),
-        ...(chatId ? { chatId } : {}),
-        outcome: ending.outcome,
-      },
-      traceCarrier(),
-    ).catch(() => undefined);
-    return;
-  }
-  if (!chatId) {
-    // A run that failed before its chat started, such as a locked screen.
-    showErrorToast({
-      id: SCHEDULED_RUN_NOTICE_ID,
-      title,
-      ...(body ? { description: body } : {}),
-    });
-    return;
-  }
-  showActionToast({
-    id: SCHEDULED_RUN_NOTICE_ID,
-    title,
-    ...(body ? { description: body } : {}),
-    actionLabel: "Open chat",
-    onAction: () => openScheduledRunChat(chatId),
-    timeout: ending.outcome === "done" ? DONE_NOTICE_MS : 0,
-  });
+        ...(body ? { description: body } : {}),
+        actionLabel: "Open chat",
+        onAction: () => openScheduledRunChat(chatId),
+        timeout: ending.outcome === "done" ? DONE_NOTICE_MS : 0,
+      });
 }

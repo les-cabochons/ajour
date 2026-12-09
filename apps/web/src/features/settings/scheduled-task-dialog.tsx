@@ -197,7 +197,15 @@ function ScheduledTaskForm({
   const [browser, setBrowser] = useState(
     task?.browser ?? draft?.browser ?? false,
   );
-  const initialCapture = task ? task.capture : draft?.capture;
+  // Only the desktop app reads a desktop app (ADR 0031): elsewhere the
+  // switch is hidden, a starter's app is dropped, and an edit keeps the
+  // task's own as it is.
+  const captureShown = hasWindowCapture();
+  const initialCapture = task
+    ? task.capture
+    : captureShown
+      ? draft?.capture
+      : undefined;
   const [readsApp, setReadsApp] = useState(initialCapture !== undefined);
   const [captureWindow, setCaptureWindow] = useState(
     initialCapture?.window ?? "",
@@ -205,8 +213,9 @@ function ScheduledTaskForm({
   const [captureApp, setCaptureApp] = useState(initialCapture?.app ?? "");
   const [launch, setLaunch] = useState(initialCapture?.launch);
   const [launchError, setLaunchError] = useState("");
-  // A task that reads a desktop app shows it, even where none can be read.
-  const captureShown = hasWindowCapture() || initialCapture !== undefined;
+  const startWithId = useId();
+  const launchNameId = useId();
+  const launchErrorId = useId();
   const [time, setTime] = useState(task?.time ?? draft?.time ?? DEFAULT_TIME);
   const [days, setDays] = useState<readonly number[]>(
     task?.days ?? draft?.days ?? DEFAULT_SCHEDULED_DAYS,
@@ -451,7 +460,8 @@ function ScheduledTaskForm({
                 At each run, Ajour brings up the app's window and sends a
                 screenshot of that window only with the prompt. The agent reads
                 the screenshot; it never clicks or types in the app. A locked
-                screen fails the run.
+                screen fails the run. Leave the app on its calendar view for the
+                best result.
               </p>
             </div>
             <Switch
@@ -463,7 +473,7 @@ function ScheduledTaskForm({
           </div>
           {readsApp ? (
             <div className="grid min-w-0 gap-3">
-              {hasWindowCapture() ? <WindowPicker onPick={pickWindow} /> : null}
+              <WindowPicker onPick={pickWindow} />
               <div className="grid min-w-0 gap-3 sm:grid-cols-2">
                 <div className="grid min-w-0 gap-1.5">
                   <Label htmlFor={windowId}>Window title holds</Label>
@@ -490,24 +500,34 @@ function ScheduledTaskForm({
                   />
                 </div>
               </div>
-              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
-                <span className="text-sm font-medium">Start it with</span>
+              <div
+                role="group"
+                aria-labelledby={startWithId}
+                className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5"
+              >
+                <span id={startWithId} className="text-sm font-medium">
+                  Start it with
+                </span>
                 <span
+                  id={launchNameId}
                   className="min-w-0 truncate text-sm text-muted-foreground"
                   title={launch}
                 >
                   {launch ? fileName(launch) : "Not set"}
                 </span>
-                {hasWindowCapture() ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={chooseLaunch}
-                  >
-                    {launch ? "Change" : "Choose app"}
-                  </Button>
-                ) : null}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  aria-describedby={
+                    launchError
+                      ? `${launchNameId} ${launchErrorId}`
+                      : launchNameId
+                  }
+                  onClick={chooseLaunch}
+                >
+                  {launch ? "Change" : "Choose app"}
+                </Button>
                 {launch ? (
                   <Button
                     type="button"
@@ -520,7 +540,13 @@ function ScheduledTaskForm({
                 ) : null}
               </div>
               {launchError ? (
-                <p className="text-sm text-destructive">{launchError}</p>
+                <p
+                  id={launchErrorId}
+                  role="alert"
+                  className="text-sm text-destructive"
+                >
+                  {launchError}
+                </p>
               ) : null}
             </div>
           ) : null}

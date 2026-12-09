@@ -2329,6 +2329,9 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         storage.revokeMcpClient(clientId, Date.now()),
       admitScheduledStart: (start, message) =>
         storage.admitScheduledStart(start, message),
+      scheduledTaskBrowser: async (taskId) =>
+        (await storage.listScheduledTasks()).find((task) => task.id === taskId)
+          ?.browser ?? false,
     },
     sessions: agentSessions,
     plugins: {

@@ -80,17 +80,26 @@ describe("a scheduled run's system notification", () => {
     expect(made).toEqual([]);
   });
 
-  it("refuses a notice without a title, an outcome, or with a chat id the window can't have made", () => {
-    for (const bad of [
-      null,
-      { title: " ", outcome: "done" },
-      { title: "x".repeat(201), outcome: "done" },
-      { title: "Done", outcome: "skipped" },
-      { title: "Done", outcome: "done", chatId: "../chat" },
-      { title: "Done", outcome: "done", body: 3 },
-      { title: "Done", outcome: "done", url: "https://example.com" },
-    ]) {
-      expect(() => parseNoticeRequest(bad), JSON.stringify(bad)).toThrow();
+  it("refuses a notice without a title, an outcome, or with a chat id the window can't have made, saying which field", () => {
+    for (const [bad, message] of [
+      [null, "A notice is an object."],
+      [["Done"], "A notice is an object."],
+      [{ title: " ", outcome: "done" }, "A notice needs a title"],
+      [{ title: "x".repeat(201), outcome: "done" }, "A notice needs a title"],
+      [{ title: "Done", outcome: "skipped" }, "A notice's outcome is"],
+      [
+        { title: "Done", outcome: "done", chatId: "../chat" },
+        "A notice's chat id",
+      ],
+      [{ title: "Done", outcome: "done", body: 3 }, "A notice's body"],
+      [
+        { title: "Done", outcome: "done", url: "https://example.com" },
+        "A notice holds only",
+      ],
+    ] as const) {
+      expect(() => parseNoticeRequest(bad), JSON.stringify(bad)).toThrow(
+        message,
+      );
     }
   });
 });

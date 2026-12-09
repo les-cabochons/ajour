@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { Toaster } from "@/components/ui/toast";
@@ -62,6 +63,51 @@ it("shows a toast with Open chat, and a second run's notice replaces the first's
   fireEvent.click(screen.getByRole("button", { name: "Open chat" }));
   expect(open).toHaveBeenCalledWith("chat-2");
   unset();
+});
+
+it("replaces a notice whole: a failure after a done run has no Open chat, and a done run after a failure isn't an error", async () => {
+  render(<Toaster />);
+  const title = (text: string) =>
+    screen
+      .getAllByText(text)
+      .find((node) => node.closest("[aria-hidden]") === null)!;
+
+  act(() =>
+    noticeScheduledRun("Daily commits", {
+      outcome: "done",
+      chat: "chat-1",
+      summary: "6 entries",
+    }),
+  );
+  await screen.findByRole("button", { name: "Open chat" });
+  act(() =>
+    noticeScheduledRun("Outlook meetings", {
+      outcome: "failed",
+      reason: "Your screen was locked",
+    }),
+  );
+  await waitFor(() =>
+    expect(screen.queryByText("Daily commits added 6 entries")).toBeNull(),
+  );
+  expect(screen.queryByRole("button", { name: "Open chat" })).toBeNull();
+  expect(title("Outlook meetings failed").className).toContain(
+    "text-destructive",
+  );
+
+  act(() =>
+    noticeScheduledRun("Daily commits", {
+      outcome: "done",
+      chat: "chat-3",
+      summary: "2 entries",
+    }),
+  );
+  await waitFor(() =>
+    expect(screen.queryByText("Outlook meetings failed")).toBeNull(),
+  );
+  expect(title("Daily commits added 2 entries").className).not.toContain(
+    "text-destructive",
+  );
+  expect(screen.getAllByRole("button", { name: "Open chat" })).toHaveLength(1);
 });
 
 it("says why a run that started no chat failed, without Open chat", async () => {

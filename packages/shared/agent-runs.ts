@@ -202,6 +202,20 @@ export const scheduledStartSchema = z
     kind: z.enum(["scheduled", "now"]),
     /** The task's `activeFrom` the claim read; a `now` claim names none. */
     activeFrom: z.number().optional(),
+    /**
+     * The desktop app whose window the window captured for this start, as
+     * its claim read the task (#1025): one the task no longer reads refuses
+     * the start as changed. The shape of `scheduledTaskCaptureSchema`,
+     * which this file can't import.
+     */
+    capture: z
+      .object({
+        window: z.string().max(120),
+        app: z.string().max(120).optional(),
+        launch: z.string().max(1024).optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type ScheduledStart = z.infer<typeof scheduledStartSchema>;

@@ -10,38 +10,54 @@ const TITLE_MAX = 200;
 const BODY_MAX = 300;
 const CHAT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const OUTCOMES = ["done", "failed", "stopped"];
+const FIELDS = ["title", "body", "chatId", "outcome"];
 
 /**
- * The notice as the window sends it, or a thrown refusal: a title, an
- * optional body, the chat it opens and the run's outcome.
+ * The notice as the window sends it, or a refusal that names the field: a
+ * title, an optional body, the chat it opens and the run's outcome. The
+ * window's `SystemNotice` (`apps/web/src/domain/agents/scheduled-tasks.ts`)
+ * has the same fields.
  * @param {unknown} value
  * @returns {{ title: string, body?: string, chatId?: string, outcome: "done" | "failed" | "stopped" }}
  */
 function parseNoticeRequest(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("A notice is an object.");
+  }
   const notice = /** @type {Record<string, unknown>} */ (value);
+  if (Object.keys(notice).some((key) => !FIELDS.includes(key))) {
+    throw new Error(
+      "A notice holds only a title, a body, a chat id and an outcome.",
+    );
+  }
+  const { title, body, chatId, outcome } = notice;
+  if (typeof title !== "string" || !title.trim() || title.length > TITLE_MAX) {
+    throw new Error(
+      `A notice needs a title of at most ${TITLE_MAX} characters.`,
+    );
+  }
   if (
-    typeof value !== "object" ||
-    value === null ||
-    Array.isArray(value) ||
-    Object.keys(notice).some(
-      (key) => !["title", "body", "chatId", "outcome"].includes(key),
-    ) ||
-    typeof notice.title !== "string" ||
-    !notice.title.trim() ||
-    notice.title.length > TITLE_MAX ||
-    (notice.body !== undefined &&
-      (typeof notice.body !== "string" || notice.body.length > BODY_MAX)) ||
-    (notice.chatId !== undefined &&
-      (typeof notice.chatId !== "string" || !CHAT_ID.test(notice.chatId))) ||
-    !OUTCOMES.includes(/** @type {string} */ (notice.outcome))
+    body !== undefined &&
+    (typeof body !== "string" || body.length > BODY_MAX)
   ) {
-    throw new Error("A notice needs a title.");
+    throw new Error(
+      `A notice's body is text of at most ${BODY_MAX} characters.`,
+    );
+  }
+  if (
+    chatId !== undefined &&
+    (typeof chatId !== "string" || !CHAT_ID.test(chatId))
+  ) {
+    throw new Error("A notice's chat id isn't one Ajour makes.");
+  }
+  if (!OUTCOMES.includes(/** @type {string} */ (outcome))) {
+    throw new Error("A notice's outcome is done, failed or stopped.");
   }
   return {
-    title: notice.title.trim(),
-    ...(notice.body ? { body: /** @type {string} */ (notice.body) } : {}),
-    ...(notice.chatId ? { chatId: /** @type {string} */ (notice.chatId) } : {}),
-    outcome: /** @type {"done" | "failed" | "stopped"} */ (notice.outcome),
+    title: title.trim(),
+    ...(body ? { body: /** @type {string} */ (body) } : {}),
+    ...(chatId ? { chatId: /** @type {string} */ (chatId) } : {}),
+    outcome: /** @type {"done" | "failed" | "stopped"} */ (outcome),
   };
 }
 

@@ -2321,14 +2321,21 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
     };
 
     /** A task with a run claimed, as its window would, and that run's start. */
-    async function claimed(kind: "scheduled" | "now" = "scheduled") {
+    async function claimed(
+      kind: "scheduled" | "now" = "scheduled",
+      extra: Record<string, unknown> = {},
+    ) {
       const api = await startConversationApi(({ index }) => [
         { session: `s-${index}` },
         ...answer(`Answer ${index}`),
         { readTurn: true },
       ]);
-      const task = (await apiRequest(api.baseUrl, "/api/scheduled-tasks", TASK))
-        .body;
+      const task = (
+        await apiRequest(api.baseUrl, "/api/scheduled-tasks", {
+          ...TASK,
+          ...extra,
+        })
+      ).body;
       const occurrence = new Date(Date.now() - 60_000).toISOString();
       const claim = await apiRequest(
         api.baseUrl,
@@ -2344,7 +2351,7 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       expect(claim.status).toBe(200);
       const edit = (body: Record<string, unknown>) =>
         apiRequest(api.baseUrl, `/api/scheduled-tasks/${task.id}`, body);
-      const start = () =>
+      const start = (scheduled: Record<string, unknown> = {}) =>
         api.chat("scheduled-1", {
           whenIdle: true,
           message: TASK.prompt,
@@ -2353,6 +2360,7 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
             occurrence,
             kind,
             ...(kind === "scheduled" ? { activeFrom: task.activeFrom } : {}),
+            ...scheduled,
           },
         });
       const lastRun = async () =>
@@ -2426,6 +2434,37 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       }
     });
 
+    it("refuses for good a start whose desktop app changed after its claim, and takes one that captured what its claim read (#1025)", async () => {
+      const capture = { window: "Calendar", app: "Outlook" };
+      for (const change of [
+        { capture: { window: "Inbox", app: "Outlook" } },
+        { capture: null },
+      ]) {
+        const { api, edit, start, lastRun } = await claimed("now", {
+          capture,
+        });
+        await edit(change);
+
+        const refused = await start({ capture });
+
+        expect(refused.status).toBe(409);
+        expect(refused.body.reason).toBe("changed");
+        expect(await lastRun()).toMatchObject({ outcome: "stopped" });
+        expect(await api.launches()).toHaveLength(0);
+      }
+      // A window that captured nothing for a task that reads an app.
+      const unread = await claimed("now", { capture });
+      expect((await unread.start()).body.reason).toBe("changed");
+
+      const { api, start } = await claimed("now", { capture });
+      const started = await start({ capture });
+      expect(started.status).toBe(201);
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === started.body.id && event.outcome === "done",
+      );
+    });
+
     it("takes Run now's start of a task that is off", async () => {
       const { api, edit, start } = await claimed("now");
       await edit({ enabled: false });
@@ -2440,7 +2479,7 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
     });
 
     it(
-      "gives the chat Playwright MCP only when the task's record has Use the browser on, and keeps it for the chat's next turn (#1025)",
+      "gives the chat Playwright MCP only while the task's record has Use the browser on, read again at each of the chat's turns (#1025)",
       { timeout: 30_000 },
       async () => {
         const api = await startConversationApi(({ index }) => [
@@ -2474,22 +2513,33 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
             "ended",
             (event) => event.turnId === started.body.id,
           );
+          return task as { id: string };
         };
         const usesBrowser = (launch: Launch) =>
           launch.argv.includes("mcp__playwright");
 
-        await run(false, "plain-1");
-        await run(true, "browser-1");
-        // The user's next message in that chat keeps it; the window's word
-        // can't give another chat the browser.
-        const next = await api.chat("browser-1", { continues: true });
-        await api.waitForTurnEvent(
-          "ended",
-          (event) => event.turnId === next.body.id,
-        );
+        const plain = await run(false, "plain-1");
+        const browsing = await run(true, "browser-1");
+        const next = async (chat: string) => {
+          const turn = await api.chat(chat, { continues: true });
+          expect(turn.status).toBe(201);
+          await api.waitForTurnEvent(
+            "ended",
+            (event) => event.turnId === turn.body.id,
+          );
+        };
+        const setBrowser = (id: string, browser: boolean) =>
+          apiRequest(api.baseUrl, `/api/scheduled-tasks/${id}`, { browser });
+        // The user's next message in that chat keeps it.
+        await next("browser-1");
+        // Each later turn reads the task's record again, never the window.
+        await setBrowser(browsing.id, false);
+        await next("browser-1");
+        await setBrowser(plain.id, true);
+        await next("plain-1");
 
         const launches = await api.launches();
-        expect(launches.map(usesBrowser)).toEqual([false, true]);
+        expect(launches.map(usesBrowser)).toEqual([false, true, false, true]);
       },
     );
 

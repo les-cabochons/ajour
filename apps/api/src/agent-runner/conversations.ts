@@ -124,6 +124,11 @@ export interface AgentConversationsOptions {
       start: ScheduledStart,
       message: string,
     ): Promise<ScheduledStartAdmission>;
+    /**
+     * Whether the scheduled task's record has "Use the browser" on now:
+     * false once it is removed. Read at each later turn of its chat.
+     */
+    scheduledTaskBrowser(taskId: string): Promise<boolean>;
   };
   /**
    * The browser a scheduled task's chat gets when its record has "Use the
@@ -422,10 +427,12 @@ export class AgentConversations {
     { cli: AgentCliId; id: string; head?: string }
   >();
   /**
-   * The chats a scheduled task with "Use the browser" on started, newest
-   * last: their later turns keep the browser, as their first one had it.
+   * The scheduled task that started each chat, by chat key, newest last.
+   * A later turn the user adds gets the browser only while that task's
+   * record has it on, read again at the turn's admission. In memory: after
+   * a restart, those turns have no browser.
    */
-  private readonly browserChats = new Set<string>();
+  private readonly scheduledChats = new Map<string, string>();
   private stopping = false;
 
   constructor(options: AgentConversationsOptions) {
@@ -492,21 +499,21 @@ export class AgentConversations {
     ) {
       throw new AgentRunError(`${adapter.label} is not installed.`, 400);
     }
-    const chatKey =
-      request.task === "timesheet.chat"
-        ? timesheetChatKey(request.chat)
-        : undefined;
+    // The scheduled task that started this chat, which the browser follows.
+    const scheduledTask =
+      request.task !== "timesheet.chat"
+        ? undefined
+        : (request.scheduled?.taskId ??
+          this.scheduledChats.get(timesheetChatKey(request.chat)));
     // Read before the admission, which must stay the last await.
     const chromeMissing =
-      request.task === "timesheet.chat" &&
-      (request.scheduled !== undefined ||
-        this.browserChats.has(chatKey ?? "")) &&
+      scheduledTask !== undefined &&
       settings.browserMode === "ajour-chrome" &&
       this.options.browser !== undefined &&
       !(await this.options.browser.chromeInstalled());
-    // A chat gets the browser only when its scheduled task's record says so,
-    // never on the window's word.
-    let browser = chatKey !== undefined && this.browserChats.has(chatKey);
+    // A chat gets the browser only when its scheduled task's record says so
+    // at this turn's admission, never on the window's word.
+    let browser = false;
     // The last await: the claim is checked in the step that admits the turn,
     // on every try, so a task edited meanwhile never runs its old prompt.
     if (request.task === "timesheet.chat" && request.scheduled) {
@@ -521,7 +528,9 @@ export class AgentConversations {
           admission.refusal,
         );
       }
-      browser ||= admission.browser;
+      browser = admission.browser;
+    } else if (scheduledTask !== undefined) {
+      browser = await this.options.storage.scheduledTaskBrowser(scheduledTask);
     }
     browser &&= this.options.browser !== undefined;
     if (browser && chromeMissing) {
@@ -574,11 +583,11 @@ export class AgentConversations {
       this.close(conversation, "replaced");
       conversation = null;
     }
-    if (browser) {
-      this.browserChats.delete(key);
-      this.browserChats.add(key);
-      if (this.browserChats.size > REMEMBERED_SESSIONS) {
-        this.browserChats.delete(this.browserChats.values().next().value!);
+    if (scheduledTask !== undefined) {
+      this.scheduledChats.delete(key);
+      this.scheduledChats.set(key, scheduledTask);
+      if (this.scheduledChats.size > REMEMBERED_SESSIONS) {
+        this.scheduledChats.delete(this.scheduledChats.keys().next().value!);
       }
     }
     conversation ??= this.open(

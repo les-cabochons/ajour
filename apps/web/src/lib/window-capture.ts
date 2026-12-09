@@ -1,7 +1,7 @@
 import type { TimesheetChatImage } from "@ajour/shared/agent-runs";
 import type { ScheduledTaskCapture } from "@ajour/shared/scheduled-tasks";
 import { captureLabel } from "@/domain/agents/scheduled-tasks";
-import { encodeChatImage } from "@/lib/chat-image-encode";
+import { base64Blob, encodeChatImage } from "@/lib/chat-image-encode";
 import { traceCarrier } from "@/lib/wide-events";
 
 /*
@@ -34,12 +34,11 @@ export async function chooseCaptureApp() {
   return choose(traceCarrier());
 }
 
-/** A PNG data URL's bytes, read here: the page's CSP may refuse to fetch it. */
+/** A PNG data URL's bytes. Throws for anything else. */
 function dataUrlBlob(url: string): Blob {
   const match = /^data:(image\/png);base64,([A-Za-z0-9+/]+={0,2})$/.exec(url);
   if (!match) throw new Error("Not a PNG.");
-  const bytes = Uint8Array.from(atob(match[2]!), (char) => char.charCodeAt(0));
-  return new Blob([bytes], { type: match[1] });
+  return base64Blob(match[2]!, match[1]!);
 }
 
 /**

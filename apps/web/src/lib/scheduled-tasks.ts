@@ -7,6 +7,7 @@ import type {
 import {
   BUSY_REASON,
   busyWaitOver,
+  CHANGED_REASON,
   captureLabel,
   leftRunExpired,
   LOST_REPLY_REASON,
@@ -154,11 +155,6 @@ interface HeldRun {
   kind: "scheduled" | "now";
   /** The task's `activeFrom` the claim read. */
   activeFrom: number;
-  /**
-   * The capture of the desktop app the task reads, taken at the first try
-   * and kept for the next ones while the agent is busy.
-   */
-  image?: TimesheetChatImage;
   /** Stops following its chat. */
   unfollow?: () => void;
 }
@@ -176,7 +172,11 @@ export function holdsScheduledRun(taskId: string): boolean {
 async function finish(run: HeldRun, ending: ScheduledRunEnding) {
   run.unfollow?.();
   held.delete(run.task.id);
-  noticeScheduledRun(run.task.name, ending);
+  // A run stopped before its chat started, as one turned off while it
+  // waited, has nothing to tell; a failure always says why.
+  if (run.going || ending.outcome !== "stopped") {
+    noticeScheduledRun(run.task.name, ending);
+  }
   try {
     putScheduledTask(
       await endScheduledRun(run.task.id, {
@@ -222,8 +222,12 @@ async function attemptStart(run: HeldRun, now: number) {
     await finish(run, { outcome: "failed", reason: BUSY_REASON });
     return;
   }
+  // The desktop app the claim read is captured right before each try, so
+  // the agent reads the window as it is when its turn starts. The local
+  // API refuses the start when the task reads another app since.
   const { capture } = run.task;
-  if (capture && !run.image) {
+  let image: TimesheetChatImage | undefined;
+  if (capture) {
     const captured = await captureTaskWindow(capture).catch(() => ({
       failed: `Couldn't read ${captureLabel(capture)}'s window`,
     }));
@@ -232,7 +236,7 @@ async function attemptStart(run: HeldRun, now: number) {
       await finish(run, { outcome: "failed", reason: note(captured.failed) });
       return;
     }
-    run.image = captured.image;
+    image = captured.image;
   }
   try {
     await startScheduledChat({
@@ -254,11 +258,10 @@ async function attemptStart(run: HeldRun, now: number) {
         occurrence: run.occurrence,
         kind: run.kind,
         ...(run.kind === "scheduled" ? { activeFrom: run.activeFrom } : {}),
+        ...(capture ? { capture } : {}),
       },
-      ...(run.image ? { images: [run.image] } : {}),
+      ...(image ? { images: [image] } : {}),
     });
-    // Sent: the capture lives on in the agent's turn only.
-    run.image = undefined;
     run.going = true;
     follow(run);
   } catch (error) {
@@ -444,11 +447,17 @@ export async function tickScheduledTasks(now = Date.now()) {
     // A task removed while its run waited, or whose run another window
     // ended, starts nothing; one turned off ends the run as stopped.
     const current = tasks.find((task) => task.id === run.task.id);
-    const verdict = waitingRunVerdict(run, current);
+    const verdict = waitingRunVerdict(
+      { ...run, capture: run.task.capture },
+      current,
+    );
     if (verdict === "drop") {
       held.delete(run.task.id);
     } else if (verdict === "stop") {
       await finish(run, { outcome: "stopped" });
+    } else if (verdict === "changed") {
+      // Not captured with the settings the user replaced.
+      await finish(run, { outcome: "stopped", reason: CHANGED_REASON });
     } else {
       await attemptStart(run, now);
     }

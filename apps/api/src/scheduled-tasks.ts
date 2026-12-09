@@ -5,6 +5,7 @@ import type {
 } from "../../../packages/shared/agent-runs.ts";
 import {
   SCHEDULED_TASKS_MAX,
+  sameScheduledCapture,
   scheduledTaskSchema,
   type ScheduledRunClaim,
   type ScheduledRunEnd,
@@ -172,17 +173,7 @@ export function scheduledTaskEdited(
     before.timeZone !== after.timeZone ||
     before.enabled !== after.enabled ||
     before.browser !== after.browser ||
-    !sameCapture(before.capture, after.capture)
-  );
-}
-
-/** Whether two tasks read the same window, matched and started alike. */
-export function sameCapture(
-  a: ScheduledTask["capture"],
-  b: ScheduledTask["capture"],
-): boolean {
-  return (
-    a?.window === b?.window && a?.app === b?.app && a?.launch === b?.launch
+    !sameScheduledCapture(before.capture, after.capture)
   );
 }
 
@@ -330,7 +321,8 @@ const STOP_NOTES: Record<Exclude<ScheduledStartRefusal, "gone">, string> = {
  * Whether the run a window claimed may start its chat's turn: the task
  * still exists, is on (unless Run now), still has the `activeFrom` the claim
  * read (unless Run now), its prompt is still the message the window sends
- * (Run now too), and the claimed occurrence is still the one its last run
+ * (Run now too), it still reads the desktop app the window captured (Run
+ * now too), and the claimed occurrence is still the one its last run
  * records as going. A refusal is final: it also ends that run as
  * stopped, so the task never stays "Running". The window asks on every try,
  * in one step with the admission, so an edit made while its claim was on
@@ -353,7 +345,9 @@ export function checkScheduledStart(
   let refusal: ScheduledStartRefusal | undefined;
   if (!goes) refusal = "changed";
   else if (task.prompt.trim() !== message.trim()) refusal = "changed";
-  else if (start.kind === "scheduled") {
+  else if (!sameScheduledCapture(task.capture, start.capture)) {
+    refusal = "changed";
+  } else if (start.kind === "scheduled") {
     if (!task.enabled) refusal = "disabled";
     else if (start.activeFrom !== task.activeFrom) refusal = "changed";
   }

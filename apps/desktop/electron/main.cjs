@@ -802,10 +802,15 @@ const windowCapture = createWindowCapture({
       scaleFactor: display.scaleFactor,
     };
   },
+  // Ajour's windows, the tray panel's too, are never offered or captured.
   ownSourceIds: () =>
-    mainWindow && !mainWindow.isDestroyed()
-      ? [mainWindow.getMediaSourceId()]
-      : [],
+    BrowserWindow.getAllWindows()
+      .filter((window) => !window.isDestroyed())
+      .map((window) => window.getMediaSourceId()),
+  ownProcessIds: () => [
+    process.pid,
+    ...app.getAppMetrics().map((metric) => metric.pid),
+  ],
   readAllowedApps: async () => {
     try {
       const saved = JSON.parse(
@@ -820,7 +825,7 @@ const windowCapture = createWindowCapture({
   },
   writeAllowedApps: (apps) =>
     fsPromises.writeFile(captureAppsFile(), JSON.stringify(apps), "utf8"),
-  showOpenDialog: ({ owner: _owner, ...options }) =>
+  showOpenDialog: (options) =>
     mainWindow
       ? dialog.showOpenDialog(mainWindow, options)
       : dialog.showOpenDialog(options),
@@ -833,7 +838,7 @@ ipc.handle("ajour:list-capture-windows", async (event) => {
 });
 ipc.handle("ajour:choose-capture-app", async (event) => {
   assertActiveDesktopWindow(event, "choose the app to start");
-  const chosen = await windowCapture.chooseApp(mainWindow);
+  const chosen = await windowCapture.chooseApp();
   events.current()?.set({ window_capture: { chosen: chosen !== null } });
   if (chosen === null) events.current()?.cancel();
   return chosen;

@@ -136,6 +136,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.resetAllMocks();
+  delete window.ajourDesktop;
 });
 
 const renderPage = () =>
@@ -474,6 +475,12 @@ describe("what a run reads (#1025)", () => {
   it("offers starters on an empty page that fill the dialog, the calendar's with the browser on", async () => {
     await renderPage();
     await screen.findByText(/No scheduled task yet/);
+    // Without the desktop app's capture, nothing offers to read an app.
+    expect(
+      screen.queryByRole("button", {
+        name: "Add today's meetings from Outlook",
+      }),
+    ).toBeNull();
 
     fireEvent.click(
       screen.getByRole("button", {
@@ -486,6 +493,9 @@ describe("what a run reads (#1025)", () => {
     expect(
       (within(dialog).getByLabelText("Name") as HTMLInputElement).value,
     ).toBe("Today's meetings");
+    expect(
+      within(dialog).queryByRole("switch", { name: "Read a desktop app" }),
+    ).toBeNull();
     expect(
       within(dialog)
         .getByRole("switch", { name: "Use the browser" })
@@ -533,11 +543,11 @@ describe("what a run reads (#1025)", () => {
       name: "Read a desktop app",
     });
     expect(readsApp.getAttribute("aria-checked")).toBe("true");
-    expect(
-      textOf(
-        document.getElementById(readsApp.getAttribute("aria-describedby")!),
-      ),
-    ).toContain("it never clicks or types in the app");
+    const help = textOf(
+      document.getElementById(readsApp.getAttribute("aria-describedby")!),
+    );
+    expect(help).toContain("it never clicks or types in the app");
+    expect(help).toContain("Leave the app on its calendar view");
     const windowField = within(dialog).getByLabelText(
       "Window title holds",
     ) as HTMLInputElement;
@@ -562,9 +572,28 @@ describe("what a run reads (#1025)", () => {
       "Outlook",
     ]);
 
-    fireEvent.click(within(dialog).getByRole("button", { name: "Choose app" }));
-    await waitFor(() => expect(chooseCaptureApp).toHaveBeenCalled());
-    await within(dialog).findByText("OUTLOOK.EXE");
+    // A dialog that fails says so as an alert, tied to its button.
+    chooseCaptureApp.mockRejectedValueOnce(
+      new Error("Ajour couldn't open the file dialog."),
+    );
+    const startWith = within(dialog).getByRole("group", {
+      name: "Start it with",
+    });
+    const choose = within(startWith).getByRole("button", {
+      name: "Choose app",
+    });
+    fireEvent.click(choose);
+    const alert = await within(dialog).findByText(
+      "Ajour couldn't open the file dialog.",
+    );
+    expect(alert.getAttribute("role")).toBe("alert");
+    expect(choose.getAttribute("aria-describedby")).toContain(alert.id);
+    fireEvent.click(choose);
+    await waitFor(() => expect(chooseCaptureApp).toHaveBeenCalledTimes(2));
+    await within(startWith).findByText("OUTLOOK.EXE");
+    expect(
+      within(dialog).queryByText("Ajour couldn't open the file dialog."),
+    ).toBeNull();
     fireEvent.click(
       within(dialog).getByRole("button", { name: "Add scheduled task" }),
     );
@@ -578,10 +607,32 @@ describe("what a run reads (#1025)", () => {
         }),
       ),
     );
-    delete window.ajourDesktop;
+  });
+
+  it("hides the desktop app where it can't be read, and an edit there keeps it", async () => {
+    const capture = { window: "Calendar", app: "Outlook" };
+    kept = [task({ capture })];
+    await renderPage();
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Edit Daily commits" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Edit scheduled task",
+    });
+    expect(
+      within(dialog).queryByRole("switch", { name: "Read a desktop app" }),
+    ).toBeNull();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(api.updateScheduledTask).toHaveBeenCalledWith(
+        "daily",
+        expect.objectContaining({ capture }),
+      ),
+    );
   });
 
   it("asks for the window's words, and an edit that stops reading the app takes it away", async () => {
+    window.ajourDesktop = { captureWindow: vi.fn() };
     kept = [task({ capture: { window: "Calendar", app: "Outlook" } })];
     await renderPage();
     await waitFor(() => expect(rows()).toHaveLength(1));
