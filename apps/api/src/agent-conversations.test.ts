@@ -2466,16 +2466,18 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       }
     });
 
-    it("refuses for good a start whose desktop app changed after its claim, and takes one that captured what its claim read (#1025)", async () => {
-      const capture = { window: "Calendar", app: "Outlook" };
-      for (const change of [
-        { capture: { window: "Inbox", app: "Outlook" } },
-        { capture: null },
-        // The keys it presses first are part of what it reads (#1046).
-        { capture: { ...capture, keys: ["Ctrl+2"] } },
-        // And so are the keys it presses after.
-        { capture: { ...capture, keysAfter: ["Ctrl+1"] } },
-      ]) {
+    const capture = { window: "Calendar", app: "Outlook" };
+
+    it.each([
+      ["another window", { capture: { window: "Inbox", app: "Outlook" } }],
+      ["no window", { capture: null }],
+      // The keys it presses first are part of what it reads (#1046).
+      ["other keys first", { capture: { ...capture, keys: ["Ctrl+2"] } }],
+      // And so are the keys it presses after.
+      ["other keys after", { capture: { ...capture, keysAfter: ["Ctrl+1"] } }],
+    ])(
+      "refuses for good a start whose desktop app changed after its claim: %s (#1025)",
+      async (_name, change) => {
         const { api, edit, start, lastRun } = await claimed("now", {
           capture,
         });
@@ -2487,11 +2489,15 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
         expect(refused.body.reason).toBe("changed");
         expect(await lastRun()).toMatchObject({ outcome: "stopped" });
         expect(await api.launches()).toHaveLength(0);
-      }
-      // A window that captured nothing for a task that reads an app.
+      },
+    );
+
+    it("refuses a start that captured nothing for a task that reads an app (#1025)", async () => {
       const unread = await claimed("now", { capture });
       expect((await unread.start()).body.reason).toBe("changed");
+    });
 
+    it("takes a start that captured what its claim read, keys included (#1025, #1046)", async () => {
       const { api, start } = await claimed("now", { capture });
       const started = await start({ capture });
       expect(started.status).toBe(201);
