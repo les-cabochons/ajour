@@ -1073,6 +1073,7 @@ channel to read the event each emits.
 | `agent.run`                          | job                                     | local API                                        |
 | `agent.session`                      | job                                     | local API                                        |
 | `agent.turn`                         | job                                     | local API                                        |
+| `agent_chat.turn`                    | request, command, job                   | route, client call                               |
 | `agent_client.create`                | command, request                        | route, client call                               |
 | `agent_client.revoke`                | command, request                        | route, client call                               |
 | `agent_comment.send`                 | job                                     | renderer                                         |
