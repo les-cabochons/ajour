@@ -142,12 +142,15 @@ export function removeScheduledTask(
 }
 
 /**
- * Puts back a task a chat's delete removed (#1023), as it was: same id,
- * same last run, in its place by when it was added.
+ * Puts back a task a chat's delete removed (#1023): same id, same last run,
+ * in its place by when it was added. Its times count from `now`, as a task
+ * that was just turned on: a time that passed while it was gone is neither
+ * run nor recorded as skipped.
  */
 export function restoreScheduledTask(
   tasks: readonly ScheduledTask[],
-  task: ScheduledTask,
+  removed: ScheduledTask,
+  now: number,
 ): { tasks: ScheduledTask[]; task: ScheduledTask } {
   if (tasks.some((candidate) => candidate.id === task.id)) {
     throw new ScheduledTaskRefused(
@@ -163,6 +166,7 @@ export function restoreScheduledTask(
       "full",
     );
   }
+  const task = { ...removed, activeFrom: now };
   const at = tasks.findIndex(
     (candidate) => candidate.createdAt > task.createdAt,
   );

@@ -2,6 +2,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+  addScheduledTask,
+  removeScheduledTask,
+  restoreScheduledTask,
+} from "./scheduled-tasks.ts";
 import type { ScheduledTask } from "../../../packages/shared/scheduled-tasks.ts";
 import {
   apiRequest,
@@ -346,5 +351,37 @@ describe("a scheduled task's runs", () => {
         .filter((event) => event.name === "scheduled_task.claim")
         .map((event) => event.outcome_reason),
     ).toEqual(["disabled", undefined, "changed", "changed", undefined]);
+  });
+});
+
+describe("Undo of a delete (#1023)", () => {
+  it("puts the task back with its id and last run, counting its times from now", () => {
+    const added = addScheduledTask(
+      [],
+      {
+        name: INPUT.name,
+        prompt: INPUT.prompt,
+        time: INPUT.time,
+        days: INPUT.days,
+        timeZone: INPUT.timeZone,
+      },
+      { id: "task-1", now: 1_000, createdBy: "chat" },
+    );
+    const withRun = {
+      ...added.task,
+      lastRun: {
+        occurrence: "2026-03-10T22:00:00.000Z",
+        outcome: "done" as const,
+        at: 600,
+      },
+    } as ScheduledTask;
+    const deleted = removeScheduledTask([withRun], "task-1");
+
+    // A time passed while the task was deleted.
+    const restored = restoreScheduledTask(deleted.tasks, deleted.task, 9_000);
+
+    expect(restored.task).toEqual({ ...withRun, activeFrom: 9_000 });
+    expect(restored.task.id).toBe("task-1");
+    expect(restored.tasks).toEqual([restored.task]);
   });
 });

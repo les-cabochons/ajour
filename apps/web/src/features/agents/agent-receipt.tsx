@@ -164,7 +164,11 @@ export const ChatAction = memo(function ChatAction({
   action: AgentTurnAction;
   undo: ReceiptUndo | undefined;
   /** Stable across renders. */
-  onUndo(actionId: string, undoToken: string): void;
+  onUndo(
+    actionId: string,
+    undoToken: string,
+    kind: AgentTurnAction["kind"],
+  ): void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const moreId = useId();
@@ -174,7 +178,9 @@ export const ChatAction = memo(function ChatAction({
   const undoControl = action.undoToken ? (
     <UndoControl
       undo={undo}
-      onUndo={() => action.undoToken && onUndo(action.id, action.undoToken)}
+      onUndo={() =>
+        action.undoToken && onUndo(action.id, action.undoToken, action.kind)
+      }
     />
   ) : null;
 

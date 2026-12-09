@@ -11,7 +11,10 @@ import {
   RiCloseLine,
   RiEditBoxLine,
 } from "@remixicon/react";
-import type { AgentTaskStatus } from "@ajour/shared/agent-runs";
+import type {
+  AgentTaskStatus,
+  AgentTurnAction,
+} from "@ajour/shared/agent-runs";
 import type { AgentsSnapshot } from "@ajour/shared/agent-tools";
 import { SidePanel } from "@/components/side-panel";
 import { TooltipButton } from "@/components/tooltip-button";
@@ -27,7 +30,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { closeUndoToast } from "@/components/ui/toast";
-import { chatGoing, type TimesheetChat } from "@/domain/agents/timesheet-chat";
+import { chatGoing } from "@/domain/agents/timesheet-chat";
 import { getWeekOf } from "@/domain/time/local-date";
 import { undoRefusalMessage } from "@/features/feedback/undo-refusal";
 import { SettingsLink } from "@/features/settings/settings-link";
@@ -80,15 +83,13 @@ const EXPIRED = "That change can't be undone any more.";
  * Undo on a receipt: the write's one action, as its toast would undo it. A
  * scheduled task write's Undo is the local API's, which holds the task.
  */
-function undoReceipt(chat: TimesheetChat, actionId: string, token: string) {
-  const chatId = chat.id;
-  const scheduled = chat.entries.some(
-    (entry) =>
-      entry.kind === "action" &&
-      entry.action.id === actionId &&
-      entry.action.kind === "scheduled_task",
-  );
-  if (scheduled) {
+function undoReceipt(
+  chatId: string,
+  actionId: string,
+  token: string,
+  kind: AgentTurnAction["kind"],
+) {
+  if (kind === "scheduled_task") {
     void undoScheduledTaskReceipt(chatId, actionId, token);
     return;
   }
@@ -337,7 +338,9 @@ function PanelContent({
                 context: { weekOf, today: todayIsoDate() },
               })
             }
-            onUndo={(actionId, token) => undoReceipt(chat, actionId, token)}
+            onUndo={(actionId, token, kind) =>
+              undoReceipt(chat.id, actionId, token, kind)
+            }
           />
         ) : (
           <AgentPanelHome

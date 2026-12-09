@@ -1,6 +1,11 @@
 import { spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
+import {
+  findExecutable,
+  resolveLoginShellPath,
+} from "./agent-runner/cli-path.ts";
+import { childEnvironment, gitEnvironment } from "./process-broker.ts";
 import { resolveSpawn, type SpawnResolution } from "./process-spawn/index.ts";
 import { endProcessTree } from "./process-tree.ts";
 
@@ -273,4 +278,35 @@ export class WslGit extends Git {
       env: { ...this.windowsEnv, WSL_UTF8: "1" },
     };
   }
+}
+
+/** Git on this computer, as hand-off worktrees run it (ADR 0022). */
+export async function defaultNativeGit(cwd: string): Promise<Git | undefined> {
+  const userPath = await resolveLoginShellPath();
+  const executable = await findExecutable("git", userPath);
+  if (!executable) return undefined;
+  return new Git(
+    executable,
+    {
+      ...gitEnvironment(childEnvironment(userPath)),
+      GIT_TERMINAL_PROMPT: "0",
+      GCM_INTERACTIVE: "never",
+      // A Git LFS filter left on fetches nothing: its files stay pointers.
+      GIT_LFS_SKIP_SMUDGE: "1",
+    },
+    cwd,
+  );
+}
+
+/** A WSL folder a Windows path names: `\\wsl.localhost\Ubuntu\home\…` or `\\wsl$\…`. */
+export function wslFolderOf(
+  chosen: string,
+): { distro: string; path: string } | undefined {
+  const match =
+    /^[\\/]{2}(?:wsl\.localhost|wsl\$)[\\/]([^\\/]+)((?:[\\/][^\\/]*)*)$/i.exec(
+      chosen,
+    );
+  if (!match || !WSL_DISTRO_NAME.test(match[1]!)) return undefined;
+  const linux = `/${match[2]!.split(/[\\/]/).filter(Boolean).join("/")}`;
+  return { distro: match[1]!, path: linux };
 }

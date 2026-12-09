@@ -1692,7 +1692,7 @@ A scheduled task is a prompt Ajour sends to the agent at a time of day (#1020, #
 
 ### Agents add and remove them (#1023)
 
-- The agent tools `list_scheduled_tasks`, `create_scheduled_task` and `delete_scheduled_task` reach the same list. A client with write access can use all three; a read-only client can only list. An agent task uses the ones it declares. Ajour's local API answers them itself, so they work with no Ajour window open.
+- The agent tools `list_scheduled_tasks`, `create_scheduled_task` and `delete_scheduled_task` reach the same list. A client with write access can use all three; a read-only client can only list. A plugin's agent task can declare only the list, never create or delete. Ajour's local API answers them itself, so they work with no Ajour window open.
 - `create_scheduled_task` takes a name, a prompt, a 24-hour time and days (weekdays when left out), in the computer's time zone, and answers the task with its schedule in words, "Weekdays at 18:00". A time Ajour can't read, an empty name or prompt, or a full list is refused with the reason, and nothing is saved.
 - In the timesheet chat, the agent reads the schedule from the user's words, asks when the time isn't clear, and confirms it back with the schedule's words. Its change shows as a receipt, "Scheduled Daily commits · Weekdays at 18:00" or "Removed the scheduled task Daily commits", with **Undo**: Undo of an add removes the task, Undo of a removal brings it back as it was, with its id and last run. A change that can't be undone any more, such as a task already removed again, says so on the receipt.
 - The agent removes a task only when the user asks.

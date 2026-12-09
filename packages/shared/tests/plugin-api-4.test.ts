@@ -646,6 +646,25 @@ describe("the API 4 manifest", () => {
 
       expect(issuesOf(manifest)).not.toEqual([]);
     });
+    it("may declare the two reads the API answers, list_scheduled_tasks and list_commits", () => {
+      const manifest = workdayAgentManifest();
+      manifest.capabilities.agentTask.tasks[0]!.tools = [
+        "list_scheduled_tasks",
+        "list_commits",
+      ];
+
+      expect(issuesOf(manifest)).toEqual([]);
+    });
+
+    it.each(["create_scheduled_task", "delete_scheduled_task"])(
+      "refuses %s: a plugin's task never plants or deletes the user's scheduled tasks",
+      (tool) => {
+        const manifest = workdayAgentManifest();
+        manifest.capabilities.agentTask.tasks[0]!.tools = [tool];
+
+        expect(issuesOf(manifest)).not.toEqual([]);
+      },
+    );
   });
 
   describe("project data shapes", () => {

@@ -2269,6 +2269,43 @@ describe("an agent task's declared tools", () => {
   );
 
   it(
+    "never lets a plugin's task write scheduled tasks, whatever else it declares (#1023)",
+    { timeout: 20_000 },
+    async () => {
+      const { replies } = await runTask(
+        { apiVersion: 4, tools: ["list_scheduled_tasks", "list_commits"] },
+        [
+          { method: "tools/list" },
+          {
+            method: "tools/call",
+            params: {
+              name: "create_scheduled_task",
+              arguments: { name: "Daily", prompt: "Do it.", time: "18:00" },
+            },
+          },
+          {
+            method: "tools/call",
+            params: { name: "delete_scheduled_task", arguments: { id: "x" } },
+          },
+        ],
+      );
+
+      const [list, create, remove] = replies;
+      expect(toolNames(list!.reply)).not.toContain("create_scheduled_task");
+      expect(toolNames(list!.reply)).not.toContain("delete_scheduled_task");
+      for (const [reply, tool] of [
+        [create, "create_scheduled_task"],
+        [remove, "delete_scheduled_task"],
+      ] as const) {
+        expect((reply!.reply as McpResult).result.isError).toBe(true);
+        expect(JSON.stringify(reply!.reply)).toContain(
+          `doesn't declare the tool ${tool}`,
+        );
+      }
+    },
+  );
+
+  it(
     "refuses an API 3 task before starting its agent CLI",
     { timeout: 20_000 },
     async () => {

@@ -48,6 +48,12 @@ function problemOf(
   return result.success ? "" : (result.error?.issues[0]?.message ?? "");
 }
 
+/** What a new task's form starts with, such as a starter's. */
+export type ScheduledTaskDraft = Pick<
+  ScheduledTask,
+  "name" | "prompt" | "time"
+> & { days: readonly number[] };
+
 /**
  * Add scheduled task, or Edit on a row: a name, the prompt Ajour sends,
  * the time, typed as HH:MM as Snooze's custom time is, and the days,
@@ -56,12 +62,6 @@ function problemOf(
  * pressed, and Save answers the task, or the refusal the API gives, shown
  * in the dialog. Editing keeps the task's time zone.
  */
-/** What a new task's form starts with, such as a starter's. */
-export type ScheduledTaskDraft = Pick<
-  ScheduledTask,
-  "name" | "prompt" | "time"
-> & { days: readonly number[] };
-
 export function ScheduledTaskDialog({
   open,
   task,

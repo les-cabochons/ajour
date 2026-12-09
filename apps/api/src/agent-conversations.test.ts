@@ -2636,7 +2636,11 @@ describe("a timesheet chat's scheduled tasks (#1023)", () => {
             token: removed!.undoToken,
           })
         ).body,
-      ).toEqual([ran.body]);
+      ).toEqual([
+        // Same id and last run; its times count from the Undo, so one that
+        // passed while it was deleted is neither run nor skipped.
+        { ...ran.body, activeFrom: expect.any(Number) },
+      ]);
       const again = await apiRequest(api.baseUrl, "/api/scheduled-tasks/undo", {
         token: removed!.undoToken,
       });

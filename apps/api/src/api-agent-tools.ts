@@ -26,8 +26,8 @@ import type { AppApiStorage } from "./storage.ts";
  * (ADR 0022). A timesheet chat's scheduled task write shows in its chat as
  * a receipt, an `action` of its turn that the window draws as it draws an
  * entry write's, and its Undo comes back here by token: Undo of a create
- * removes the task, Undo of a delete puts it back as it was, same id and
- * last run. Every change sends the list to the window, so Settings shows
+ * removes the task, Undo of a delete puts it back with the same id and
+ * last run, its times counting from then. Every change sends the list to the window, so Settings shows
  * a task an agent added at once.
  */
 
@@ -198,7 +198,7 @@ export function createApiAgentTools(options: ApiAgentToolsOptions) {
 
     /**
      * Undo on a receipt: removes the task a create added, or puts back the
-     * one a delete removed, as it was. Each token works once. Answers the
+     * one a delete removed, its times counting from now. Each token works once. Answers the
      * tasks after it.
      */
     async undo(token: string): Promise<ScheduledTask[]> {

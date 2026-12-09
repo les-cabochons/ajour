@@ -6,8 +6,13 @@ import {
   type ApiToolOutput,
 } from "../../../packages/shared/api-agent-tools.ts";
 import type { RepositoryFolder } from "../../../packages/shared/repository-folders.ts";
-import { defaultNativeGit, wslFolderOf } from "./deck-clones.ts";
-import { GitFailure, WslGit, type GitResult } from "./git-process.ts";
+import {
+  defaultNativeGit,
+  GitFailure,
+  wslFolderOf,
+  WslGit,
+  type GitResult,
+} from "./git-process.ts";
 
 /*
  * `list_commits` (#1024): the user's own commits across the repository
@@ -28,16 +33,24 @@ export interface CommitGit {
 }
 
 export interface ListCommitsOptions {
-  /** Git for a folder's path, or undefined when git isn't installed. */
-  gitFor?: (folder: RepositoryFolder) => Promise<CommitGit | undefined>;
+  /**
+   * Git for a folder, or undefined when git isn't installed. `wsl` is the
+   * WSL distribution and folder its path names, when it names one.
+   */
+  gitFor?: (
+    folder: RepositoryFolder,
+    wsl: WslFolder | undefined,
+  ) => Promise<CommitGit | undefined>;
   /** Whether a native folder exists; WSL folders are left to git. */
   folderExists?: (path: string) => Promise<boolean>;
   timeoutMs?: number;
+  /** The most commits read from one folder; PER_FOLDER_MAX by default. */
+  perFolderMax?: number;
 }
 
 /** A call on refs, as ADR 0022 times it. */
 const GIT_TIMEOUT_MS = 15_000;
-/** Commits read from one folder at most, before the range is applied. */
+/** Commits read from one folder at most, within the range's walk. */
 const PER_FOLDER_MAX = 2_000;
 /** Folders read at the same time. */
 const CONCURRENT_FOLDERS = 4;
@@ -46,12 +59,13 @@ const DAY_MS = 86_400_000;
 const FIELD = "\x1f";
 const RECORD = "\x1e";
 
+type WslFolder = NonNullable<ReturnType<typeof wslFolderOf>>;
+
 /** Git for a repository folder: in its WSL distribution, or this computer's. */
 export async function gitForFolder(
   folder: RepositoryFolder,
+  wsl: WslFolder | undefined,
 ): Promise<CommitGit | undefined> {
-  const wsl =
-    process.platform === "win32" ? wslFolderOf(folder.path) : undefined;
   if (wsl) return new WslGit(wsl.distro, wsl.path);
   return defaultNativeGit(folder.path);
 }
@@ -111,7 +125,9 @@ function failureReason(result: GitResult | GitFailure): string {
   return "Git couldn't read this folder's history.";
 }
 
-type FolderAnswer = { commits: AgentCommit[] } | { error: string };
+type FolderAnswer =
+  /** `truncated` when the folder had more commits than Ajour reads from one. */
+  { commits: AgentCommit[]; truncated: boolean } | { error: string };
 
 async function readFolder(
   folder: RepositoryFolder,
@@ -125,7 +141,7 @@ async function readFolder(
   }
   let git: CommitGit | undefined;
   try {
-    git = await options.gitFor(folder);
+    git = await options.gitFor(folder, wsl);
   } catch {
     return { error: "Ajour couldn't run git in this folder." };
   }
@@ -146,9 +162,11 @@ async function readFolder(
       };
     }
     // Local branches only: the user's own work, without remote copies,
-    // tags or stash entries. `--since` reads the committer date, which a
-    // commit never has before its author date, so it only narrows the walk;
-    // the author dates are checked below.
+    // tags or stash entries. `--since` and `--until` read the committer
+    // date, which a commit never has before its author date, so they only
+    // narrow the walk, a day wider after `to` for a commit amended or
+    // rebased later; the author dates are checked below. Bounded at both
+    // ends, a range in the past isn't crowded out by newer commits.
     const log = await git.run(
       [
         "log",
@@ -159,18 +177,22 @@ async function readFolder(
         "--regexp-ignore-case",
         `--author=${user}`,
         `--since=${new Date(range.start).toISOString()}`,
-        `--max-count=${PER_FOLDER_MAX}`,
+        `--until=${new Date(range.end + DAY_MS).toISOString()}`,
+        `--max-count=${options.perFolderMax}`,
         `--format=%H${FIELD}%aI${FIELD}%ae${FIELD}%S${FIELD}%s${RECORD}`,
       ],
       options.timeoutMs,
     );
     if (log.timedOut || log.code !== 0) {
       // A repository without a commit yet has no branch to log.
-      if (/does not have any commits/i.test(log.stderr)) return { commits: [] };
+      if (/does not have any commits/i.test(log.stderr)) {
+        return { commits: [], truncated: false };
+      }
       return { error: failureReason(log) };
     }
     const commits: AgentCommit[] = [];
-    for (const record of log.stdout.split(RECORD)) {
+    const records = log.stdout.split(RECORD).filter((record) => record.trim());
+    for (const record of records) {
       const [hash, authoredAt, authorEmail, source, ...subject] = record
         .replace(/^\s+/, "")
         .split(FIELD);
@@ -188,7 +210,7 @@ async function readFolder(
         projectId: folder.projectId,
       });
     }
-    return { commits };
+    return { commits, truncated: records.length >= options.perFolderMax };
   } catch (error) {
     if (error instanceof GitFailure) return { error: failureReason(error) };
     throw error;
@@ -231,6 +253,7 @@ export async function listCommits(
     gitFor: options.gitFor ?? gitForFolder,
     folderExists: options.folderExists ?? nativeFolderExists,
     timeoutMs: options.timeoutMs ?? GIT_TIMEOUT_MS,
+    perFolderMax: options.perFolderMax ?? PER_FOLDER_MAX,
   };
   const answers = await mapLimited(folders, CONCURRENT_FOLDERS, (folder) =>
     readFolder(folder, range, settings),
@@ -238,6 +261,7 @@ export async function listCommits(
   const seen = new Set<string>();
   const commits: AgentCommit[] = [];
   const errors: ApiToolOutput<"list_commits">["errors"] = [];
+  let folderTruncated = false;
   answers.forEach((answer, index) => {
     const folder = folders[index]!;
     if ("error" in answer) {
@@ -248,6 +272,7 @@ export async function listCommits(
       });
       return;
     }
+    folderTruncated ||= answer.truncated;
     for (const commit of answer.commits) {
       if (seen.has(commit.hash)) continue;
       seen.add(commit.hash);
@@ -259,7 +284,7 @@ export async function listCommits(
   );
   return {
     commits: commits.slice(0, LIST_COMMITS_MAX),
-    truncated: commits.length > LIST_COMMITS_MAX,
+    truncated: folderTruncated || commits.length > LIST_COMMITS_MAX,
     errors,
     folderCount: folders.length,
   };

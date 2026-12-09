@@ -270,6 +270,12 @@ function calledTool(message: unknown): string {
 }
 
 /**
+ * A data tool a client may be given: what a task may declare, and the two
+ * writes the API answers that only a client the user created has.
+ */
+type DataTool = AgentTaskMcpTool | ApiWriteToolName;
+
+/**
  * The tools a client may use. A client the user created has every data tool;
  * an agent task run's client has only those its task declares (#396). The
  * session tools are theirs too: they act on the client's own sessions only.
@@ -280,7 +286,7 @@ function calledTool(message: unknown): string {
  * turn has no agent session (ADR 0025).
  */
 interface ToolScope {
-  mayUse: (tool: AgentTaskMcpTool) => boolean;
+  mayUse: (tool: DataTool) => boolean;
   sessionTools: boolean;
 
   /** Set for a pull request conversation's client. */
@@ -305,7 +311,7 @@ function toolScope(client: StoredMcpClient): ToolScope {
     };
   }
   const declared =
-    client.tools === undefined ? undefined : new Set(client.tools);
+    client.tools === undefined ? undefined : new Set<DataTool>(client.tools);
   return {
     mayUse: (tool) => declared === undefined || declared.has(tool),
     sessionTools: true,
@@ -316,12 +322,12 @@ function toolScope(client: StoredMcpClient): ToolScope {
  * The data tool a call names, when it is one of Ajour's: the window's, or
  * one the local API answers itself (#1023, #1024).
  */
-function calledDataTool(message: unknown): AgentTaskMcpTool | undefined {
+function calledDataTool(message: unknown): DataTool | undefined {
   const name = calledTool(message);
   return Object.hasOwn(readToolInputSchemas, name) ||
     Object.hasOwn(writeToolInputSchemas, name) ||
     isApiTool(name)
-    ? (name as AgentTaskMcpTool)
+    ? (name as DataTool)
     : undefined;
 }
 
@@ -332,7 +338,7 @@ function calledDataTool(message: unknown): AgentTaskMcpTool | undefined {
 const MERGE_CALL = "merge" as const;
 
 /** A tool the client's scope leaves out, which Ajour refuses with why. */
-type OutOfScopeTool = AgentTaskMcpTool | SessionToolName | typeof MERGE_CALL;
+type OutOfScopeTool = DataTool | SessionToolName | typeof MERGE_CALL;
 
 /** The Ajour tool a call names that the client's scope leaves out. */
 function outOfScopeTool(
@@ -736,6 +742,29 @@ async function withToolEvent(
 }
 
 /**
+ * The turn a timesheet chat's call is part of. Between turns, or once the
+ * user stopped it, nothing the user asked for runs now, so the call is
+ * refused with the reason. Another client's call has no turn.
+ */
+function chatTurnFor(
+  tool: string,
+  client: AgentClientRef,
+  scope: ToolScope,
+  context: McpRequestContext,
+  call: ToolCall | undefined,
+): { turn: BridgeCallTurn | undefined } | { refused: ToolResult } {
+  if (!scope.timesheetChat) return { turn: undefined };
+  const turn = context.chatTurnOf?.(client.id);
+  if (turn) return { turn };
+  call?.unit.refuse("chat_turn_ended");
+  return {
+    refused: errorResult(
+      `This chat's turn has ended, so Ajour refuses ${tool}. Wait for the user's next message.`,
+    ),
+  };
+}
+
+/**
  * Sends a data tool to the renderer. Its output must match the tool's output
  * schema. A mismatch is a bug in Ajour, so the indicator shows it. A
  * timesheet chat's call goes with the turn it is part of, so the window
@@ -751,18 +780,9 @@ function forwardToRenderer(
 ): Promise<ToolResult> {
   const access = Object.hasOwn(writeToolInputSchemas, tool) ? "write" : "read";
   return withToolEvent(tool, access, client, context, call, async () => {
-    let turn: BridgeCallTurn | undefined;
-    if (scope.timesheetChat) {
-      turn = context.chatTurnOf?.(client.id);
-      if (!turn) {
-        // Between turns, or once the user stopped it: nothing the user
-        // asked for runs now.
-        call?.unit.refuse("chat_turn_ended");
-        return errorResult(
-          `This chat's turn has ended, so Ajour refuses ${tool}. Wait for the user's next message.`,
-        );
-      }
-    }
+    const turned = chatTurnFor(tool, client, scope, context, call);
+    if ("refused" in turned) return turned.refused;
+    const { turn } = turned;
     // A chat's write waits in the window's queue behind its other calls:
     // the window claims it right before it acts, and the claim is refused
     // once the turn stopped, so nothing lands after Stop (ADR 0024, 0025).
@@ -1009,16 +1029,9 @@ function registerApiTools(
       ? "write"
       : "read";
     return withToolEvent(name, access, client, context, call, async () => {
-      let turn: BridgeCallTurn | undefined;
-      if (scope.timesheetChat) {
-        turn = context.chatTurnOf?.(client.id);
-        if (!turn) {
-          call?.unit.refuse("chat_turn_ended");
-          return errorResult(
-            `This chat's turn has ended, so Ajour refuses ${name}. Wait for the user's next message.`,
-          );
-        }
-      }
+      const turned = chatTurnFor(name, client, scope, context, call);
+      if ("refused" in turned) return turned.refused;
+      const { turn } = turned;
       try {
         const { output, activity } = await answer(turn);
         if (activity) {
