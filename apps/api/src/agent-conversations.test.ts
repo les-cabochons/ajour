@@ -2638,6 +2638,69 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       },
     );
 
+    it(
+      "ends a browser chat's process on Ajour's Chrome before a plugin run, keeping the turn that waits behind the run (#1025)",
+      { timeout: 30_000 },
+      async () => {
+        const api = await startConversationApi(
+          ({ index }) =>
+            index === 0
+              ? [
+                  { session: "s-0" },
+                  ...answer("Answer 0"),
+                  { readTurn: true },
+                  { wait: 1500 },
+                  { stream: ["Busy 0"] },
+                  { result: true },
+                  { readTurn: true },
+                ]
+              : [
+                  { session: `s-${index}` },
+                  ...answer(`Then ${index}`),
+                  { readTurn: true },
+                ],
+          {
+            browserMode: "ajour-chrome",
+            timesheet: [{ wait: 200 }, { exit: 0 }],
+          },
+        );
+        await apiRequest(api.baseUrl, "/api/mcp/settings", { enabled: true });
+        const chat = await browserRun(api, "browser-1");
+        const busy = (await api.chat("browser-1", { continues: true })).body;
+        await api.waitForTurnEvent(
+          "started",
+          (event) => event.turnId === busy.id,
+        );
+        // The run waits for the slot first, then the user's next message.
+        const run = api.startTimesheetTask();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        const next = (
+          await api.chat("browser-1", { continues: true, message: "Then" })
+        ).body;
+        expect(next.state).toBe("waiting");
+
+        expect((await run).status).toBe(201);
+        await vi.waitFor(async () =>
+          expect(await api.launches()).toHaveLength(2),
+        );
+        expect(
+          await api.waitForTurnEvent(
+            "ended",
+            (event) => event.turnId === next.id,
+          ),
+        ).toMatchObject({ outcome: "done" });
+
+        expect(next.conversationId).toBe(chat.conversationId);
+        expect(
+          api
+            .turnEvents()
+            .some((event) => event.type === "conversation-closed"),
+        ).toBe(false);
+        // The next turn went to a new process, after the run's.
+        expect(await api.launches()).toHaveLength(3);
+      },
+    );
+
     it("keeps a busy answer retryable, then refuses it for good once the task was turned off", async () => {
       const api = await startConversationApi(({ index }) => [
         { session: `s-${index}` },

@@ -726,20 +726,30 @@ export class AgentConversations {
   }
 
   /**
-   * Closes the idle conversation that keeps Ajour's own Chrome profile open,
-   * and waits for its processes to end: a plugin run's browser can't share
-   * that profile folder with a warm chat's. Nothing happens while it has a
-   * turn, or for a chat on the user's own Chrome.
+   * Frees Ajour's own Chrome profile for a plugin run, which holds the slot,
+   * so no turn of the chat runs: a plugin run's browser can't share that
+   * profile folder with a warm chat's. An idle chat closes. One whose next
+   * turn waits for the slot keeps that turn and only ends its process, so
+   * the turn continues the conversation in a new one. Waits for the
+   * processes to end. A chat on the user's own Chrome is left alone.
    */
   async releaseBrowserProfile() {
     const { conversation } = this;
     if (
       conversation &&
-      conversation.turns.length === 0 &&
       conversation.browser !== undefined &&
       conversation.browserMode === "ajour-chrome"
     ) {
-      this.close(conversation, "replaced");
+      const next = conversation.turns[0];
+      if (!next) {
+        this.close(conversation, "replaced");
+      } else if (!next.started) {
+        const cli = conversation.process;
+        if (cli) {
+          this.terminate(cli);
+          await cli.proc.finished;
+        }
+      }
     }
     // Also one that closed a moment ago and still ends its processes.
     await Promise.all([...this.closing]);
