@@ -1030,7 +1030,7 @@ export type CodeHostOperations = {
     result: {
       checks: {
         name: string;
-        state: "pending" | "success" | "failure" | "skipped";
+        state: "skipped" | "pending" | "success" | "failure";
         url?: string | undefined;
       }[];
     };
@@ -1054,13 +1054,13 @@ export type CodeHostOperations = {
       versions: {
         number: number;
         pushedAt: number;
-        headSha: string;
         commits: {
           createdAt: number;
           sha: string;
           headline: string;
           authorName: string;
         }[];
+        headSha: string;
         baseSha?: string | undefined;
         forced?: boolean | undefined;
       }[];
@@ -1130,9 +1130,9 @@ export type CodeHostOperations = {
       anchor?:
         | {
             path: string;
-            headSha: string;
             side: "head" | "base";
             line: number;
+            headSha: string;
             startLine?: number | undefined;
           }
         | undefined;
