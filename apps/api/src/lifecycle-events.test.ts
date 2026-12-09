@@ -111,6 +111,8 @@ describe("local API lifecycle events", () => {
         api: {
           port,
           agent_runner_ms: expect.any(Number),
+          // Ajour's Chrome window closes after the agent runner (ADR 0032).
+          browser_ms: expect.any(Number),
           drain_ms: expect.any(Number),
           plugins_ms: expect.any(Number),
           close_ms: expect.any(Number),

@@ -2777,6 +2777,19 @@ export async function updateAgentRunnerSettings(
   );
 }
 
+/**
+ * Opens Ajour's Chrome window, or brings it up when it is open, so the user
+ * can sign in to their tools there once (ADR 0032).
+ */
+export async function openAjourChrome() {
+  return appApiRequest(
+    "openAjourChrome",
+    "/api/agents/browser/open",
+    { method: "POST", body: "{}" },
+    z.object({ started: z.boolean() }),
+  );
+}
+
 /** Saves the settings every agent task of the plugin shares. */
 export async function saveAgentTaskSettings(
   pluginId: string,

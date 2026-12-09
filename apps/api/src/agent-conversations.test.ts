@@ -21,6 +21,7 @@ import type { AgentCliAdapter } from "./agent-runner/adapter.ts";
 import { OPENCODE_NO_IMAGES } from "./agent-runner/adapters/opencode.ts";
 import { createMcpClient } from "./mcp-clients.ts";
 import { AppApiStorage } from "./storage.ts";
+import { currentTab, FakeChrome } from "./test-support/fake-chrome.ts";
 import { windowTokenHeader } from "./test-support/window-token.ts";
 import {
   fakeCliAdapter,
@@ -152,10 +153,13 @@ async function startConversationApi(
     statePath?: string;
     /** Claude Code as an adapter that can't take a turn's images. */
     withoutImages?: boolean;
-    /** The browser mode in Settings > Agents; "my-chrome" by default. */
+    /** The browser mode in Settings › Agents; "my-chrome" by default. */
     browserMode?: "my-chrome" | "ajour-chrome";
   } = {},
 ) {
+  // Ajour's Chrome window, faked: each start of it, its pages, and whether
+  // it closed.
+  const chromes: FakeChrome[] = [];
   const root = await mkdtemp(path.join(os.tmpdir(), "ajour-conversation-"));
   running.push(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
   const report = path.join(root, "report.jsonl");
@@ -187,6 +191,11 @@ async function startConversationApi(
       fakeOpencodeAdapter(report, () => mcpUrl, conversation),
     ],
     agentChromeInstalled: async () => true,
+    agentChromeLaunch: async () => {
+      const chrome = new FakeChrome();
+      chromes.push(chrome);
+      return chrome;
+    },
     ...(options.idleMs ? { agentConversationIdleMs: options.idleMs } : {}),
     agentInterruptGraceMs: options.interruptGraceMs ?? 5000,
     ...(options.stallMs ? { agentTurnStallMs: options.stallMs } : {}),
@@ -228,6 +237,26 @@ async function startConversationApi(
 
   return {
     ...api,
+    /** Each start of Ajour's Chrome window, in order. */
+    chromes,
+    /** What each `browserMcp` step of the fake CLI got back, in order. */
+    async browserReplies(): Promise<{ status: number; reply: any }[]> {
+      return (await reportLines())
+        .filter((line) => line.browserMcp)
+        .map((line) => line.browserMcp);
+    },
+    /**
+     * The tab each `browser_tabs` list of the fake CLI found current, by
+     * its address, in order.
+     */
+    async currentTabs(): Promise<(string | undefined)[]> {
+      return (await reportLines())
+        .filter((line) => line.browserMcp)
+        .map((line) => {
+          const text = line.browserMcp.reply?.result?.content?.[0]?.text;
+          return typeof text === "string" ? currentTab(text) : undefined;
+        });
+    },
     async startTurn(
       body: Record<string, unknown> = {},
     ): Promise<{ status: number; body: any }> {
@@ -2437,16 +2466,18 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       }
     });
 
-    it("refuses for good a start whose desktop app changed after its claim, and takes one that captured what its claim read (#1025)", async () => {
-      const capture = { window: "Calendar", app: "Outlook" };
-      for (const change of [
-        { capture: { window: "Inbox", app: "Outlook" } },
-        { capture: null },
-        // The keys it presses first are part of what it reads (#1046).
-        { capture: { ...capture, keys: ["Ctrl+2"] } },
-        // And so are the keys it presses after.
-        { capture: { ...capture, keysAfter: ["Ctrl+1"] } },
-      ]) {
+    const capture = { window: "Calendar", app: "Outlook" };
+
+    it.each([
+      ["another window", { capture: { window: "Inbox", app: "Outlook" } }],
+      ["no window", { capture: null }],
+      // The keys it presses first are part of what it reads (#1046).
+      ["other keys first", { capture: { ...capture, keys: ["Ctrl+2"] } }],
+      // And so are the keys it presses after.
+      ["other keys after", { capture: { ...capture, keysAfter: ["Ctrl+1"] } }],
+    ])(
+      "refuses for good a start whose desktop app changed after its claim: %s (#1025)",
+      async (_name, change) => {
         const { api, edit, start, lastRun } = await claimed("now", {
           capture,
         });
@@ -2458,11 +2489,15 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
         expect(refused.body.reason).toBe("changed");
         expect(await lastRun()).toMatchObject({ outcome: "stopped" });
         expect(await api.launches()).toHaveLength(0);
-      }
-      // A window that captured nothing for a task that reads an app.
+      },
+    );
+
+    it("refuses a start that captured nothing for a task that reads an app (#1025)", async () => {
       const unread = await claimed("now", { capture });
       expect((await unread.start()).body.reason).toBe("changed");
+    });
 
+    it("takes a start that captured what its claim read, keys included (#1025, #1046)", async () => {
       const { api, start } = await claimed("now", { capture });
       const started = await start({ capture });
       expect(started.status).toBe(201);
@@ -2621,102 +2656,274 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       },
     );
 
+    /**
+     * The user opens Ajour's Chrome from Settings first: its first tab is
+     * theirs, so an agent's tab is the second.
+     */
+    async function openUserWindow(
+      api: Awaited<ReturnType<typeof startConversationApi>>,
+    ) {
+      expect(
+        (await apiRequest(api.baseUrl, "/api/agents/browser/open", {})).body,
+      ).toEqual({ started: true });
+      api.chromes[0]!.openPages[0]!.address = "https://start.example/";
+    }
+
+    /** A tool call on Ajour's Chrome window, as an agent's Playwright MCP makes it. */
+    const LIST_TABS = {
+      browserMcp: {
+        method: "tools/call",
+        params: { name: "browser_tabs", arguments: { action: "list" } },
+      },
+    };
+
     it(
-      "closes a warm browser chat on Ajour's Chrome before a plugin run starts, which can't share its profile (#1025)",
+      "keeps a warm browser chat open when a plugin run starts, both driving the one Chrome Ajour keeps (ADR 0032)",
       { timeout: 30_000 },
       async () => {
         const api = await startConversationApi(
           ({ index }) => [
             { session: `s-${index}` },
-            ...answer(`Answer ${index}`),
+            { readTurn: true },
+            LIST_TABS,
+            { stream: [`Answer ${index}`] },
+            { result: true },
             { readTurn: true },
           ],
           {
             browserMode: "ajour-chrome",
-            timesheet: [{ wait: 200 }, { exit: 0 }],
+            timesheet: [LIST_TABS, { exit: 0 }],
           },
         );
         await apiRequest(api.baseUrl, "/api/mcp/settings", { enabled: true });
-        const chat = await browserRun(api, "browser-1");
+        await browserRun(api, "browser-1");
+
+        expect((await api.startTimesheetTask()).status).toBe(201);
+        await vi.waitFor(async () =>
+          expect(await api.browserReplies()).toHaveLength(2),
+        );
+
+        // Neither closed the other: one Chrome, still open.
         expect(
           api
             .turnEvents()
             .some((event) => event.type === "conversation-closed"),
         ).toBe(false);
-
-        expect((await api.startTimesheetTask()).status).toBe(201);
-
-        expect(
-          api
-            .turnEvents()
-            .find((event) => event.type === "conversation-closed"),
-        ).toMatchObject({ conversationId: chat.conversationId });
-        await vi.waitFor(async () =>
-          expect(await api.launches()).toHaveLength(2),
-        );
+        expect(api.chromes).toHaveLength(1);
+        expect(api.chromes[0]!.closed).toBe(false);
+        for (const { status, reply } of await api.browserReplies()) {
+          expect(status).toBe(200);
+          expect(reply.error).toBeUndefined();
+        }
+        // The chat's process was never ended for the run.
+        expect(await api.launches()).toHaveLength(2);
       },
     );
 
     it(
-      "ends a browser chat's process on Ajour's Chrome before a plugin run, keeping the turn that waits behind the run (#1025)",
+      "keeps Ajour's Chrome window open between a Codex chat's answers, each from its own process (ADR 0032)",
       { timeout: 30_000 },
       async () => {
         const api = await startConversationApi(
-          ({ index }) =>
-            index === 0
-              ? [
-                  { session: "s-0" },
-                  ...answer("Answer 0"),
-                  { readTurn: true },
-                  { wait: 1500 },
-                  { stream: ["Busy 0"] },
-                  { result: true },
-                  { readTurn: true },
-                ]
-              : [
-                  { session: `s-${index}` },
-                  ...answer(`Then ${index}`),
-                  { readTurn: true },
-                ],
+          () => [
+            { codexThread: "t-1" },
+            { codexReadTurn: true },
+            LIST_TABS,
+            { codexMessage: "Sign in in the Chrome window, then reply." },
+            { codexDone: true },
+          ],
+          { cli: "codex", browserMode: "ajour-chrome" },
+        );
+        await openUserWindow(api);
+        const first = await browserRun(api, "browser-1");
+        // The agent stopped at a sign-in on its tab; the user signs in there.
+        api.chromes[0]!.openPages[1]!.address = "https://login.example/";
+        const next = (
+          await api.chat("browser-1", { continues: true, message: "Done" })
+        ).body;
+        await api.waitForTurnEvent(
+          "ended",
+          (event) => event.turnId === next.id,
+        );
+
+        expect(next.conversationId).toBe(first.conversationId);
+        expect(await api.launches()).toHaveLength(2);
+        expect(api.chromes).toHaveLength(1);
+        expect(api.chromes[0]!.closed).toBe(false);
+        const replies = await api.browserReplies();
+        expect(replies).toHaveLength(2);
+        for (const { status, reply } of replies) {
+          expect(status).toBe(200);
+          expect(reply.error).toBeUndefined();
+        }
+        // The next answer's process continues on the chat's page, not on the
+        // first tab, which is the user's.
+        expect(await api.currentTabs()).toEqual([
+          "about:blank",
+          "https://login.example/",
+        ]);
+      },
+    );
+
+    it(
+      "keeps Ajour's Chrome window open between a warm Claude Code chat's answers, on the page it stopped at (ADR 0032)",
+      { timeout: 30_000 },
+      async () => {
+        const api = await startConversationApi(
+          () => [
+            { session: "s-1" },
+            { readTurn: true },
+            LIST_TABS,
+            { stream: ["Sign in in the Chrome window, then reply."] },
+            { result: true },
+            { readTurn: true },
+            LIST_TABS,
+            { stream: ["Signed in."] },
+            { result: true },
+            { readTurn: true },
+          ],
+          { browserMode: "ajour-chrome" },
+        );
+        await openUserWindow(api);
+        const first = await browserRun(api, "browser-1");
+        api.chromes[0]!.openPages[1]!.address = "https://login.example/";
+        const next = (
+          await api.chat("browser-1", { continues: true, message: "Done" })
+        ).body;
+        await api.waitForTurnEvent(
+          "ended",
+          (event) => event.turnId === next.id,
+        );
+
+        expect(next.conversationId).toBe(first.conversationId);
+        // One warm process, and one Chrome, open between the answers.
+        expect(await api.launches()).toHaveLength(1);
+        expect(api.chromes).toHaveLength(1);
+        expect(api.chromes[0]!.closed).toBe(false);
+        expect(await api.currentTabs()).toEqual([
+          "about:blank",
+          "https://login.example/",
+        ]);
+      },
+    );
+
+    it(
+      "continues on the chat's page once its Claude Code chat was closed for idling and reopened (#1048)",
+      { timeout: 30_000 },
+      async () => {
+        const api = await startConversationApi(
+          () => [
+            { session: "s-1" },
+            { readTurn: true },
+            LIST_TABS,
+            { stream: ["Sign in in the Chrome window, then reply."] },
+            { result: true },
+            { readTurn: true },
+          ],
+          { browserMode: "ajour-chrome", idleMs: 300 },
+        );
+        await openUserWindow(api);
+        await browserRun(api, "browser-1");
+        api.chromes[0]!.openPages[1]!.address = "https://login.example/";
+        await api.waitForTurnEvent("conversation-closed");
+        const next = (
+          await api.chat("browser-1", { continues: true, message: "Done" })
+        ).body;
+        await api.waitForTurnEvent(
+          "ended",
+          (event) => event.turnId === next.id,
+        );
+
+        // A new process, with a new client, on the chat's page.
+        expect(await api.launches()).toHaveLength(2);
+        expect(api.chromes).toHaveLength(1);
+        expect(await api.currentTabs()).toEqual([
+          "about:blank",
+          "https://login.example/",
+        ]);
+      },
+    );
+
+    it(
+      "records each tool call at /mcp/browser with the real agent slot, and never a page's address",
+      { timeout: 30_000 },
+      async () => {
+        const api = await startConversationApi(
+          () => [
+            { session: "s-1" },
+            { readTurn: true },
+            // In its turn: the chat holds the slot.
+            LIST_TABS,
+            { stream: ["Done."] },
+            { result: true },
+            // Between turns: it doesn't.
+            { wait: 500 },
+            LIST_TABS,
+            { readTurn: true },
+          ],
           {
             browserMode: "ajour-chrome",
-            timesheet: [{ wait: 200 }, { exit: 0 }],
+            // A plugin run holds the slot for its whole run.
+            timesheet: [LIST_TABS, { exit: 0 }],
           },
         );
         await apiRequest(api.baseUrl, "/api/mcp/settings", { enabled: true });
-        const chat = await browserRun(api, "browser-1");
-        const busy = (await api.chat("browser-1", { continues: true })).body;
-        await api.waitForTurnEvent(
-          "started",
-          (event) => event.turnId === busy.id,
-        );
-        // The run waits for the slot first, then the user's next message.
-        const run = api.startTimesheetTask();
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        const next = (
-          await api.chat("browser-1", { continues: true, message: "Then" })
-        ).body;
-        expect(next.state).toBe("waiting");
-
-        expect((await run).status).toBe(201);
+        await browserRun(api, "browser-1");
+        api.chromes[0]!.openPages[0]!.address = "https://mail.example/inbox";
         await vi.waitFor(async () =>
-          expect(await api.launches()).toHaveLength(2),
+          expect(await api.browserReplies()).toHaveLength(2),
         );
-        expect(
-          await api.waitForTurnEvent(
-            "ended",
-            (event) => event.turnId === next.id,
-          ),
-        ).toMatchObject({ outcome: "done" });
+        expect((await api.startTimesheetTask()).status).toBe(201);
+        await vi.waitFor(async () =>
+          expect(await api.browserReplies()).toHaveLength(3),
+        );
 
-        expect(next.conversationId).toBe(chat.conversationId);
-        expect(
-          api
-            .turnEvents()
-            .some((event) => event.type === "conversation-closed"),
-        ).toBe(false);
-        // The next turn went to a new process, after the run's.
-        expect(await api.launches()).toHaveLength(3);
+        const [chatReply, betweenTurns, runReply] = await api.browserReplies();
+        expect(chatReply!.reply.result).toBeDefined();
+        expect(betweenTurns!.reply.error.message).toMatch(
+          /holds the browser now/,
+        );
+        expect(runReply!.reply.result).toBeDefined();
+
+        await vi.waitFor(() =>
+          expect(api.events.some((event) => event.name === "agent.run")).toBe(
+            true,
+          ),
+        );
+        const runClient = api.events.find((event) => event.name === "agent.run")
+          ?.agent?.client_id;
+        const calls = api.events.filter(
+          (event) =>
+            event.name === "browser_mcp.request" &&
+            event.mcp?.method === "tools/call",
+        );
+        // The chat's client, which its conversation's event names once it closes.
+        const chatClient = calls[0]?.agent?.client_id;
+        expect(calls).toEqual([
+          expect.objectContaining({
+            outcome: "ok",
+            agent: { client_id: chatClient },
+            browser_mcp: { tool: "browser_tabs" },
+            http: expect.objectContaining({ route: "/mcp/browser" }),
+          }),
+          expect.objectContaining({
+            outcome: "refused",
+            outcome_reason: "not_driving",
+            agent: { client_id: chatClient },
+            browser_mcp: { tool: "browser_tabs" },
+          }),
+          expect.objectContaining({
+            outcome: "ok",
+            agent: { client_id: runClient },
+            browser_mcp: { tool: "browser_tabs" },
+          }),
+        ]);
+        expect(chatClient).toBeDefined();
+        expect(runClient).toBeDefined();
+        expect(runClient).not.toBe(chatClient);
+        // The run's reply showed the chat's page; no event names it.
+        expect(JSON.stringify(runReply)).toContain("mail.example");
+        expect(JSON.stringify(api.events)).not.toContain("mail.example");
       },
     );
 
@@ -3197,7 +3404,7 @@ describe("a timesheet chat message's images (ADR 0025)", () => {
         status: 400,
         body: {
           error:
-            "Claude Code can't read images. Pick another agent in Settings > Agents, or send the message without the image.",
+            "Claude Code can't read images. Pick another agent in Settings › Agents, or send the message without the image.",
         },
       });
       expect(await api.launches()).toEqual([]);

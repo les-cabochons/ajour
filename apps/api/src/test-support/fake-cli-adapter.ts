@@ -2,9 +2,11 @@ import { fileURLToPath } from "node:url";
 import { claudeCodeAdapter } from "../agent-runner/adapters/claude-code.ts";
 import { codexAdapter } from "../agent-runner/adapters/codex.ts";
 import { opencodeAdapter } from "../agent-runner/adapters/opencode.ts";
-import type {
-  AgentCliAdapter,
-  ConversationAdapter,
+import {
+  isHttpServer,
+  type AgentCliAdapter,
+  type BrowserServerSpec,
+  type ConversationAdapter,
 } from "../agent-runner/adapter.ts";
 
 const FAKE_CLI = fileURLToPath(
@@ -30,12 +32,17 @@ const fakeEnv = (
   steps: unknown[],
   report: string,
   mcpUrl: string,
+  playwright: BrowserServerSpec | undefined,
 ) => ({
   ...baseEnv,
   AJOUR_MCP_TOKEN: token,
   FAKE_CLI_SCRIPT: JSON.stringify(steps),
   FAKE_CLI_REPORT: report,
   FAKE_CLI_MCP_URL: mcpUrl,
+  // Ajour's Chrome window, which a `browserMcp` step drives (ADR 0032).
+  ...(playwright && isHttpServer(playwright)
+    ? { FAKE_CLI_BROWSER_URL: playwright.url }
+    : {}),
 });
 
 /**
@@ -62,7 +69,14 @@ function fakeConversation(
       return {
         command: process.execPath,
         args: [FAKE_CLI, ...invocation.args],
-        env: fakeEnv(input.baseEnv, input.token, steps, report, mcpUrl()),
+        env: fakeEnv(
+          input.baseEnv,
+          input.token,
+          steps,
+          report,
+          mcpUrl(),
+          input.playwright,
+        ),
         files: Array.isArray(script) ? invocation.files : script.files,
       };
     },
@@ -92,7 +106,14 @@ export function fakeCliAdapter(
     buildInvocation: (input) => ({
       command: process.execPath,
       args: [FAKE_CLI],
-      env: fakeEnv(input.baseEnv, input.token, script, report, mcpUrl()),
+      env: fakeEnv(
+        input.baseEnv,
+        input.token,
+        script,
+        report,
+        mcpUrl(),
+        input.playwright,
+      ),
       files: { "prompt.md": input.prompt },
     }),
     conversation: fakeConversation(

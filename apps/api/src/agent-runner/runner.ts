@@ -43,11 +43,8 @@ import {
   type AgentSessions,
 } from "../agent-sessions.ts";
 import type { ApiEvents } from "../events.ts";
-import type {
-  AgentCliAdapter,
-  RunnerEvent,
-  StdioServerSpec,
-} from "./adapter.ts";
+import type { AgentCliAdapter, RunnerEvent } from "./adapter.ts";
+import type { AgentBrowser } from "./playwright-mcp.ts";
 import { spawnRefusalMessage } from "../process-spawn/index.ts";
 import { defaultReadVersion } from "./cli-path.ts";
 import {
@@ -154,11 +151,12 @@ export interface AgentRunnerOptions {
   ) => Promise<string | { refused: string } | undefined>;
   loginShellPath: () => Promise<string>;
   chromeInstalled: () => Promise<boolean>;
-  playwright: (input: {
-    browserMode: AgentRunnerSettings["browserMode"];
-    profileDirectory: string;
-  }) => StdioServerSpec;
-  profileDirectory: string;
+  /**
+   * The browser a run and a browser chat get (ADR 0032): the server for the
+   * browser mode, and Ajour's Chrome window, which a client reaches only
+   * while Ajour allows it, from its run's or chat's start to its end.
+   */
+  browser: AgentBrowser;
   tempRoot: string;
   ajourMcpUrl: string;
   /** Where each run's one `agent.run` event goes. */
@@ -207,7 +205,8 @@ type LaunchStep =
   | "spawn";
 
 /** What ends a run. A failure here never stops the others. */
-type CleanupStep = "end_session" | "revoke_client" | "remove_work_folder";
+type CleanupStep =
+  "end_session" | "withdraw_browser" | "revoke_client" | "remove_work_folder";
 
 interface StepFailure<Step extends string> {
   step: Step;
@@ -286,11 +285,7 @@ export class AgentRunner {
       loginShellPath: options.loginShellPath,
       tempRoot: options.tempRoot,
       ajourMcpUrl: options.ajourMcpUrl,
-      browser: {
-        chromeInstalled: options.chromeInstalled,
-        playwright: options.playwright,
-        profileDirectory: options.profileDirectory,
-      },
+      browser: { chromeInstalled: options.chromeInstalled, ...options.browser },
       events: options.events,
       publish: options.publishTurnEvent ?? (() => undefined),
       admits: options.admitsTurn ?? (async () => false),
@@ -346,9 +341,16 @@ export class AgentRunner {
     return this.conversations.chatTurnGoing(chat);
   }
 
-  /** Closes a warm chat that holds Ajour's Chrome profile, before a run opens it. */
-  releaseBrowserProfile(): Promise<void> {
-    return this.conversations.releaseBrowserProfile();
+  /**
+   * Whether the client holds the agent slot now, so it may drive the
+   * browser: the running plugin run's, or the chat whose turn runs.
+   */
+  drivesBrowser(clientId: string): boolean {
+    const { active } = this;
+    if (active && !active.finalized && active.client.id === clientId) {
+      return true;
+    }
+    return this.conversations.runningTurnOf(clientId) !== undefined;
   }
 
   /** Whether a scheduled run's turn would find the agent free now. */
@@ -377,7 +379,7 @@ export class AgentRunner {
     return this.active?.run ?? null;
   }
 
-  /** Settings > Agents and the Commit page read this. */
+  /** Settings › Agents and the Commit page read this. */
   async overview(): Promise<AgentRunnerOverview> {
     const settings = await this.options.storage.getAgentRunnerSettings();
     const clis = await this.detectClis();
@@ -391,7 +393,7 @@ export class AgentRunner {
     };
   }
 
-  /** The agent Settings > Agents picks, as Settings shows it, or null for none. */
+  /** The agent Settings › Agents picks, as Settings shows it, or null for none. */
   async selectedCli(): Promise<AgentCliStatus | null> {
     const { cli } = await this.options.storage.getAgentRunnerSettings();
     if (!cli) return null;
@@ -483,7 +485,7 @@ export class AgentRunner {
           ...(mcpEnabled ? [] : ["Turn on MCP in Settings > MCP"]),
           ...(cli?.supported && cli.installed
             ? []
-            : ["Pick an installed agent in Settings > Agents"]),
+            : ["Pick an installed agent in Settings › Agents"]),
           ...fields
             .filter(
               (field) =>
@@ -632,11 +634,6 @@ export class AgentRunner {
       // A turn can hold the slot for minutes, and the settings, MCP, the CLI
       // or the browser can change meanwhile: check again with what holds now.
       if (waited) prepared = await this.prepareRun(request);
-      // A warm scheduled chat keeps Ajour's Chrome profile open for minutes:
-      // the run's browser couldn't start beside it.
-      if (prepared.settings.browserMode === "ajour-chrome") {
-        await this.conversations.releaseBrowserProfile();
-      }
       if (signal?.aborted) {
         throw new AgentRunError("The agent task's start was cancelled.", 409);
       }
@@ -720,6 +717,11 @@ export class AgentRunner {
       );
       client = { id: created.client.id, name: created.client.name };
       event.set({ agent: { client_id: client.id } });
+      // Ajour's Chrome window, shared with any chat that has it: the run
+      // reaches it with its own token until it ends.
+      if (settings.browserMode === "ajour-chrome") {
+        this.options.browser.allow(client.id, { run: runId });
+      }
 
       step = "begin_session";
       const runClient = client;
@@ -770,10 +772,7 @@ export class AgentRunner {
           },
         }),
         ajourMcpUrl: this.options.ajourMcpUrl,
-        playwright: this.options.playwright({
-          browserMode: settings.browserMode,
-          profileDirectory: this.options.profileDirectory,
-        }),
+        playwright: this.options.browser.server(settings.browserMode),
         model: settings.model,
         baseEnv: { ...childEnv(process.env), PATH: pathValue },
         token: created.token,
@@ -936,6 +935,12 @@ export class AgentRunner {
       } catch (error) {
         failures.push({ step: "end_session", error });
       }
+    }
+    // Its own step, so a withdraw that failed never keeps the client.
+    try {
+      await this.options.browser.withdraw(client.id);
+    } catch (error) {
+      failures.push({ step: "withdraw_browser", error });
     }
     try {
       await this.options.storage.revokeMcpClient(client.id);

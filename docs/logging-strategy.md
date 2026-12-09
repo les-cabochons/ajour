@@ -586,6 +586,9 @@ The local API emits these (#305, #306):
 | `agent.session`                       | `AgentSessions`, from begin to end                                                                                                                      |
 | `agent.run`                           | `AgentRunner`, from the start's first launch step to its one finalizer                                                                                  |
 | `agent.conversation`, `agent.turn`    | `AgentConversations` in `apps/api/src/agent-runner/conversations.ts`: a conversation from its first turn to its close, a turn from its start to its end |
+| `agent.browser`                       | `AjourChrome` in `apps/api/src/agent-runner/ajour-chrome.ts`, from Chrome's launch to its close                                                         |
+| `browser_mcp.request`                 | `BrowserMcp.handle` in `apps/api/src/browser-mcp.ts`, on the request's event                                                                            |
+| `browser_mcp.sweep`                   | `BrowserMcp` in `apps/api/src/browser-mcp.ts`, once at the local API's start, for the session folders a crashed Ajour left                              |
 | `deck.guide_build`                    | `createGuideBuilds` in `apps/api/src/deck-guide-builds.ts`, for each guide build, from its start in the worker to its end                               |
 | `deck.clone_kept`                     | `createDeckClones` in `apps/api/src/deck-clones.ts`, once a run for each worktree folder its cleanup leaves where it was                                |
 | `deck.review_clone`                   | `createDeckReviewClones` in `apps/api/src/deck-review-clones.ts`, when one of Ajour's review clones is made, reused, deleted, or couldn't be made       |
@@ -789,6 +792,50 @@ The order of outcomes is the package's: `worstOutcome()` and
 `OUTCOME_SEVERITY` in `index.ts`, which later seams reuse.
 
 A session the runner began takes the run's trigger, `user`.
+
+### Ajour's Chrome window (#1048, ADR 0032)
+
+Lifecycle facts only, never a URL, a page title or anything a page shows
+(ADR 0011).
+
+- **`agent.browser`** is one Chrome, from its launch to its close.
+  `agent_browser.launched_by` says what started it: `agent` (a tool call) or
+  `user` (Settings). `launch_ms` is the time Chrome took to start.
+  `close_reason` is `idle` (no agent held it and no window the user opened
+  was left, for 15 minutes), `shutdown` (Ajour quit) or `browser_closed`
+  (the user closed Chrome). `tool_call_count`, `open_count` and
+  `client_count` count the browser tool calls, the times Settings showed the
+  window, and the agent clients Ajour let drive it. A launch that fails ends
+  `error` with `launch_failed`, and records the error without its message's
+  paths.
+- **`browser_mcp.request`** is one request to `/mcp/browser`, with
+  `mcp.method`, `agent.client_id`, `browser_mcp.tool` (the tool's name when
+  it is one of the bundled Playwright MCP's own tools, otherwise `other`,
+  so a name a caller makes up is never recorded) and
+  `browser_mcp.session_opened`. A request refused before Playwright sees it
+  ends `refused` with its reason: `browser_origin` (a browser page's
+  request), `token_missing`, `token_unknown` or `token_revoked`,
+  `browser_not_allowed` (a client Ajour didn't let drive the browser, or
+  one it withdrew), `unknown_session` (another client's session, or none),
+  `not_driving` (a tool call while another task or chat holds the turn
+  slot) and `protocol_error` (one the transport rejects). `browser_unavailable`
+  is a request that comes while Ajour quits. `browser_not_allowed` also
+  covers a request whose client Ajour withdrew while its body came in or
+  its session opened.
+- **`browser_mcp.sweep`** is the sweep, once at the local API's start, of
+  the session folders an Ajour that crashed left in the temp folder.
+  `browser_mcp.removed_folder_count` counts the folders it removed. It is a
+  quiet noop when it removed none, and ends `error` when it couldn't read
+  the temp folder or remove one, with the error's type and code, never a
+  path.
+- **`agent_browser.open`** is the Settings button. `agent_browser.started`
+  is true when it started Chrome and false when it only showed it. It ends
+  `refused` with `browser_mode` in My Chrome mode, `chrome_missing`
+  without Chrome, and `browser_unavailable` while Ajour quits.
+- A run's or a chat's end takes the browser back before it revokes the
+  client, as its own cleanup step: `agent.run` and `agent.conversation`
+  name a failure `withdraw_browser` in `cleanup.failed_steps`, and the
+  revoke still runs.
 
 ### The renderer (#307)
 
@@ -1055,7 +1102,10 @@ desktop typecheck checks main.cjs. It also throws when it registers.
 
 The local API's stop, split into the agent runner and the plugins with the
 operations still running, is the local API's own `api.stop` (#306), not
-`app.quit`'s.
+`app.quit`'s. `api.agent_runner_ms` is the agent runner's stop, from the
+drain's start, and `api.browser_ms` the close of Ajour's Chrome window after
+it (ADR 0032). A server that closes without a stop closes them too, and
+records a failure as an `api.stop` of its own.
 
 ## The catalog
 
@@ -1081,10 +1131,12 @@ channel to read the event each emits.
 
 | Event                                | Kinds                                   | Emitted by                                       |
 | ------------------------------------ | --------------------------------------- | ------------------------------------------------ |
+| `agent.browser`                      | job                                     | local API                                        |
 | `agent.conversation`                 | job                                     | local API                                        |
 | `agent.run`                          | job                                     | local API                                        |
 | `agent.session`                      | job                                     | local API                                        |
 | `agent.turn`                         | job                                     | local API                                        |
+| `agent_browser.open`                 | command, request                        | route, client call                               |
 | `agent_chat.turn`                    | request, command, job                   | route, client call                               |
 | `agent_client.create`                | command, request                        | route, client call                               |
 | `agent_client.revoke`                | command, request                        | route, client call                               |
@@ -1151,6 +1203,8 @@ channel to read the event each emits.
 | `backlog_item.unsettle`              | command                                 | store command                                    |
 | `backlog_item.unsnooze`              | command                                 | store command                                    |
 | `backlog_item.update`                | command                                 | store command                                    |
+| `browser_mcp.request`                | request                                 | local API                                        |
+| `browser_mcp.sweep`                  | job                                     | local API                                        |
 | `calendar.fetch`                     | job, request, plugin_operation          | route, plugin method, client call, renderer      |
 | `catalog.add_source`                 | command, ipc                            | IPC channel                                      |
 | `catalog.configure`                  | command, ipc                            | IPC channel                                      |

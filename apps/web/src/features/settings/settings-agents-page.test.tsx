@@ -222,3 +222,56 @@ it("lists the local clones Deck's answers read, and forgets one", async () => {
     repository: "acme/billing-api",
   });
 });
+
+it("opens Ajour's Chrome window to sign in, only when Ajour owns the browser", async () => {
+  installDomShims();
+  const overview = (
+    browserMode: "ajour-chrome" | "my-chrome",
+  ): AgentRunnerOverview => ({
+    settings: { cli: "claude-code", browserMode, model: "" },
+    clis: [],
+    tasks: [],
+    currentRun: null,
+  });
+  const fetch = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/api/agents/browser/open"))
+      return Response.json({ started: true });
+    if (url.endsWith("/api/deck/consents"))
+      return Response.json({ consents: [] });
+    if (url.endsWith("/api/deck/clones")) return Response.json({ clones: [] });
+    return Response.json(overview("ajour-chrome"));
+  });
+  vi.stubGlobal("fetch", fetch);
+  await renderRoutes({ routes: { "/": SettingsAgentsPage } });
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Open Ajour's Chrome" }),
+  );
+
+  await waitFor(() =>
+    expect(
+      fetch.mock.calls.filter(([url]) =>
+        String(url).endsWith("/api/agents/browser/open"),
+      ),
+    ).toHaveLength(1),
+  );
+  const open = fetch.mock.calls.find(([url]) =>
+    String(url).endsWith("/api/agents/browser/open"),
+  )!;
+  expect(open[1]?.method).toBe("POST");
+
+  cleanup();
+  fetch.mockImplementation(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/api/deck/consents"))
+      return Response.json({ consents: [] });
+    if (url.endsWith("/api/deck/clones")) return Response.json({ clones: [] });
+    return Response.json(overview("my-chrome"));
+  });
+  await renderRoutes({ routes: { "/": SettingsAgentsPage } });
+  await screen.findByRole("heading", { name: "Local clones" });
+  expect(
+    screen.queryByRole("button", { name: "Open Ajour's Chrome" }),
+  ).toBeNull();
+});

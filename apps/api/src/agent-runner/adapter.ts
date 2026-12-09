@@ -7,6 +7,26 @@ export interface StdioServerSpec {
   env: Record<string, string>;
 }
 
+/**
+ * An MCP server the CLI reaches over HTTP, with the run's own token
+ * (AJOUR_MCP_TOKEN) as its bearer token, as it reaches Ajour's server.
+ */
+export interface HttpServerSpec {
+  url: string;
+}
+
+/**
+ * Playwright MCP: Ajour's Chrome window, which Ajour serves over HTTP, or
+ * the user's own Chrome through Playwright's extension, which the CLI
+ * starts (ADR 0032).
+ */
+export type BrowserServerSpec = StdioServerSpec | HttpServerSpec;
+
+/** Whether the browser server is one Ajour serves over HTTP. */
+export function isHttpServer(spec: BrowserServerSpec): spec is HttpServerSpec {
+  return "url" in spec;
+}
+
 /** What an adapter needs to build one run's command. */
 export interface AdapterInput {
   executable: string;
@@ -15,7 +35,7 @@ export interface AdapterInput {
   /** Runner prompt plus task prompt, filled. */
   prompt: string;
   ajourMcpUrl: string;
-  playwright: StdioServerSpec;
+  playwright: BrowserServerSpec;
   /** Empty means the CLI's default. */
   model: string;
   /** The process environment to start from, with the login shell's PATH. */
@@ -82,7 +102,7 @@ export interface ConversationInput {
    * started (#1025): the adapter adds it beside Ajour's server and allows
    * its tools. Absent: the conversation has no browser.
    */
-  playwright?: StdioServerSpec;
+  playwright?: BrowserServerSpec;
   /**
    * A folder the CLI may read with its own read-only file tools, and never
    * change: the worktree of the user's clone at the pull request's head

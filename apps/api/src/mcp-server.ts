@@ -247,7 +247,7 @@ const MCP_METHODS: ReadonlySet<string> = new Set<McpMethod>([
 ]);
 
 /** The JSON-RPC method of a message, from a closed set. */
-function mcpMethod(message: unknown): McpMethod {
+export function mcpMethod(message: unknown): McpMethod {
   if (Array.isArray(message)) return "batch";
   const method = (message as { method?: unknown } | null | undefined)?.method;
   return typeof method === "string" && MCP_METHODS.has(method)
@@ -256,7 +256,7 @@ function mcpMethod(message: unknown): McpMethod {
 }
 
 /** A JSON-RPC message's id, or undefined for a notification. */
-function messageId(message: unknown): unknown {
+export function messageId(message: unknown): unknown {
   return (message as { id?: unknown } | null | undefined)?.id;
 }
 
@@ -1532,7 +1532,15 @@ function registerDeckReads(
   }
 }
 
-function writeError(response: ServerResponse, status: number, message: string) {
+/**
+ * An MCP endpoint's refusal before the MCP transport sees the request, as
+ * `{ error }`. A 401 asks for a bearer token.
+ */
+export function writeMcpError(
+  response: ServerResponse,
+  status: number,
+  message: string,
+) {
   const headers: Record<string, string> = {
     "Content-Type": "application/json; charset=utf-8",
   };
@@ -1552,7 +1560,7 @@ export async function handleMcpRequest(
   // anyone but a conversation's own client.
   if (pathname !== "/mcp/ajour") {
     context.unit.refuse("no_route");
-    writeError(response, 404, "Not found.");
+    writeMcpError(response, 404, "Not found.");
     return;
   }
   // One event per request: `agent_tool.call` once the body says it is a
@@ -1564,7 +1572,7 @@ export async function handleMcpRequest(
   // Agents are not browsers. An Origin header means a web page is calling.
   if (mcpEnabled && request.headers.origin) {
     unit.refuse("browser_origin");
-    writeError(response, 403, "MCP does not accept browser requests.");
+    writeMcpError(response, 403, "MCP does not accept browser requests.");
     return;
   }
 
@@ -1587,7 +1595,7 @@ export async function handleMcpRequest(
       !isConversationClient(authentication.client))
   ) {
     unit.refuse("mcp_off");
-    writeError(response, 404, "Not found.");
+    writeMcpError(response, 404, "Not found.");
     return;
   }
   if (authentication.kind !== "ok") {
@@ -1603,7 +1611,7 @@ export async function handleMcpRequest(
       unit.set({ agent: { client_id: authentication.client.id } });
     }
     unit.refuse(`token_${authentication.kind}`);
-    writeError(response, 401, "Unknown or revoked token.");
+    writeMcpError(response, 401, "Unknown or revoked token.");
     return;
   }
 

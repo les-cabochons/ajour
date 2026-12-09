@@ -10,7 +10,7 @@ import {
 import { isoDateSchema } from "./agent-tools.ts";
 
 /**
- * Contracts for the agent runner: Settings > Agents, the agent tasks
+ * Contracts for the agent runner: Settings › Agents, the agent tasks
  * plugins declare, and runs. See
  * docs/specs/2026-10-15-ajour-agent-runner-design.md.
  */

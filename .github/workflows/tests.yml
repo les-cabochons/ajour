@@ -95,6 +95,16 @@ jobs:
       - name: Run workspace tests
         run: corepack pnpm test
 
+      # The shutdown proof for Ajour's Chrome window (ADR 0032), with the
+      # runner's Google Chrome: no Chrome process or helper is left once
+      # Ajour shuts it down, or once the process that started it exits or is
+      # killed. With AJOUR_REAL_CHROME set, a runner without Chrome fails the
+      # step instead of skipping it. `macOS checks` runs it on macOS.
+      - name: Check that Ajour's Chrome window leaves no process
+        run: corepack pnpm --filter @ajour/api exec vitest run src/agent-runner/ajour-chrome-real.test.ts
+        env:
+          AJOUR_REAL_CHROME: "1"
+
   # The suite is split into four shards that run at once, each on its own
   # runner with its own web server and local API, so every test still runs
   # once per commit, the same way as on one runner. One runner took 20 minutes
@@ -304,6 +314,16 @@ jobs:
       - name: Run workspace tests
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: corepack pnpm test
+
+      # As in `unit` on Windows: the shutdown proof for Ajour's Chrome
+      # window (ADR 0032), with the runner's Google Chrome, which looks for
+      # Chrome's processes and helpers with `ps`. It fails, never skips,
+      # when Chrome is missing.
+      - name: Check that Ajour's Chrome window leaves no process
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: corepack pnpm --filter @ajour/api exec vitest run src/agent-runner/ajour-chrome-real.test.ts
+        env:
+          AJOUR_REAL_CHROME: "1"
 
       # Tab completion in macOS's own bash 3.2. `cli-completion.yml` checks
       # bash, zsh and fish on Linux.

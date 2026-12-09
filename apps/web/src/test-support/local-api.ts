@@ -195,6 +195,8 @@ export async function startLocalApi({
     ...(launch ? { launch } : {}),
     // The desktop app's vault, in memory: the standalone API holds no secret.
     vault: new MemorySecretVault(),
+    // No test starts the computer's Chrome: Open Ajour's Chrome is refused.
+    agentChromeInstalled: async () => false,
   });
   const { port } = server.address() as AddressInfo;
   return {

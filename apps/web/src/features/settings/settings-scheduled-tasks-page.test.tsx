@@ -154,6 +154,19 @@ const renderPage = () =>
 const textOf = (element: Element | null | undefined) =>
   element?.textContent ?? "";
 
+/**
+ * Waits for the dialog's own first focus. It lands after the dialog shows,
+ * so on a slow machine it would otherwise move focus off a field the test
+ * just found invalid.
+ */
+const dialogFocused = (dialog: HTMLElement) =>
+  waitFor(() =>
+    expect(
+      document.activeElement !== dialog &&
+        dialog.contains(document.activeElement),
+    ).toBe(true),
+  );
+
 const rows = () =>
   within(screen.getByRole("list", { name: "Scheduled tasks" })).getAllByRole(
     "listitem",
@@ -404,14 +417,7 @@ it("says beside the time field why a typed time can't be saved", async () => {
   const dialog = await screen.findByRole("dialog", {
     name: "Add scheduled task",
   });
-  // The dialog's own first focus lands before the field is checked, so it
-  // can't move focus off the invalid field afterwards on a slow machine.
-  await waitFor(() =>
-    expect(
-      document.activeElement !== dialog &&
-        dialog.contains(document.activeElement),
-    ).toBe(true),
-  );
+  await dialogFocused(dialog);
   fireEvent.change(within(dialog).getByLabelText("Name"), {
     target: { value: "Daily commits" },
   });
@@ -676,6 +682,7 @@ describe("what a run reads (#1025)", () => {
     const dialog = await screen.findByRole("dialog", {
       name: "Edit scheduled task",
     });
+    await dialogFocused(dialog);
 
     const keys = within(dialog).getByLabelText(
       "Keys to press first",
@@ -735,6 +742,7 @@ describe("what a run reads (#1025)", () => {
     const dialog = await screen.findByRole("dialog", {
       name: "Edit scheduled task",
     });
+    await dialogFocused(dialog);
 
     const first = within(dialog).getByLabelText("Keys to press first");
     const after = within(dialog).getByLabelText(

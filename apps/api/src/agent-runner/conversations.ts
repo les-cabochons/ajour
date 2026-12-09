@@ -39,11 +39,12 @@ import type {
   ConversationAdapter,
   ConversationCodec,
   ConversationEvent,
+  BrowserServerSpec,
   ConversationInput,
-  StdioServerSpec,
   TurnImage,
 } from "./adapter.ts";
 import { defaultReadVersion } from "./cli-path.ts";
+import type { AgentBrowser } from "./playwright-mcp.ts";
 import { startCliProcess, type CliProcess } from "./cli-process.ts";
 import { AgentRunError, childEnv, versionOnly } from "./launch.ts";
 import {
@@ -132,17 +133,11 @@ export interface AgentConversationsOptions {
   };
   /**
    * The browser a scheduled task's chat gets when its record has "Use the
-   * browser" on (#1025): Playwright MCP, as a plugin task's run has it.
-   * Without it, no chat gets the browser.
+   * browser" on (#1025): Playwright MCP, as a plugin task's run has it. On
+   * Ajour's Chrome window, the chat shares the one Chrome Ajour keeps with
+   * plugin runs (ADR 0032). Without it, no chat gets the browser.
    */
-  browser?: {
-    chromeInstalled: () => Promise<boolean>;
-    playwright: (input: {
-      browserMode: AgentRunnerSettings["browserMode"];
-      profileDirectory: string;
-    }) => StdioServerSpec;
-    profileDirectory: string;
-  };
+  browser?: AgentBrowser & { chromeInstalled: () => Promise<boolean> };
   adapters: AgentCliAdapter[];
   findExecutable: (name: string, pathValue: string) => Promise<string | null>;
   readVersion?: (
@@ -363,7 +358,7 @@ const IMAGE_EXTENSIONS: Readonly<Record<string, string>> = {
 
 /** Why a turn with images is refused on an agent that can't read them. */
 export function noImagesMessage(label: string) {
-  return `${label} can't read images. Pick another agent in Settings > Agents, or send the message without the image.`;
+  return `${label} can't read images. Pick another agent in Settings › Agents, or send the message without the image.`;
 }
 
 /** A timesheet chat conversation's key, which no pull request's key can be. */
@@ -387,10 +382,10 @@ interface Conversation {
   protocol: ConversationAdapter;
   model: string;
   /**
-   * The Playwright MCP server its processes start with: only a chat that a
+   * The Playwright MCP server its processes get: only a chat that a
    * scheduled task with "Use the browser" on started (#1025).
    */
-  browser?: StdioServerSpec;
+  browser?: BrowserServerSpec;
   /** The browser mode `browser` was made for: a change replaces the chat. */
   browserMode?: AgentRunnerSettings["browserMode"];
   unit: ConversationUnit;
@@ -483,7 +478,7 @@ export class AgentConversations {
     );
     if (!adapter) {
       throw new AgentRunError(
-        "Pick an installed agent in Settings > Agents.",
+        "Pick an installed agent in Settings › Agents.",
         400,
       );
     }
@@ -725,36 +720,6 @@ export class AgentConversations {
     return true;
   }
 
-  /**
-   * Frees Ajour's own Chrome profile for a plugin run, which holds the slot,
-   * so no turn of the chat runs: a plugin run's browser can't share that
-   * profile folder with a warm chat's. An idle chat closes. One whose next
-   * turn waits for the slot keeps that turn and only ends its process, so
-   * the turn continues the conversation in a new one. Waits for the
-   * processes to end. A chat on the user's own Chrome is left alone.
-   */
-  async releaseBrowserProfile() {
-    const { conversation } = this;
-    if (
-      conversation &&
-      conversation.browser !== undefined &&
-      conversation.browserMode === "ajour-chrome"
-    ) {
-      const next = conversation.turns[0];
-      if (!next) {
-        this.close(conversation, "replaced");
-      } else if (!next.started) {
-        const cli = conversation.process;
-        if (cli) {
-          this.terminate(cli);
-          await cli.proc.finished;
-        }
-      }
-    }
-    // Also one that closed a moment ago and still ends its processes.
-    await Promise.all([...this.closing]);
-  }
-
   /** Ajour is quitting: every turn stops and the conversation closes. */
   async shutdown() {
     this.stopping = true;
@@ -806,10 +771,7 @@ export class AgentConversations {
       ...(browser && this.options.browser
         ? {
             browserMode: settings.browserMode,
-            browser: this.options.browser.playwright({
-              browserMode: settings.browserMode,
-              profileDirectory: this.options.browser.profileDirectory,
-            }),
+            browser: this.options.browser.server(settings.browserMode),
           }
         : {}),
       unit,
@@ -1185,6 +1147,15 @@ export class AgentConversations {
       );
       conversation.client = { id: created.client.id, token: created.token };
       conversation.unit.set({ agent: { client_id: created.client.id } });
+      // Ajour's Chrome window, shared with plugin runs: the chat reaches it
+      // with its own token until it closes.
+      // Its sessions continue on the chat's page, the one its last answer
+      // used, even once the chat was closed and opened again (#1048).
+      if (conversation.browserMode === "ajour-chrome") {
+        this.options.browser?.allow(created.client.id, {
+          chat: conversation.key,
+        });
+      }
     }
     if (!conversation.workDirectory) {
       reached("create_work_folder");
@@ -1654,10 +1625,16 @@ export class AgentConversations {
     // A process that a stopped turn was still starting.
     await endProcess();
     const failures: {
-      step: "revoke_client" | "remove_work_folder";
+      step: "withdraw_browser" | "revoke_client" | "remove_work_folder";
       error: unknown;
     }[] = [];
     if (conversation.client) {
+      // Its own step, so a withdraw that failed never keeps the client.
+      try {
+        await this.options.browser?.withdraw(conversation.client.id);
+      } catch (error) {
+        failures.push({ step: "withdraw_browser", error });
+      }
       try {
         await this.options.storage.revokeMcpClient(conversation.client.id);
       } catch (error) {
