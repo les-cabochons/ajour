@@ -11,7 +11,10 @@ import {
   RiCloseLine,
   RiEditBoxLine,
 } from "@remixicon/react";
-import type { AgentTaskStatus } from "@ajour/shared/agent-runs";
+import type {
+  AgentTaskStatus,
+  AgentTurnAction,
+} from "@ajour/shared/agent-runs";
 import type { AgentsSnapshot } from "@ajour/shared/agent-tools";
 import { SidePanel } from "@/components/side-panel";
 import { TooltipButton } from "@/components/tooltip-button";
@@ -45,6 +48,7 @@ import {
   stopTimesheetChat,
   useTimesheetChats,
 } from "@/lib/timesheet-chats";
+import { undoScheduledTaskReceipt } from "@/lib/scheduled-tasks";
 import { useIsNarrowView } from "@/lib/use-narrow-view";
 import { todayIsoDate } from "@/lib/utils";
 import { AGENT_RUN_GOING_REASON, isAgentRunGoing } from "./agent-task-buttons";
@@ -75,8 +79,20 @@ export interface AgentPanelProps {
 
 const EXPIRED = "That change can't be undone any more.";
 
-/** Undo on a receipt: the write's one action, as its toast would undo it. */
-function undoReceipt(chatId: string, actionId: string, token: string) {
+/**
+ * Undo on a receipt: the write's one action, as its toast would undo it. A
+ * scheduled task write's Undo is the local API's, which holds the task.
+ */
+function undoReceipt(
+  chatId: string,
+  actionId: string,
+  token: string,
+  kind: AgentTurnAction["kind"],
+) {
+  if (kind === "scheduled_task") {
+    void undoScheduledTaskReceipt(chatId, actionId, token);
+    return;
+  }
   markTimesheetReceiptUndo(chatId, actionId, "undoing");
   const toastShows = localStore.isLatestOpenUndo(token);
   let result: ReturnType<typeof localStore.undo>;
@@ -322,7 +338,9 @@ function PanelContent({
                 context: { weekOf, today: todayIsoDate() },
               })
             }
-            onUndo={(actionId, token) => undoReceipt(chat.id, actionId, token)}
+            onUndo={(actionId, token, kind) =>
+              undoReceipt(chat.id, actionId, token, kind)
+            }
           />
         ) : (
           <AgentPanelHome

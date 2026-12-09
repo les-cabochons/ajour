@@ -4,9 +4,10 @@ import {
   RiDeleteBinLine as Trash,
   RiPencilLine as Pencil,
 } from "@remixicon/react";
-import type {
-  ScheduledTask,
-  ScheduledTaskInput,
+import {
+  scheduledTaskAddedBy,
+  type ScheduledTask,
+  type ScheduledTaskInput,
 } from "@ajour/shared/scheduled-tasks";
 import { AppPanel, MessagePanel, SettingRow } from "@/components/app-surface";
 import { TooltipButton } from "@/components/tooltip-button";
@@ -23,6 +24,7 @@ import {
 import { Button } from "@/components/ui/button";
 import {
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
@@ -30,6 +32,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { showErrorToast } from "@/components/ui/toast";
 import {
+  DAILY_COMMITS_STARTER,
   describeLastRun,
   describeNextRun,
   describeSchedule,
@@ -52,7 +55,10 @@ import {
 } from "@/lib/scheduled-tasks";
 import { openTimesheetChat, useTimesheetChats } from "@/lib/timesheet-chats";
 import { useNow } from "@/lib/use-now";
-import { ScheduledTaskDialog } from "./scheduled-task-dialog";
+import {
+  ScheduledTaskDialog,
+  type ScheduledTaskDraft,
+} from "./scheduled-task-dialog";
 
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : "The local API didn't answer.";
@@ -78,6 +84,7 @@ function ScheduledTaskRow({
   const lastRun = task.lastRun;
   const running = lastRun?.outcome === "running" || holdsScheduledRun(task.id);
   const chat = lastRun?.chat;
+  const addedBy = scheduledTaskAddedBy(task);
 
   const setEnabled = (enabled: boolean) => {
     setBusy(true);
@@ -147,9 +154,7 @@ function ScheduledTaskRow({
                 ) : null}
               </span>
             ) : null}
-            {task.createdBy !== "settings" ? (
-              <span>Added by {task.createdBy}</span>
-            ) : null}
+            {addedBy ? <span>Added by {addedBy}</span> : null}
           </span>
         }
       >
@@ -215,7 +220,8 @@ export function SettingsScheduledTasksPage() {
   const now = useNow(60_000);
   const closeSettings = useCloseSettings();
   const [dialog, setDialog] = useState<
-    { open: false } | { open: true; task?: ScheduledTask }
+    | { open: false }
+    | { open: true; task?: ScheduledTask; draft?: ScheduledTaskDraft }
   >({ open: false });
 
   useEffect(() => {
@@ -275,10 +281,21 @@ export function SettingsScheduledTasksPage() {
             <EmptyHeader>
               <EmptyTitle>No scheduled task yet</EmptyTitle>
               <EmptyDescription>
-                Add one to have Ajour send a prompt every day, such as "Turn
-                today's commits into entries" at 18:00.
+                Add one to have Ajour send a prompt every day, or start from
+                this one.
               </EmptyDescription>
             </EmptyHeader>
+            <EmptyContent>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  setDialog({ open: true, draft: DAILY_COMMITS_STARTER })
+                }
+              >
+                Turn today's commits into entries
+              </Button>
+            </EmptyContent>
           </Empty>
         ) : tasks.kind === "ready" ? (
           <AppPanel as="ul" aria-label="Scheduled tasks">
@@ -298,6 +315,7 @@ export function SettingsScheduledTasksPage() {
       <ScheduledTaskDialog
         open={dialog.open}
         task={dialog.open ? dialog.task : undefined}
+        draft={dialog.open ? dialog.draft : undefined}
         onOpenChange={(open) => {
           if (!open) setDialog({ open: false });
         }}

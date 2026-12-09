@@ -7,11 +7,20 @@ import {
 } from "@ajour/shared/scheduled-tasks";
 import { chatGoing, type TimesheetChat } from "./timesheet-chat";
 
+// How a schedule reads, which the local API's tools say too.
+export {
+  DEFAULT_SCHEDULED_DAYS,
+  describeSchedule,
+  describeScheduledDays,
+  describeScheduledTime,
+  WEEK_DAYS,
+} from "@ajour/shared/scheduled-tasks";
+
 /*
  * Scheduled tasks in the window (#1021, #1022, ADR 0030): when a task is
  * due, how Settings › Scheduled tasks says a task's schedule and runs, and
  * how a run's chat ends as the run's outcome. Plain words, and never "rule".
- * The local API never needs these, so they live here and not in shared.
+ * How a schedule reads is shared: the local API's tools say it too.
  */
 
 /**
@@ -47,54 +56,31 @@ export const LOST_REPLY_REASON = "Lost the agent's reply";
 export const leftRunExpired = (at: number, now: number) =>
   now - at > SCHEDULED_RUN_LEFT_LIMIT_MS;
 
-/** The days of the week, Monday first, by their number (0 is Sunday). */
-export const WEEK_DAYS: readonly {
-  day: number;
-  short: string;
-  name: string;
-}[] = [
-  { day: 1, short: "Mon", name: "Monday" },
-  { day: 2, short: "Tue", name: "Tuesday" },
-  { day: 3, short: "Wed", name: "Wednesday" },
-  { day: 4, short: "Thu", name: "Thursday" },
-  { day: 5, short: "Fri", name: "Friday" },
-  { day: 6, short: "Sat", name: "Saturday" },
-  { day: 0, short: "Sun", name: "Sunday" },
-];
-
-/** A new task runs on weekdays. */
-export const DEFAULT_SCHEDULED_DAYS: readonly number[] = [1, 2, 3, 4, 5];
+/**
+ * The starter Settings › Scheduled tasks offers while it has no task (#1024):
+ * every weekday at 18:00, turn the day's git commits into entries. The
+ * prompt reads the commits with `list_commits`, leaves out time already
+ * entered with `list_time_entries`, and adds the rest with one
+ * `create_entries`, so the run is one receipt with one Undo.
+ */
+export const DAILY_COMMITS_STARTER = {
+  name: "Daily commits",
+  time: "18:00",
+  days: [1, 2, 3, 4, 5],
+  prompt: [
+    "Turn today's git commits into time entries.",
+    "1. Read today's commits with list_commits, from today to today, and the projects with list_projects. Each commit names its project by projectId. If list_commits reports a folder in errors, say which one and why at the end.",
+    "2. Read today's entries with list_time_entries, so you never add time that is already entered: leave out work an entry already covers, by its project and note.",
+    "3. Group the commits by project. Estimate each group's time from the gaps between its commits: count a gap of up to 2 hours as work, count 30 minutes before a group's first commit, and round to 15 minutes. Don't count the same time twice when two projects' commits overlap.",
+    "4. Add one entry per project with one create_entries call, dated today, with a short note that sums up its commit subjects. If no commit is left once today's entries are counted, add nothing.",
+    "5. End with a short summary: what you added, per project with its time, and anything you left out and why.",
+  ].join("\n"),
+} as const;
 
 /** Why a missed time was skipped, as its row says it. */
 export const SKIPPED_CLOSED_REASON = "Ajour was closed";
 /** Why a run that waited 30 minutes for the agent failed. */
 export const BUSY_REASON = "Busy";
-
-/** "18:00" as "18:00", and "09:05" as "9:05". */
-export function describeScheduledTime(time: string): string {
-  return time.replace(/^0(\d)/, "$1");
-}
-
-/** "Every day", "Weekdays", "Weekends", or the days: "Mon, Wed". */
-export function describeScheduledDays(days: readonly number[]): string {
-  const set = new Set(days);
-  if (set.size === 7) return "Every day";
-  const same = (list: readonly number[]) =>
-    list.length === set.size && list.every((day) => set.has(day));
-  if (same(DEFAULT_SCHEDULED_DAYS)) return "Weekdays";
-  if (same([0, 6])) return "Weekends";
-  return WEEK_DAYS.filter(({ day }) => set.has(day))
-    .map(({ short }) => short)
-    .join(", ");
-}
-
-/** "Weekdays at 18:00", "Every day at 9:00", "Mon, Wed at 9:00". */
-export function describeSchedule(task: {
-  time: string;
-  days: readonly number[];
-}): string {
-  return `${describeScheduledDays(task.days)} at ${describeScheduledTime(task.time)}`;
-}
 
 const DAY_MS = 86_400_000;
 

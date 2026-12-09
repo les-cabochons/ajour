@@ -48,6 +48,7 @@ import { summarizePluginAccess } from "../../../packages/shared/plugin-access.ts
 import { FolderResolver } from "./repository-folders.ts";
 import { WorktreeRefused, Worktrees } from "./worktrees.ts";
 import { ScheduledTaskRefused } from "./scheduled-tasks.ts";
+import { createApiAgentTools } from "./api-agent-tools.ts";
 import {
   scheduledRunClaimSchema,
   scheduledRunEndSchema,
@@ -924,6 +925,7 @@ async function answerScheduledTask(
       | "scheduled_task.remove"
       | "scheduled_task.claim"
       | "scheduled_task.end"
+      | "scheduled_task.undo"
     >,
     "refuse"
   >,
@@ -2863,6 +2865,14 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     agentRunner.tick();
   }, 15_000);
   stallTimer.unref();
+  // The agent tools the API answers itself (#1023, #1024). A scheduled
+  // task change goes to the window, so Settings shows it at once.
+  const apiAgentTools = createApiAgentTools({
+    storage,
+    publishTurnEvent: (event) => mcpBridge.publish("agent-turn", event),
+    publishScheduledTasks: (tasks) =>
+      mcpBridge.publish("scheduled-tasks", tasks),
+  });
   const mcpContext = {
     appVersion: options.launch?.appVersion,
     storage,
@@ -2908,6 +2918,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     },
     deckGuides: deckGuideRuns,
     deckChat,
+    apiTools: apiAgentTools,
     // A timesheet chat's data tool calls go with their turn (ADR 0025).
     chatTurnOf: (clientId: string) => {
       const turn = agentRunner.runningTurnOf(clientId);
@@ -4077,6 +4088,17 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         await storage.removeScheduledTask(params.taskId);
         return { status: 200, body: await storage.listScheduledTasks() };
       });
+    },
+    // Undo on a chat's receipt of a scheduled task write (#1023).
+    scheduledTaskUndo: async ({ request, response, unit }) => {
+      const { token } = await readRequest(
+        request,
+        z.object({ token: z.string().min(1).max(64) }).strict(),
+      );
+      await answerScheduledTask(response, unit, async () => ({
+        status: 200,
+        body: await apiAgentTools.undo(token),
+      }));
     },
     scheduledTaskClaim: async ({ request, response, params, unit }) => {
       unit.set({ scheduled_task: { id: params.taskId } });

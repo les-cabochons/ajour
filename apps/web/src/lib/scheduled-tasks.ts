@@ -25,10 +25,12 @@ import {
   claimScheduledRun,
   endScheduledRun,
   listScheduledTasks,
+  undoScheduledTaskWrite,
 } from "@/lib/app-api";
 import {
   failTimesheetChatReply,
   getTimesheetChats,
+  markTimesheetReceiptUndo,
   startScheduledChat,
   subscribeTimesheetChats,
 } from "@/lib/timesheet-chats";
@@ -96,6 +98,30 @@ export async function refreshScheduledTasks({ poll = false } = {}) {
   } catch (error) {
     if (state.kind !== "ready") publish({ kind: "error" });
     throw error;
+  }
+}
+
+/**
+ * Undo on a chat's receipt of a scheduled task write (#1023): the local API
+ * removes the task the chat added, or puts back the one it removed, and the
+ * list shows what it answers. A refusal shows under the receipt.
+ */
+export async function undoScheduledTaskReceipt(
+  chatId: string,
+  actionId: string,
+  token: string,
+) {
+  markTimesheetReceiptUndo(chatId, actionId, "undoing");
+  try {
+    setScheduledTasks(await undoScheduledTaskWrite(token));
+    markTimesheetReceiptUndo(chatId, actionId, "undone");
+  } catch (error) {
+    markTimesheetReceiptUndo(chatId, actionId, {
+      refused:
+        error instanceof Error
+          ? error.message
+          : "That change can't be undone any more.",
+    });
   }
 }
 

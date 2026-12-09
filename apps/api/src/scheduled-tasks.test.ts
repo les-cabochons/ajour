@@ -2,6 +2,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+  addScheduledTask,
+  removeScheduledTask,
+  restoreScheduledTask,
+} from "./scheduled-tasks.ts";
 import type { ScheduledTask } from "../../../packages/shared/scheduled-tasks.ts";
 import {
   apiRequest,
@@ -348,3 +353,85 @@ describe("a scheduled task's runs", () => {
     ).toEqual(["disabled", undefined, "changed", "changed", undefined]);
   });
 });
+
+describe("Undo of a delete (#1023)", () => {
+  it("puts the task back with its id and last run, counting its times from now", () => {
+    const added = addScheduledTask(
+      [],
+      {
+        name: INPUT.name,
+        prompt: INPUT.prompt,
+        time: INPUT.time,
+        days: INPUT.days,
+        timeZone: INPUT.timeZone,
+      },
+      { id: "task-1", now: 1_000, createdBy: "chat" },
+    );
+    const withRun = {
+      ...added.task,
+      lastRun: {
+        occurrence: "2026-03-10T22:00:00.000Z",
+        outcome: "done" as const,
+        at: 600,
+      },
+    } as ScheduledTask;
+    const deleted = removeScheduledTask([withRun], "task-1");
+
+    // A time passed while the task was deleted.
+    const restored = restoreScheduledTask(deleted.tasks, deleted.task, 9_000);
+
+    expect(restored.task).toEqual({ ...withRun, activeFrom: 9_000 });
+    expect(restored.task.id).toBe("task-1");
+    expect(restored.tasks).toEqual([restored.task]);
+  });
+
+  it("puts it back beside the tasks that stayed", () => {
+    const first = addScheduledTask([], INPUT_FOR_ADD, {
+      id: "task-1",
+      now: 1_000,
+      createdBy: "chat",
+    });
+    const both = addScheduledTask(first.tasks, INPUT_FOR_ADD, {
+      id: "task-2",
+      now: 2_000,
+      createdBy: "chat",
+    });
+    const deleted = removeScheduledTask(both.tasks, "task-1");
+
+    const restored = restoreScheduledTask(deleted.tasks, deleted.task, 9_000);
+
+    expect(restored.tasks.map((task) => task.id)).toEqual(["task-1", "task-2"]);
+  });
+});
+
+describe("Undo of a create (#1023)", () => {
+  it("leaves a task the user edited since, and removes one only run since", () => {
+    const added = addScheduledTask([], INPUT_FOR_ADD, {
+      id: "task-1",
+      now: 1_000,
+      createdBy: "chat",
+    });
+    const edited = { ...added.task, prompt: "Only summarize." };
+    const ran = {
+      ...added.task,
+      lastRun: {
+        occurrence: "2026-03-10T22:00:00.000Z",
+        outcome: "done" as const,
+        at: 600,
+      },
+    } as ScheduledTask;
+
+    expect(() => removeScheduledTask([edited], "task-1", added.task)).toThrow(
+      /changed since/,
+    );
+    expect(removeScheduledTask([ran], "task-1", added.task).tasks).toEqual([]);
+  });
+});
+
+const INPUT_FOR_ADD = {
+  name: INPUT.name,
+  prompt: INPUT.prompt,
+  time: INPUT.time,
+  days: INPUT.days,
+  timeZone: INPUT.timeZone,
+};

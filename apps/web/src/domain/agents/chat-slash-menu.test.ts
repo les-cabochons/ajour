@@ -50,6 +50,14 @@ describe("slashMenuItems", () => {
     expect(slashMenuItems("missing", []).starters[0]!.command).toBe("/notes");
   });
 
+  it("offers /schedule, which starts a schedule for the user to finish (#1023)", () => {
+    const [schedule] = slashMenuItems("sched", []).starters;
+    expect(schedule).toMatchObject({
+      command: "/schedule",
+      prompt: "Every weekday at 18:00, ",
+    });
+  });
+
   it("gives tasks that share a name their own commands", () => {
     const menu = slashMenuItems("", [
       task("Rename", "a"),

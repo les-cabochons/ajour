@@ -48,6 +48,12 @@ function problemOf(
   return result.success ? "" : (result.error?.issues[0]?.message ?? "");
 }
 
+/** What a new task's form starts with, such as a starter's. */
+export type ScheduledTaskDraft = Pick<
+  ScheduledTask,
+  "name" | "prompt" | "time"
+> & { days: readonly number[] };
+
 /**
  * Add scheduled task, or Edit on a row: a name, the prompt Ajour sends,
  * the time, typed as HH:MM as Snooze's custom time is, and the days,
@@ -59,12 +65,15 @@ function problemOf(
 export function ScheduledTaskDialog({
   open,
   task,
+  draft,
   onOpenChange,
   onSave,
 }: {
   open: boolean;
   /** The task Edit opened, or undefined for a new one. */
   task?: ScheduledTask;
+  /** A new task's values, such as a starter's. */
+  draft?: ScheduledTaskDraft;
   onOpenChange: (open: boolean) => void;
   onSave: (input: ScheduledTaskInput) => Promise<void>;
 }) {
@@ -76,6 +85,7 @@ export function ScheduledTaskDialog({
             // A fresh draft each time the dialog opens on a task.
             key={task?.id ?? "new"}
             task={task}
+            draft={draft}
             onCancel={() => onOpenChange(false)}
             onSave={onSave}
           />
@@ -87,10 +97,12 @@ export function ScheduledTaskDialog({
 
 function ScheduledTaskForm({
   task,
+  draft,
   onCancel,
   onSave,
 }: {
   task?: ScheduledTask;
+  draft?: ScheduledTaskDraft;
   onCancel: () => void;
   onSave: (input: ScheduledTaskInput) => Promise<void>;
 }) {
@@ -98,11 +110,12 @@ function ScheduledTaskForm({
   const promptId = useId();
   const timeId = useId();
   const daysId = useId();
-  const [name, setName] = useState(task?.name ?? "");
-  const [prompt, setPrompt] = useState(task?.prompt ?? "");
-  const [time, setTime] = useState(task?.time ?? DEFAULT_TIME);
+  const start = task ?? draft;
+  const [name, setName] = useState(start?.name ?? "");
+  const [prompt, setPrompt] = useState(start?.prompt ?? "");
+  const [time, setTime] = useState(start?.time ?? DEFAULT_TIME);
   const [days, setDays] = useState<readonly number[]>(
-    task?.days ?? DEFAULT_SCHEDULED_DAYS,
+    start?.days ?? DEFAULT_SCHEDULED_DAYS,
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");

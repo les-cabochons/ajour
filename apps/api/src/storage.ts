@@ -55,6 +55,7 @@ import {
   endScheduledRun,
   normalizeScheduledTasks,
   removeScheduledTask,
+  restoreScheduledTask,
   updateScheduledTask,
 } from "./scheduled-tasks.ts";
 import {
@@ -2337,14 +2338,21 @@ export class AppApiStorage {
     );
   }
 
-  async removeScheduledTask(id: string): Promise<void> {
-    return this.mutate((state) => ({
-      nextState: {
-        ...state,
-        scheduledTasks: removeScheduledTask(state.scheduledTasks, id),
-      },
-      result: undefined,
-    }));
+  /** Removes a scheduled task, and answers it as it was. */
+  async removeScheduledTask(
+    id: string,
+    unchangedSince?: ScheduledTask,
+  ): Promise<ScheduledTask> {
+    return this.changeScheduledTask((tasks) =>
+      removeScheduledTask(tasks, id, unchangedSince),
+    );
+  }
+
+  /** Puts back a removed task, counting its times from now, for a receipt's Undo (#1023). */
+  async restoreScheduledTask(task: ScheduledTask): Promise<ScheduledTask> {
+    return this.changeScheduledTask((tasks) =>
+      restoreScheduledTask(tasks, task, Date.now()),
+    );
   }
 
   /**

@@ -49,6 +49,7 @@ export const APP_API_CLIENT = {
   addScheduledTask: "scheduled_task.add",
   updateScheduledTask: "scheduled_task.update",
   removeScheduledTask: "scheduled_task.remove",
+  undoScheduledTaskWrite: "scheduled_task.undo",
   claimScheduledRun: "scheduled_task.claim",
   endScheduledRun: "scheduled_task.end",
   listRepositoryFolders: "repository_folder.list",

@@ -15,7 +15,11 @@ import type {
 import { Toaster } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import * as api from "@/lib/app-api";
-import { resetScheduledTasksForTests } from "@/lib/scheduled-tasks";
+import { DAILY_COMMITS_STARTER } from "@/domain/agents/scheduled-tasks";
+import {
+  resetScheduledTasksForTests,
+  setScheduledTasks,
+} from "@/lib/scheduled-tasks";
 import {
   getTimesheetChats,
   resetTimesheetChatsForTests,
@@ -211,6 +215,62 @@ it("adds a task on weekdays by default, with day toggles named in full", async (
   expect(rows()).toHaveLength(1);
   expect(textOf(rows()[0])).toContain("Daily commits");
   expect(textOf(rows()[0])).toContain("Mon, Tue, Wed, Thu at 9:00");
+});
+
+it("offers the commits starter, which fills the dialog with its name, weekdays at 18:00 and its prompt (#1024)", async () => {
+  await renderPage();
+  await screen.findByText(/No scheduled task yet/);
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Turn today's commits into entries" }),
+  );
+  const dialog = await screen.findByRole("dialog", {
+    name: "Add scheduled task",
+  });
+  expect(
+    (within(dialog).getByLabelText("Name") as HTMLInputElement).value,
+  ).toBe("Daily commits");
+  expect(
+    (within(dialog).getByLabelText("Time") as HTMLInputElement).value,
+  ).toBe("18:00");
+  expect(
+    (within(dialog).getByLabelText("Prompt") as HTMLTextAreaElement).value,
+  ).toBe(DAILY_COMMITS_STARTER.prompt);
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Add scheduled task" }),
+  );
+
+  await waitFor(() =>
+    expect(api.addScheduledTask).toHaveBeenCalledWith({
+      name: "Daily commits",
+      prompt: DAILY_COMMITS_STARTER.prompt,
+      time: "18:00",
+      days: [1, 2, 3, 4, 5],
+      timeZone: expect.any(String),
+    }),
+  );
+});
+
+it("names the client that added a task, but not Settings or Ajour's own chat, and shows one an agent adds at once (#1023)", async () => {
+  kept = [
+    task({ id: "settings", name: "From Settings" }),
+    task({ id: "chat", name: "From the chat", createdBy: "chat" }),
+  ];
+  await renderPage();
+  await waitFor(() => expect(rows()).toHaveLength(2));
+  expect(textOf(rows()[0])).not.toContain("Added by");
+  expect(textOf(rows()[1])).not.toContain("Added by");
+
+  // The local API sends the list on the window's stream after an agent's
+  // tool added a task.
+  setScheduledTasks([
+    ...kept,
+    task({ id: "mcp", name: "From Claude Code", createdBy: "Claude Code" }),
+  ]);
+
+  await waitFor(() => expect(rows()).toHaveLength(3));
+  expect(textOf(rows()[2])).toContain("From Claude Code");
+  expect(textOf(rows()[2])).toContain("Added by Claude Code");
 });
 
 it("shows when each task runs next and how its last run went", async () => {

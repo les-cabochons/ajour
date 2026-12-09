@@ -32,7 +32,8 @@ export class ScheduledTaskRefused extends Error {
     | "not_due"
     | "disabled"
     | "changed"
-    | "full";
+    | "full"
+    | "undo_expired";
 
   constructor(
     message: string,
@@ -130,12 +131,76 @@ export function updateScheduledTask(
   });
 }
 
+/** Removes a task, and answers the tasks left and the one removed. */
 export function removeScheduledTask(
   tasks: readonly ScheduledTask[],
   id: string,
-): ScheduledTask[] {
-  if (!tasks.some((task) => task.id === id)) throw notFound();
-  return tasks.filter((task) => task.id !== id);
+  unchangedSince?: ScheduledTask,
+): { tasks: ScheduledTask[]; task: ScheduledTask } {
+  const task = tasks.find((candidate) => candidate.id === id);
+  if (!task) throw notFound();
+  if (unchangedSince && scheduledTaskEdited(unchangedSince, task)) {
+    throw new ScheduledTaskRefused(
+      "That scheduled task changed since, so Undo leaves it.",
+      409,
+      "undo_expired",
+    );
+  }
+  return { tasks: tasks.filter((candidate) => candidate !== task), task };
+}
+
+/**
+ * Whether the user changed what a task is or when it runs since `before`
+ * (#1023): a receipt's Undo of its creation then leaves it. Its runs don't
+ * count as a change.
+ */
+export function scheduledTaskEdited(
+  before: ScheduledTask,
+  after: ScheduledTask,
+): boolean {
+  return (
+    before.name !== after.name ||
+    before.prompt !== after.prompt ||
+    before.time !== after.time ||
+    before.days.join() !== after.days.join() ||
+    before.timeZone !== after.timeZone ||
+    before.enabled !== after.enabled ||
+    before.browser !== after.browser
+  );
+}
+
+/**
+ * Puts back a task a chat's delete removed (#1023): same id, same last run,
+ * in its place by when it was added. Its times count from `now`, as a task
+ * that was just turned on: a time that passed while it was gone is neither
+ * run nor recorded as skipped.
+ */
+export function restoreScheduledTask(
+  tasks: readonly ScheduledTask[],
+  removed: ScheduledTask,
+  now: number,
+): { tasks: ScheduledTask[]; task: ScheduledTask } {
+  if (tasks.some((candidate) => candidate.id === removed.id)) {
+    throw new ScheduledTaskRefused(
+      "That scheduled task is back already.",
+      409,
+      "undo_expired",
+    );
+  }
+  if (tasks.length >= SCHEDULED_TASKS_MAX) {
+    throw new ScheduledTaskRefused(
+      `Ajour keeps at most ${SCHEDULED_TASKS_MAX} scheduled tasks.`,
+      400,
+      "full",
+    );
+  }
+  const task = { ...removed, activeFrom: now };
+  const at = tasks.findIndex(
+    (candidate) => candidate.createdAt > task.createdAt,
+  );
+  const next = [...tasks];
+  next.splice(at < 0 ? next.length : at, 0, task);
+  return { tasks: next, task };
 }
 
 /**
