@@ -1,0 +1,314 @@
+// @vitest-environment jsdom
+import {
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import type {
+  ScheduledRunClaim,
+  ScheduledTask,
+  ScheduledTaskInput,
+} from "@ajour/shared/scheduled-tasks";
+import { Toaster } from "@/components/ui/toast";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import * as api from "@/lib/app-api";
+import { resetScheduledTasksForTests } from "@/lib/scheduled-tasks";
+import {
+  getTimesheetChats,
+  resetTimesheetChatsForTests,
+  TIMESHEET_CHATS_STORAGE_KEY,
+} from "@/lib/timesheet-chats";
+import { installDomShims, renderRoutes } from "@/test-support/dom";
+import { SettingsScheduledTasksPage } from "./settings-scheduled-tasks-page";
+
+/*
+ * Settings › Scheduled tasks (#1021, #1022): the rows with when each task
+ * runs and how its last run went, the dialog that adds or edits one, the
+ * switch, Run now and Remove. The local API module is mocked and keeps the
+ * tasks as the real one does.
+ */
+
+vi.mock("@/lib/app-api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/app-api")>()),
+  listScheduledTasks: vi.fn(),
+  addScheduledTask: vi.fn(),
+  updateScheduledTask: vi.fn(),
+  removeScheduledTask: vi.fn(),
+  claimScheduledRun: vi.fn(),
+  endScheduledRun: vi.fn(),
+  startTimesheetChat: vi.fn(),
+}));
+
+beforeAll(installDomShims);
+
+// Friday December 4, 2026, noon in Montreal.
+const NOON = Date.parse("2026-12-04T17:00:00Z");
+
+let kept: ScheduledTask[] = [];
+
+function task(overrides: Partial<ScheduledTask> = {}): ScheduledTask {
+  return {
+    id: "daily",
+    name: "Daily commits",
+    prompt: "Turn today's commits into entries.",
+    time: "18:00",
+    days: [1, 2, 3, 4, 5],
+    timeZone: "America/Montreal",
+    enabled: true,
+    browser: false,
+    createdBy: "settings",
+    createdAt: NOON - 86_400_000,
+    activeFrom: NOON - 86_400_000,
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOON);
+  window.localStorage.removeItem(TIMESHEET_CHATS_STORAGE_KEY);
+  resetTimesheetChatsForTests();
+  resetScheduledTasksForTests();
+  kept = [];
+  vi.mocked(api.listScheduledTasks).mockImplementation(async () =>
+    structuredClone(kept),
+  );
+  vi.mocked(api.addScheduledTask).mockImplementation(
+    async (input: ScheduledTaskInput) => {
+      const added = task({
+        id: `task-${kept.length + 1}`,
+        ...input,
+        days: [...input.days].sort(),
+        enabled: true,
+      });
+      kept = [...kept, added];
+      return added;
+    },
+  );
+  vi.mocked(api.updateScheduledTask).mockImplementation(async (id, update) => {
+    kept = kept.map((one) =>
+      one.id === id ? ({ ...one, ...update } as ScheduledTask) : one,
+    );
+    return kept.find((one) => one.id === id)!;
+  });
+  vi.mocked(api.removeScheduledTask).mockImplementation(async (id) => {
+    kept = kept.filter((one) => one.id !== id);
+    return kept;
+  });
+  vi.mocked(api.claimScheduledRun).mockImplementation(
+    async (id: string, claim: ScheduledRunClaim) => {
+      const found = kept.find((one) => one.id === id)!;
+      found.lastRun = { ...claim, at: Date.now() };
+      return structuredClone(found);
+    },
+  );
+  vi.mocked(api.startTimesheetChat).mockImplementation(async (request) => ({
+    id: "turn-1",
+    conversationId: "conv-1",
+    task: "timesheet.chat",
+    chat: request.chat,
+    state: "running",
+  }));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.resetAllMocks();
+});
+
+const renderPage = () =>
+  renderRoutes({
+    routes: {
+      "/": () => (
+        <TooltipProvider>
+          <SettingsScheduledTasksPage />
+          <Toaster />
+        </TooltipProvider>
+      ),
+    },
+  });
+
+const textOf = (element: Element | null | undefined) =>
+  element?.textContent ?? "";
+
+const rows = () =>
+  within(screen.getByRole("list", { name: "Scheduled tasks" })).getAllByRole(
+    "listitem",
+  );
+
+it("says so when there is no task yet", async () => {
+  await renderPage();
+
+  await screen.findByText(/No scheduled task yet/);
+});
+
+it("adds a task on weekdays by default, with day toggles named in full", async () => {
+  await renderPage();
+  await screen.findByText(/No scheduled task yet/);
+
+  fireEvent.click(screen.getByRole("button", { name: "Add scheduled task" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Add scheduled task",
+  });
+  const day = (name: string) => within(dialog).getByRole("button", { name });
+  expect(
+    [
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+      "Saturday",
+      "Sunday",
+    ].map((name) => day(name).getAttribute("aria-pressed")),
+  ).toEqual(["true", "true", "true", "true", "true", "false", "false"]);
+
+  // Saving without a name says what's missing, and sends nothing.
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Add scheduled task" }),
+  );
+  expect(textOf(await within(dialog).findByRole("alert"))).toContain(
+    "Give the task a name.",
+  );
+  expect(api.addScheduledTask).not.toHaveBeenCalled();
+
+  fireEvent.change(within(dialog).getByLabelText("Name"), {
+    target: { value: "Daily commits" },
+  });
+  fireEvent.change(within(dialog).getByLabelText("Prompt"), {
+    target: { value: "Turn today's commits into entries." },
+  });
+  fireEvent.change(within(dialog).getByLabelText("Time"), {
+    target: { value: "09:00" },
+  });
+  fireEvent.click(day("Friday"));
+  expect(day("Friday").getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Add scheduled task" }),
+  );
+
+  await waitFor(() =>
+    expect(api.addScheduledTask).toHaveBeenCalledWith({
+      name: "Daily commits",
+      prompt: "Turn today's commits into entries.",
+      time: "09:00",
+      days: [1, 2, 3, 4],
+      timeZone: expect.any(String),
+    }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(rows()).toHaveLength(1);
+  expect(textOf(rows()[0])).toContain("Daily commits");
+  expect(textOf(rows()[0])).toContain("Mon, Tue, Wed, Thu at 9:00");
+});
+
+it("shows when each task runs next and how its last run went", async () => {
+  kept = [
+    task({
+      lastRun: {
+        occurrence: "2026-12-03T23:00:00.000Z",
+        at: NOON,
+        outcome: "done",
+        summary: "6 entries",
+      },
+    }),
+    task({
+      id: "missed",
+      name: "Meetings",
+      time: "08:00",
+      days: [0, 1, 2, 3, 4, 5, 6],
+      lastRun: {
+        occurrence: "2026-12-04T13:00:00.000Z",
+        at: NOON,
+        outcome: "skipped",
+        reason: "Ajour was closed",
+      },
+    }),
+    task({ id: "off", name: "Weekly notes", enabled: false }),
+  ];
+
+  await renderPage();
+
+  await waitFor(() => expect(rows()).toHaveLength(3));
+  const [daily, missed, off] = rows();
+  expect(textOf(daily)).toContain("Weekdays at 18:00 · Next: Today 18:00");
+  expect(textOf(daily)).toContain("Last run: Done · 6 entries");
+  expect(textOf(missed)).toContain("Every day at 8:00 · Next: Tomorrow 8:00");
+  expect(textOf(missed)).toContain("Last run: Skipped, Ajour was closed");
+  expect(textOf(off)).toContain("Weekdays at 18:00 · Off");
+  expect(
+    within(off!)
+      .getByRole("switch", { name: "Activate Weekly notes" })
+      .getAttribute("aria-checked"),
+  ).toBe("false");
+});
+
+it("turns a task off with its switch", async () => {
+  kept = [task()];
+  await renderPage();
+
+  fireEvent.click(
+    await screen.findByRole("switch", { name: "Deactivate Daily commits" }),
+  );
+
+  await waitFor(() =>
+    expect(api.updateScheduledTask).toHaveBeenCalledWith("daily", {
+      enabled: false,
+    }),
+  );
+  expect(
+    (
+      await screen.findByRole("switch", { name: "Activate Daily commits" })
+    ).getAttribute("aria-checked"),
+  ).toBe("false");
+});
+
+it("runs a task now as a chat Ajour starts, and shows it running", async () => {
+  kept = [task()];
+  await renderPage();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Run now" }));
+
+  await waitFor(() =>
+    expect(api.claimScheduledRun).toHaveBeenCalledWith(
+      "daily",
+      expect.objectContaining({
+        occurrence: new Date(NOON).toISOString(),
+        outcome: "running",
+      }),
+      { runNow: true },
+    ),
+  );
+  await waitFor(() =>
+    expect(getTimesheetChats().chats[0]).toMatchObject({
+      title: "Daily commits · Dec 4",
+    }),
+  );
+  expect(textOf(rows()[0])).toContain("Last run: Running…");
+  expect(screen.getByRole("button", { name: "Run now" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+});
+
+it("removes a task only once the user confirms", async () => {
+  kept = [task()];
+  await renderPage();
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Remove Daily commits" }),
+  );
+  const confirm = await screen.findByRole("alertdialog", {
+    name: "Remove Daily commits?",
+  });
+  fireEvent.click(within(confirm).getByRole("button", { name: "Remove task" }));
+
+  await waitFor(() =>
+    expect(api.removeScheduledTask).toHaveBeenCalledWith("daily"),
+  );
+  await screen.findByText(/No scheduled task yet/);
+});

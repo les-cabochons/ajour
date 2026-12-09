@@ -454,6 +454,16 @@ export class AgentConversations {
     if (this.stopping) {
       throw new AgentRunError("Ajour is quitting.", 409);
     }
+    // A scheduled run waits for the agent instead of replacing the
+    // conversation of a turn that goes, or queueing behind a run (#1022).
+    if (
+      request.task === "timesheet.chat" &&
+      request.whenIdle &&
+      ((this.conversation?.turns.length ?? 0) > 0 ||
+        !this.options.slot.isFree())
+    ) {
+      throw new AgentRunError("Another agent turn or run is going.", 409);
+    }
 
     // No await from here on: the conversation and its turn queue change in
     // one go, so two starts can't both open a conversation.

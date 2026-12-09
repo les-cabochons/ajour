@@ -2272,6 +2272,40 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
   );
 
   it(
+    "refuses a scheduled run's message while another chat's turn goes, without stopping it, and takes it once that turn ended (#1022)",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(({ index }) => [
+        { session: `s-${index}` },
+        { wait: 1500 },
+        ...answer(`Answer ${index}`),
+        { readTurn: true },
+      ]);
+
+      const users = (await api.chat("chat-1")).body;
+      const refused = await api.chat("scheduled-1", { whenIdle: true });
+
+      expect(refused.status).toBe(409);
+      expect(refused.body.error).toBe("Another agent turn or run is going.");
+      // The user's turn ends as it would have.
+      expect(
+        await api.waitForTurnEvent(
+          "ended",
+          (event) => event.turnId === users.id,
+        ),
+      ).toMatchObject({ outcome: "done" });
+      const scheduled = await api.chat("scheduled-1", { whenIdle: true });
+      expect(scheduled.status).toBe(201);
+      await api.waitForTurnEvent(
+        "ended",
+        (event) =>
+          event.turnId === scheduled.body.id && event.outcome === "done",
+      );
+      expect(await api.launches()).toHaveLength(2);
+    },
+  );
+
+  it(
     "refuses a chat id the window can't have made",
     { timeout: 20_000 },
     async () => {

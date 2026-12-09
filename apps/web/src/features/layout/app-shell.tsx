@@ -100,6 +100,8 @@ import { watchSettleEnds } from "@/features/backlog/backlog-source-writes";
 import { watchEstimateChanges } from "@/features/backlog/estimate-pushes";
 import { flushPendingWrites } from "@/features/layout/pending-writes-flush";
 import { BacklogAutoSyncScheduler } from "@/features/layout/backlog-auto-sync-scheduler";
+import { ScheduledTaskScheduler } from "@/features/agents/scheduled-task-scheduler";
+import { hasScheduledTasks } from "@/lib/scheduled-tasks";
 import { CloseSubitemsDialogHost } from "@/features/backlog/close-subitems-dialog";
 import { TaskCreationDialogHost } from "@/features/projects/task-creation";
 import { WaitingTasksDialogHost } from "@/features/projects/waiting-tasks-dialog";
@@ -676,6 +678,7 @@ export function AppShell() {
       {isDesktopShell && <DesktopTrayState />}
       {isDesktopShell && <DesktopTrayPanel />}
       <BacklogAutoSyncScheduler />
+      {hasScheduledTasks() && <ScheduledTaskScheduler />}
       <PendingSourceWritesFlush />
       <ShortcutOverlay />
       <AgentBridgeHost />

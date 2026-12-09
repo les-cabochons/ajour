@@ -5,7 +5,12 @@ import {
   type DragEvent,
   type ReactNode,
 } from "react";
-import { RiArrowDownSLine, RiCloseLine, RiEditBoxLine } from "@remixicon/react";
+import {
+  RiArrowDownSLine,
+  RiCalendarScheduleLine,
+  RiCloseLine,
+  RiEditBoxLine,
+} from "@remixicon/react";
 import type { AgentTaskStatus } from "@ajour/shared/agent-runs";
 import type { AgentsSnapshot } from "@ajour/shared/agent-tools";
 import { SidePanel } from "@/components/side-panel";
@@ -142,6 +147,15 @@ function PanelHeader({
                   <span className="truncate">
                     {chat.title || "Untitled chat"}
                   </span>
+                  {chat.origin ? (
+                    <>
+                      <RiCalendarScheduleLine
+                        aria-hidden="true"
+                        className="ml-auto text-muted-foreground"
+                      />
+                      <span className="sr-only">Started by Ajour</span>
+                    </>
+                  ) : null}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuGroup>

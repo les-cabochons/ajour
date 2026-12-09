@@ -269,6 +269,18 @@
     white-space: nowrap;
   }
 
+  /* A chat a scheduled task started (#1021). */
+  .agent-recent-origin {
+    display: inline-flex;
+    flex: none;
+    color: var(--text-tertiary);
+  }
+
+  .agent-recent-origin svg {
+    width: 14px;
+    height: 14px;
+  }
+
   .agent-recent-date {
     flex: none;
     font-size: var(--text-xs);
@@ -496,6 +508,12 @@
     font-size: var(--text-sm);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+
+  .agent-chat-message-origin {
+    font-size: var(--text-xs);
+    color: var(--text-tertiary);
+    white-space: normal;
   }
 
   .agent-chat-message p {

@@ -31,6 +31,7 @@ import {
 } from "@/features/settings/settings-navigation";
 import { useOpenSettings } from "@/features/settings/settings-link";
 import { hasLocalLogsBridge } from "@/features/settings/use-local-logs";
+import { hasScheduledTasks } from "@/lib/scheduled-tasks";
 import { hasWorktrees } from "@/lib/worktrees";
 import { openNewEntryEditor } from "@/features/time/new-entry-request";
 import { runBacklogItemAction } from "@/features/backlog/backlog-item-actions";
@@ -456,6 +457,7 @@ export function CommandPalette({
             hasCalendar,
             hasLocalLogsBridge(),
             hasWorktrees(),
+            hasScheduledTasks(),
           ),
           ...unlistedSettingsPages,
         ].filter((page) => page.to.startsWith("/settings/")),

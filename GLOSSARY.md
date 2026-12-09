@@ -523,6 +523,14 @@ _Avoid_: Run, request, ask (an Ask is one kind of turn)
 One chat in the agent panel where the user talks to their agent about their timesheet. Each is its own agent conversation, and each message an agent turn, which may carry images, such as a calendar to fill a week from; Ajour keeps them for that turn only. Its agent has the tools a client the user creates has, without agent sessions, and works with MCP off. A change it makes applies at once, as one action with one Undo. See ADR 0025.
 _Avoid_: Assistant, copilot, Deck chat (that is a pull request's)
 
+**Scheduled task**:
+A prompt Ajour sends to the user's agent at a time of day, on the days the user picked, while Ajour runs. It has a name, a switch and its last run. See ADR 0030.
+_Avoid_: Rule, routine, cron job, automation
+
+**Scheduled run**:
+One time of a scheduled task, claimed once with the local API: it runs as a timesheet chat Ajour starts, or is skipped when Ajour was closed at that time. Its outcome is the task's last run: done, failed, stopped or skipped.
+_Avoid_: Job, execution
+
 **Agent indicator**:
 The corner control that shows whether agents are idle, active, waiting for the user, failed or in error.
 

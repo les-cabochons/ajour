@@ -245,6 +245,38 @@ export const ROUTES = {
     path: "/api/projects/:projectId/repository-folders/:folderId/use",
     name: "repository_folder.use",
   },
+  // Settings › Scheduled tasks (#1021, #1022). The window claims each time
+  // a task runs, or skips, and records how its run ended.
+  scheduledTaskList: {
+    method: "GET",
+    path: "/api/scheduled-tasks",
+    name: "scheduled_task.list",
+  },
+  scheduledTaskAdd: {
+    method: "POST",
+    path: "/api/scheduled-tasks",
+    name: "scheduled_task.add",
+  },
+  scheduledTaskClaim: {
+    method: "POST",
+    path: "/api/scheduled-tasks/:taskId/occurrences",
+    name: "scheduled_task.claim",
+  },
+  scheduledTaskEnd: {
+    method: "POST",
+    path: "/api/scheduled-tasks/:taskId/occurrences/end",
+    name: "scheduled_task.end",
+  },
+  scheduledTaskUpdate: {
+    method: "POST",
+    path: "/api/scheduled-tasks/:taskId",
+    name: "scheduled_task.update",
+  },
+  scheduledTaskRemove: {
+    method: "DELETE",
+    path: "/api/scheduled-tasks/:taskId",
+    name: "scheduled_task.remove",
+  },
   health: { method: "GET", path: "/api/health", name: "api.health" },
   agentRunnerStatus: {
     method: "GET",

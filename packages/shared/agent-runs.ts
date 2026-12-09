@@ -210,6 +210,12 @@ export const timesheetChatRequestSchema = z.object({
     .array(timesheetChatImageSchema)
     .max(TIMESHEET_CHAT_IMAGES_MAX)
     .optional(),
+  /**
+   * Set by a scheduled task's run (#1021): refused with 409 while another
+   * turn or an agent run goes, instead of replacing its conversation, so a
+   * run Ajour starts never stops the user's. The window tries again later.
+   */
+  whenIdle: z.literal(true).optional(),
 });
 export type TimesheetChatRequest = z.infer<typeof timesheetChatRequestSchema>;
 

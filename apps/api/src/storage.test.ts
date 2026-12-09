@@ -1163,7 +1163,8 @@ describe("state files from earlier versions", () => {
     // Added for #861 without a new version: no source picked for a folder.
     worktreeSources: {},
     worktreeProjectStartIn: {},
-    version: 14,
+    scheduledTasks: [],
+    version: 15,
     connections: [],
     stagedImports: [],
     dismissedImportKeys: [],

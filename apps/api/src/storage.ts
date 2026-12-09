@@ -37,6 +37,19 @@ import {
   repositoryFolderSchema,
   type RepositoryFolder,
 } from "../../../packages/shared/repository-folders.ts";
+import type {
+  ScheduledRunClaim,
+  ScheduledRunEnd,
+  ScheduledTask,
+} from "../../../packages/shared/scheduled-tasks.ts";
+import {
+  addScheduledTask,
+  claimScheduledRun,
+  endScheduledRun,
+  normalizeScheduledTasks,
+  removeScheduledTask,
+  updateScheduledTask,
+} from "./scheduled-tasks.ts";
 import {
   DECK_CACHE_DEFAULT_CAP_BYTES,
   deckCapBytesSchema,
@@ -640,6 +653,11 @@ interface AppApiStateV8 {
    */
   worktreeProjectStartIn: Record<string, WorktreeStartIn>;
   /**
+   * Settings › Scheduled tasks (#1021): prompts Ajour runs at a time of
+   * day, each with its last run. Never synced.
+   */
+  scheduledTasks: ScheduledTask[];
+  /**
    * Settings › Storage: the cap of Deck's content cache, in bytes, once the
    * user set one (#781). Never synced.
    */
@@ -984,6 +1002,7 @@ function createDefaultState(): AppApiState {
     },
     worktreeSources: {},
     worktreeProjectStartIn: {},
+    scheduledTasks: [],
     version: STATE_VERSION,
     connections: [],
     stagedImports: [],
@@ -1509,6 +1528,7 @@ function normalizeState(migrated: StoredStateRecord): AppApiState {
     worktreeSettings: normalizeWorktreeSettings(raw.worktreeSettings),
     worktreeSources: normalizeWorktreeSources(raw.worktreeSources),
     worktreeProjectStartIn: normalizeProjectStartIn(raw.worktreeProjectStartIn),
+    scheduledTasks: normalizeScheduledTasks(raw.scheduledTasks),
     ...normalizeDeckCacheCap(raw.deckCacheCapBytes),
     ...normalizeDeckReviewClonesCap(raw.deckReviewClonesCapBytes),
     // A step that held keeps the file below the current version.
@@ -2264,6 +2284,98 @@ export class AppApiStorage {
       };
     });
     return this.getProjectStartIn(projectId);
+  }
+
+  /** Settings › Scheduled tasks, in the order they were added. */
+  async listScheduledTasks(): Promise<ScheduledTask[]> {
+    return structuredClone((await this.readState()).scheduledTasks);
+  }
+
+  /** Adds a scheduled task. Throws a ZodError for input it can't take. */
+  async addScheduledTask(
+    input: unknown,
+    createdBy: string,
+  ): Promise<ScheduledTask> {
+    return this.mutate((state) => {
+      const { tasks, task } = addScheduledTask(state.scheduledTasks, input, {
+        id: randomUUID(),
+        now: Date.now(),
+        createdBy,
+      });
+      return {
+        nextState: { ...state, scheduledTasks: tasks },
+        result: structuredClone(task),
+      };
+    });
+  }
+
+  async updateScheduledTask(
+    id: string,
+    update: unknown,
+  ): Promise<ScheduledTask> {
+    return this.mutate((state) => {
+      const { tasks, task } = updateScheduledTask(
+        state.scheduledTasks,
+        id,
+        update,
+        Date.now(),
+      );
+      return {
+        nextState: { ...state, scheduledTasks: tasks },
+        result: structuredClone(task),
+      };
+    });
+  }
+
+  async removeScheduledTask(id: string): Promise<void> {
+    return this.mutate((state) => ({
+      nextState: {
+        ...state,
+        scheduledTasks: removeScheduledTask(state.scheduledTasks, id),
+      },
+      result: undefined,
+    }));
+  }
+
+  /**
+   * Records a window's claim of one of the task's times, once
+   * (`claimScheduledRun`). Throws `ScheduledTaskRefused` otherwise.
+   */
+  async claimScheduledRun(
+    id: string,
+    claim: ScheduledRunClaim,
+  ): Promise<ScheduledTask> {
+    return this.mutate((state) => {
+      const { tasks, task } = claimScheduledRun(
+        state.scheduledTasks,
+        id,
+        claim,
+        Date.now(),
+      );
+      return {
+        nextState: { ...state, scheduledTasks: tasks },
+        result: structuredClone(task),
+      };
+    });
+  }
+
+  /** Records how the task's claimed run ended (`endScheduledRun`). */
+  async endScheduledRun(
+    id: string,
+    end: ScheduledRunEnd,
+  ): Promise<ScheduledTask> {
+    return this.mutate((state) => {
+      const { tasks, task } = endScheduledRun(
+        state.scheduledTasks,
+        id,
+        end,
+        Date.now(),
+      );
+      return {
+        nextState: { ...state, scheduledTasks: tasks },
+        result: structuredClone(task),
+      };
+    });
   }
 
   /** The source last picked for the folder's new worktrees, if any. */

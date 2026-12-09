@@ -3,6 +3,7 @@ import {
   RiArrowRightSLine,
   RiBrushLine,
   RiCalendarLine,
+  RiCalendarScheduleLine,
   RiPencilLine,
   RiPieChartLine,
   RiPlayFill,
@@ -191,6 +192,12 @@ export function AgentPanelHome({
                   <span className="agent-recent-title">
                     {chat.title || "Untitled chat"}
                   </span>
+                  {chat.origin ? (
+                    <span className="agent-recent-origin">
+                      <RiCalendarScheduleLine aria-hidden="true" />
+                      <span className="sr-only">Started by Ajour</span>
+                    </span>
+                  ) : null}
                   <span className="agent-recent-date">
                     {chatDate(chat.updatedAt)}
                   </span>

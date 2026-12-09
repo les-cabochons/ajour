@@ -58,11 +58,23 @@ export type TimesheetChatEntry =
       undo?: ReceiptUndo;
     };
 
+/**
+ * Who started a chat the user didn't: a scheduled task's run (#1021),
+ * which the chat names on its first message and in Recent.
+ */
+export interface ChatOrigin {
+  kind: "scheduled";
+  taskId: string;
+  taskName: string;
+}
+
 export interface TimesheetChat {
   /** The chat's own id, which the local API keys its conversation by. */
   id: string;
-  /** From the first message. */
+  /** From the first message, or the scheduled task's name and day. */
   title: string;
+  /** Set when Ajour started the chat. */
+  origin?: ChatOrigin;
   createdAt: number;
   updatedAt: number;
   entries: TimesheetChatEntry[];

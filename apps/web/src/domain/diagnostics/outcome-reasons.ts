@@ -27,6 +27,8 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
   agent_access: "Agents aren't allowed to do this, so the call was refused.",
   agent_changed:
     "Settings › Agents picked another agent than the one the dialog named, so nothing was allowed.",
+  already_claimed:
+    "That time of the scheduled task already had a run, or a run of it was still going, so it didn't run again.",
   already_running: "An agent run is already going, so a new one didn't start.",
   api_stop_failed: "Ajour quit, but stopping the local API failed first.",
   api_stop_timed_out: "Ajour quit, but the local API took too long to stop.",
@@ -114,6 +116,7 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
     "Another ajour command that Ajour didn't install is already there. Remove it, then try again.",
   foreign_sender:
     "The call came from a window or page that may not make it, so it was refused.",
+  full: "Ajour keeps at most 50 scheduled tasks, so another wasn't added.",
   git_failed: "A git command Ajour ran for a worktree failed.",
   git_missing:
     "This computer has no git, so the hand off started in the main folder, or the worktree wasn't deleted.",
@@ -180,6 +183,8 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
   no_route: "No route of the local API matches that address.",
   flagged: "The review bot's guard kept what it wrote as a draft.",
   not_held: "Deck couldn't read the pull request at that head.",
+  not_due:
+    "That time of the scheduled task hadn't come yet, so it wasn't claimed.",
   not_found: "There was nothing of that name to change.",
   not_open:
     "Deck no longer held that pull request at that commit, so nothing was asked.",

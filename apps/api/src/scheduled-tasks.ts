@@ -1,0 +1,211 @@
+import {
+  SCHEDULED_TASKS_MAX,
+  scheduledTaskInputSchema,
+  scheduledTaskSchema,
+  scheduledTaskUpdateSchema,
+  type ScheduledRunClaim,
+  type ScheduledRunEnd,
+  type ScheduledTask,
+} from "../../../packages/shared/scheduled-tasks.ts";
+
+/*
+ * The local API's rules for scheduled tasks (#1021, #1022, ADR 0030), on
+ * the list the state file keeps. The window decides when a task is due;
+ * these rules make each occurrence run once: a claim is recorded only when
+ * no run of the task goes and the occurrence is later than the one last
+ * recorded, and an end is recorded only on the run it claimed.
+ */
+
+/** Why a change was refused, with the status and event reason it answers. */
+export class ScheduledTaskRefused extends Error {
+  readonly status: 404 | 409 | 400;
+  readonly reason:
+    "not_found" | "already_claimed" | "not_running" | "not_due" | "full";
+
+  constructor(
+    message: string,
+    status: 404 | 409 | 400,
+    reason: ScheduledTaskRefused["reason"],
+  ) {
+    super(message);
+    this.status = status;
+    this.reason = reason;
+  }
+}
+
+/** How far ahead of the API's clock a window's claim may be, for clock skew. */
+const CLAIM_SKEW_MS = 60_000;
+
+const notFound = () =>
+  new ScheduledTaskRefused(
+    "That scheduled task no longer exists.",
+    404,
+    "not_found",
+  );
+
+/** The tasks a state file holds that Ajour can read; any other is dropped. */
+export function normalizeScheduledTasks(raw: unknown): ScheduledTask[] {
+  return (Array.isArray(raw) ? raw : [])
+    .flatMap((value) => {
+      const parsed = scheduledTaskSchema.safeParse(value);
+      return parsed.success ? [parsed.data] : [];
+    })
+    .slice(0, SCHEDULED_TASKS_MAX);
+}
+
+function replace(
+  tasks: readonly ScheduledTask[],
+  id: string,
+  change: (task: ScheduledTask) => ScheduledTask,
+): { tasks: ScheduledTask[]; task: ScheduledTask } {
+  const found = tasks.find((task) => task.id === id);
+  if (!found) throw notFound();
+  const task = change(found);
+  return {
+    tasks: tasks.map((candidate) => (candidate === found ? task : candidate)),
+    task,
+  };
+}
+
+/** Adds a task, on from now unless the input says off. */
+export function addScheduledTask(
+  tasks: readonly ScheduledTask[],
+  input: unknown,
+  options: { id: string; now: number; createdBy: string },
+): { tasks: ScheduledTask[]; task: ScheduledTask } {
+  const parsed = scheduledTaskInputSchema.parse(input);
+  if (tasks.length >= SCHEDULED_TASKS_MAX) {
+    throw new ScheduledTaskRefused(
+      `Ajour keeps at most ${SCHEDULED_TASKS_MAX} scheduled tasks.`,
+      400,
+      "full",
+    );
+  }
+  const task: ScheduledTask = {
+    id: options.id,
+    name: parsed.name,
+    prompt: parsed.prompt,
+    time: parsed.time,
+    days: parsed.days,
+    timeZone: parsed.timeZone,
+    enabled: parsed.enabled ?? true,
+    browser: false,
+    createdBy: options.createdBy,
+    createdAt: options.now,
+    activeFrom: options.now,
+  };
+  return { tasks: [...tasks, task], task };
+}
+
+/**
+ * Changes what `update` names. Turning the task on, or changing when it
+ * runs, starts its times again from now: a time it passed meanwhile is
+ * neither run nor skipped.
+ */
+export function updateScheduledTask(
+  tasks: readonly ScheduledTask[],
+  id: string,
+  update: unknown,
+  now: number,
+): { tasks: ScheduledTask[]; task: ScheduledTask } {
+  const parsed = scheduledTaskUpdateSchema.parse(update);
+  return replace(tasks, id, (task) => {
+    const next: ScheduledTask = { ...task, ...parsed };
+    const rescheduled =
+      (next.enabled && !task.enabled) ||
+      next.time !== task.time ||
+      next.timeZone !== task.timeZone ||
+      next.days.join() !== task.days.join();
+    return rescheduled ? { ...next, activeFrom: now } : next;
+  });
+}
+
+export function removeScheduledTask(
+  tasks: readonly ScheduledTask[],
+  id: string,
+): ScheduledTask[] {
+  if (!tasks.some((task) => task.id === id)) throw notFound();
+  return tasks.filter((task) => task.id !== id);
+}
+
+/**
+ * Records a window's claim of an occurrence, to run or as skipped. Refused
+ * while a run of the task goes, for an occurrence no later than the last
+ * recorded one, so two windows or a restart never run it twice, and for an
+ * occurrence still to come.
+ */
+export function claimScheduledRun(
+  tasks: readonly ScheduledTask[],
+  id: string,
+  claim: ScheduledRunClaim,
+  now: number,
+): { tasks: ScheduledTask[]; task: ScheduledTask } {
+  const occurrence = Date.parse(claim.occurrence);
+  return replace(tasks, id, (task) => {
+    if (task.lastRun?.outcome === "running") {
+      throw new ScheduledTaskRefused(
+        "A run of this task is still going.",
+        409,
+        "already_claimed",
+      );
+    }
+    if (task.lastRun && Date.parse(task.lastRun.occurrence) >= occurrence) {
+      throw new ScheduledTaskRefused(
+        "That time of the task already has a run.",
+        409,
+        "already_claimed",
+      );
+    }
+    if (occurrence > now + CLAIM_SKEW_MS) {
+      throw new ScheduledTaskRefused(
+        "That time hasn't come yet.",
+        400,
+        "not_due",
+      );
+    }
+    return {
+      ...task,
+      lastRun: {
+        occurrence: new Date(occurrence).toISOString(),
+        at: now,
+        outcome: claim.outcome,
+        ...(claim.chat ? { chat: claim.chat } : {}),
+        ...(claim.reason ? { reason: claim.reason } : {}),
+      },
+    };
+  });
+}
+
+/** Records how the run of `end.occurrence` ended, if it is the one going. */
+export function endScheduledRun(
+  tasks: readonly ScheduledTask[],
+  id: string,
+  end: ScheduledRunEnd,
+  now: number,
+): { tasks: ScheduledTask[]; task: ScheduledTask } {
+  return replace(tasks, id, (task) => {
+    const run = task.lastRun;
+    if (
+      run?.outcome !== "running" ||
+      Date.parse(run.occurrence) !== Date.parse(end.occurrence)
+    ) {
+      throw new ScheduledTaskRefused(
+        "That run of the task isn't going.",
+        409,
+        "not_running",
+      );
+    }
+    const chat = end.chat ?? run.chat;
+    return {
+      ...task,
+      lastRun: {
+        occurrence: run.occurrence,
+        at: now,
+        outcome: end.outcome,
+        ...(chat ? { chat } : {}),
+        ...(end.summary ? { summary: end.summary } : {}),
+        ...(end.reason ? { reason: end.reason } : {}),
+      },
+    };
+  });
+}
