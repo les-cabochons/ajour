@@ -1858,18 +1858,16 @@
     flex-shrink: 0;
     color: var(--text-tertiary);
     pointer-events: none;
-    transition: transform var(--duration) var(--ease);
   }
 
+  /* Turned without a transition: chips don't animate (ui-rules, Motion). */
   .time-field[data-open="true"] .time-field-chevron {
     transform: rotate(180deg);
   }
 
   .time-field-option {
-    padding-block: 0.35rem;
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
-    cursor: default;
   }
 
   .time-field-option[data-checked="true"] {

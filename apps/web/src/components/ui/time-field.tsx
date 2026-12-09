@@ -19,10 +19,12 @@ const LIST_MIN_WIDTH_PX = 112;
 
 /**
  * A time of day typed in place, with a list of times every `stepMinutes` to
- * pick from (#1045). Focus or a click opens the list on the value, or the
- * time just before it; typing keeps any text and moves the list along, so
- * 07:45 stays 07:45. Arrows move through the list, Enter picks, Escape
- * closes the list without closing a dialog around it. The input is styled
+ * pick from (#1045). A click or an arrow opens the list on the value, or
+ * the time just before it; focus alone doesn't, so a form that focuses the
+ * field to show its error keeps the error in sight. Typing keeps any text
+ * and moves the list along, so 07:45 stays 07:45. Arrows move through the
+ * list, Enter picks, Escape closes the list without closing a dialog
+ * around it. The input is styled
  * by its caller; `chevron` adds the list's mark after it.
  */
 export function TimeField({
@@ -48,9 +50,9 @@ export function TimeField({
   const listId = useId();
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
-  // Whether the active time was reached with the arrows or the mouse. Only
-  // then does Enter pick it: after typing, Enter keeps the typed time and
-  // submits the form, so "7:45" never becomes 07:30.
+  // Whether the active time was reached with the arrows or a moving mouse.
+  // Only then does Enter pick it: after typing, Enter keeps the typed time
+  // and submits the form, so "7:45" never becomes 07:30.
   const [chosen, setChosen] = useState(false);
   // Opening centers the active time; moving through the list keeps it seen.
   const [reveal, setReveal] = useState<"center" | "nearest">("center");
@@ -136,10 +138,6 @@ export function TimeField({
           open && active >= 0 ? `${listId}-${active}` : undefined
         }
         value={value}
-        onFocus={(event) => {
-          props.onFocus?.(event);
-          openList();
-        }}
         onClick={(event) => {
           props.onClick?.(event);
           openList();
@@ -191,9 +189,11 @@ export function TimeField({
                     "searchable-select-option time-field-option",
                     index === active && "is-active",
                   )}
-                  onMouseEnter={() => {
-                    setActive(index);
-                    setChosen(true);
+                  // A move, not an enter: a row that scrolls under a still
+                  // pointer while the user types isn't chosen.
+                  onMouseMove={() => {
+                    if (index !== active) setActive(index);
+                    if (!chosen) setChosen(true);
                   }}
                   onClick={() => pick(index)}
                 >

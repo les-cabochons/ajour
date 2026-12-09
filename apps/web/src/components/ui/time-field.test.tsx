@@ -30,11 +30,20 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("TimeField (#1045)", () => {
-  it("opens the list of times on focus, on the current value", () => {
+  it("leaves the list closed on focus alone, so an error under the field stays in sight", () => {
+    render(<Host />);
+
+    field().focus();
+
+    expect(document.activeElement).toBe(field());
+    expect(list()).toBeNull();
+  });
+
+  it("opens the list of times on a click, on the current value", () => {
     render(<Host />);
     expect(list()).toBeNull();
 
-    fireEvent.focus(field());
+    fireEvent.click(field());
 
     expect(field().getAttribute("aria-expanded")).toBe("true");
     expect(screen.getAllByRole("option")).toHaveLength(48);
@@ -48,7 +57,7 @@ describe("TimeField (#1045)", () => {
 
   it("moves with the arrows and picks with Enter", () => {
     render(<Host />);
-    fireEvent.focus(field());
+    fireEvent.click(field());
 
     fireEvent.keyDown(field(), { key: "ArrowDown" });
     fireEvent.keyDown(field(), { key: "ArrowDown" });
@@ -62,7 +71,7 @@ describe("TimeField (#1045)", () => {
 
   it("opens with ArrowDown after a pick closed it", () => {
     render(<Host />);
-    fireEvent.focus(field());
+    fireEvent.click(field());
     fireEvent.keyDown(field(), { key: "Enter" });
     expect(list()).toBeNull();
 
@@ -81,7 +90,7 @@ describe("TimeField (#1045)", () => {
         <Host />
       </form>,
     );
-    fireEvent.focus(field());
+    fireEvent.click(field());
     fireEvent.change(field(), { target: { value: "7:45" } });
 
     const enter = fireEvent.keyDown(field(), { key: "Enter" });
@@ -93,8 +102,8 @@ describe("TimeField (#1045)", () => {
 
   it("picks the hovered time on Enter", () => {
     render(<Host />);
-    fireEvent.focus(field());
-    fireEvent.mouseEnter(screen.getByRole("option", { name: "09:00" }));
+    fireEvent.click(field());
+    fireEvent.mouseMove(screen.getByRole("option", { name: "09:00" }));
 
     fireEvent.keyDown(field(), { key: "Enter" });
 
@@ -103,7 +112,7 @@ describe("TimeField (#1045)", () => {
 
   it("picks a time with the mouse", () => {
     render(<Host />);
-    fireEvent.focus(field());
+    fireEvent.click(field());
 
     fireEvent.click(screen.getByRole("option", { name: "07:30" }));
 
@@ -113,7 +122,7 @@ describe("TimeField (#1045)", () => {
 
   it("keeps a typed time off the list and moves the list to the time before it", () => {
     render(<Host />);
-    fireEvent.focus(field());
+    fireEvent.click(field());
 
     fireEvent.change(field(), { target: { value: "7:45" } });
 
@@ -125,7 +134,7 @@ describe("TimeField (#1045)", () => {
 
   it("has no active time for text that can't become one", () => {
     render(<Host />);
-    fireEvent.focus(field());
+    fireEvent.click(field());
 
     fireEvent.change(field(), { target: { value: "soon" } });
     fireEvent.keyDown(field(), { key: "Enter" });
@@ -144,7 +153,7 @@ describe("TimeField (#1045)", () => {
         </DialogContent>
       </Dialog>,
     );
-    fireEvent.focus(field());
+    fireEvent.click(field());
 
     fireEvent.keyDown(field(), { key: "Escape" });
 
@@ -155,7 +164,7 @@ describe("TimeField (#1045)", () => {
 
   it("closes the list when the field loses the focus", () => {
     render(<Host />);
-    fireEvent.focus(field());
+    fireEvent.click(field());
 
     fireEvent.blur(field());
 
