@@ -1,3 +1,7 @@
+import type {
+  ScheduledStart,
+  ScheduledStartRefusal,
+} from "../../../packages/shared/agent-runs.ts";
 import {
   SCHEDULED_TASKS_MAX,
   scheduledTaskSchema,
@@ -233,4 +237,57 @@ export function endScheduledRun(
       },
     };
   });
+}
+
+const STOP_NOTES: Record<Exclude<ScheduledStartRefusal, "gone">, string> = {
+  disabled: "Turned off before it started",
+  changed: "Changed before it started",
+};
+
+/**
+ * Whether the run a window claimed may start its chat's turn: the task
+ * still exists, is on (unless Run now), still has the `activeFrom` the claim
+ * read (unless Run now), and the claimed occurrence is still the one its
+ * last run records as going. A refusal is final: it also ends that run as
+ * stopped, so the task never stays "Running". The window asks on every try,
+ * in one step with the admission, so an edit made while its claim was on
+ * the way is never overtaken by the old prompt.
+ */
+export function checkScheduledStart(
+  tasks: readonly ScheduledTask[],
+  start: ScheduledStart,
+):
+  | { refusal?: undefined }
+  | { refusal: ScheduledStartRefusal; tasks: ScheduledTask[] } {
+  const task = tasks.find((candidate) => candidate.id === start.taskId);
+  if (!task) return { refusal: "gone", tasks: [...tasks] };
+  const run = task.lastRun;
+  const goes =
+    run?.outcome === "running" &&
+    Date.parse(run.occurrence) === Date.parse(start.occurrence);
+  let refusal: ScheduledStartRefusal | undefined;
+  if (!goes) refusal = "changed";
+  else if (start.kind === "scheduled") {
+    if (!task.enabled) refusal = "disabled";
+    else if (start.activeFrom !== task.activeFrom) refusal = "changed";
+  }
+  if (!refusal) return {};
+  // Another run's record is never overwritten.
+  if (!goes || refusal === "gone") return { refusal, tasks: [...tasks] };
+  return {
+    refusal,
+    tasks: tasks.map((candidate) =>
+      candidate === task
+        ? {
+            ...task,
+            lastRun: {
+              ...run,
+              at: Date.now(),
+              outcome: "stopped" as const,
+              reason: STOP_NOTES[refusal as "disabled" | "changed"],
+            },
+          }
+        : candidate,
+    ),
+  };
 }

@@ -19,6 +19,8 @@ import type {
   CoreAgentTask,
   DeckAgentTask,
   PluginTaskRunRequest,
+  ScheduledStart,
+  ScheduledStartRefusal,
 } from "../../../../packages/shared/agent-runs.ts";
 import {
   agentTaskSettingFields,
@@ -114,6 +116,9 @@ interface RunnerStorage {
     binding: McpClientPullRequestBinding,
   ): Promise<boolean>;
   revokeMcpClient(clientId: string): Promise<boolean>;
+  admitScheduledStart(
+    start: ScheduledStart,
+  ): Promise<ScheduledStartRefusal | undefined>;
 }
 
 interface RunnerPlugins {

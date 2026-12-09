@@ -17,6 +17,8 @@ import type {
   CoreAgentTask,
   CoreTaskRunRequest,
   DeckAgentTask,
+  ScheduledStart,
+  ScheduledStartRefusal,
   TimesheetChatContext,
   TimesheetChatRequest,
 } from "../../../../packages/shared/agent-runs.ts";
@@ -90,6 +92,12 @@ function processAlive(pid: number): boolean {
   }
 }
 
+const SCHEDULED_REFUSALS: Record<ScheduledStartRefusal, string> = {
+  disabled: "That scheduled task was turned off.",
+  changed: "That scheduled task changed since its run was claimed.",
+  gone: "That scheduled task no longer exists.",
+};
+
 export interface AgentConversationsOptions {
   slot: TurnSlot;
   storage: {
@@ -106,6 +114,10 @@ export interface AgentConversationsOptions {
       binding: McpClientPullRequestBinding,
     ): Promise<boolean>;
     revokeMcpClient(clientId: string): Promise<boolean>;
+    /** Whether a scheduled run's claim still holds; the reason when not. */
+    admitScheduledStart(
+      start: ScheduledStart,
+    ): Promise<ScheduledStartRefusal | undefined>;
   };
   adapters: AgentCliAdapter[];
   findExecutable: (name: string, pathValue: string) => Promise<string | null>;
@@ -450,6 +462,16 @@ export class AgentConversations {
       !(await this.options.findExecutable(adapter.executableName, pathValue))
     ) {
       throw new AgentRunError(`${adapter.label} is not installed.`, 400);
+    }
+    // The last await: the claim is checked in the step that admits the turn,
+    // on every try, so a task edited meanwhile never runs its old prompt.
+    if (request.task === "timesheet.chat" && request.scheduled) {
+      const refusal = await this.options.storage.admitScheduledStart(
+        request.scheduled,
+      );
+      if (refusal) {
+        throw new AgentRunError(SCHEDULED_REFUSALS[refusal], 409, refusal);
+      }
     }
     if (this.stopping) {
       throw new AgentRunError("Ajour is quitting.", 409);

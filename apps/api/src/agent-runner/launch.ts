@@ -5,11 +5,14 @@ export const PICK_AN_AGENT = "Pick an installed agent in Settings > Agents.";
 
 export class AgentRunError extends Error {
   readonly status: 400 | 404 | 409;
+  /** A final refusal's reason: the caller must not try again. */
+  readonly reason?: string;
 
-  constructor(message: string, status: 400 | 404 | 409) {
+  constructor(message: string, status: 400 | 404 | 409, reason?: string) {
     super(message);
     this.name = "AgentRunError";
     this.status = status;
+    if (reason) this.reason = reason;
   }
 }
 

@@ -44,8 +44,13 @@ import type {
   ScheduledTaskChange,
   ScheduledTaskCreate,
 } from "../../../packages/shared/scheduled-tasks.ts";
+import type {
+  ScheduledStart,
+  ScheduledStartRefusal,
+} from "../../../packages/shared/agent-runs.ts";
 import {
   addScheduledTask,
+  checkScheduledStart,
   claimScheduledRun,
   endScheduledRun,
   normalizeScheduledTasks,
@@ -2353,6 +2358,28 @@ export class AppApiStorage {
     return this.changeScheduledTask((tasks) =>
       claimScheduledRun(tasks, id, claim, Date.now()),
     );
+  }
+
+  /**
+   * Whether the claimed run may start its turn (`checkScheduledStart`):
+   * undefined when it may, else the reason, after the run is recorded as
+   * stopped. Writes nothing when it may.
+   */
+  async admitScheduledStart(
+    start: ScheduledStart,
+  ): Promise<ScheduledStartRefusal | undefined> {
+    await this.mutationQueue;
+    const state = await this.readState();
+    if (!checkScheduledStart(state.scheduledTasks, start).refusal) return;
+    return this.mutate((current) => {
+      const checked = checkScheduledStart(current.scheduledTasks, start);
+      return {
+        nextState: checked.refusal
+          ? { ...current, scheduledTasks: checked.tasks }
+          : current,
+        result: checked.refusal,
+      };
+    });
   }
 
   /** Records how the task's claimed run ended (`endScheduledRun`). */

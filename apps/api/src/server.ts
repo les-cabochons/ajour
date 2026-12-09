@@ -2325,6 +2325,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         storage.rebindMcpClient(clientId, binding),
       revokeMcpClient: (clientId) =>
         storage.revokeMcpClient(clientId, Date.now()),
+      admitScheduledStart: (start) => storage.admitScheduledStart(start),
     },
     sessions: agentSessions,
     plugins: {
@@ -4234,7 +4235,10 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
               ? "no_agent_task"
               : "blocked",
         );
-        writeJson(response, error.status, { error: error.message });
+        writeJson(response, error.status, {
+          error: error.message,
+          ...(error.reason ? { reason: error.reason } : {}),
+        });
       }
     },
 

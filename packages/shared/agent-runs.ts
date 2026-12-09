@@ -193,6 +193,22 @@ export const chatIdSchema = z
     "A chat id is 1 to 64 letters, digits, - or _.",
   );
 
+/** The claim a scheduled run's start carries, as the window made it. */
+export const scheduledStartSchema = z
+  .object({
+    taskId: z.string().min(1).max(64),
+    /** The claimed occurrence, as ISO 8601. */
+    occurrence: z.string().datetime(),
+    kind: z.enum(["scheduled", "now"]),
+    /** The task's `activeFrom` the claim read; a `now` claim names none. */
+    activeFrom: z.number().optional(),
+  })
+  .strict();
+export type ScheduledStart = z.infer<typeof scheduledStartSchema>;
+
+/** Why the local API refused to start a scheduled run for good. */
+export type ScheduledStartRefusal = "disabled" | "changed" | "gone";
+
 /**
  * One message of an agent panel chat about the user's timesheet. Each chat
  * is its own conversation, keyed by `chat`, which the window makes up.
@@ -219,6 +235,13 @@ export const timesheetChatRequestSchema = z.object({
    * run Ajour starts never stops the user's. The window tries again later.
    */
   whenIdle: z.literal(true).optional(),
+  /**
+   * Set with `whenIdle` by a scheduled task's run (#1021): the run's claim.
+   * The local API admits the turn only while the task still is what that
+   * claim read (`admitScheduledStart`), on every try, and refuses a final
+   * 409 with a `reason` otherwise.
+   */
+  scheduled: scheduledStartSchema.optional(),
 });
 export type TimesheetChatRequest = z.infer<typeof timesheetChatRequestSchema>;
 

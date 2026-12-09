@@ -4,6 +4,7 @@ import {
   agentTurnActionSchema,
   agentTurnBlockerSchema,
   chatIdSchema,
+  type ScheduledStart,
   type TimesheetChatContext,
   type TimesheetChatImage,
 } from "@ajour/shared/agent-runs";
@@ -544,6 +545,8 @@ export interface ScheduledChatStart {
   /** The scheduled task's prompt, sent as the chat's first message. */
   text: string;
   context: TimesheetChatContext;
+  /** The run's claim, which the local API checks on every try. */
+  scheduled: ScheduledStart;
 }
 
 /**
@@ -571,6 +574,7 @@ export async function startScheduledChat(start: ScheduledChatStart) {
       message: start.text.trim(),
       context: start.context,
       whenIdle: true,
+      scheduled: start.scheduled,
     });
   } catch (error) {
     if (appApiErrorStatus(error) !== 409) {
@@ -587,6 +591,19 @@ export async function startScheduledChat(start: ScheduledChatStart) {
   }
   putChat(chatReplyStarted(sent, messageId, turn.id, turn.conversationId));
   watch(sent.id, turn.id);
+}
+
+/**
+ * Ends the chat's reply as failed with `message` once its turn is known to
+ * be gone, as when its end got lost: the chat stops showing a running
+ * reply, no longer follows that turn and takes new messages.
+ */
+export function failTimesheetChatReply(chatId: string, message: string) {
+  const chat = getState().chats.find((candidate) => candidate.id === chatId);
+  if (!chat) return;
+  forgetTurns(chat);
+  starting.delete(chatId);
+  updateChat(chatId, (current) => failChatReply(current, message));
 }
 
 /** Stops the chat's reply: its turn, or the message before its turn started. */

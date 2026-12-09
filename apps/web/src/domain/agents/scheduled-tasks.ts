@@ -258,7 +258,7 @@ export function scheduledTaskDecision(
  * `stop` it when the task was turned off meanwhile, else `start` it.
  */
 export function waitingRunVerdict(
-  run: { occurrence: string },
+  run: { occurrence: string; kind?: "scheduled" | "now" },
   current: Pick<ScheduledTask, "enabled" | "lastRun"> | undefined,
 ): "start" | "stop" | "drop" {
   const last = current?.lastRun;
@@ -269,7 +269,8 @@ export function waitingRunVerdict(
   ) {
     return "drop";
   }
-  return current.enabled ? "start" : "stop";
+  // Run now runs a task that is off.
+  return current.enabled || run.kind === "now" ? "start" : "stop";
 }
 
 /**

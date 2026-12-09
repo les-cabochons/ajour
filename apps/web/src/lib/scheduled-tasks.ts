@@ -18,6 +18,7 @@ import {
 } from "@/domain/agents/scheduled-tasks";
 import { chatGoing } from "@/domain/agents/timesheet-chat";
 import {
+  AppApiError,
   appApiErrorStatus,
   asPoll,
   chatTurnGoing,
@@ -26,6 +27,7 @@ import {
   listScheduledTasks,
 } from "@/lib/app-api";
 import {
+  failTimesheetChatReply,
   getTimesheetChats,
   startScheduledChat,
   subscribeTimesheetChats,
@@ -116,6 +118,10 @@ interface HeldRun {
   chatId: string;
   claimedAt: number;
   going: boolean;
+  /** Whether it is Run now, which an off or changed task doesn't refuse. */
+  kind: "scheduled" | "now";
+  /** The task's `activeFrom` the claim read. */
+  activeFrom: number;
   /** Stops following its chat. */
   unfollow?: () => void;
 }
@@ -161,6 +167,13 @@ function follow(run: HeldRun) {
   check();
 }
 
+/** Whether the local API refused the start for good, not as busy. */
+function refusedForGood(error: unknown) {
+  const reason =
+    error instanceof AppApiError ? error.payload?.reason : undefined;
+  return reason === "disabled" || reason === "changed" || reason === "gone";
+}
+
 /**
  * Starts the run's chat, or leaves it waiting while the agent is busy. A
  * run that waited 30 minutes fails as "Busy", checked before each try, so
@@ -186,11 +199,25 @@ async function attemptStart(run: HeldRun, now: number) {
       },
       text: run.task.prompt,
       context: { today: todayIsoDate() },
+      scheduled: {
+        taskId: run.task.id,
+        occurrence: run.occurrence,
+        kind: run.kind,
+        ...(run.kind === "scheduled" ? { activeFrom: run.activeFrom } : {}),
+      },
     });
     run.going = true;
     follow(run);
   } catch (error) {
-    if (appApiErrorStatus(error) === 409) return;
+    if (appApiErrorStatus(error) === 409) {
+      if (!refusedForGood(error)) return;
+      // The task was turned off, changed or removed after the claim: the
+      // local API already recorded the run as stopped, and starts nothing.
+      run.unfollow?.();
+      held.delete(run.task.id);
+      void refreshScheduledTasks({ poll: true }).catch(() => undefined);
+      return;
+    }
     await finish(run, {
       outcome: "failed",
       chat: run.chatId,
@@ -235,7 +262,15 @@ export async function runScheduledTask(
   // answer that says otherwise. Run now runs an off task.
   if (!options.runNow && !claimed.enabled) {
     await finish(
-      { task: claimed, occurrence: iso, chatId, claimedAt: 0, going: false },
+      {
+        task: claimed,
+        occurrence: iso,
+        chatId,
+        claimedAt: 0,
+        going: false,
+        kind: "scheduled",
+        activeFrom: task.activeFrom,
+      },
       { outcome: "stopped", chat: chatId },
     );
     return false;
@@ -246,6 +281,8 @@ export async function runScheduledTask(
     chatId,
     claimedAt: Date.now(),
     going: false,
+    kind: options.runNow ? "now" : "scheduled",
+    activeFrom: task.activeFrom,
   };
   held.set(task.id, run);
   await attemptStart(run, run.claimedAt);
@@ -338,6 +375,11 @@ export async function tickScheduledTasks(now = Date.now()) {
         !(await turnStillGoing(run.chatId)) &&
         held.get(run.task.id) === run
       ) {
+        // The chat shows a running reply of a turn that no longer exists:
+        // end it, so the chat takes new messages and Stop has no ghost.
+        run.unfollow?.();
+        run.unfollow = undefined;
+        failTimesheetChatReply(run.chatId, LOST_REPLY_REASON);
         await finish(run, {
           outcome: "failed",
           chat: run.chatId,

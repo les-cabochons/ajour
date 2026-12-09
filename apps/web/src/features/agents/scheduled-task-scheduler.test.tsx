@@ -10,6 +10,7 @@ import type {
 import * as api from "@/lib/app-api";
 import { receiveAgentTurnEvent } from "@/lib/agent-turns";
 import {
+  holdsScheduledRun,
   resetScheduledTasksForTests,
   runScheduledTask,
   tickScheduledTasks,
@@ -19,6 +20,7 @@ import {
   resetTimesheetChatsForTests,
   TIMESHEET_CHATS_STORAGE_KEY,
 } from "@/lib/timesheet-chats";
+import { chatGoing } from "@/domain/agents/timesheet-chat";
 import { installDomShims } from "@/test-support/dom";
 import {
   ScheduledTaskScheduler,
@@ -160,6 +162,12 @@ it("runs a task at its time as a chat Ajour starts, without opening it, and reco
     message: "Turn today's commits into entries.",
     context: { today: expect.any(String) },
     whenIdle: true,
+    scheduled: {
+      taskId: "daily",
+      occurrence: new Date(FRIDAY_SIX).toISOString(),
+      kind: "scheduled",
+      activeFrom: kept[0]!.activeFrom,
+    },
   });
   const { chats, openId } = getTimesheetChats();
   expect(openId).toBeNull();
@@ -405,6 +413,49 @@ it("ends a run whose reply's end was lost once the local API has no turn for its
   });
   // The task is free again: its next time can run, and Run now.
   expect(kept[0]!.lastRun).toMatchObject({ outcome: "failed" });
+});
+
+it("ends a lost reply's chat as failed, drops its watcher and lets it take a new message", async () => {
+  apiKeeps(task());
+  await tickScheduledTasks();
+  const chatId = vi.mocked(api.claimScheduledRun).mock.calls[0]![1].chat!;
+  expect(
+    chatGoing(getTimesheetChats().chats.find((chat) => chat.id === chatId)!),
+  ).toBe(true);
+
+  vi.mocked(api.chatTurnGoing).mockResolvedValue(false);
+  vi.setSystemTime(FRIDAY_SIX + 4 * MINUTE);
+  await tickScheduledTasks();
+
+  const chat = getTimesheetChats().chats.find((one) => one.id === chatId)!;
+  expect(chatGoing(chat)).toBe(false);
+  expect(chat.entries.at(-1)).toMatchObject({
+    kind: "reply",
+    reply: { kind: "failed", message: "Lost the agent's reply" },
+  });
+  // The turn is no longer followed: a late event changes nothing.
+  send({ type: "text", ...turnIds, index: 0, text: "late" });
+  expect(getTimesheetChats().chats.find((one) => one.id === chatId)).toEqual(
+    chat,
+  );
+});
+
+it("treats a refusal for good as final: no retry, the hold is released and nothing is ended", async () => {
+  apiKeeps(task());
+  vi.mocked(api.startTimesheetChat).mockRejectedValue(
+    new api.AppApiError("That scheduled task was turned off.", 409, undefined, {
+      reason: "disabled",
+    }),
+  );
+
+  await tickScheduledTasks();
+
+  expect(holdsScheduledRun("daily")).toBe(false);
+  vi.setSystemTime(FRIDAY_SIX + 2 * MINUTE);
+  await tickScheduledTasks();
+  expect(api.startTimesheetChat).toHaveBeenCalledTimes(1);
+  expect(api.endScheduledRun).not.toHaveBeenCalled();
+  expect(getTimesheetChats().chats).toEqual([]);
 });
 
 it("leaves another window's live run alone, and settles a left run only once the local API has no turn", async () => {
