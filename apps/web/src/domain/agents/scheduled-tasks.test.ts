@@ -555,6 +555,46 @@ describe("the notice of how a run ended (#1026)", () => {
   });
 });
 
+describe("the notice's warning of keys after a capture (#1046)", () => {
+  const warning =
+    "Ajour needs Accessibility access to press keys in Outlook. Turn on Ajour in System Settings › Privacy & Security › Accessibility";
+
+  it("says it under a done or stopped run, and after a failure's reason", () => {
+    expect(
+      scheduledRunNotice(
+        "Meetings",
+        { outcome: "done", chat: "chat-1", summary: "2 entries" },
+        warning,
+      ),
+    ).toEqual({
+      title: "Meetings added 2 entries",
+      body: warning,
+      chatId: "chat-1",
+      outcome: "done",
+    });
+    expect(
+      scheduledRunNotice("Meetings", { outcome: "stopped" }, warning).body,
+    ).toBe(warning);
+    expect(
+      scheduledRunNotice(
+        "Meetings",
+        { outcome: "failed", reason: "Couldn't find Outlook's window" },
+        warning,
+      ).body,
+    ).toBe(`Couldn't find Outlook's window. ${warning}`);
+  });
+
+  it("keeps the body short enough for a system notification", () => {
+    const body = scheduledRunNotice(
+      "Meetings",
+      { outcome: "failed", reason: "x".repeat(200) },
+      warning,
+    ).body!;
+    expect(body.length).toBeLessThanOrEqual(300);
+    expect(body.endsWith("…")).toBe(true);
+  });
+});
+
 describe("the desktop app a task reads (#1025)", () => {
   it("suggests the title's first part and its app from a picked window", () => {
     expect(captureMatchOf("Calendar - alex@acme.com - Outlook")).toEqual({

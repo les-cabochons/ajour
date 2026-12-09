@@ -39,9 +39,17 @@ export function openScheduledRunChat(chatId: string) {
   openChat?.(chatId);
 }
 
-/** Says how the run of the task named `name` ended. */
-export function noticeScheduledRun(name: string, ending: ScheduledRunEnding) {
-  const notice = scheduledRunNotice(name, ending);
+/**
+ * Says how the run of the task named `name` ended, with `warning` when
+ * something the user can fix went wrong without failing it (#1046). A done
+ * notice with a warning stays until dismissed, as a failure does.
+ */
+export function noticeScheduledRun(
+  name: string,
+  ending: ScheduledRunEnding,
+  options: { warning?: string } = {},
+) {
+  const notice = scheduledRunNotice(name, ending, options.warning);
   const { title, body, chatId } = notice;
   const hidden =
     typeof document !== "undefined" && document.visibilityState === "hidden";
@@ -59,6 +67,7 @@ export function noticeScheduledRun(name: string, ending: ScheduledRunEnding) {
         ...(body ? { description: body } : {}),
         actionLabel: "Open chat",
         onAction: () => openScheduledRunChat(chatId),
-        timeout: ending.outcome === "done" ? DONE_NOTICE_MS : 0,
+        timeout:
+          ending.outcome === "done" && !options.warning ? DONE_NOTICE_MS : 0,
       });
 }

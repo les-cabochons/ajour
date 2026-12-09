@@ -156,6 +156,11 @@ interface HeldRun {
   kind: "scheduled" | "now";
   /** The task's `activeFrom` the claim read. */
   activeFrom: number;
+  /**
+   * What the user can fix about the keys after its capture (#1046), said
+   * by its notice once it ends.
+   */
+  warning?: string;
   /** Stops following its chat. */
   unfollow?: () => void;
 }
@@ -176,7 +181,9 @@ async function finish(run: HeldRun, ending: ScheduledRunEnding) {
   // A run stopped before its chat started, as one turned off while it
   // waited, has nothing to tell; a failure always says why.
   if (run.going || ending.outcome !== "stopped") {
-    noticeScheduledRun(run.task.name, ending);
+    if (run.warning) {
+      noticeScheduledRun(run.task.name, ending, { warning: run.warning });
+    } else noticeScheduledRun(run.task.name, ending);
   }
   try {
     putScheduledTask(
@@ -245,9 +252,13 @@ async function attemptStart(run: HeldRun, now: number) {
   let image: TimesheetChatImage | undefined;
   if (capture) {
     if (!(await agentFree(run.chatId))) return;
-    const captured = await captureTaskWindow(capture).catch(() => ({
-      failed: `Couldn't read ${captureLabel(capture)}'s window`,
-    }));
+    const captured: Awaited<ReturnType<typeof captureTaskWindow>> =
+      await captureTaskWindow(capture).catch(() => ({
+        failed: `Couldn't read ${captureLabel(capture)}'s window`,
+      }));
+    // The latest capture's: a try that captures again replaces it.
+    if (captured.warning) run.warning = captured.warning;
+    else delete run.warning;
     if ("failed" in captured) {
       // No chat starts: the row and the notice say why.
       await finish(run, { outcome: "failed", reason: note(captured.failed) });

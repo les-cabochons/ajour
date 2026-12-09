@@ -44,20 +44,31 @@ function dataUrlBlob(url: string): Blob {
 /**
  * Captures the window the task reads, scaled and encoded as a pasted image
  * is, or why it couldn't: "Your screen was locked", "Couldn't find
- * Outlook's window".
+ * Outlook's window". `warning` says what the user can fix about the keys
+ * pressed after the capture (#1046), which never fail the run.
  */
 export async function captureTaskWindow(
   capture: ScheduledTaskCapture,
-): Promise<{ image: TimesheetChatImage } | { failed: string }> {
+): Promise<
+  | { image: TimesheetChatImage; warning?: string }
+  | { failed: string; warning?: string }
+> {
   const captureWindow = window.ajourDesktop?.captureWindow;
   if (!captureWindow) {
     return { failed: "Reading a desktop app needs the desktop app" };
   }
   const answer = await captureWindow(capture, traceCarrier());
-  if ("failed" in answer) return answer;
+  const warning = answer.warning ? { warning: answer.warning } : {};
+  if ("failed" in answer) return { failed: answer.failed, ...warning };
   try {
-    return { image: await encodeChatImage(dataUrlBlob(answer.image)) };
+    return {
+      image: await encodeChatImage(dataUrlBlob(answer.image)),
+      ...warning,
+    };
   } catch {
-    return { failed: `Couldn't read ${captureLabel(capture)}'s window` };
+    return {
+      failed: `Couldn't read ${captureLabel(capture)}'s window`,
+      ...warning,
+    };
   }
 }

@@ -52,8 +52,32 @@ const KEY_PRESS =
 /**
  * How the keys after a capture went (#1046), when the task has some: how
  * many were pressed, and why not all, never which. They never fail a run.
- * @typedef {{ keysAfter?: number, keysAfterFailure?: WindowCaptureReason }} KeysAfter
+ * `keysAfterWarning` is the sentence the run's notice shows when the user
+ * can fix why they failed: Accessibility access, or keys Ajour couldn't
+ * press. A lost focus, a lock or a closed window are expected, and warn of
+ * nothing.
+ * @typedef {{ keysAfter?: number, keysAfterFailure?: WindowCaptureReason, keysAfterWarning?: string }} KeysAfter
  */
+
+/**
+ * How the keys after went for a capture that failed after its first keys
+ * ran, by its error, whatever the error: a native one from the system is
+ * thrown as it is, so this keeps it beside the error rather than on it.
+ * @type {WeakMap<object, KeysAfter>}
+ */
+const keysAfterOfError = new WeakMap();
+
+/**
+ * How the keys after went for the failed capture that threw `error`, or
+ * undefined when it pressed none: main records it before it rethrows.
+ * @param {unknown} error
+ * @returns {KeysAfter | undefined}
+ */
+function keysAfterOf(error) {
+  return typeof error === "object" && error !== null
+    ? keysAfterOfError.get(error)
+    : undefined;
+}
 
 /** Why a capture failed, with the sentence the task's row shows. */
 class WindowCaptureError extends Error {
@@ -66,12 +90,6 @@ class WindowCaptureError extends Error {
     super(message);
     this.reason = reason;
     if (keys !== undefined) this.keys = keys;
-    // Set once the capture failed after its first keys ran, by how the
-    // keys after went (`pressKeysAfter`): declared, never set here.
-    /** @type {KeysAfter["keysAfter"]} */
-    this.keysAfter;
-    /** @type {KeysAfter["keysAfterFailure"]} */
-    this.keysAfterFailure;
   }
 }
 
@@ -1077,9 +1095,20 @@ function createWindowCapture(deps) {
         ),
       };
     } catch (error) {
-      return error instanceof WindowCaptureError
-        ? { keysAfter: error.keys ?? 0, keysAfterFailure: error.reason }
-        : { keysAfter: 0, keysAfterFailure: "keys_failed" };
+      const failure =
+        error instanceof WindowCaptureError ? error.reason : "keys_failed";
+      const warning =
+        failure === "no_permission" && error instanceof Error
+          ? // The same words as for the keys first.
+            error.message
+          : failure === "keys_failed"
+            ? `Couldn't press the keys to press after in ${windowLabel(request)}'s window, so it may not be back as it was`
+            : undefined;
+      return {
+        keysAfter: error instanceof WindowCaptureError ? (error.keys ?? 0) : 0,
+        keysAfterFailure: failure,
+        ...(warning ? { keysAfterWarning: warning } : {}),
+      };
     }
   }
 
@@ -1150,8 +1179,9 @@ function createWindowCapture(deps) {
      * its keys in it when it has some, then presses its keys after, when it
      * has some (`pressKeysAfter`). Throws a `WindowCaptureError` when the
      * screen is locked, the app couldn't start, no window matched within 20
-     * seconds, or its first keys couldn't be pressed in that window; one
-     * thrown after the first keys ran carries how the keys after went.
+     * seconds, or its first keys couldn't be pressed in that window. For an
+     * error thrown after the first keys ran, whatever its kind,
+     * `keysAfterOf` answers how the keys after went.
      * @param {unknown} value
      */
     async capture(value) {
@@ -1188,10 +1218,11 @@ function createWindowCapture(deps) {
       } catch (error) {
         const after = await pressKeysAfter(found, request);
         if (
-          error instanceof WindowCaptureError &&
-          after.keysAfter !== undefined
+          after.keysAfter !== undefined &&
+          typeof error === "object" &&
+          error !== null
         ) {
-          Object.assign(error, after);
+          keysAfterOfError.set(error, after);
         }
         throw error;
       }
@@ -1219,6 +1250,7 @@ module.exports = {
   captureSize,
   captureSupported,
   createWindowCapture,
+  keysAfterOf,
   macKeyPresses,
   macPressKeysCommand,
   parseCaptureRequest,

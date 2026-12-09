@@ -1887,7 +1887,11 @@ all went in, `pressKeysAfter` presses the keys after through the same
 scripts and lock check, with `AJOUR_KEYS_RAISE` at 0 when there were first
 keys, so it never brings the window back in front. Their failure never fails
 the capture: main records only `window_capture.keys_after` and
-`keys_after_failure`. Right before a try to start the chat, once the local
+`keys_after_failure`, also for a native error it rethrows (`keysAfterOf`),
+and returns a failure the user can fix (Accessibility, keys it couldn't
+press) as `warning` beside the image or the failure; the scheduler
+(`lib/scheduled-tasks.ts`) keeps it with the run and `noticeScheduledRun`
+says it in the run's notice. Right before a try to start the chat, once the local
 API says the agent is free (`free` on `GET /api/agent-chats/:chat/turn`, the
 same rule as the `whenIdle` admission), the window asks main over
 `ajour:capture-window` (`window-capture.cjs`); while the agent is busy a try

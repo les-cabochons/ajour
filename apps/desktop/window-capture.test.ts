@@ -16,6 +16,7 @@ const {
   captureSize,
   captureSupported,
   createWindowCapture,
+  keysAfterOf,
   macKeyPresses,
   macPressKeysCommand,
   parseCaptureRequest,
@@ -1080,7 +1081,8 @@ describe("the keys a task presses after the capture (#1046)", () => {
       .capture(request)
       .catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(WindowCaptureError);
-    expect(failure).toMatchObject({ reason: "not_found", keysAfter: 1 });
+    expect(failure).toMatchObject({ reason: "not_found" });
+    expect(keysAfterOf(failure)).toEqual({ keysAfter: 1 });
     expect(steps.filter((step) => step === "keys")).toHaveLength(2);
   });
 
@@ -1099,7 +1101,7 @@ describe("the keys a task presses after the capture (#1046)", () => {
         .capture({ ...request, keys: ["Ctrl+2", "Tab"] })
         .catch((error: unknown) => error);
       expect(failure).toBeInstanceOf(WindowCaptureError);
-      expect(failure).not.toHaveProperty("keysAfter");
+      expect(keysAfterOf(failure)).toBeUndefined();
       expect(keyCalls()).toHaveLength(1);
     }
   });
@@ -1110,7 +1112,7 @@ describe("the keys a task presses after the capture (#1046)", () => {
       .capture({ window: "Calendar", keysAfter: ["Ctrl+1"] })
       .catch((error: unknown) => error);
     expect(failure).toMatchObject({ reason: "not_found" });
-    expect(failure).not.toHaveProperty("keysAfter");
+    expect(keysAfterOf(failure)).toBeUndefined();
     expect(keyCalls()).toEqual([]);
   });
 
@@ -1131,6 +1133,7 @@ describe("the keys a task presses after the capture (#1046)", () => {
       keysAfter: 0,
       keysAfterFailure: "locked",
     });
+    expect(result).not.toHaveProperty("keysAfterWarning");
     expect(keyCalls()).toHaveLength(1);
   });
 
@@ -1146,27 +1149,34 @@ describe("the keys a task presses after the capture (#1046)", () => {
     const failure = await capture
       .capture(request)
       .catch((error: unknown) => error);
-    expect(failure).toMatchObject({
-      reason: "locked",
+    expect(failure).toMatchObject({ reason: "locked" });
+    // A lock is expected: no warning.
+    expect(keysAfterOf(failure)).toEqual({
       keysAfter: 0,
       keysAfterFailure: "locked",
     });
     expect(keyCalls()).toHaveLength(1);
   });
 
-  it("never fails the run, nor discards the image, when they fail", async () => {
-    for (const [after, reason, pressed] of [
-      ['{"result":"focus_lost","pressed":0}', "focus_lost", 0],
-      ['{"result":"focus_lost","pressed":1}', "focus_lost", 1],
-      ['{"result":"failed","pressed":0}', "keys_failed", 0],
-      ['{"result":"gone","pressed":0}', "not_found", 0],
-      ["not json", "keys_failed", 0],
+  const COULD_NOT_PRESS =
+    "Couldn't press the keys to press after in Outlook's window, so it may not be back as it was";
+
+  it("never fails the run, nor discards the image, when they fail, and warns only of what the user can fix", async () => {
+    for (const [after, reason, pressed, warning] of [
+      // Expected: the user moved on, or the window went away.
+      ['{"result":"focus_lost","pressed":0}', "focus_lost", 0, undefined],
+      ['{"result":"focus_lost","pressed":1}', "focus_lost", 1, undefined],
+      ['{"result":"gone","pressed":0}', "not_found", 0, undefined],
+      // Keys Ajour couldn't press: the user can change them.
+      ['{"result":"failed","pressed":0}', "keys_failed", 0, COULD_NOT_PRESS],
+      ["not json", "keys_failed", 0, COULD_NOT_PRESS],
       [
         () => {
           throw new Error("PowerShell couldn't run");
         },
         "keys_failed",
         0,
+        COULD_NOT_PRESS,
       ],
     ] as const) {
       const { capture } = harness({
@@ -1184,7 +1194,27 @@ describe("the keys a task presses after the capture (#1046)", () => {
         keysAfter: pressed,
         keysAfterFailure: reason,
       });
+      expect(result.keysAfterWarning, reason).toBe(warning);
     }
+  });
+
+  it("keeps how they went when the capture fails with an error of its own", async () => {
+    const native = new Error("desktopCapturer failed");
+    const { capture, getSources, keyCalls } = harness({
+      script: outlook,
+      windows: outlookWindow,
+      pressed: answers(PRESSED, PRESSED),
+    });
+    getSources.mockRejectedValueOnce(native);
+    const failure = await capture
+      .capture(request)
+      .catch((error: unknown) => error);
+    // The same error, unwrapped, and the keys after still pressed.
+    expect(failure).toBe(native);
+    expect(keyCalls()).toHaveLength(2);
+    expect(keysAfterOf(failure)).toEqual({ keysAfter: 1 });
+    expect(keysAfterOf(new Error("another"))).toBeUndefined();
+    expect(keysAfterOf("not an error")).toBeUndefined();
   });
 
   it("with no first keys, presses them after the capture of the window it reached, and may bring it in front", async () => {
@@ -1258,6 +1288,9 @@ describe("the keys a task presses after the capture (#1046)", () => {
       image: "data:image/png;base64,window:8:0",
       keysAfter: 0,
       keysAfterFailure: "no_permission",
+      // The user can fix it: the same words as for the keys first.
+      keysAfterWarning:
+        "Ajour needs Accessibility access to press keys in Outlook. Turn on Ajour in System Settings › Privacy & Security › Accessibility",
     });
     expect(refused.keyCalls()).toEqual([]);
   });

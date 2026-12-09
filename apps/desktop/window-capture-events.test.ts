@@ -9,7 +9,11 @@ const {
   createIpcListeners,
   refusedSender,
 } = require("./electron/ipc-listeners.cjs");
-const { WindowCaptureError } = require("./electron/window-capture.cjs");
+const {
+  WindowCaptureError,
+  createWindowCapture,
+  keysAfterOf,
+} = require("./electron/window-capture.cjs");
 
 /*
  * The `window_capture.capture` wide event as main.cjs records it, with the
@@ -30,6 +34,7 @@ async function setUp(capture: (request: unknown) => Promise<unknown>) {
     events,
     refusedSender,
     WindowCaptureError,
+    keysAfterOf,
     windowCapture: { capture },
     ipc: createIpcListeners(
       {
@@ -63,6 +68,53 @@ async function setUp(capture: (request: unknown) => Promise<unknown>) {
 }
 
 const KEYS = ["Ctrl+2", "Ctrl+Shift+K"];
+
+/**
+ * Main's real capture on a faked system: on Windows PowerShell finds
+ * Outlook's window 42, on macOS Outlook owns window 42; each key script
+ * presses all its keys, and `getSources` answers what the test gives, or
+ * rejects. `trusted` is macOS' Accessibility access.
+ */
+function realCapture(
+  getSources: () => Promise<unknown[]>,
+  { platform = "win32", trusted = true } = {},
+) {
+  return createWindowCapture({
+    platform,
+    desktopCapturer: { getSources },
+    openPath: async () => "",
+    execFile: async (
+      file: string,
+      _args: string[],
+      options: { env: object },
+    ) => ({
+      stdout:
+        "AJOUR_KEYS" in options.env
+          ? '{"result":"pressed","pressed":1}'
+          : file === "osascript"
+            ? '{"42":"Microsoft Outlook"}'
+            : '{"handle":42,"width":1200,"height":800,"restored":false}',
+    }),
+    idleState: () => "active",
+    display: () => ({ width: 1920, height: 1080, scaleFactor: 1 }),
+    ownSourceIds: () => [],
+    ownProcessIds: () => [],
+    readAllowedApps: async () => [],
+    writeAllowedApps: async () => undefined,
+    showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
+    env: {},
+    accessibilityTrusted: () => trusted,
+    sleep: async () => undefined,
+    now: () => 0,
+  }).capture;
+}
+
+const OUTLOOK = {
+  window: "Calendar",
+  app: "Outlook",
+  keys: ["Ctrl+2"],
+  keysAfter: ["Ctrl+1"],
+};
 
 describe("the window_capture.capture event", () => {
   it("counts the keys pressed on success, never which", async () => {
@@ -146,28 +198,92 @@ describe("the window_capture.capture event", () => {
   });
 
   it("counts the keys pressed after a failed capture beside its reason", async () => {
-    const { recorded, call } = await setUp(async () => {
-      const error = new WindowCaptureError(
-        "not_found",
-        "Couldn't find Outlook's window",
-        1,
-      );
-      Object.assign(error, { keysAfter: 1 });
-      throw error;
+    const empty = {
+      id: "window:42:0",
+      name: "Mail - Outlook",
+      thumbnail: { isEmpty: () => true },
+    };
+    const { recorded, call } = await setUp(realCapture(async () => [empty]));
+    expect(await call(OUTLOOK)).toEqual({
+      failed: "Couldn't find Outlook's window",
     });
-    expect(
-      await call({
-        window: "Calendar",
-        keys: ["Ctrl+2"],
-        keysAfter: ["Ctrl+1"],
-      }),
-    ).toEqual({ failed: "Couldn't find Outlook's window" });
     expect(recorded[0]).toMatchObject({
       outcome: "refused",
       outcome_reason: "not_found",
-      window_capture: { keys: 1, keys_after: 1 },
+      window_capture: { keys_after: 1 },
     });
     expect(recorded[0]!.window_capture?.keys_after_failure).toBeUndefined();
+  });
+
+  it("counts the keys pressed after a capture that failed with a native error, then rethrows it", async () => {
+    const { recorded, call } = await setUp(
+      realCapture(async () => {
+        throw new Error("desktopCapturer failed");
+      }),
+    );
+    await expect(call(OUTLOOK)).rejects.toThrow("desktopCapturer failed");
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({
+      name: "window_capture.capture",
+      window_capture: { keys_after: 1 },
+    });
+    expect(recorded[0]!.outcome).not.toBe("ok");
+    expect(JSON.stringify(recorded)).not.toContain("Ctrl");
+  });
+
+  it("gives the window the warning of keys after the user can fix, beside the image or the failure", async () => {
+    const warning =
+      "Ajour needs Accessibility access to press keys in Outlook. Turn on Ajour in System Settings › Privacy & Security › Accessibility";
+    const done = await setUp(async () => ({
+      image: "data:image/png;base64,AAAA",
+      width: 1200,
+      height: 800,
+      launched: false,
+      restored: false,
+      keys: 0,
+      keysAfter: 0,
+      keysAfterFailure: "no_permission",
+      keysAfterWarning: warning,
+    }));
+    expect(await done.call(OUTLOOK)).toEqual({
+      image: "data:image/png;base64,AAAA",
+      warning,
+    });
+    expect(done.recorded[0]).toMatchObject({
+      outcome: "ok",
+      window_capture: { keys_after: 0, keys_after_failure: "no_permission" },
+    });
+    // The event holds the reason, never the words.
+    expect(JSON.stringify(done.recorded)).not.toContain("Accessibility");
+
+    // A capture that failed after the window was reached says both.
+    let looks = 0;
+    const failed = await setUp(
+      realCapture(
+        async () =>
+          ++looks === 1
+            ? [{ id: "window:42:0", name: "Calendar", thumbnail: {} }]
+            : [],
+        { platform: "darwin", trusted: false },
+      ),
+    );
+    expect(
+      await failed.call({
+        window: "Calendar",
+        app: "Outlook",
+        keysAfter: ["Cmd+1"],
+      }),
+    ).toEqual({
+      failed:
+        "Couldn't find Outlook's window. If it's minimised, set Start it with so Ajour can bring it back",
+      warning,
+    });
+    expect(failed.recorded[0]).toMatchObject({
+      outcome: "refused",
+      outcome_reason: "not_found",
+      window_capture: { keys_after: 0, keys_after_failure: "no_permission" },
+    });
+    expect(JSON.stringify(failed.recorded)).not.toContain("Accessibility");
   });
 
   it("says nothing of keys after when the task has none", async () => {

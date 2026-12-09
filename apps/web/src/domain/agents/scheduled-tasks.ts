@@ -421,34 +421,51 @@ export interface SystemNotice {
   outcome: ScheduledRunEnding["outcome"];
 }
 
+/** The longest body a system notification takes (main's `BODY_MAX`). */
+const NOTICE_BODY_MAX = 300;
+
 /**
  * The notice of how a run ended (#1026): "Daily commits added 6 entries",
  * "Daily commits failed" with its reason under it, "Daily commits stopped".
- * A skipped time has none.
+ * A skipped time has none. `warning` is what the user can fix that went
+ * wrong without failing the run, such as keys after the capture that
+ * couldn't be pressed (#1046): it goes in the body, after a failure's
+ * reason.
  */
 export function scheduledRunNotice(
   name: string,
   ending: ScheduledRunEnding,
+  warning?: string,
 ): SystemNotice {
   const chat = ending.chat ? { chatId: ending.chat } : {};
+  const text = [
+    ending.outcome === "failed" ? ending.reason : undefined,
+    warning,
+  ]
+    .filter(Boolean)
+    .join(". ");
+  const body = text
+    ? {
+        body:
+          text.length > NOTICE_BODY_MAX
+            ? `${text.slice(0, NOTICE_BODY_MAX - 1).trimEnd()}…`
+            : text,
+      }
+    : {};
   switch (ending.outcome) {
     case "done":
       return {
         title: ending.summary
           ? `${name} added ${ending.summary}`
           : `${name} is done`,
+        ...body,
         ...chat,
         outcome: "done",
       };
     case "failed":
-      return {
-        title: `${name} failed`,
-        ...(ending.reason ? { body: ending.reason } : {}),
-        ...chat,
-        outcome: "failed",
-      };
+      return { title: `${name} failed`, ...body, ...chat, outcome: "failed" };
     case "stopped":
-      return { title: `${name} stopped`, ...chat, outcome: "stopped" };
+      return { title: `${name} stopped`, ...body, ...chat, outcome: "stopped" };
   }
 }
 

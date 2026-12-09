@@ -97,6 +97,7 @@ const {
 const { createIpcListeners, refusedSender } = require("./ipc-listeners.cjs");
 const {
   createWindowCapture,
+  keysAfterOf,
   WindowCaptureError,
 } = require("./window-capture.cjs");
 const { createSystemNotices } = require("./system-notices.cjs");
@@ -865,15 +866,18 @@ ipc.handle("ajour:capture-window", async (event, request) => {
         ...keysAfterFields(capture),
       },
     });
-    return { image: capture.image };
+    return { image: capture.image, ...keysAfterWarning(capture) };
   } catch (error) {
+    // How the keys after went, also for an error the system threw, which
+    // is rethrown as it is once recorded.
+    const after = keysAfterOf(error) ?? {};
+    events.current()?.set({ window_capture: keysAfterFields(after) });
     if (!(error instanceof WindowCaptureError)) throw error;
     if (error.keys !== undefined) {
       events.current()?.set({ window_capture: { keys: error.keys } });
     }
-    events.current()?.set({ window_capture: keysAfterFields(error) });
     events.current()?.refuse(error.reason);
-    return { failed: error.message };
+    return { failed: error.message, ...keysAfterWarning(after) };
   }
 });
 
@@ -884,6 +888,7 @@ ipc.handle("ajour:capture-window", async (event, request) => {
  * @param {{ keysAfter?: number, keysAfterFailure?: string }} capture
  */
 function keysAfterFields(capture) {
+  // Never `keysAfterWarning`: its words name the app.
   return {
     ...(capture.keysAfter === undefined
       ? {}
@@ -892,6 +897,17 @@ function keysAfterFields(capture) {
       ? {}
       : { keys_after_failure: capture.keysAfterFailure }),
   };
+}
+
+/**
+ * The warning the window shows with the run's notice when the keys after
+ * failed for a reason the user can fix, such as Accessibility access.
+ * @param {{ keysAfterWarning?: string }} capture
+ */
+function keysAfterWarning(capture) {
+  return capture.keysAfterWarning === undefined
+    ? {}
+    : { warning: capture.keysAfterWarning };
 }
 
 // How a scheduled run went, while the window is hidden (#1026). A click
