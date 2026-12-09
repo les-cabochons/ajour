@@ -1887,7 +1887,9 @@ all went in, `pressKeysAfter` presses the keys after through the same
 scripts and lock check, with `AJOUR_KEYS_RAISE` at 0 when there were first
 keys, so it never brings the window back in front. Their failure never fails
 the capture: main records only `window_capture.keys_after` and
-`keys_after_failure`, also for a native error it rethrows (`keysAfterOf`),
+`keys_after_failure`, also for a native error (`keysAfterOf`), which it
+rethrows unless there is a warning: then it fails the event with the error
+and answers `{ failed, warning }`,
 and returns a failure the user can fix (Accessibility, keys it couldn't
 press) as `warning` beside the image or the failure; the scheduler
 (`lib/scheduled-tasks.ts`) keeps it with the run and `noticeScheduledRun`

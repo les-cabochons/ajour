@@ -7,7 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Toaster } from "@/components/ui/toast";
 import { installDomShims } from "@/test-support/dom";
 import {
@@ -192,4 +192,42 @@ it("sends the warning in the system notification's body while the window is hidd
     },
     undefined,
   );
+});
+
+describe("a capture that failed with a warning (#1046)", () => {
+  const warning =
+    "Ajour needs Accessibility access to press keys in Outlook. Turn on Ajour in System Settings › Privacy & Security › Accessibility";
+  const failed = {
+    outcome: "failed",
+    reason: "Couldn't read Outlook's window",
+  } as const;
+
+  it("shows the warning after the failure's reason in the toast", async () => {
+    render(<Toaster />);
+
+    act(() => noticeScheduledRun("Outlook meetings", failed, { warning }));
+
+    // An error toast is also announced, so its words can show twice.
+    expect(
+      (await screen.findAllByText(`Couldn't read Outlook's window. ${warning}`))
+        .length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("sends it in the system notification while the window is hidden", () => {
+    const showNotice = vi.fn(async () => true);
+    window.ajourDesktop = { showNotice };
+    visibility("hidden");
+
+    noticeScheduledRun("Outlook meetings", failed, { warning });
+
+    expect(showNotice).toHaveBeenCalledWith(
+      {
+        title: "Outlook meetings failed",
+        body: `Couldn't read Outlook's window. ${warning}`,
+        outcome: "failed",
+      },
+      undefined,
+    );
+  });
 });

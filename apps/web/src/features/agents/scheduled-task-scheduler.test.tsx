@@ -667,6 +667,30 @@ describe("a task that reads a desktop app (#1025)", () => {
     );
   });
 
+  it("keeps the warning of a capture that failed with an error of the system's own (#1046)", async () => {
+    const warning =
+      "Ajour needs Accessibility access to press keys in Outlook. Turn on Ajour in System Settings › Privacy & Security › Accessibility";
+    // Main's answer when desktopCapturer threw and the keys after failed.
+    desktop({ failed: "Couldn't read Outlook's window", warning });
+    apiKeeps(task({ capture: { ...OUTLOOK, keysAfter: ["Cmd+1"] } }));
+
+    await tickScheduledTasks();
+
+    await vi.waitFor(() =>
+      expect(api.endScheduledRun).toHaveBeenCalledWith("daily", {
+        occurrence: new Date(FRIDAY_SIX).toISOString(),
+        outcome: "failed",
+        reason: "Couldn't read Outlook's window",
+      }),
+    );
+    expect(api.startTimesheetChat).not.toHaveBeenCalled();
+    expect(noticeScheduledRun).toHaveBeenCalledWith(
+      "Daily commits",
+      { outcome: "failed", reason: "Couldn't read Outlook's window" },
+      { warning },
+    );
+  });
+
   it("asks nothing before starting a run that reads no desktop app", async () => {
     apiKeeps(task());
 

@@ -872,7 +872,16 @@ ipc.handle("ajour:capture-window", async (event, request) => {
     // is rethrown as it is once recorded.
     const after = keysAfterOf(error) ?? {};
     events.current()?.set({ window_capture: keysAfterFields(after) });
-    if (!(error instanceof WindowCaptureError)) throw error;
+    if (!(error instanceof WindowCaptureError)) {
+      if (after.keysAfterWarning === undefined) throw error;
+      // Rethrown, the warning would be lost on the way to the window: the
+      // event records the error, and the window gets a failure with it.
+      events.current()?.fail(error);
+      return {
+        failed: `Couldn't read ${captureRequestLabel(request)}'s window`,
+        ...keysAfterWarning(after),
+      };
+    }
     if (error.keys !== undefined) {
       events.current()?.set({ window_capture: { keys: error.keys } });
     }
@@ -897,6 +906,23 @@ function keysAfterFields(capture) {
       ? {}
       : { keys_after_failure: capture.keysAfterFailure }),
   };
+}
+
+/**
+ * What a failure names the app a capture reads by, as the window's own
+ * failure does: its app, else its window's words. Only called for a request
+ * the capture already took.
+ * @param {unknown} request
+ */
+function captureRequestLabel(request) {
+  const { app, window } = /** @type {{ app?: unknown, window?: unknown }} */ (
+    request ?? {}
+  );
+  return typeof app === "string" && app.trim()
+    ? app.trim()
+    : typeof window === "string" && window.trim()
+      ? window.trim()
+      : "the app";
 }
 
 /**

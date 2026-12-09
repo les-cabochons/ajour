@@ -223,12 +223,42 @@ describe("the window_capture.capture event", () => {
     );
     await expect(call(OUTLOOK)).rejects.toThrow("desktopCapturer failed");
     expect(recorded).toHaveLength(1);
+    expect(recorded[0]!.outcome).toBe("error");
     expect(recorded[0]).toMatchObject({
       name: "window_capture.capture",
       window_capture: { keys_after: 1 },
     });
     expect(recorded[0]!.outcome).not.toBe("ok");
     expect(JSON.stringify(recorded)).not.toContain("Ctrl");
+  });
+
+  it("on a native error with a warning, records the error and answers a failure that carries the warning", async () => {
+    const warning =
+      "Ajour needs Accessibility access to press keys in Outlook. Turn on Ajour in System Settings › Privacy & Security › Accessibility";
+    let looks = 0;
+    const { recorded, call } = await setUp(
+      realCapture(
+        async () => {
+          if (++looks === 1) {
+            return [{ id: "window:42:0", name: "Calendar", thumbnail: {} }];
+          }
+          throw new Error("desktopCapturer failed");
+        },
+        { platform: "darwin", trusted: false },
+      ),
+    );
+    // Not rethrown: the window would lose the warning with it.
+    expect(
+      await call({ window: "Calendar", app: "Outlook", keysAfter: ["Cmd+1"] }),
+    ).toEqual({ failed: "Couldn't read Outlook's window", warning });
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({
+      name: "window_capture.capture",
+      outcome: "error",
+      window_capture: { keys_after: 0, keys_after_failure: "no_permission" },
+    });
+    expect(JSON.stringify(recorded)).toContain("desktopCapturer failed");
+    expect(JSON.stringify(recorded)).not.toContain("Accessibility");
   });
 
   it("gives the window the warning of keys after the user can fix, beside the image or the failure", async () => {
