@@ -32,6 +32,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { TimeField } from "@/components/ui/time-field";
 import { Toggle } from "@/components/ui/toggle";
 import type { ScheduledTaskDraft } from "@/domain/agents/scheduled-task-starters";
 import {
@@ -388,22 +389,21 @@ function ScheduledTaskForm({
       </div>
       <div className="grid min-w-0 gap-1.5">
         <span className="text-sm font-medium">Time</span>
-        {/* The time typed in place, as Snooze's custom time is. */}
+        {/* Typed in place, or picked from a list every 30 minutes (#1045). */}
         <div className="composer-chips">
           <div className="composer-chip composer-estimate">
             <label htmlFor={timeId}>At</label>
-            <input
+            <TimeField
               id={timeId}
               ref={timeRef}
               aria-label="Time"
               aria-invalid={timeError ? true : undefined}
               aria-describedby={timeError ? timeErrorId : undefined}
               className="composer-estimate-input composer-time-input"
-              inputMode="numeric"
-              autoComplete="off"
               placeholder="18:00"
+              chevron
               value={time}
-              onChange={(event) => setTime(event.target.value)}
+              onChange={setTime}
             />
           </div>
         </div>

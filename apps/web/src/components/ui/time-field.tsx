@@ -1,0 +1,193 @@
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type KeyboardEvent,
+  type Ref,
+} from "react";
+import { createPortal } from "react-dom";
+import { RiArrowDownSLine as ChevronDown } from "@remixicon/react";
+import { useAnchoredLayout } from "@/components/ui/anchored-list";
+import { timeOfDayIndex, timesOfDay } from "@/domain/time/time-of-day";
+import { cn } from "@/lib/utils";
+
+/** The list's width beside a field as narrow as "18:00". */
+const LIST_MIN_WIDTH_PX = 112;
+
+/**
+ * A time of day typed in place, with a list of times every `stepMinutes` to
+ * pick from (#1045). Focus or a click opens the list on the value, or the
+ * time just before it; typing keeps any text and moves the list along, so
+ * 07:45 stays 07:45. Arrows move through the list, Enter picks, Escape
+ * closes the list without closing a dialog around it. The input is styled
+ * by its caller; `chevron` adds the list's mark after it.
+ */
+export function TimeField({
+  value,
+  onChange,
+  stepMinutes = 30,
+  chevron = false,
+  wrapperClassName,
+  ref,
+  ...props
+}: Omit<ComponentProps<"input">, "value" | "onChange" | "type" | "ref"> & {
+  value: string;
+  onChange: (value: string) => void;
+  stepMinutes?: number;
+  chevron?: boolean;
+  wrapperClassName?: string;
+  ref?: Ref<HTMLInputElement>;
+}) {
+  const times = useMemo(() => timesOfDay(stepMinutes), [stepMinutes]);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const optionRefs = useRef<Array<HTMLElement | null>>([]);
+  const listId = useId();
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  // Opening centers the active time; moving through the list keeps it seen.
+  const [reveal, setReveal] = useState<"center" | "nearest">("center");
+  const layout = useAnchoredLayout(open, inputRef, listRef, {
+    minWidth: LIST_MIN_WIDTH_PX,
+    remeasure: [times.length],
+  });
+
+  useEffect(() => {
+    if (!open || !layout || active < 0) return;
+    optionRefs.current[active]?.scrollIntoView({ block: reveal });
+  }, [active, layout, open, reveal]);
+
+  function openList() {
+    if (props.disabled || open) return;
+    setReveal("center");
+    setActive(timeOfDayIndex(value, stepMinutes));
+    setOpen(true);
+  }
+
+  function pick(index: number) {
+    const time = times[index];
+    if (time !== undefined) onChange(time);
+    setOpen(false);
+  }
+
+  function move(step: 1 | -1) {
+    setReveal("nearest");
+    if (!open) {
+      openList();
+      return;
+    }
+    setActive((current) =>
+      current < 0 ? 0 : Math.min(Math.max(current + step, 0), times.length - 1),
+    );
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    props.onKeyDown?.(event);
+    if (event.defaultPrevented) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      move(event.key === "ArrowDown" ? 1 : -1);
+    } else if (event.key === "Enter" && open && active >= 0) {
+      event.preventDefault();
+      pick(active);
+    } else if (event.key === "Escape" && open) {
+      // The list closes, not the dialog around it.
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+    }
+  }
+
+  return (
+    <span
+      className={cn("time-field", wrapperClassName)}
+      data-open={open ? "true" : "false"}
+    >
+      <input
+        {...props}
+        ref={(element) => {
+          inputRef.current = element;
+          if (typeof ref === "function") ref(element);
+          else if (ref) ref.current = element;
+        }}
+        type="text"
+        role="combobox"
+        inputMode="numeric"
+        autoComplete="off"
+        aria-autocomplete="none"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-activedescendant={
+          open && active >= 0 ? `${listId}-${active}` : undefined
+        }
+        value={value}
+        onFocus={(event) => {
+          props.onFocus?.(event);
+          openList();
+        }}
+        onClick={(event) => {
+          props.onClick?.(event);
+          openList();
+        }}
+        onBlur={(event) => {
+          props.onBlur?.(event);
+          setOpen(false);
+        }}
+        onChange={(event) => {
+          const text = event.target.value;
+          onChange(text);
+          setReveal("center");
+          setActive(timeOfDayIndex(text, stepMinutes));
+          setOpen(true);
+        }}
+        onKeyDown={handleKeyDown}
+      />
+      {chevron ? (
+        <ChevronDown aria-hidden="true" className="time-field-chevron" />
+      ) : null}
+      {open
+        ? createPortal(
+            <div
+              ref={listRef}
+              id={listId}
+              role="listbox"
+              aria-label="Times"
+              className="searchable-select-popover time-field-list"
+              data-side={layout?.side ?? "bottom"}
+              style={{
+                ...layout?.style,
+                visibility: layout ? "visible" : "hidden",
+              }}
+              // Keeps the focus, and so the list, in the field.
+              onMouseDown={(event) => event.preventDefault()}
+            >
+              {times.map((time, index) => (
+                <div
+                  key={time}
+                  ref={(element) => {
+                    optionRefs.current[index] = element;
+                  }}
+                  id={`${listId}-${index}`}
+                  role="option"
+                  aria-selected={time === value}
+                  data-checked={time === value ? "true" : undefined}
+                  className={cn(
+                    "searchable-select-option time-field-option",
+                    index === active && "is-active",
+                  )}
+                  onMouseEnter={() => setActive(index)}
+                  onClick={() => pick(index)}
+                >
+                  {time}
+                </div>
+              ))}
+            </div>,
+            document.body,
+          )
+        : null}
+    </span>
+  );
+}

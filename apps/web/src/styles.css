@@ -1845,6 +1845,38 @@
     cursor: default;
   }
 
+  /* TimeField (#1045): the chip's time, then the list's mark. */
+  .time-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .time-field-chevron {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    color: var(--text-tertiary);
+    pointer-events: none;
+    transition: transform var(--duration) var(--ease);
+  }
+
+  .time-field[data-open="true"] .time-field-chevron {
+    transform: rotate(180deg);
+  }
+
+  .time-field-option {
+    padding-block: 0.35rem;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    cursor: default;
+  }
+
+  .time-field-option[data-checked="true"] {
+    color: var(--text);
+    font-weight: 500;
+  }
+
   .field-textarea {
     resize: vertical;
     min-height: 80px;
