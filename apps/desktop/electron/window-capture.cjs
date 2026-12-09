@@ -29,7 +29,7 @@ const ALLOWED_APPS_MAX = 50;
 /** Why a capture failed, with the sentence the task's row shows. */
 class WindowCaptureError extends Error {
   /**
-   * @param {"locked" | "not_found" | "launch_refused" | "launch_failed"} reason
+   * @param {"locked" | "not_found" | "launch_refused" | "launch_failed" | "unsupported_system" | "unverified"} reason
    * @param {string} message
    */
   constructor(reason, message) {
@@ -183,6 +183,25 @@ function restoreWindowCommand(request, env, skip = []) {
 }
 
 /**
+ * Lists each on-screen window's number and its owner's name on macOS, with
+ * no input from a task: the number is the one `desktopCapturer`'s source id
+ * carries (`window:<number>:0`), and an owner's name needs no permission.
+ * Answers a JSON object, number to owner.
+ */
+const WINDOW_OWNERS_SCRIPT = `ObjC.import('CoreGraphics')
+const list = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionAll, $.kCGNullWindowID)))
+const owners = {}
+for (const one of list) {
+  if (one.kCGWindowOwnerName) owners[String(one.kCGWindowNumber)] = one.kCGWindowOwnerName
+}
+JSON.stringify(owners)
+`;
+
+/** The systems that can read a window, and tell when the screen is locked. */
+const captureSupported = (/** @type {NodeJS.Platform} */ platform) =>
+  platform === "win32" || platform === "darwin";
+
+/**
  * The capture's size: the window's own, when known, else the display's,
  * never wider than `CAPTURE_WIDTH_MAX`. A thumbnail fits this box and
  * keeps its window's shape.
@@ -235,15 +254,80 @@ function createWindowCapture(deps) {
   const now = deps.now ?? Date.now;
   let lockedByEvent = false;
 
-  const locked = () => {
-    let state = "";
+  /**
+   * Throws when the screen is locked, or when the system can't say: a
+   * capture never goes out on a guess.
+   */
+  const assertUnlocked = () => {
+    if (lockedByEvent) {
+      throw new WindowCaptureError("locked", "Your screen was locked");
+    }
+    let state = "unknown";
     try {
       state = deps.idleState();
     } catch {
-      // An OS that can't say counts as unlocked, unless an event said so.
+      // Treated as unknown below.
     }
-    return lockedByEvent || state === "locked";
+    if (state === "locked") {
+      throw new WindowCaptureError("locked", "Your screen was locked");
+    }
+    if (state !== "active" && state !== "idle") {
+      throw new WindowCaptureError(
+        "unverified",
+        "Couldn't tell whether your screen is locked, so Ajour read nothing",
+      );
+    }
   };
+
+  /** Throws where a window can't be read safely: Electron can't see a lock there. */
+  const assertSupported = () => {
+    if (!captureSupported(deps.platform)) {
+      throw new WindowCaptureError(
+        "unsupported_system",
+        "Reading a desktop app isn't available on this system",
+      );
+    }
+  };
+
+  /**
+   * On macOS, the named app's windows only: each window's owner is read
+   * from the system, and a window whose owner can't be told is never read.
+   * Elsewhere the list as it is.
+   * @template {{ id: string }} T
+   * @param {T[]} list
+   * @param {{ app?: string }} request
+   * @returns {Promise<T[]>}
+   */
+  async function ownedByApp(list, request) {
+    if (deps.platform !== "darwin" || !request.app) return list;
+    const app = request.app;
+    /** @type {Record<string, unknown>} */
+    let owners;
+    try {
+      const { stdout } = await deps.execFile(
+        "osascript",
+        ["-l", "JavaScript", "-e", WINDOW_OWNERS_SCRIPT],
+        {
+          env: deps.env ?? process.env,
+          shell: false,
+          timeout: 10_000,
+        },
+      );
+      const parsed = JSON.parse(stdout.trim());
+      if (typeof parsed !== "object" || parsed === null) throw new Error();
+      owners = parsed;
+    } catch {
+      throw new WindowCaptureError(
+        "unverified",
+        `Couldn't tell which windows are ${app}'s, so Ajour read nothing`,
+      );
+    }
+    return list.filter((one) => {
+      const number = /^window:(\d+):/.exec(one.id)?.[1];
+      const owner = number === undefined ? undefined : owners[number];
+      return typeof owner === "string" && holds(owner, app);
+    });
+  }
 
   /** The windows open now, without Ajour's own. */
   async function sources(
@@ -263,11 +347,10 @@ function createWindowCapture(deps) {
   /**
    * The window `request` names among `list`, which gives each window's
    * name only: its title, or its app's name when it has no title (macOS).
-   * One whose title holds the words and the app's name first. Outside
-   * Windows, where a title seldom holds its app's name, then one whose
-   * title holds the words. Last, one whose name holds the app's, such as
-   * Outlook on its mail: the starter's prompt has the agent add nothing
-   * then.
+   * On Windows, one whose title holds the words and the app's name first;
+   * on macOS the list holds the app's windows only, so one whose title
+   * holds the words. Last, one whose name holds the app's, such as Outlook
+   * on its mail: the starter's prompt has the agent add nothing then.
    * @template {{ name: string }} T
    * @param {T[]} list
    * @param {{ window: string, app?: string }} request
@@ -275,11 +358,11 @@ function createWindowCapture(deps) {
   function pick(list, request) {
     const app = request.app;
     return (
-      list.find((one) => windowMatches({ title: one.name }, request)) ??
-      (app && deps.platform !== "win32"
-        ? list.find((one) => holds(one.name, request.window))
-        : undefined) ??
-      (app ? list.find((one) => holds(one.name, app)) : undefined)
+      list.find((one) =>
+        deps.platform === "win32"
+          ? windowMatches({ title: one.name }, request)
+          : holds(one.name, request.window),
+      ) ?? (app ? list.find((one) => holds(one.name, app)) : undefined)
     );
   }
 
@@ -323,7 +406,10 @@ function createWindowCapture(deps) {
    * @returns {Promise<{ sourceId: string, restored: boolean } | undefined>}
    */
   async function findShown(request) {
-    const shown = pick(await sources({ width: 0, height: 0 }), request);
+    const shown = pick(
+      await ownedByApp(await sources({ width: 0, height: 0 }), request),
+      request,
+    );
     return shown ? { sourceId: shown.id, restored: false } : undefined;
   }
 
@@ -382,6 +468,7 @@ function createWindowCapture(deps) {
      * never their content.
      */
     async listWindows() {
+      assertSupported();
       return (await sources({ width: 0, height: 0 }, true))
         .slice(0, LIST_MAX)
         .map((source) => ({
@@ -398,6 +485,7 @@ function createWindowCapture(deps) {
      * such an app.
      */
     async chooseApp() {
+      assertSupported();
       const selected = await deps.showOpenDialog({
         title: "Choose the app to start",
         properties: ["openFile"],
@@ -427,9 +515,8 @@ function createWindowCapture(deps) {
      */
     async capture(value) {
       const request = parseCaptureRequest(value);
-      if (locked()) {
-        throw new WindowCaptureError("locked", "Your screen was locked");
-      }
+      assertSupported();
+      assertUnlocked();
       /** @type {{ handle?: number, sourceId?: string, width?: number, height?: number, restored: boolean } | undefined} */
       let found =
         (await restoreOnWindows(request)) ?? (await findShown(request));
@@ -441,11 +528,9 @@ function createWindowCapture(deps) {
       if (!found) throw notFound(request);
       // A window brought up or started needs a moment to draw.
       await sleep(SETTLE_MS);
-      if (locked()) {
-        throw new WindowCaptureError("locked", "Your screen was locked");
-      }
+      assertUnlocked();
       const size = captureSize(found, deps.display());
-      const windows = await sources(size);
+      const windows = await ownedByApp(await sources(size), request);
       const { handle, sourceId } = found;
       const source =
         (handle !== undefined
@@ -455,6 +540,9 @@ function createWindowCapture(deps) {
           ? windows.find((one) => one.id === sourceId)
           : undefined) ??
         pick(windows, request);
+      // The screen may have locked during the awaits above: the image goes
+      // nowhere then.
+      assertUnlocked();
       if (!source || source.thumbnail.isEmpty()) throw notFound(request);
       const { width, height } = source.thumbnail.getSize();
       return {
@@ -472,8 +560,10 @@ module.exports = {
   CAPTURE_WIDTH_MAX,
   LAUNCH_WAIT_MS,
   RESTORE_WINDOW_SCRIPT,
+  WINDOW_OWNERS_SCRIPT,
   WindowCaptureError,
   captureSize,
+  captureSupported,
   createWindowCapture,
   parseCaptureRequest,
   restoreWindowCommand,

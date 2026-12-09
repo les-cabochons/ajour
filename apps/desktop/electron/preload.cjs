@@ -224,12 +224,18 @@ const desktopApi = {
         throw error;
       });
   },
-  listCaptureWindows: (trace) =>
-    invoke("ajour:list-capture-windows", ...traced(trace)),
-  chooseCaptureApp: (trace) =>
-    invoke("ajour:choose-capture-app", ...traced(trace)),
-  captureWindow: (request, trace) =>
-    invoke("ajour:capture-window", request, ...traced(trace)),
+  // Reading a desktop app needs a lock the system reports (Windows, macOS):
+  // elsewhere the bridge has none, and the dialog hides the switch (#1025).
+  ...(process.platform === "win32" || process.platform === "darwin"
+    ? {
+        listCaptureWindows: (trace) =>
+          invoke("ajour:list-capture-windows", ...traced(trace)),
+        chooseCaptureApp: (trace) =>
+          invoke("ajour:choose-capture-app", ...traced(trace)),
+        captureWindow: (request, trace) =>
+          invoke("ajour:capture-window", request, ...traced(trace)),
+      }
+    : {}),
   showNotice: (notice, trace) =>
     invoke("ajour:show-notice", notice, ...traced(trace)),
   onNoticeClicked: (callback) => {

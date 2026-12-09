@@ -391,6 +391,8 @@ interface Conversation {
    * scheduled task with "Use the browser" on started (#1025).
    */
   browser?: StdioServerSpec;
+  /** The browser mode `browser` was made for: a change replaces the chat. */
+  browserMode?: AgentRunnerSettings["browserMode"];
   unit: ConversationUnit;
   /** Its turns, first the running one or the one that waits for the slot. */
   turns: Turn[];
@@ -573,7 +575,8 @@ export class AgentConversations {
       (conversation.key !== key ||
         conversation.adapter.id !== adapter.id ||
         conversation.model !== settings.model ||
-        (conversation.browser !== undefined) !== browser)
+        (conversation.browser !== undefined) !== browser ||
+        (browser && conversation.browserMode !== settings.browserMode))
     ) {
       this.close(conversation, "replaced");
       conversation = null;
@@ -722,6 +725,26 @@ export class AgentConversations {
     return true;
   }
 
+  /**
+   * Closes the idle conversation that keeps Ajour's own Chrome profile open,
+   * and waits for its processes to end: a plugin run's browser can't share
+   * that profile folder with a warm chat's. Nothing happens while it has a
+   * turn, or for a chat on the user's own Chrome.
+   */
+  async releaseBrowserProfile() {
+    const { conversation } = this;
+    if (
+      conversation &&
+      conversation.turns.length === 0 &&
+      conversation.browser !== undefined &&
+      conversation.browserMode === "ajour-chrome"
+    ) {
+      this.close(conversation, "replaced");
+    }
+    // Also one that closed a moment ago and still ends its processes.
+    await Promise.all([...this.closing]);
+  }
+
   /** Ajour is quitting: every turn stops and the conversation closes. */
   async shutdown() {
     this.stopping = true;
@@ -772,6 +795,7 @@ export class AgentConversations {
       model: settings.model,
       ...(browser && this.options.browser
         ? {
+            browserMode: settings.browserMode,
             browser: this.options.browser.playwright({
               browserMode: settings.browserMode,
               profileDirectory: this.options.browser.profileDirectory,

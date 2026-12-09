@@ -339,6 +339,10 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
     "Plugins are off because this operating system can't sandbox them.",
   unsupported_platform:
     "The ajour command isn't available for this computer's platform.",
+  unsupported_system:
+    "This system can't show whether the screen is locked, so a desktop app isn't read.",
+  unverified:
+    "Ajour couldn't tell whether the screen was locked, or which app owned a window, so the scheduled task's window wasn't captured.",
   update_cancelled: "Installing the update was cancelled during the quit.",
   url_not_allowed: "That address isn't one Ajour allows here.",
   user_denied: "You said no when asked whether the command may run.",

@@ -346,6 +346,11 @@ export class AgentRunner {
     return this.conversations.chatTurnGoing(chat);
   }
 
+  /** Closes a warm chat that holds Ajour's Chrome profile, before a run opens it. */
+  releaseBrowserProfile(): Promise<void> {
+    return this.conversations.releaseBrowserProfile();
+  }
+
   /** Whether a scheduled run's turn would find the agent free now. */
   agentIdle(): boolean {
     return this.conversations.idle();
@@ -627,6 +632,11 @@ export class AgentRunner {
       // A turn can hold the slot for minutes, and the settings, MCP, the CLI
       // or the browser can change meanwhile: check again with what holds now.
       if (waited) prepared = await this.prepareRun(request);
+      // A warm scheduled chat keeps Ajour's Chrome profile open for minutes:
+      // the run's browser couldn't start beside it.
+      if (prepared.settings.browserMode === "ajour-chrome") {
+        await this.conversations.releaseBrowserProfile();
+      }
       if (signal?.aborted) {
         throw new AgentRunError("The agent task's start was cancelled.", 409);
       }

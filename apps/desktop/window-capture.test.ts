@@ -5,8 +5,10 @@ const require = createRequire(import.meta.url);
 const {
   CAPTURE_WIDTH_MAX,
   RESTORE_WINDOW_SCRIPT,
+  WINDOW_OWNERS_SCRIPT,
   WindowCaptureError,
   captureSize,
+  captureSupported,
   createWindowCapture,
   parseCaptureRequest,
   restoreWindowCommand,
@@ -20,7 +22,11 @@ const {
  * only in its environment, and captures that one window.
  */
 
-const OUTLOOK = "C:\\Program Files\\Microsoft Office\\OUTLOOK.EXE";
+// An absolute path on the system the tests run on: main checks it with it.
+const OUTLOOK =
+  process.platform === "win32"
+    ? "C:\\Program Files\\Microsoft Office\\OUTLOOK.EXE"
+    : "/opt/office/OUTLOOK";
 
 interface FakeSource {
   id: string;
@@ -49,10 +55,12 @@ function harness({
   windows = [] as FakeSource[],
   afterLaunch = [] as FakeSource[],
   script = "{}" as string | (() => string),
-  idle = "active",
+  idle = "active" as string | (() => string),
   allowed = [] as string[],
   openFailure = "",
   afterPolls = 1,
+  /** What the owner script answers on macOS: window number to owner. */
+  owners = {} as Record<string, string> | "fails",
 } = {}) {
   let clock = 0;
   let launched = false;
@@ -61,9 +69,13 @@ function harness({
     if (launched) polls += 1;
     return launched && polls >= afterPolls ? afterLaunch : windows;
   });
-  const execFile = vi.fn(async () => ({
-    stdout: typeof script === "function" ? script() : script,
-  }));
+  const execFile = vi.fn(async (file: string) => {
+    if (file === "osascript") {
+      if (owners === "fails") throw new Error("osascript failed");
+      return { stdout: JSON.stringify(owners) };
+    }
+    return { stdout: typeof script === "function" ? script() : script };
+  });
   const openPath = vi.fn(async () => {
     launched = true;
     return openFailure;
@@ -74,7 +86,7 @@ function harness({
     desktopCapturer: { getSources },
     openPath,
     execFile,
-    idleState: () => idle,
+    idleState: typeof idle === "function" ? idle : () => idle,
     display: () => ({ width: 1920, height: 1080, scaleFactor: 1.5 }),
     ownSourceIds: () => ["window:1:0"],
     ownProcessIds: () => [100, 101],
@@ -337,7 +349,12 @@ describe("a capture", () => {
 
   it("falls back to the app's window when no title holds the words, as Outlook on its mail", async () => {
     const { capture } = harness({
-      platform: "linux",
+      platform: "darwin",
+      owners: {
+        "3": "Notes",
+        "4": "Microsoft Outlook",
+        "5": "Microsoft Outlook",
+      },
       windows: [
         source("window:3:0", "Notes"),
         source("window:4:0", "Inbox - alex@acme.com - Outlook"),
@@ -348,7 +365,8 @@ describe("a capture", () => {
     ).toBe("data:image/png;base64,window:4:0");
 
     const both = harness({
-      platform: "linux",
+      platform: "darwin",
+      owners: { "4": "Microsoft Outlook", "5": "Microsoft Outlook" },
       windows: [
         source("window:4:0", "Inbox - Outlook"),
         source("window:5:0", "Calendar - Outlook"),
@@ -363,6 +381,7 @@ describe("a capture", () => {
   it("outside Windows, where a title seldom names its app, takes the title's words before the app's other window", async () => {
     const { capture } = harness({
       platform: "darwin",
+      owners: { "4": "Microsoft Outlook", "5": "Microsoft Outlook" },
       windows: [
         source("window:4:0", "Microsoft Outlook"),
         source("window:5:0", "Calendar"),
@@ -402,7 +421,7 @@ describe("a capture", () => {
 
   it("finds a shown window by its title where there is no PowerShell", async () => {
     const { capture, execFile } = harness({
-      platform: "linux",
+      platform: "darwin",
       windows: [source("window:5:0", "Calendar — Evolution")],
     });
     const result = await capture.capture({ window: "calendar" });
@@ -430,6 +449,7 @@ describe("what main starts or opens (ADR 0031)", () => {
     const { capture, openPath, execFile } = harness({
       platform: "darwin",
       allowed: [MAC_OUTLOOK],
+      owners: { "8": "Microsoft Outlook" },
       afterLaunch: [source("window:8:0", "Calendar")],
       afterPolls: 2,
     });
@@ -441,12 +461,14 @@ describe("what main starts or opens (ADR 0031)", () => {
     });
 
     expect(openPath).toHaveBeenCalledWith(MAC_OUTLOOK);
-    expect(execFile).not.toHaveBeenCalled();
+    expect(
+      execFile.mock.calls.filter(([file]) => file !== "osascript"),
+    ).toEqual([]);
     expect(result.image).toBe("data:image/png;base64,window:8:0");
   });
 
   it("never opens a path the user didn't pick, on any system", async () => {
-    for (const platform of ["darwin", "win32", "linux"] as const) {
+    for (const platform of ["darwin", "win32"] as const) {
       const { capture, openPath, execFile } = harness({
         platform,
         allowed: ["/Applications/Calculator.app"],
@@ -460,7 +482,9 @@ describe("what main starts or opens (ADR 0031)", () => {
       ).rejects.toMatchObject({ reason: "launch_refused" });
       expect(openPath).not.toHaveBeenCalled();
       expect(
-        execFile.mock.calls.filter(([file]) => file !== "powershell.exe"),
+        execFile.mock.calls.filter(
+          ([file]) => file !== "powershell.exe" && file !== "osascript",
+        ),
       ).toEqual([]);
     }
   });
@@ -468,13 +492,16 @@ describe("what main starts or opens (ADR 0031)", () => {
   it("on macOS, never opens an app by the name the task holds, found or not", async () => {
     const shown = harness({
       platform: "darwin",
+      owners: { "8": "Microsoft Outlook" },
       windows: [source("window:8:0", "Calendar - Microsoft Outlook")],
     });
     await shown.capture.capture({
       window: "Calendar",
       app: "Microsoft Outlook",
     });
-    expect(shown.execFile).not.toHaveBeenCalled();
+    expect(
+      shown.execFile.mock.calls.filter(([file]) => file !== "osascript"),
+    ).toEqual([]);
     expect(shown.openPath).not.toHaveBeenCalled();
 
     const missing = harness({ platform: "darwin" });
@@ -485,7 +512,181 @@ describe("what main starts or opens (ADR 0031)", () => {
       message:
         "Couldn't find Microsoft Outlook's window. If it's minimised, set Start it with so Ajour can bring it back",
     });
-    expect(missing.execFile).not.toHaveBeenCalled();
+    expect(
+      missing.execFile.mock.calls.filter(([file]) => file !== "osascript"),
+    ).toEqual([]);
     expect(missing.openPath).not.toHaveBeenCalled();
   });
 });
+
+describe("never another app's window", () => {
+  const thunderbird = [
+    source("window:7:0", "Calendar - Thunderbird"),
+    source("window:9:0", "Inbox - Outlook"),
+  ];
+
+  it("on macOS, reads the window the named app owns, not another app's with the words", async () => {
+    const { capture } = harness({
+      platform: "darwin",
+      owners: { "7": "Thunderbird", "9": "Microsoft Outlook" },
+      windows: thunderbird,
+    });
+    const result = await capture.capture({
+      window: "Calendar",
+      app: "Outlook",
+    });
+    expect(result.image).toBe("data:image/png;base64,window:9:0");
+  });
+
+  it("on macOS, with the app closed, never sends Thunderbird's window, and starts the app the user picked instead", async () => {
+    const closed = harness({
+      platform: "darwin",
+      owners: { "7": "Thunderbird" },
+      windows: [source("window:7:0", "Calendar - Thunderbird")],
+    });
+    await expect(
+      closed.capture.capture({ window: "Calendar", app: "Outlook" }),
+    ).rejects.toMatchObject({ reason: "not_found" });
+
+    const MAC = "/Applications/Microsoft Outlook.app";
+    const launching = harness({
+      platform: "darwin",
+      allowed: [MAC],
+      owners: { "7": "Thunderbird", "8": "Microsoft Outlook" },
+      windows: [source("window:7:0", "Calendar - Thunderbird")],
+      afterLaunch: [
+        source("window:7:0", "Calendar - Thunderbird"),
+        source("window:8:0", "Calendar"),
+      ],
+    });
+    const result = await launching.capture.capture({
+      window: "Calendar",
+      app: "Outlook",
+      launch: MAC,
+    });
+    expect(launching.openPath).toHaveBeenCalledWith(MAC);
+    expect(result.image).toBe("data:image/png;base64,window:8:0");
+  });
+
+  it("on macOS, fails the run when the owners can't be read, or a window has none", async () => {
+    const fails = harness({
+      platform: "darwin",
+      owners: "fails",
+      windows: thunderbird,
+    });
+    await expect(
+      fails.capture.capture({ window: "Calendar", app: "Outlook" }),
+    ).rejects.toMatchObject({ reason: "unverified" });
+
+    const unknown = harness({
+      platform: "darwin",
+      owners: {},
+      windows: thunderbird,
+    });
+    await expect(
+      unknown.capture.capture({ window: "Calendar", app: "Outlook" }),
+    ).rejects.toMatchObject({ reason: "not_found" });
+  });
+
+  it("runs the owner script with no shell and none of the task's words", async () => {
+    const { capture, execFile } = harness({
+      platform: "darwin",
+      owners: { "9": "Microsoft Outlook" },
+      windows: thunderbird,
+    });
+    await capture
+      .capture({ window: "Calendar'; rm -rf /; '", app: "Outlook" })
+      .catch(() => undefined);
+    const call = execFile.mock.calls.find(([file]) => file === "osascript")!;
+    expect(call[1]).toEqual(["-l", "JavaScript", "-e", WINDOW_OWNERS_SCRIPT]);
+    expect(call[2]).toMatchObject({ shell: false });
+    expect(WINDOW_OWNERS_SCRIPT).not.toContain("rm -rf");
+  });
+
+  it("on Windows, a title alone never makes another program's window the app's", async () => {
+    const { capture } = harness({
+      windows: [source("window:7:0", "Calendar - Thunderbird")],
+    });
+    await expect(
+      capture.capture({ window: "Calendar", app: "Outlook" }),
+    ).rejects.toMatchObject({ reason: "not_found" });
+  });
+});
+
+describe("the screen's lock", () => {
+  it("discards the image when the screen locks during the last window query", async () => {
+    const lockDuring = harnessLockingDuringCapture();
+    await expect(
+      lockDuring.capture.capture({ window: "Calendar" }),
+    ).rejects.toMatchObject({
+      reason: "locked",
+      message: "Your screen was locked",
+    });
+  });
+
+  it("fails the run when the lock state can't be read on Windows or macOS", async () => {
+    for (const platform of ["win32", "darwin"]) {
+      for (const idle of [
+        () => "unknown",
+        () => {
+          throw new Error("no power monitor");
+        },
+      ]) {
+        const { capture, getSources } = harness({ platform, idle });
+        await expect(
+          capture.capture({ window: "Calendar" }),
+        ).rejects.toMatchObject({ reason: "unverified" });
+        expect(getSources).not.toHaveBeenCalled();
+      }
+    }
+  });
+
+  it("is unavailable on Linux, where no lock is seen: nothing is listed, chosen or captured", async () => {
+    const { capture, getSources } = harness({
+      platform: "linux",
+      windows: [source("window:5:0", "Calendar")],
+    });
+    for (const call of [
+      () => capture.capture({ window: "Calendar" }),
+      () => capture.listWindows(),
+      () => capture.chooseApp(),
+    ]) {
+      await expect(call()).rejects.toMatchObject({
+        reason: "unsupported_system",
+      });
+    }
+    expect(getSources).not.toHaveBeenCalled();
+    expect(captureSupported("linux")).toBe(false);
+    expect(captureSupported("win32")).toBe(true);
+    expect(captureSupported("darwin")).toBe(true);
+  });
+});
+
+/** A window whose screen locks while the last getSources is answering. */
+function harnessLockingDuringCapture() {
+  let locked = false;
+  let sourceCalls = 0;
+  const capture = createWindowCapture({
+    platform: "win32",
+    desktopCapturer: {
+      getSources: async () => {
+        sourceCalls += 1;
+        // The look for the window (1), then the capture itself (2).
+        if (sourceCalls === 2) locked = true;
+        return [source("window:5:0", "Calendar")];
+      },
+    },
+    openPath: async () => "",
+    execFile: async () => ({ stdout: "{}" }),
+    idleState: () => (locked ? "locked" : "active"),
+    display: () => ({ width: 1920, height: 1080, scaleFactor: 1 }),
+    ownSourceIds: () => [],
+    ownProcessIds: () => [],
+    readAllowedApps: async () => [],
+    writeAllowedApps: async () => undefined,
+    showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
+    sleep: async () => undefined,
+    now: () => 0,
+  });
+  return { capture };
+}

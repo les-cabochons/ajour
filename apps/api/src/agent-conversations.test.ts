@@ -152,6 +152,8 @@ async function startConversationApi(
     statePath?: string;
     /** Claude Code as an adapter that can't take a turn's images. */
     withoutImages?: boolean;
+    /** The browser mode in Settings > Agents; "my-chrome" by default. */
+    browserMode?: "my-chrome" | "ajour-chrome";
   } = {},
 ) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ajour-conversation-"));
@@ -184,6 +186,7 @@ async function startConversationApi(
       fakeCodexAdapter(report, () => mcpUrl, conversation),
       fakeOpencodeAdapter(report, () => mcpUrl, conversation),
     ],
+    agentChromeInstalled: async () => true,
     ...(options.idleMs ? { agentConversationIdleMs: options.idleMs } : {}),
     agentInterruptGraceMs: options.interruptGraceMs ?? 5000,
     ...(options.stallMs ? { agentTurnStallMs: options.stallMs } : {}),
@@ -194,7 +197,7 @@ async function startConversationApi(
   mcpUrl = `${api.baseUrl}/mcp/ajour`;
   await apiRequest(api.baseUrl, "/api/agents/settings", {
     cli: options.cli ?? "claude-code",
-    browserMode: "my-chrome",
+    browserMode: options.browserMode ?? "my-chrome",
   });
   // The user allowed the repository's pull requests with this agent.
   expect(
@@ -2540,6 +2543,98 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
 
         const launches = await api.launches();
         expect(launches.map(usesBrowser)).toEqual([false, true, false, true]);
+      },
+    );
+
+    /** A scheduled task with Use the browser on, run once in its chat. */
+    async function browserRun(
+      api: Awaited<ReturnType<typeof startConversationApi>>,
+      chat: string,
+    ) {
+      const task = (
+        await apiRequest(api.baseUrl, "/api/scheduled-tasks", {
+          ...TASK,
+          name: chat,
+          browser: true,
+        })
+      ).body;
+      const occurrence = new Date(Date.now() - 60_000).toISOString();
+      await apiRequest(
+        api.baseUrl,
+        `/api/scheduled-tasks/${task.id}/occurrences`,
+        { kind: "now", occurrence, outcome: "running", chat },
+      );
+      const started = await api.chat(chat, {
+        whenIdle: true,
+        message: TASK.prompt,
+        scheduled: { taskId: task.id, occurrence, kind: "now" },
+      });
+      expect(started.status).toBe(201);
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === started.body.id,
+      );
+      return started.body;
+    }
+
+    it(
+      "opens a new browser chat when the browser mode changed, instead of keeping the old mode (#1025)",
+      { timeout: 30_000 },
+      async () => {
+        const api = await startConversationApi(({ index }) => [
+          { session: `s-${index}` },
+          ...answer(`Answer ${index}`),
+          ...answer(`Again ${index}`),
+          { readTurn: true },
+        ]);
+        const first = await browserRun(api, "browser-1");
+        await apiRequest(api.baseUrl, "/api/agents/settings", {
+          browserMode: "ajour-chrome",
+        });
+        const next = (await api.chat("browser-1", { continues: true })).body;
+        await api.waitForTurnEvent(
+          "ended",
+          (event) => event.turnId === next.id,
+        );
+
+        expect(next.conversationId).not.toBe(first.conversationId);
+        expect(await api.launches()).toHaveLength(2);
+      },
+    );
+
+    it(
+      "closes a warm browser chat on Ajour's Chrome before a plugin run starts, which can't share its profile (#1025)",
+      { timeout: 30_000 },
+      async () => {
+        const api = await startConversationApi(
+          ({ index }) => [
+            { session: `s-${index}` },
+            ...answer(`Answer ${index}`),
+            { readTurn: true },
+          ],
+          {
+            browserMode: "ajour-chrome",
+            timesheet: [{ wait: 200 }, { exit: 0 }],
+          },
+        );
+        await apiRequest(api.baseUrl, "/api/mcp/settings", { enabled: true });
+        const chat = await browserRun(api, "browser-1");
+        expect(
+          api
+            .turnEvents()
+            .some((event) => event.type === "conversation-closed"),
+        ).toBe(false);
+
+        expect((await api.startTimesheetTask()).status).toBe(201);
+
+        expect(
+          api
+            .turnEvents()
+            .find((event) => event.type === "conversation-closed"),
+        ).toMatchObject({ conversationId: chat.conversationId });
+        await vi.waitFor(async () =>
+          expect(await api.launches()).toHaveLength(2),
+        );
       },
     );
 

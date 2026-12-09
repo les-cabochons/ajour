@@ -964,6 +964,10 @@ export const catalog = defineCatalog({
         /** The app to start isn't one the user picked on this computer. */
         "launch_refused",
         "launch_failed",
+        /** Linux: Electron can't see a lock screen there. */
+        "unsupported_system",
+        /** The lock state or a window's owning app couldn't be read. */
+        "unverified",
       ],
       fields: {
         ipc: ipcFields,

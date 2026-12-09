@@ -1874,7 +1874,10 @@ same rule as the `whenIdle` admission), the window asks main over
 captures nothing, so the app's window isn't brought up every tick. The start
 names the capture it used (`scheduled.capture`), which the admission compares
 with the record (`sameScheduledCapture`): a locked screen (`powerMonitor`)
-fails it; on Windows a fixed PowerShell script, run through `execFile` with
+fails it, as does a system that can't say (the lock is checked again after the
+last `desktopCapturer` call, and Linux has no capture); on macOS a fixed
+`osascript` script lists each window's owner, and only the named app's windows
+are read; on Windows a fixed PowerShell script, run through `execFile` with
 no shell and the match and Ajour's process ids passed in environment
 variables, finds the window by title or program name, falling back to the
 app's main window, and restores it when minimised; an app that has no window
