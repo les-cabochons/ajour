@@ -479,9 +479,9 @@ describe("Undo of a create (#1023)", () => {
       { ...added.task, browser: true },
       { ...added.task, capture: { window: "Calendar" } },
     ]) {
-      expect(() =>
-        removeScheduledTask([edited], "task-1", added.task),
-      ).toThrow(/changed since/);
+      expect(() => removeScheduledTask([edited], "task-1", added.task)).toThrow(
+        /changed since/,
+      );
     }
     const reading = { ...added.task, capture: { window: "Calendar" } };
     for (const capture of [

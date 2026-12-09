@@ -1867,8 +1867,11 @@ its prompt; a later turn of the chat gets it while the record still has it on (i
 memory: `scheduledChats` maps each chat to its task, and each later turn
 reads the record's flag again through `storage.scheduledTaskBrowser`). A
 task's `capture` (`{ window, app?, launch? }`) names a desktop app whose
-window the run reads. Right before each try to start the chat, the window
-asks main over `ajour:capture-window` (`window-capture.cjs`), and the start
+window the run reads. Right before a try to start the chat, once the local
+API says the agent is free (`free` on `GET /api/agent-chats/:chat/turn`, the
+same rule as the `whenIdle` admission), the window asks main over
+`ajour:capture-window` (`window-capture.cjs`); while the agent is busy a try
+captures nothing, so the app's window isn't brought up every tick. The start
 names the capture it used (`scheduled.capture`), which the admission compares
 with the record (`sameScheduledCapture`): a locked screen (`powerMonitor`)
 fails it; on Windows a fixed PowerShell script, run through `execFile` with

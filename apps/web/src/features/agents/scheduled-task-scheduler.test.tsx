@@ -53,6 +53,7 @@ vi.mock("@/lib/app-api", async (importOriginal) => ({
   startTimesheetChat: vi.fn(),
   cancelAgentTurn: vi.fn(),
   chatTurnGoing: vi.fn(),
+  agentFreeForScheduledRun: vi.fn(),
 }));
 
 // The notice of how a run ended: its toasts are tested on their own.
@@ -158,6 +159,8 @@ beforeEach(() => {
   vi.mocked(api.cancelAgentTurn).mockResolvedValue({ cancelled: true });
   // The local API still has the chat's turn going, unless a test says not.
   vi.mocked(api.chatTurnGoing).mockResolvedValue(true);
+  // The agent is free for a run's start, unless a test says not.
+  vi.mocked(api.agentFreeForScheduledRun).mockResolvedValue(true);
 });
 
 afterEach(() => {
@@ -578,7 +581,48 @@ describe("a task that reads a desktop app (#1025)", () => {
     expect(Object.values(sentImages)).toEqual([["blob:capture"]]);
   });
 
-  it("captures again right before each try while the agent is busy, with the claim's settings, and names them in the start", async () => {
+  it("captures nothing while the agent is busy, then once, right before the start, when it is free", async () => {
+    const captureWindow = desktop({ image: PNG });
+    apiKeeps(task({ capture: OUTLOOK }));
+    vi.mocked(api.agentFreeForScheduledRun)
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(false);
+
+    // Two tries, a minute apart, while the agent is busy.
+    await tickScheduledTasks();
+    vi.setSystemTime(FRIDAY_SIX + 2 * MINUTE);
+    await tickScheduledTasks();
+
+    expect(api.agentFreeForScheduledRun).toHaveBeenCalledTimes(2);
+    expect(captureWindow).not.toHaveBeenCalled();
+    expect(api.startTimesheetChat).not.toHaveBeenCalled();
+    expect(holdsScheduledRun("daily")).toBe(true);
+
+    vi.setSystemTime(FRIDAY_SIX + 3 * MINUTE);
+    await tickScheduledTasks();
+
+    expect(captureWindow).toHaveBeenCalledTimes(1);
+    expect(api.startTimesheetChat).toHaveBeenCalledTimes(1);
+    expect(captureWindow.mock.invocationCallOrder[0]!).toBeLessThan(
+      vi.mocked(api.startTimesheetChat).mock.invocationCallOrder[0]!,
+    );
+    expect(api.startTimesheetChat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        images: [{ mediaType: "image/png", data: btoa("encoded-9") }],
+      }),
+    );
+  });
+
+  it("asks nothing before starting a run that reads no desktop app", async () => {
+    apiKeeps(task());
+
+    await tickScheduledTasks();
+
+    expect(api.agentFreeForScheduledRun).not.toHaveBeenCalled();
+    expect(api.startTimesheetChat).toHaveBeenCalledTimes(1);
+  });
+
+  it("captures again when the agent turned busy between the capture and the start, with the claim's settings, and names them in the start", async () => {
     let shots = 0;
     const captureWindow = vi.fn(async () => ({
       image: `data:image/png;base64,${btoa(`shot ${++shots}`)}`,

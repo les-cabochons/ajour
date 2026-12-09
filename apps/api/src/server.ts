@@ -4287,6 +4287,8 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     agentChatTurn: ({ response, params }) => {
       writeJson(response, 200, {
         going: agentRunner.chatTurnGoing(params.chat),
+        // Whether a scheduled run's start would find the agent free (#1025).
+        free: agentRunner.agentIdle(),
       });
     },
 

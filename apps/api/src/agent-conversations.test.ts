@@ -2617,6 +2617,32 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
   );
 
   it(
+    "says whether the agent is free for a scheduled run's start, as its admission would (#1025)",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(({ index }) => [
+        { session: `s-${index}` },
+        { wait: 1500 },
+        ...answer(`Answer ${index}`),
+        { readTurn: true },
+      ]);
+      const free = async (chat: string) =>
+        (await apiRequest(api.baseUrl, `/api/agent-chats/${chat}/turn`)).body
+          .free;
+
+      expect(await free("scheduled-1")).toBe(true);
+      const turn = (await api.chat("chat-1")).body;
+      // Busy for any chat while another chat's turn goes.
+      expect(await free("scheduled-1")).toBe(false);
+      expect((await api.chat("scheduled-1", { whenIdle: true })).status).toBe(
+        409,
+      );
+      await api.waitForTurnEvent("ended", (event) => event.turnId === turn.id);
+      expect(await free("scheduled-1")).toBe(true);
+    },
+  );
+
+  it(
     "refuses a chat id the window can't have made",
     { timeout: 20_000 },
     async () => {

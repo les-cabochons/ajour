@@ -341,9 +341,14 @@ export class AgentRunner {
     return this.conversations.completeTurn(turnId);
   }
 
-  /** Stops a turn that waits or runs. False when it isn't going. */
+  /** Whether a turn of the timesheet chat runs or waits. */
   chatTurnGoing(chat: string): boolean {
     return this.conversations.chatTurnGoing(chat);
+  }
+
+  /** Whether a scheduled run's turn would find the agent free now. */
+  agentIdle(): boolean {
+    return this.conversations.idle();
   }
 
   cancelTurn(turnId: string): boolean {

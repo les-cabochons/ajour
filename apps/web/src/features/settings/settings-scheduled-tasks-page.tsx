@@ -284,8 +284,8 @@ export function SettingsScheduledTasksPage() {
             <EmptyHeader>
               <EmptyTitle>No scheduled task yet</EmptyTitle>
               <EmptyDescription>
-                Add one to have Ajour send a prompt every day, or start from
-                one of these.
+                Add one to have Ajour send a prompt every day, or start from one
+                of these.
               </EmptyDescription>
             </EmptyHeader>
             {/* Starters fill the Add dialog, to change before saving (#1025). */}

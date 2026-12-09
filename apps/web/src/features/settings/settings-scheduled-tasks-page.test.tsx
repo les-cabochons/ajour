@@ -263,6 +263,7 @@ it("offers the commits starter, which fills the dialog with its name, weekdays a
       time: "18:00",
       days: [1, 2, 3, 4, 5],
       timeZone: expect.any(String),
+      browser: false,
     }),
   );
 });

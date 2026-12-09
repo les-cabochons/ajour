@@ -611,6 +611,20 @@ export function chatTurnGoing(chat: string) {
 }
 
 /**
+ * Whether the agent is free for the scheduled run's chat now (#1025): no
+ * turn runs or waits, and no agent task holds it. A run that reads a
+ * desktop app asks before capturing; the start's admission still decides.
+ */
+export function agentFreeForScheduledRun(chat: string) {
+  return appApiRequest(
+    "agentFreeForScheduledRun",
+    `/api/agent-chats/${encodeURIComponent(chat)}/turn`,
+    undefined,
+    z.object({ free: z.boolean() }),
+  ).then((answer) => answer.free);
+}
+
+/**
  * Opens a pull request in Deck: its diff from the merge base to the head,
  * which the local API builds from both versions of each changed file, and
  * its guide, built from the code by Review Deck's pipeline. The answer

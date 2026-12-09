@@ -21,6 +21,7 @@ import {
 } from "@/domain/agents/scheduled-tasks";
 import { chatGoing } from "@/domain/agents/timesheet-chat";
 import {
+  agentFreeForScheduledRun,
   AppApiError,
   appApiErrorStatus,
   asPoll,
@@ -213,6 +214,18 @@ function refusedForGood(error: unknown) {
 }
 
 /**
+ * Whether the agent is free for the run's start. A question that fails
+ * counts as no: the next tick asks again, and the busy wait still ends it.
+ */
+async function agentFree(chat: string): Promise<boolean> {
+  try {
+    return await asPoll(() => agentFreeForScheduledRun(chat));
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Starts the run's chat, or leaves it waiting while the agent is busy. A
  * run that waited 30 minutes fails as "Busy", checked before each try, so
  * one woken from sleep never starts that late.
@@ -222,12 +235,16 @@ async function attemptStart(run: HeldRun, now: number) {
     await finish(run, { outcome: "failed", reason: BUSY_REASON });
     return;
   }
-  // The desktop app the claim read is captured right before each try, so
-  // the agent reads the window as it is when its turn starts. The local
-  // API refuses the start when the task reads another app since.
+  // The desktop app the claim read is captured right before the try the
+  // local API would admit, so the agent reads the window as it is when its
+  // turn starts. Capturing brings the app's window up, so while the agent
+  // is busy a try captures nothing and waits for the next tick. The API
+  // refuses the start when the task reads another app since, and a start
+  // that finds the agent busy again after all captures again next time.
   const { capture } = run.task;
   let image: TimesheetChatImage | undefined;
   if (capture) {
+    if (!(await agentFree(run.chatId))) return;
     const captured = await captureTaskWindow(capture).catch(() => ({
       failed: `Couldn't read ${captureLabel(capture)}'s window`,
     }));

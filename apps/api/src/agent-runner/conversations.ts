@@ -541,12 +541,7 @@ export class AgentConversations {
     }
     // A scheduled run waits for the agent instead of replacing the
     // conversation of a turn that goes, or queueing behind a run (#1022).
-    if (
-      request.task === "timesheet.chat" &&
-      request.whenIdle &&
-      ((this.conversation?.turns.length ?? 0) > 0 ||
-        !this.options.slot.isFree())
-    ) {
+    if (request.task === "timesheet.chat" && request.whenIdle && !this.idle()) {
       throw new AgentRunError("Another agent turn or run is going.", 409);
     }
 
@@ -628,6 +623,21 @@ export class AgentConversations {
     if (!found) return false;
     this.stopTurn(found.conversation, found.turn, "user");
     return true;
+  }
+
+  /**
+   * Whether the agent is free for a scheduled run's turn (`whenIdle`): no
+   * turn runs or waits, and no agent task holds the slot. A run that reads
+   * a desktop app asks it before capturing, so a busy agent never brings
+   * the app's window up on each try; the start's own check stays the
+   * authority.
+   */
+  idle(): boolean {
+    return (
+      !this.stopping &&
+      (this.conversation?.turns.length ?? 0) === 0 &&
+      this.options.slot.isFree()
+    );
   }
 
   /**
