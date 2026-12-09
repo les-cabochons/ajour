@@ -11,6 +11,10 @@ import {
   writeToolInputSchemas,
   type BridgeToolCall,
 } from "../../../packages/shared/agent-tools.ts";
+import {
+  apiReadToolInputSchemas,
+  apiWriteToolInputSchemas,
+} from "../../../packages/shared/api-agent-tools.ts";
 import { deckPullRequestKey } from "../../../packages/shared/deck.ts";
 import type { AjourEvent } from "../../../packages/wide-events/catalog.ts";
 import type { AgentCliAdapter } from "./agent-runner/adapter.ts";
@@ -2164,6 +2168,8 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
         [
           ...Object.keys(readToolInputSchemas),
           ...Object.keys(writeToolInputSchemas),
+          ...Object.keys(apiReadToolInputSchemas),
+          ...Object.keys(apiWriteToolInputSchemas),
         ].sort(),
       );
       expect(names).toContain("edit_entries");
@@ -2516,6 +2522,138 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
 
       expect(refused.status).toBe(400);
       expect(await api.launches()).toEqual([]);
+    },
+  );
+});
+
+describe("a timesheet chat's scheduled tasks (#1023)", () => {
+  it(
+    "adds a task from the chat with a receipt whose Undo removes it, and puts back a removed one as it was",
+    { timeout: 20_000 },
+    async () => {
+      let weeklyId = "";
+      const api = await startConversationApi(() => [
+        { readTurn: true },
+        {
+          mcp: {
+            method: "tools/call",
+            params: {
+              name: "create_scheduled_task",
+              arguments: {
+                name: "Daily commits",
+                prompt: "Turn today's commits into entries.",
+                time: "18:00",
+                days: ["mon", "tue", "wed", "thu", "fri"],
+              },
+            },
+          },
+        },
+        {
+          mcp: {
+            method: "tools/call",
+            params: {
+              name: "delete_scheduled_task",
+              arguments: { id: weeklyId },
+            },
+          },
+        },
+        { stream: ["Daily commits will run on weekdays at 18:00."] },
+        { result: true },
+        { readTurn: true },
+      ]);
+      // A task added in Settings that already ran once.
+      const weekly = await apiRequest(api.baseUrl, "/api/scheduled-tasks", {
+        name: "Weekly review",
+        prompt: "Review the week.",
+        time: "17:00",
+        days: [5],
+        timeZone: "America/Montreal",
+      });
+      weeklyId = weekly.body.id;
+      const occurrence = new Date(Date.now() - 60_000).toISOString();
+      await apiRequest(
+        api.baseUrl,
+        `/api/scheduled-tasks/${weeklyId}/occurrences`,
+        { kind: "now", occurrence, outcome: "running", chat: "chat-0" },
+      );
+      const ran = await apiRequest(
+        api.baseUrl,
+        `/api/scheduled-tasks/${weeklyId}/occurrences/end`,
+        { occurrence, outcome: "done", chat: "chat-0", summary: "6 entries" },
+      );
+      expect(ran.body.lastRun).toMatchObject({ outcome: "done" });
+
+      const turn = (
+        await api.chat("chat-1", {
+          message: "Every weekday at 6pm, turn my commits into entries",
+        })
+      ).body;
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === turn.id && event.outcome === "done",
+      );
+
+      const replies = await api.mcpReplies();
+      expect(replies.map((reply) => reply.reply.result.isError)).toEqual([
+        undefined,
+        undefined,
+      ]);
+      const receipts = api
+        .eventsOf(turn.id)
+        .flatMap((event) => (event.type === "action" ? [event.action] : []));
+      expect(receipts).toEqual([
+        {
+          id: expect.any(String),
+          kind: "scheduled_task",
+          text: "Scheduled Daily commits · Weekdays at 18:00",
+          undoToken: expect.any(String),
+        },
+        {
+          id: expect.any(String),
+          kind: "scheduled_task",
+          text: "Removed the scheduled task Weekly review",
+          undoToken: expect.any(String),
+        },
+      ]);
+      // Ajour's own chat adds it unnamed: its row says no "Added by".
+      const listed = (await apiRequest(api.baseUrl, "/api/scheduled-tasks"))
+        .body;
+      expect(listed).toEqual([
+        expect.objectContaining({ name: "Daily commits", createdBy: "chat" }),
+      ]);
+
+      const [created, removed] = receipts;
+      expect(
+        (
+          await apiRequest(api.baseUrl, "/api/scheduled-tasks/undo", {
+            token: created!.undoToken,
+          })
+        ).body,
+      ).toEqual([]);
+      expect(
+        (
+          await apiRequest(api.baseUrl, "/api/scheduled-tasks/undo", {
+            token: removed!.undoToken,
+          })
+        ).body,
+      ).toEqual([ran.body]);
+      const again = await apiRequest(api.baseUrl, "/api/scheduled-tasks/undo", {
+        token: removed!.undoToken,
+      });
+      expect(again).toEqual({
+        status: 409,
+        body: { error: "That change can't be undone any more." },
+      });
+      expect(
+        named(api.events, "scheduled_task.undo").map((event) => [
+          event.outcome,
+          event.outcome_reason,
+        ]),
+      ).toEqual([
+        ["ok", undefined],
+        ["ok", undefined],
+        ["refused", "undo_expired"],
+      ]);
     },
   );
 });

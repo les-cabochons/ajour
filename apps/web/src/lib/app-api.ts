@@ -2968,6 +2968,19 @@ export function removeScheduledTask(id: string) {
   );
 }
 /**
+ * Undo on a chat's receipt of a scheduled task write (#1023): the local API
+ * removes the task the chat added, or puts back the one it removed. Answers
+ * the tasks after it; refused with 409 once the API no longer holds it.
+ */
+export function undoScheduledTaskWrite(token: string) {
+  return appApiRequest(
+    "undoScheduledTaskWrite",
+    "/api/scheduled-tasks/undo",
+    { method: "POST", body: JSON.stringify({ token }) },
+    scheduledTasksSchema,
+  );
+}
+/**
  * Claims one of a task's times, to run it or as skipped. Refused with 409
  * when that time already has a run, or a run of the task still goes: the
  * window then runs nothing.

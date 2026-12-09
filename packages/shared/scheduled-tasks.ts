@@ -167,3 +167,70 @@ export const scheduledRunEndSchema = z
 export type ScheduledRunEnd = z.infer<typeof scheduledRunEndSchema>;
 /** How a run ended, before the occurrence it ended names. */
 export type ScheduledRunEnding = Omit<ScheduledRunEnd, "occurrence">;
+
+/** `createdBy` of a task added in Settings › Scheduled tasks. */
+export const CREATED_IN_SETTINGS = "settings";
+/** `createdBy` of a task Ajour's own timesheet chat added (#1023). */
+export const CREATED_IN_CHAT = "chat";
+
+/**
+ * The agent client a task's row names, "Added by Claude Code", or
+ * undefined for a task added in Settings or by Ajour's own chat.
+ */
+export function scheduledTaskAddedBy(
+  task: Pick<ScheduledTask, "createdBy">,
+): string | undefined {
+  return task.createdBy === CREATED_IN_SETTINGS ||
+    task.createdBy === CREATED_IN_CHAT
+    ? undefined
+    : task.createdBy;
+}
+
+/*
+ * How a schedule reads, the same in Settings and in the agent tools'
+ * answers and receipts: "Weekdays at 18:00". Plain words, never "rule".
+ */
+
+/** The days of the week, Monday first, by their number (0 is Sunday). */
+export const WEEK_DAYS: readonly {
+  day: number;
+  short: string;
+  name: string;
+}[] = [
+  { day: 1, short: "Mon", name: "Monday" },
+  { day: 2, short: "Tue", name: "Tuesday" },
+  { day: 3, short: "Wed", name: "Wednesday" },
+  { day: 4, short: "Thu", name: "Thursday" },
+  { day: 5, short: "Fri", name: "Friday" },
+  { day: 6, short: "Sat", name: "Saturday" },
+  { day: 0, short: "Sun", name: "Sunday" },
+];
+
+/** A new task runs on weekdays. */
+export const DEFAULT_SCHEDULED_DAYS: readonly number[] = [1, 2, 3, 4, 5];
+
+/** "18:00" as "18:00", and "09:05" as "9:05". */
+export function describeScheduledTime(time: string): string {
+  return time.replace(/^0(\d)/, "$1");
+}
+
+/** "Every day", "Weekdays", "Weekends", or the days: "Mon, Wed". */
+export function describeScheduledDays(days: readonly number[]): string {
+  const set = new Set(days);
+  if (set.size === 7) return "Every day";
+  const same = (list: readonly number[]) =>
+    list.length === set.size && list.every((day) => set.has(day));
+  if (same(DEFAULT_SCHEDULED_DAYS)) return "Weekdays";
+  if (same([0, 6])) return "Weekends";
+  return WEEK_DAYS.filter(({ day }) => set.has(day))
+    .map(({ short }) => short)
+    .join(", ");
+}
+
+/** "Weekdays at 18:00", "Every day at 9:00", "Mon, Wed at 9:00". */
+export function describeSchedule(task: {
+  time: string;
+  days: readonly number[];
+}): string {
+  return `${describeScheduledDays(task.days)} at ${describeScheduledTime(task.time)}`;
+}

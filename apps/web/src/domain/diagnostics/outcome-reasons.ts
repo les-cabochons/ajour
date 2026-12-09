@@ -310,6 +310,8 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
   unchecked_response:
     "The answer couldn't be checked for secrets within the broker's budget, so it was dropped.",
   undeclared: "The plugin asked for something its manifest doesn't declare.",
+  undo_expired:
+    "The scheduled task change was too old to undo: Ajour keeps its Undo only while it runs.",
   uninstalled: "The plugin was uninstalled while it ran.",
   unknown_anchor:
     "The guide has no such concern or summary line, so nothing was asked.",

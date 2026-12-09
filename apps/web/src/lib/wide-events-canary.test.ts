@@ -2,6 +2,7 @@ import { deckPullRequestKey } from "@ajour/shared/deck";
 import { handoffsSnapshotSchema, type Handoff } from "@ajour/shared/handoffs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
 import { recordingEvents } from "../../../desktop/recording-events.ts";
 import {
   afterAll,
@@ -1340,6 +1341,36 @@ describe("the privacy canary", () => {
         workItemId: synced._id,
         description: `Description ${MARKER}\n\nAgent ${MARKER}`,
       });
+      // Scheduled tasks and the user's commits, which the local API answers
+      // itself (#1023, #1024): a marked name, prompt, repository folder,
+      // commit subject and author email.
+      const { task } = (await call("create_scheduled_task", {
+        name: `Task ${MARKER}`,
+        prompt: `Prompt ${MARKER}`,
+        time: "18:00",
+      })) as { task: { id: string } };
+      await call("list_scheduled_tasks", {});
+      await call("delete_scheduled_task", { id: task.id });
+      await call("delete_scheduled_task", { id: `gone-${MARKER}` });
+      const folders = await mkdtemp(path.join(os.tmpdir(), "ajour-canary-"));
+      const repository = path.join(folders, `repo-${MARKER}`);
+      const notGit = path.join(folders, `notes-${MARKER}`);
+      await mkdir(repository);
+      await mkdir(notGit);
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd: repository, stdio: "ignore" });
+      git("init", "-q");
+      git("config", "user.email", `${MARKER.toLowerCase()}@example.com`);
+      git("config", "user.name", `Name ${MARKER}`);
+      git("commit", "--allow-empty", "-q", "-m", `Commit ${MARKER}`);
+      await api.addRepositoryFolder(project._id, repository);
+      await api.addRepositoryFolder(project._id, notGit);
+      const today = new Date().toLocaleDateString("en-CA");
+      const commits = await call("list_commits", { from: today, to: today });
+      // The marker went through: it is in the answer, never in an event.
+      expect(JSON.stringify(commits)).toContain(`Commit ${MARKER}`);
+      await rm(folders, { recursive: true, force: true, maxRetries: 5 });
+
       // Calls that fail: a tool Ajour lacks, and arguments it refuses.
       await call(`tool_${MARKER}`, { prompt: MARKER });
       await call("create_entry", { date: MARKER, projectId: MARKER });

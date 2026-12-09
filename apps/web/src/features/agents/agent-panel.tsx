@@ -27,7 +27,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { closeUndoToast } from "@/components/ui/toast";
-import { chatGoing } from "@/domain/agents/timesheet-chat";
+import { chatGoing, type TimesheetChat } from "@/domain/agents/timesheet-chat";
 import { getWeekOf } from "@/domain/time/local-date";
 import { undoRefusalMessage } from "@/features/feedback/undo-refusal";
 import { SettingsLink } from "@/features/settings/settings-link";
@@ -45,6 +45,7 @@ import {
   stopTimesheetChat,
   useTimesheetChats,
 } from "@/lib/timesheet-chats";
+import { undoScheduledTaskReceipt } from "@/lib/scheduled-tasks";
 import { useIsNarrowView } from "@/lib/use-narrow-view";
 import { todayIsoDate } from "@/lib/utils";
 import { AGENT_RUN_GOING_REASON, isAgentRunGoing } from "./agent-task-buttons";
@@ -75,8 +76,22 @@ export interface AgentPanelProps {
 
 const EXPIRED = "That change can't be undone any more.";
 
-/** Undo on a receipt: the write's one action, as its toast would undo it. */
-function undoReceipt(chatId: string, actionId: string, token: string) {
+/**
+ * Undo on a receipt: the write's one action, as its toast would undo it. A
+ * scheduled task write's Undo is the local API's, which holds the task.
+ */
+function undoReceipt(chat: TimesheetChat, actionId: string, token: string) {
+  const chatId = chat.id;
+  const scheduled = chat.entries.some(
+    (entry) =>
+      entry.kind === "action" &&
+      entry.action.id === actionId &&
+      entry.action.kind === "scheduled_task",
+  );
+  if (scheduled) {
+    void undoScheduledTaskReceipt(chatId, actionId, token);
+    return;
+  }
   markTimesheetReceiptUndo(chatId, actionId, "undoing");
   const toastShows = localStore.isLatestOpenUndo(token);
   let result: ReturnType<typeof localStore.undo>;
@@ -322,7 +337,7 @@ function PanelContent({
                 context: { weekOf, today: todayIsoDate() },
               })
             }
-            onUndo={(actionId, token) => undoReceipt(chat.id, actionId, token)}
+            onUndo={(actionId, token) => undoReceipt(chat, actionId, token)}
           />
         ) : (
           <AgentPanelHome

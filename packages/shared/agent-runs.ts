@@ -318,6 +318,11 @@ export const agentTurnActionSchema = z.object({
     "ready",
     "regroup",
     "timesheet",
+    /**
+     * A timesheet chat's scheduled task write (#1023), which the local API
+     * made and answers Undo for, by `undoToken`.
+     */
+    "scheduled_task",
   ]),
   /** The line as the chat shows it, such as "Commented on src/api.ts:12". */
   text: z.string().min(1).max(AGENT_TURN_ACTION_TEXT_MAX),

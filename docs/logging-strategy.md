@@ -756,6 +756,17 @@ text or argument enters its event:
   after Stop, ends `refused` with `chat_turn_ended` and never reaches the
   window. `agent.turn` names the task `timesheet.chat`, never the message,
   and counts its images in `image_count`, never what they show.
+- The local API answers four tools itself, without the window (#1023,
+  #1024): `list_scheduled_tasks`, `create_scheduled_task`,
+  `delete_scheduled_task` and `list_commits`. Their `agent_tool.call` holds
+  the task's id once Ajour knows it (`scheduled_task_id`, never an id the
+  agent sent that matches no task), and for `list_commits` counts only:
+  `commit_count`, `folder_count`, `folder_error_count` and `truncated`. Never
+  a task's name, prompt or schedule, a folder, a commit subject, a hash or an
+  email. A refusal, such as a time Ajour can't read or a range over 62 days,
+  ends `refused` with `tool_refused`. Undo of a chat's scheduled task is
+  `scheduled_task.undo`, which ends `refused` with `undo_expired` when that
+  change can't be undone any more.
 - A JSON-RPC error reply records its code only.
 - A request the transport rejects before any reply, such as one with the
   wrong `jsonrpc` version, ends by its HTTP status: `refused` for a 4xx and
@@ -1327,6 +1338,7 @@ channel to read the event each emits.
 | `scheduled_task.end`                 | request, command, job                   | route, client call                               |
 | `scheduled_task.list`                | request, command, job                   | route, client call                               |
 | `scheduled_task.remove`              | request, command                        | route, client call                               |
+| `scheduled_task.undo`                | request, command                        | route, client call                               |
 | `scheduled_task.update`              | request, command                        | route, client call                               |
 | `schema.list`                        | command, request                        | route, client call                               |
 | `settle_comment.send`                | job                                     | renderer                                         |

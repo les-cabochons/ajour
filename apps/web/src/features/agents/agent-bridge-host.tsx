@@ -4,6 +4,7 @@ import type { AgentsSnapshot } from "@ajour/shared/agent-tools";
 import { showActionToast } from "@/components/ui/toast";
 import { receiveAgentTurnEvent } from "@/lib/agent-turns";
 import { connectMcpBridge } from "@/lib/mcp-bridge";
+import { setScheduledTasks } from "@/lib/scheduled-tasks";
 import { useMcpSettings } from "@/lib/mcp-settings";
 import {
   openAgentPanel,
@@ -76,6 +77,7 @@ export function AgentBridgeHost() {
         },
         onAgents: setAgentsSnapshot,
         onAgentTurn: receiveAgentTurnEvent,
+        onScheduledTasks: setScheduledTasks,
       },
       // Keep the MCP tool route while enabled. The handoff route also accepts
       // subscriptions while MCP is off; both carry handoff snapshots.

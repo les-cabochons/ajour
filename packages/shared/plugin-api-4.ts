@@ -11,6 +11,10 @@ import {
 import { projectDataShapeDefinitionSchema } from "./project-data-shapes.ts";
 import { PLUGIN_API_4 } from "./plugin-api-4-version.ts";
 import { readToolInputSchemas, writeToolInputSchemas } from "./agent-tools.ts";
+import {
+  apiReadToolInputSchemas,
+  apiWriteToolInputSchemas,
+} from "./api-agent-tools.ts";
 import { getDomain, parse as parseHost } from "tldts";
 import {
   connectionAccessOn,
@@ -853,16 +857,29 @@ export const pluginRuntimeSchema = strictObject({
 });
 export type PluginRuntime = z.infer<typeof pluginRuntimeSchema>;
 
-/** The Ajour MCP tools an agent task may declare. */
+/**
+ * The Ajour MCP tools an agent task may declare: the window's data tools,
+ * and those the local API answers itself (#1023, #1024).
+ */
 export const agentTaskMcpToolNames = [
   ...Object.keys(readToolInputSchemas),
   ...Object.keys(writeToolInputSchemas),
+  ...Object.keys(apiReadToolInputSchemas),
+  ...Object.keys(apiWriteToolInputSchemas),
 ] as [string, ...string[]];
 const agentTaskMcpToolSchema = z.enum(
   agentTaskMcpToolNames as [
-    keyof typeof readToolInputSchemas | keyof typeof writeToolInputSchemas,
+    (
+      | keyof typeof readToolInputSchemas
+      | keyof typeof writeToolInputSchemas
+      | keyof typeof apiReadToolInputSchemas
+      | keyof typeof apiWriteToolInputSchemas
+    ),
     ...(
-      keyof typeof readToolInputSchemas | keyof typeof writeToolInputSchemas
+      | keyof typeof readToolInputSchemas
+      | keyof typeof writeToolInputSchemas
+      | keyof typeof apiReadToolInputSchemas
+      | keyof typeof apiWriteToolInputSchemas
     )[],
   ],
 );

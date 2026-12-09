@@ -35,6 +35,8 @@ The [`ajour` command](/terminal/) is a client too. Name its client `Terminal`, a
 | Time         | Start, stop, edit and discard the running entry. Continue an entry. Create, edit, move, duplicate and delete entries. Mark changes as committed, and submit a week.                                                                                                                                                                            |
 | Backlog      | Create, edit and move items. Settle and unsettle, snooze and unsnooze, archive and restore them. Change a synced description only where you allow it. See below.                                                                                                                                                                               |
 | Comments     | Read a synced item's comments, and post one, only where you allow it. See below.                                                                                                                                                                                                                                                               |
+| Schedule     | List, add and remove your [scheduled tasks](#scheduled-tasks). Agents with read access can only list them.                                                                                                                                                                                                                                     |
+| Commits      | Read your own git commits between two dates, from the repository folders of your projects. See below.                                                                                                                                                                                                                                          |
 | Conversation | Report what they are doing, and ask you a question.                                                                                                                                                                                                                                                                                            |
 | Diagnostics  | Read Ajour's local log, the events **Settings › Diagnostics** shows, to find out why something failed. Only agents you connect yourself, never an agent task.                                                                                                                                                                                  |
 
@@ -64,6 +66,16 @@ The agent's change goes through your own save, with the same rules:
 - **Merging.** Changes made in the source to other lines are merged. A change there to the same lines writes nothing: the agent hears of the conflict, and you resolve it in [Sync review](/plugins/sync-review#resolve-description-conflicts). A failed write keeps the text in Ajour, and the agent gets the reason.
 - **Read-only descriptions stay read-only.** Ajour refuses a description the plugin cannot write, or one too long for Ajour. A description whose formatting has no Markdown form, such as an underline, is refused unless the connection has **Allow lossy conversion** on. Then the agent's change saves without asking, as if you pressed **Save anyway**.
 - **Length.** A text longer than the source takes is refused.
+
+### Scheduled tasks
+
+In the desktop app, **Settings › Scheduled tasks** lists prompts Ajour sends to your agent at a time of day, such as "Turn today's commits into entries" every weekday at 18:00. Each one runs as a chat in the agent panel.
+
+You can also ask for one in the agent panel: type **/schedule**, finish the sentence, and send it. The agent reads the time and days from your words, asks when the time isn't clear, and confirms the schedule back, such as "Weekdays at 18:00". Its change shows with **Undo**, which removes the task again, or brings back one it removed. An agent connected over MCP can add and remove tasks too, and the task's row says who added it, such as **Added by Claude Code**.
+
+### Commits
+
+An agent can read your own commits between two dates, at most 62 days apart, to turn a day's work into entries. Ajour runs git in each repository folder of your projects, the folders a [hand off](/backlog/worktrees) works in, and keeps only the commits whose author email is that folder's git `user.email`, on any local branch. Each commit comes with its hash, time, subject, branch, folder and project. A folder Ajour can't read is listed with why, and doesn't stop the others.
 
 ## Agent tasks
 

@@ -970,7 +970,7 @@ One timeline replaces the old Sessions and Activity tabs. Open questions and run
 
 ### Slash menu
 
-"/" at the start of the composer opens a list above it, narrowed by what follows the slash: **Starters** put an editable request in the composer (/rename "Rename entries", /move "Move entries to a project", /split "Split an entry", /gaps "Fill the week's gaps", /calendar "Fill the week from a calendar screenshot", /notes "Write missing notes"), then **Plugin tasks**, each plugin's agent task with its estimate, which start its run for the shown week, or show why they can't and do nothing. ↑ and ↓ move, Enter or Tab chooses, Escape closes the list and leaves the panel open. The field keeps the focus throughout.
+"/" at the start of the composer opens a list above it, narrowed by what follows the slash: **Starters** put an editable request in the composer (/rename "Rename entries", /move "Move entries to a project", /split "Split an entry", /gaps "Fill the week's gaps", /calendar "Fill the week from a calendar screenshot", /schedule "Schedule a task", which puts "Every weekday at 18:00, " for the user to finish, /notes "Write missing notes"), then **Plugin tasks**, each plugin's agent task with its estimate, which start its run for the shown week, or show why they can't and do nothing. ↑ and ↓ move, Enter or Tab chooses, Escape closes the list and leaves the panel open. The field keeps the focus throughout.
 
 ## Terminal
 
@@ -1684,11 +1684,24 @@ A scheduled task is a prompt Ajour sends to the agent at a time of day (#1020, #
 ### Settings › Scheduled tasks
 
 - The page sits in the Agents group, after Agents. Its heading has **Add scheduled task**; under it, "Ajour sends each prompt to your agent at its time, as a chat in the agent panel. Only while Ajour runs: a time it misses is skipped."
-- With no task it says "No scheduled task yet", and under it "Add one to have Ajour send a prompt every day, such as "Turn today's commits into entries" at 18:00."
-- Each task is a row in one card: its name, then when it runs and its next run, "Weekdays at 18:00 · Next: Today 18:00" ("Every day", "Weekends", or the days, "Mon, Wed at 9:00"; "Tomorrow" or the weekday, "Fri 18:00", for a later day; "Off" in place of the next run when it is off), then its last run: "Done · 6 entries", "Done", "Failed · Busy", "Stopped", "Skipped, Ajour was closed" or "Running…", with **Open chat** while Recent keeps the run's chat. Open chat closes Settings and opens the agent panel on it. A task another client added says "Added by <client>".
+- With no task it says "No scheduled task yet", and under it "Add one to have Ajour send a prompt every day, or start from this one." with the button **Turn today's commits into entries** (#1024). It opens the Add dialog filled with "Daily commits", weekdays at 18:00, and a prompt that reads the day's commits with `list_commits`, the day's entries with `list_time_entries`, and adds what's missing with `create_entries`; nothing is saved until Save.
+- Each task is a row in one card: its name, then when it runs and its next run, "Weekdays at 18:00 · Next: Today 18:00" ("Every day", "Weekends", or the days, "Mon, Wed at 9:00"; "Tomorrow" or the weekday, "Fri 18:00", for a later day; "Off" in place of the next run when it is off), then its last run: "Done · 6 entries", "Done", "Failed · Busy", "Stopped", "Skipped, Ajour was closed" or "Running…", with **Open chat** while Recent keeps the run's chat. Open chat closes Settings and opens the agent panel on it. A task another client added says "Added by <client>", such as "Added by Claude Code"; one added in Settings or by Ajour's own chat says nothing. A task an agent adds or removes shows on the page at once, without a refresh.
 - The row's controls: a Switch (Activate/Deactivate <name>), **Run now** (off while a run of it goes), Edit (a pencil with a tooltip) and Remove (a trash icon with a tooltip), which asks in an alert dialog, "Remove <name>?", "Ajour stops running it. The chats of its past runs stay.", with Cancel and **Remove task**.
 - Add and Edit open one dialog: Name, Prompt (several lines), Time (typed as HH:MM, "9:30" or "09:30", 18:00 for a new task) and Days, seven toggle buttons Mon to Sun, each named with its full day, weekdays pressed for a new task. Save says what's missing under the field ("Give the task a name.", "Write the prompt Ajour sends.", "A time is HH:mm, from 00:00 to 23:59.", "Pick at least one day."), puts focus on the first, and sends nothing until it's there. A new task runs in the computer's time zone, and Edit keeps the zone the task has.
 - Turning a task on, or changing its time or days, starts it from now: a time it passed meanwhile is neither run nor skipped.
+
+### Agents add and remove them (#1023)
+
+- The agent tools `list_scheduled_tasks`, `create_scheduled_task` and `delete_scheduled_task` reach the same list. A client with write access can use all three; a read-only client can only list. An agent task uses the ones it declares. Ajour's local API answers them itself, so they work with no Ajour window open.
+- `create_scheduled_task` takes a name, a prompt, a 24-hour time and days (weekdays when left out), in the computer's time zone, and answers the task with its schedule in words, "Weekdays at 18:00". A time Ajour can't read, an empty name or prompt, or a full list is refused with the reason, and nothing is saved.
+- In the timesheet chat, the agent reads the schedule from the user's words, asks when the time isn't clear, and confirms it back with the schedule's words. Its change shows as a receipt, "Scheduled Daily commits · Weekdays at 18:00" or "Removed the scheduled task Daily commits", with **Undo**: Undo of an add removes the task, Undo of a removal brings it back as it was, with its id and last run. A change that can't be undone any more, such as a task already removed again, says so on the receipt.
+- The agent removes a task only when the user asks.
+
+### The user's commits (#1024)
+
+- `list_commits` gives an agent the user's commits between two dates (at most 62 days), from every project's repository folders, newest first: each with its hash, author time, subject, branch, folder and project. Only commits whose author email is the folder's git `user.email` count, on any local branch, without merges. It answers at most 500, and says when there were more.
+- A folder Ajour can't read doesn't stop the others: the answer lists it with why, such as "This folder no longer exists.", "This folder isn't a git repository." or "Git has no user.email for this folder, so Ajour can't tell the user's commits." A WSL folder is read with the distribution's git.
+- Read-only clients and the timesheet chat have it; an agent task must declare it.
 
 ### Runs
 

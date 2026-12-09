@@ -1,4 +1,6 @@
+import { execFile } from "node:child_process";
 import os from "node:os";
+import { promisify } from "node:util";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -13,7 +15,11 @@ import type { AjourEvent } from "../../../packages/wide-events/catalog.ts";
 import { createRecordingSink } from "../../../packages/wide-events/sinks.ts";
 import { AgentSessions } from "./agent-sessions.ts";
 import type { LocalLogReader } from "./local-log-reader.ts";
-import { startAppApiServer, stopAppApiServer } from "./server.ts";
+import {
+  addRepositoryFolderForServer,
+  startAppApiServer,
+  stopAppApiServer,
+} from "./server.ts";
 import { fakeCliAdapter } from "./test-support/fake-cli-adapter.ts";
 import {
   TEST_WINDOW_TOKEN,
@@ -67,7 +73,12 @@ async function startTestApi(options: TestApiOptions = {}) {
     await stopAppApiServer(server);
     await rm(root, { recursive: true, force: true });
   });
-  return { baseUrl: `http://127.0.0.1:${port}`, logged, all: sink.events };
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    logged,
+    all: sink.events,
+    server,
+  };
 }
 
 /** Calls an /api route the way the renderer does, with its origin. */
@@ -1138,9 +1149,10 @@ describe("MCP endpoint", () => {
     const agent = await connectAgent(baseUrl, token);
 
     const { tools } = await agent.listTools();
-    // 41 data, session and log tools, and Deck's eight for a client the
-    // user created (#981, #982, #988).
-    expect(tools).toHaveLength(49);
+    // 41 data, session and log tools, Deck's eight for a client the user
+    // created (#981, #982, #988), and the four the API answers itself
+    // (#1023, #1024).
+    expect(tools).toHaveLength(53);
     expect(tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         "list_pull_requests",
@@ -2203,6 +2215,60 @@ describe("an agent task's declared tools", () => {
   );
 
   it(
+    "lets a task that declares only list_scheduled_tasks list them, and refuses it a create (#1023)",
+    { timeout: 20_000 },
+    async () => {
+      const { replies, logged } = await runTask(
+        { apiVersion: 4, tools: ["list_scheduled_tasks"] },
+        [
+          { method: "tools/list" },
+          {
+            method: "tools/call",
+            params: { name: "list_scheduled_tasks", arguments: {} },
+          },
+          {
+            method: "tools/call",
+            params: {
+              name: "create_scheduled_task",
+              arguments: { name: "Daily", prompt: "Do it.", time: "18:00" },
+            },
+          },
+        ],
+      );
+
+      const [list, listed, create] = replies;
+      expect(toolNames(list!.reply)).toEqual(
+        ["list_scheduled_tasks", ...SESSION_TOOLS].sort(),
+      );
+      expect((listed!.reply as McpResult).result.structuredContent).toEqual({
+        tasks: [],
+      });
+      expect((create!.reply as McpResult).result).toEqual({
+        content: [
+          {
+            type: "text",
+            text: "This agent task doesn't declare the tool create_scheduled_task, so Ajour refuses it. Use only the tools that tools/list returns.",
+          },
+        ],
+        isError: true,
+      });
+      expect(
+        logged
+          .filter((event) => event.name === "agent_tool.call")
+          .map((event) => [
+            event.agent_tool?.name,
+            event.agent_tool?.access,
+            event.outcome,
+            event.outcome_reason,
+          ]),
+      ).toEqual([
+        ["list_scheduled_tasks", "read", "ok", undefined],
+        ["create_scheduled_task", "write", "refused", "tool_not_declared"],
+      ]);
+    },
+  );
+
+  it(
     "refuses an API 3 task before starting its agent CLI",
     { timeout: 20_000 },
     async () => {
@@ -2241,5 +2307,296 @@ describe("Workday task names unavailable", () => {
         agent_tool: expect.objectContaining({ name: "get_week_lines" }),
       }),
     );
+  });
+});
+
+describe("scheduled task tools (#1023)", () => {
+  const TASK = {
+    name: "Daily commits",
+    prompt: "Turn today's commits into entries.",
+    time: "18:00",
+    timeZone: "America/Montreal",
+  };
+
+  it("lets a client the user created add, list and remove a task, named by the client, and tells the window", async () => {
+    const { baseUrl, logged } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl, "Claude Code");
+    const renderer = await openFakeRenderer(baseUrl);
+    running.push(async () => renderer.close());
+    const agent = await connectAgent(baseUrl, token);
+
+    const names = (await agent.listTools()).tools.map((tool) => tool.name);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        "list_scheduled_tasks",
+        "create_scheduled_task",
+        "delete_scheduled_task",
+        "list_commits",
+      ]),
+    );
+
+    const created = await agent.callTool({
+      name: "create_scheduled_task",
+      arguments: TASK,
+    });
+    expect(created.isError).toBeFalsy();
+    const { task } = created.structuredContent as { task: { id: string } };
+    expect(task).toEqual({
+      id: expect.any(String),
+      ...TASK,
+      days: ["mon", "tue", "wed", "thu", "fri"],
+      schedule: "Weekdays at 18:00",
+      enabled: true,
+      createdBy: "Claude Code",
+    });
+    // Settings lists it at once, named by the client that added it.
+    const stored = (await apiRequest(baseUrl, "/api/scheduled-tasks")).body;
+    expect(stored).toEqual([
+      expect.objectContaining({
+        id: task.id,
+        createdBy: "Claude Code",
+        days: [1, 2, 3, 4, 5],
+        enabled: true,
+      }),
+    ]);
+    expect(
+      (
+        await renderer.waitFor(
+          "scheduled-tasks",
+          (tasks: unknown[]) => tasks.length === 1,
+        )
+      ).data,
+    ).toEqual(stored);
+
+    const listed = await agent.callTool({
+      name: "list_scheduled_tasks",
+      arguments: {},
+    });
+    expect(listed.structuredContent).toEqual({ tasks: [task] });
+
+    const deleted = await agent.callTool({
+      name: "delete_scheduled_task",
+      arguments: { id: task.id },
+    });
+    expect(deleted.structuredContent).toEqual({
+      deleted: { id: task.id, name: "Daily commits" },
+    });
+    expect((await apiRequest(baseUrl, "/api/scheduled-tasks")).body).toEqual(
+      [],
+    );
+    await renderer.waitFor(
+      "scheduled-tasks",
+      (tasks: unknown[]) => tasks.length === 0,
+    );
+    const again = await agent.callTool({
+      name: "delete_scheduled_task",
+      arguments: { id: task.id },
+    });
+    expect(again.isError).toBe(true);
+    expect(resultText(again)).toBe(
+      "Ajour has no scheduled task with that id. Call list_scheduled_tasks for the ids.",
+    );
+
+    // Another client's write has no chat, so no receipt.
+    expect(renderer.events.some(({ event }) => event === "agent-turn")).toBe(
+      false,
+    );
+    const calls = logged.filter((event) => event.name === "agent_tool.call");
+    expect(
+      calls.map((event) => [
+        event.agent_tool?.name,
+        event.agent_tool?.access,
+        event.outcome,
+      ]),
+    ).toEqual([
+      ["create_scheduled_task", "write", "ok"],
+      ["list_scheduled_tasks", "read", "ok"],
+      ["delete_scheduled_task", "write", "ok"],
+      ["delete_scheduled_task", "write", "refused"],
+    ]);
+    expect(calls[0]!.agent_tool?.scheduled_task_id).toBe(task.id);
+    // The task's name and prompt never enter an event (ADR 0011).
+    expect(JSON.stringify(logged)).not.toContain("Daily commits");
+    expect(JSON.stringify(logged)).not.toContain("commits into entries");
+  });
+
+  it("refuses a task the schemas refuse, such as a time that isn't one", async () => {
+    const { baseUrl } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl);
+    const agent = await connectAgent(baseUrl, token);
+
+    const refused = await agent.callTool({
+      name: "create_scheduled_task",
+      arguments: { ...TASK, time: "6pm" },
+    });
+
+    expect(refused.isError).toBe(true);
+    expect((await apiRequest(baseUrl, "/api/scheduled-tasks")).body).toEqual(
+      [],
+    );
+  });
+});
+
+describe("list_commits (#1024)", () => {
+  /** Git in `cwd`, as the test's own author unless `env` says. */
+  const git = (cwd: string, args: string[], env: Record<string, string> = {}) =>
+    promisify(execFile)("git", args, {
+      cwd,
+      env: { ...process.env, ...env },
+    });
+
+  /** A commit authored by `email` at the local time `at`. */
+  const commit = (cwd: string, email: string, at: string, subject: string) =>
+    git(
+      cwd,
+      [
+        "-c",
+        `user.email=${email}`,
+        "-c",
+        "user.name=Someone",
+        "commit",
+        "--allow-empty",
+        "-q",
+        "-m",
+        subject,
+      ],
+      {
+        GIT_AUTHOR_DATE: at,
+        GIT_COMMITTER_DATE: at,
+      },
+    );
+
+  it(
+    "lists only the user's commits in range, with the folder's project, and reports a folder it can't read",
+    { timeout: 30_000 },
+    async () => {
+      const root = await mkdtemp(path.join(os.tmpdir(), "ajour-commits-"));
+      running.push(() =>
+        rm(root, { recursive: true, force: true, maxRetries: 5 }),
+      );
+      const repository = path.join(root, "billing-api");
+      await mkdir(repository);
+      await git(repository, ["init", "-q", "-b", "main"]);
+      await git(repository, ["config", "user.email", "me@example.com"]);
+      await commit(
+        repository,
+        "me@example.com",
+        "2026-11-20T12:00:00",
+        "Before the range",
+      );
+      await commit(
+        repository,
+        "me@example.com",
+        "2026-11-23T09:15:00",
+        "Fix the invoice total",
+      );
+      await commit(
+        repository,
+        "other@example.com",
+        "2026-11-23T10:00:00",
+        "Someone else's work",
+      );
+      await git(repository, ["checkout", "-q", "-b", "feature/export"]);
+      await commit(
+        repository,
+        "ME@example.com",
+        "2026-11-24T16:40:00",
+        "Export to CSV",
+      );
+      const notGit = path.join(root, "notes");
+      await mkdir(notGit);
+      const gone = path.join(root, "gone");
+      await mkdir(gone);
+
+      const { baseUrl, logged, server } = await startTestApi();
+      const { token } = await enableMcpWithClient(baseUrl);
+      for (const [projectId, folder] of [
+        ["p-billing", repository],
+        ["p-notes", notGit],
+        ["p-gone", gone],
+      ] as const) {
+        await addRepositoryFolderForServer(server, projectId, folder);
+      }
+      await rm(gone, { recursive: true, force: true });
+      const agent = await connectAgent(baseUrl, token);
+
+      const result = await agent.callTool({
+        name: "list_commits",
+        arguments: { from: "2026-11-23", to: "2026-11-24" },
+      });
+
+      expect(result.isError).toBeFalsy();
+      const output = result.structuredContent as {
+        commits: Record<string, unknown>[];
+        truncated: boolean;
+        errors: Record<string, unknown>[];
+      };
+      expect(output.commits).toEqual([
+        {
+          hash: expect.stringMatching(/^[0-9a-f]{40}$/),
+          authoredAt: expect.stringMatching(/^2026-11-24T16:40:00/),
+          subject: "Export to CSV",
+          branch: "feature/export",
+          folder: "billing-api",
+          projectId: "p-billing",
+        },
+        {
+          hash: expect.stringMatching(/^[0-9a-f]{40}$/),
+          authoredAt: expect.stringMatching(/^2026-11-23T09:15:00/),
+          subject: "Fix the invoice total",
+          branch: expect.any(String),
+          folder: "billing-api",
+          projectId: "p-billing",
+        },
+      ]);
+      expect(output.truncated).toBe(false);
+      expect(output.errors).toEqual([
+        {
+          folder: "notes",
+          projectId: "p-notes",
+          reason: "This folder isn't a git repository.",
+        },
+        {
+          folder: "gone",
+          projectId: "p-gone",
+          reason: "This folder no longer exists.",
+        },
+      ]);
+      const [call] = logged.filter((event) => event.name === "agent_tool.call");
+      expect(call).toMatchObject({
+        outcome: "ok",
+        agent_tool: {
+          name: "list_commits",
+          access: "read",
+          commit_count: 2,
+          folder_count: 3,
+          folder_error_count: 2,
+          truncated: false,
+        },
+      });
+      // Counts only: no subject, email or path (ADR 0011).
+      const text = JSON.stringify(logged);
+      for (const content of ["Export to CSV", "me@example.com", root]) {
+        expect(text).not.toContain(content);
+      }
+    },
+  );
+
+  it("refuses a range that ends before it starts, or is longer than 62 days", async () => {
+    const { baseUrl } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl);
+    const agent = await connectAgent(baseUrl, token);
+
+    const backwards = await agent.callTool({
+      name: "list_commits",
+      arguments: { from: "2026-11-24", to: "2026-11-23" },
+    });
+    const long = await agent.callTool({
+      name: "list_commits",
+      arguments: { from: "2026-01-01", to: "2026-11-23" },
+    });
+
+    expect(resultText(backwards)).toBe("`to` must be on or after `from`.");
+    expect(resultText(long)).toBe("Ask for at most 62 days at a time.");
   });
 });

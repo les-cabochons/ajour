@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { ScheduledTask } from "@ajour/shared/scheduled-tasks";
+import {
+  scheduledTaskInputSchema,
+  type ScheduledTask,
+} from "@ajour/shared/scheduled-tasks";
 import {
   busyWaitOver,
+  DAILY_COMMITS_STARTER,
   describeLastRun,
   describeNextRun,
   describeSchedule,
@@ -462,5 +466,32 @@ describe("scheduledChatTitle", () => {
     expect(scheduledChatTitle("Daily commits", at, "Europe/Paris")).toBe(
       "Daily commits · Dec 5",
     );
+  });
+});
+
+describe("DAILY_COMMITS_STARTER (#1024)", () => {
+  it("is a task the local API takes: Daily commits, weekdays at 18:00", () => {
+    const parsed = scheduledTaskInputSchema.safeParse({
+      ...DAILY_COMMITS_STARTER,
+      days: [...DAILY_COMMITS_STARTER.days],
+      timeZone: "America/Montreal",
+    });
+    expect(parsed.success).toBe(true);
+    expect(DAILY_COMMITS_STARTER.name).toBe("Daily commits");
+    expect(describeSchedule(DAILY_COMMITS_STARTER)).toBe("Weekdays at 18:00");
+  });
+
+  it("reads today's commits, leaves out time already entered, and adds by project in one call", () => {
+    const { prompt } = DAILY_COMMITS_STARTER;
+    for (const tool of [
+      "list_commits",
+      "list_time_entries",
+      "create_entries",
+    ]) {
+      expect(prompt).toContain(tool);
+    }
+    expect(prompt).toContain("Group the commits by project");
+    expect(prompt).toContain("never add time that is already entered");
+    expect(prompt).toContain("summary");
   });
 });

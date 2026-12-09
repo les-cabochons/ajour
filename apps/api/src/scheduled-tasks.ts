@@ -32,7 +32,8 @@ export class ScheduledTaskRefused extends Error {
     | "not_due"
     | "disabled"
     | "changed"
-    | "full";
+    | "full"
+    | "undo_expired";
 
   constructor(
     message: string,
@@ -130,12 +131,44 @@ export function updateScheduledTask(
   });
 }
 
+/** Removes a task, and answers the tasks left and the one removed. */
 export function removeScheduledTask(
   tasks: readonly ScheduledTask[],
   id: string,
-): ScheduledTask[] {
-  if (!tasks.some((task) => task.id === id)) throw notFound();
-  return tasks.filter((task) => task.id !== id);
+): { tasks: ScheduledTask[]; task: ScheduledTask } {
+  const task = tasks.find((candidate) => candidate.id === id);
+  if (!task) throw notFound();
+  return { tasks: tasks.filter((candidate) => candidate !== task), task };
+}
+
+/**
+ * Puts back a task a chat's delete removed (#1023), as it was: same id,
+ * same last run, in its place by when it was added.
+ */
+export function restoreScheduledTask(
+  tasks: readonly ScheduledTask[],
+  task: ScheduledTask,
+): { tasks: ScheduledTask[]; task: ScheduledTask } {
+  if (tasks.some((candidate) => candidate.id === task.id)) {
+    throw new ScheduledTaskRefused(
+      "That scheduled task is back already.",
+      409,
+      "undo_expired",
+    );
+  }
+  if (tasks.length >= SCHEDULED_TASKS_MAX) {
+    throw new ScheduledTaskRefused(
+      `Ajour keeps at most ${SCHEDULED_TASKS_MAX} scheduled tasks.`,
+      400,
+      "full",
+    );
+  }
+  const at = tasks.findIndex(
+    (candidate) => candidate.createdAt > task.createdAt,
+  );
+  const next = [...tasks];
+  next.splice(at < 0 ? next.length : at, 0, task);
+  return { tasks: next, task };
 }
 
 /**

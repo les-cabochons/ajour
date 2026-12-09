@@ -190,6 +190,8 @@ const scheduledTaskReasons = [
   "disabled",
   "changed",
   "full",
+  /** A receipt's Undo whose token the local API no longer holds (#1023). */
+  "undo_expired",
 ] as const;
 
 /**
@@ -493,8 +495,9 @@ export const catalog = defineCatalog({
           /** One of Ajour's tools, or `other` for a name it doesn't have. */
           name: operational(),
           /**
-           * Read and write data tools run in the renderer. Session tools, and
-           * the local log tools (`read`), run in the API.
+           * Read and write data tools run in the renderer. Session tools, the
+           * local log tools (`read`), and the scheduled task and commit tools
+           * (#1023, #1024) run in the API.
            */
           access: operational<"read" | "write" | "session">(),
           /** How long the renderer took to answer over the bridge. */
@@ -503,6 +506,17 @@ export const catalog = defineCatalog({
           queue_ms: operational<number>(),
           /** In the renderer: the write left an Undo behind. */
           undo_offered: operational<boolean>(),
+          /** The scheduled task a scheduled task tool added or removed (#1023). */
+          scheduled_task_id: operational(),
+          /**
+           * list_commits (#1024): how many commits it returned, how many
+           * repository folders it read and couldn't read, and whether it
+           * cut the list. Never a subject, an email or a path (ADR 0011).
+           */
+          commit_count: operational<number>(),
+          folder_count: operational<number>(),
+          folder_error_count: operational<number>(),
+          truncated: operational<boolean>(),
         },
       },
     },
@@ -2794,6 +2808,15 @@ export const catalog = defineCatalog({
           outcome: operational<"done" | "failed" | "stopped">(),
         },
       },
+    },
+    /**
+     * Undo on a chat's receipt of a scheduled task write (#1023): removes
+     * the task the chat added, or puts back the one it removed.
+     */
+    "scheduled_task.undo": {
+      kinds: ["request", "command"],
+      reasons: [...scheduledTaskReasons],
+      fields: { ...requestFields },
     },
     "repository_folder.list": {
       kinds: ["request", "command"],

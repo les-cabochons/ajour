@@ -524,7 +524,7 @@ One chat in the agent panel where the user talks to their agent about their time
 _Avoid_: Assistant, copilot, Deck chat (that is a pull request's)
 
 **Scheduled task**:
-A prompt Ajour sends to the user's agent at a time of day, on the days the user picked, while Ajour runs. It has a name, a switch and its last run. See ADR 0030.
+A prompt Ajour sends to the user's agent at a time of day, on the days the user picked, while Ajour runs. It has a name, a switch and its last run. The user adds one in Settings or asks the timesheet chat to; an agent client can add one too, and its row names that client. See ADR 0030.
 _Avoid_: Rule, routine, cron job, automation
 
 **Scheduled run**:

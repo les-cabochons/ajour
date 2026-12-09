@@ -2,7 +2,12 @@ import {
   agentTurnEventSchema,
   type AgentTurnEvent,
 } from "@ajour/shared/agent-runs";
+import { z } from "zod";
 import { handoffsSnapshotSchema } from "@ajour/shared/handoffs";
+import {
+  scheduledTaskSchema,
+  type ScheduledTask,
+} from "@ajour/shared/scheduled-tasks";
 import { setHandoffs } from "./handoffs";
 import {
   agentsSnapshotSchema,
@@ -65,6 +70,11 @@ export interface McpBridgeHandlers {
   onAgents?(snapshot: AgentsSnapshot): void;
   /** A turn's progress, such as an ask's answer streaming in (#791). */
   onAgentTurn?(event: AgentTurnEvent): void;
+  /**
+   * The scheduled tasks, after an agent's tool changed them (#1023), so
+   * Settings shows a task an agent added at once.
+   */
+  onScheduledTasks?(tasks: ScheduledTask[]): void;
 }
 
 /**
@@ -236,6 +246,16 @@ export function connectMcpBridge(
         if (parsed.success) handlers.onAgentTurn?.(parsed.data);
       } catch {
         /* Ignore an invalid event. */
+      }
+    });
+    stream.addEventListener("scheduled-tasks", (message) => {
+      try {
+        const parsed = z
+          .array(scheduledTaskSchema)
+          .safeParse(JSON.parse((message as MessageEvent<string>).data));
+        if (parsed.success) handlers.onScheduledTasks?.(parsed.data);
+      } catch {
+        /* Ignore an invalid list. */
       }
     });
     stream.addEventListener("tool-call", (message) => {

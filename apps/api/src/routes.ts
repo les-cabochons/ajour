@@ -257,6 +257,12 @@ export const ROUTES = {
     path: "/api/scheduled-tasks",
     name: "scheduled_task.add",
   },
+  // Before the task's own routes, whose id it would otherwise read as.
+  scheduledTaskUndo: {
+    method: "POST",
+    path: "/api/scheduled-tasks/undo",
+    name: "scheduled_task.undo",
+  },
   scheduledTaskClaim: {
     method: "POST",
     path: "/api/scheduled-tasks/:taskId/occurrences",
