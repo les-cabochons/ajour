@@ -1866,8 +1866,17 @@ task's record, and `AgentConversations` opens the conversation with the
 its prompt; a later turn of the chat gets it while the record still has it on (in
 memory: `scheduledChats` maps each chat to its task, and each later turn
 reads the record's flag again through `storage.scheduledTaskBrowser`). A
-task's `capture` (`{ window, app?, launch? }`) names a desktop app whose
-window the run reads. Right before a try to start the chat, once the local
+task's `capture` (`{ window, app?, launch?, keys? }`) names a desktop app whose
+window the run reads, and up to 5 keys main presses in that window first
+(#1046): `parseScheduledKeys` in `packages/shared/scheduled-tasks.ts` reads
+and normalizes them for Settings and the local API, and main checks that
+one form again (`parseCaptureRequest` in `window-capture.cjs`). On Windows a
+fixed PowerShell script (`PRESS_KEYS_SCRIPT`, handle and virtual key codes in
+environment variables, no shell) brings the window in front and checks it is
+still in front right before each `SendInput`; on macOS a fixed `osascript`
+script (`MAC_PRESS_KEYS_SCRIPT`) does the same through System Events, after
+main checks Accessibility (`systemPreferences.isTrustedAccessibilityClient`).
+Main waits 1.5 s after the last press, then captures. Right before a try to start the chat, once the local
 API says the agent is free (`free` on `GET /api/agent-chats/:chat/turn`, the
 same rule as the `whenIdle` admission), the window asks main over
 `ajour:capture-window` (`window-capture.cjs`); while the agent is busy a try

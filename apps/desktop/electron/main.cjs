@@ -29,6 +29,7 @@ const {
   screen,
   session,
   shell,
+  systemPreferences,
   Tray,
   WebContentsView,
 } = require("electron");
@@ -779,8 +780,10 @@ ipc.handle("ajour:set-terminal-app", async (event, value) => {
 });
 
 // A scheduled task reads a desktop app by capturing its window only, never
-// the screen, and never clicks or types in it (window-capture.cjs, #1025).
-// Main starts only an app the user picked in its own dialog, kept here.
+// the screen, and never clicks in it (window-capture.cjs, #1025). The only
+// keys it presses are the ones the user set in Settings, in that window
+// only (#1046). Main starts only an app the user picked in its own dialog,
+// kept here.
 const captureAppsFile = () =>
   path.join(app.getPath("userData"), "capture-apps.json");
 const windowCapture = createWindowCapture({
@@ -829,6 +832,9 @@ const windowCapture = createWindowCapture({
     mainWindow
       ? dialog.showOpenDialog(mainWindow, options)
       : dialog.showOpenDialog(options),
+  // macOS: keys need Accessibility access. False asks nothing of the user.
+  accessibilityTrusted: () =>
+    systemPreferences?.isTrustedAccessibilityClient?.(false) ?? false,
 });
 ipc.handle("ajour:list-capture-windows", async (event) => {
   assertActiveDesktopWindow(event, "list the windows to read");
@@ -853,11 +859,16 @@ ipc.handle("ajour:capture-window", async (event, request) => {
         restored: capture.restored,
         width: capture.width,
         height: capture.height,
+        // How many keys it pressed first, never which (#1046).
+        keys: capture.keys,
       },
     });
     return { image: capture.image };
   } catch (error) {
     if (!(error instanceof WindowCaptureError)) throw error;
+    if (error.keys !== undefined) {
+      events.current()?.set({ window_capture: { keys: error.keys } });
+    }
     events.current()?.refuse(error.reason);
     return { failed: error.message };
   }

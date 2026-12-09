@@ -208,6 +208,38 @@ describe("scheduled task records", () => {
     ).toBe(400);
   });
 
+  it("keeps the keys a task presses first in their one form, and refuses one it can't press (#1046)", async () => {
+    const api = await start();
+    const added = (
+      await apiRequest(api.baseUrl, "/api/scheduled-tasks", {
+        ...INPUT,
+        capture: { window: "Calendar", app: "Outlook", keys: ["ctrl + 2"] },
+      })
+    ).body as ScheduledTask;
+    expect(added.capture).toEqual({
+      window: "Calendar",
+      app: "Outlook",
+      keys: ["Ctrl+2"],
+    });
+
+    for (const keys of [
+      ["Enter"],
+      ["Ctrl+Q+W"],
+      [],
+      ["1", "2", "3", "4", "5", "6"],
+    ]) {
+      const refused = await apiRequest(
+        api.baseUrl,
+        `/api/scheduled-tasks/${added.id}`,
+        { capture: { window: "Calendar", keys } },
+      );
+      expect(refused.status, JSON.stringify(keys)).toBe(400);
+    }
+    const kept = (await apiRequest(api.baseUrl, "/api/scheduled-tasks"))
+      .body as ScheduledTask[];
+    expect(kept[0]!.capture?.keys).toEqual(["Ctrl+2"]);
+  });
+
   it("refuses a time, days, a time zone or a prompt it can't run", async () => {
     const api = await start();
     for (const bad of [

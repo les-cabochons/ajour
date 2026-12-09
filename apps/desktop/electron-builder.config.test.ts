@@ -74,6 +74,19 @@ describe("desktop electron-builder config", () => {
     expect(config.mac.artifactName).toBe("Ajour-${version}-${arch}.${ext}");
   });
 
+  // A scheduled task presses its keys through System Events (#1046): a
+  // hardened app sends Apple events only with the entitlement, and macOS asks
+  // the user only when Info.plist says why.
+  it("lets the macOS app ask to control System Events", async () => {
+    const config = loadBuilderConfig();
+
+    expect(config.mac.extendInfo.NSAppleEventsUsageDescription).toMatch(/keys/);
+    const { readFile } = await import("node:fs/promises");
+    expect(await readFile(config.mac.entitlements, "utf8")).toMatch(
+      /<key>com\.apple\.security\.automation\.apple-events<\/key>\s*<true\/>/,
+    );
+  });
+
   // main.cjs reads it from the packaged package.json for the launch context.
   it("injects the build's commit into the packaged package.json", () => {
     vi.stubEnv(

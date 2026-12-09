@@ -4,6 +4,8 @@ import {
   RiWindowLine as WindowIcon,
 } from "@remixicon/react";
 import {
+  formatScheduledKeys,
+  parseScheduledKeys,
   SCHEDULED_CAPTURE_MATCH_MAX,
   SCHEDULED_TASK_NAME_MAX,
   SCHEDULED_TASK_PROMPT_MAX,
@@ -214,6 +216,18 @@ function ScheduledTaskForm({
   const [captureApp, setCaptureApp] = useState(initialCapture?.app ?? "");
   const [launch, setLaunch] = useState(initialCapture?.launch);
   const [launchError, setLaunchError] = useState("");
+  // Keys Ajour presses in the app's window before reading it (#1046). Cmd
+  // is read only on macOS.
+  const [keysText, setKeysText] = useState(
+    formatScheduledKeys(initialCapture?.keys ?? []),
+  );
+  const keysId = useId();
+  const keysHelpId = useId();
+  const keysErrorId = useId();
+  const keysRef = useRef<HTMLInputElement>(null);
+  const parsedKeys = parseScheduledKeys(keysText, {
+    mac: window.ajourDesktop?.runtime?.platform === "darwin",
+  });
   const startWithId = useId();
   const launchNameId = useId();
   const launchErrorId = useId();
@@ -250,6 +264,7 @@ function ScheduledTaskForm({
     window: readsApp
       ? problemOf(scheduledTaskCaptureSchema.shape.window, captureWindow)
       : "",
+    keys: readsApp && "error" in parsedKeys ? parsedKeys.error : "",
   };
   /** A problem shows only once Save was pressed. */
   const shown = (field: keyof typeof problems) =>
@@ -259,6 +274,7 @@ function ScheduledTaskForm({
   const timeError = shown("time");
   const daysError = shown("days");
   const windowError = shown("window");
+  const keysError = shown("keys");
   const nameErrorId = useId();
   const promptErrorId = useId();
   const timeErrorId = useId();
@@ -274,6 +290,7 @@ function ScheduledTaskForm({
         ["time", timeRef],
         ["days", daysRef],
         ["window", windowRef],
+        ["keys", keysRef],
       ] as const
     ).find(([field]) => problems[field]);
     if (firstInvalid || parsedTime === undefined) {
@@ -300,6 +317,9 @@ function ScheduledTaskForm({
                 window: captureWindow.trim(),
                 ...(captureApp.trim() ? { app: captureApp.trim() } : {}),
                 ...(launch ? { launch } : {}),
+                ...("keys" in parsedKeys && parsedKeys.keys.length > 0
+                  ? { keys: parsedKeys.keys }
+                  : {}),
               },
             }
           : task?.capture
@@ -548,6 +568,28 @@ function ScheduledTaskForm({
                   {launchError}
                 </p>
               ) : null}
+              <div className="grid min-w-0 gap-1.5">
+                <Label htmlFor={keysId}>Keys to press first</Label>
+                <Input
+                  id={keysId}
+                  ref={keysRef}
+                  aria-invalid={keysError ? true : undefined}
+                  aria-describedby={
+                    keysError ? `${keysHelpId} ${keysErrorId}` : keysHelpId
+                  }
+                  value={keysText}
+                  maxLength={120}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="Ctrl+2"
+                  onChange={(event) => setKeysText(event.target.value)}
+                />
+                <p id={keysHelpId} className="text-sm text-muted-foreground">
+                  Ajour presses these in the app's window before reading it,
+                  such as Ctrl+2 for Outlook's calendar.
+                </p>
+                {fieldError(keysErrorId, keysError)}
+              </div>
             </div>
           ) : null}
         </div>

@@ -950,8 +950,9 @@ export const catalog = defineCatalog({
     },
     /**
      * One window captured for a scheduled run (#1025): whether the app was
-     * started or its window restored, and the capture's size, never the
-     * window's title, its app or the image (ADR 0011).
+     * started or its window restored, how many keys were pressed in it
+     * first (#1046), and the capture's size, never the window's title, its
+     * app, which keys or the image (ADR 0011).
      */
     "window_capture.capture": {
       kinds: ["ipc"],
@@ -968,6 +969,13 @@ export const catalog = defineCatalog({
         "unsupported_system",
         /** The lock state or a window's owning app couldn't be read. */
         "unverified",
+        /** The keys to press aren't ones main presses (#1046). */
+        "invalid_keys",
+        /** The window wasn't in front right before a press. */
+        "focus_lost",
+        /** macOS: no Accessibility access, or no control of System Events. */
+        "no_permission",
+        "keys_failed",
       ],
       fields: {
         ipc: ipcFields,
@@ -976,6 +984,8 @@ export const catalog = defineCatalog({
           restored: operational<boolean>(),
           width: operational<number>(),
           height: operational<number>(),
+          /** How many keys were pressed before the capture, never which. */
+          keys: operational<number>(),
         },
       },
     },

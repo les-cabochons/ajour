@@ -109,6 +109,8 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
   expired: "Undo is no longer available for this action.",
   files_in_use:
     "An ajour command running in Linux holds its files, so the old version stays until it ends.",
+  focus_lost:
+    "A scheduled task's app window wasn't in front right before a key press, so Ajour stopped pressing and read nothing.",
   folder_unavailable:
     "The repository folder or the worktree's folder is gone or can't be read, or its .ajour/worktrees is a link or a file, so nothing was made, listed, opened or deleted there.",
   folder_changed:
@@ -141,6 +143,8 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
     "The branch for the new worktree isn't a valid git branch name.",
   invalid_call:
     "The agent called a tool that doesn't exist, or gave it arguments it doesn't take.",
+  invalid_keys:
+    "A scheduled task asked to press keys Ajour doesn't press, so nothing was pressed or read.",
   invalid_query:
     "The viewer asked the log file for something outside what it answers.",
   invalid_request:
@@ -150,6 +154,8 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
     "The settings sent were outside what's allowed, so nothing changed.",
   invalid_signature:
     "The download's signature didn't check out, so it wasn't used.",
+  keys_failed:
+    "Ajour couldn't press a scheduled task's keys in its app's window, so it read nothing.",
   launch_failed:
     "The app a scheduled task reads couldn't start from the path the user picked.",
   launch_flag:
@@ -185,6 +191,8 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
     "The service couldn't be reached: no network, a name that didn't resolve, or a refused connection.",
   no_agent_task: "The plugin has no agent task with that id.",
   no_guide: "The pull request has no guide to regroup or ask about.",
+  no_permission:
+    "The Mac didn't let Ajour press a scheduled task's keys: Ajour needs Accessibility access and the right to control System Events.",
   no_origin:
     "The window's agent connection carried no origin, so it was refused.",
   no_result:

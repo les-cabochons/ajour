@@ -64,7 +64,8 @@ export const apiWriteToolInputSchemas = {
     /**
      * Use the browser (#1025): its runs may open web pages in Chrome. An
      * agent can't make a task read a desktop app: only Settings sets the
-     * window a run captures and the app it may start (ADR 0031).
+     * window a run captures, the app it may start and the keys it presses
+     * there (ADR 0031).
      */
     browser: z.boolean().optional(),
   }),
@@ -92,10 +93,15 @@ export const agentScheduledTaskSchema = z.object({
   browser: z.boolean(),
   /**
    * The desktop app window its runs read (#1025), as Settings set it. The
-   * app it may start stays on the computer.
+   * app it may start stays on the computer, and so do the keys it presses
+   * first (#1046): `pressesKeys` only says that it does.
    */
   capture: z
-    .object({ window: z.string(), app: z.string().optional() })
+    .object({
+      window: z.string(),
+      app: z.string().optional(),
+      pressesKeys: z.literal(true).optional(),
+    })
     .optional(),
   /** "settings", "chat", or the agent client that added it. */
   createdBy: z.string(),

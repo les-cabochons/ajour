@@ -661,4 +661,92 @@ describe("what a run reads (#1025)", () => {
       ),
     );
   });
+
+  it("presses keys in the app's window first: read and saved in one form, and a press it can't read is a field error (#1046)", async () => {
+    window.ajourDesktop = {
+      captureWindow: vi.fn(),
+      runtime: { platform: "win32" },
+    } as unknown as typeof window.ajourDesktop;
+    const capture = { window: "Calendar", app: "Outlook" };
+    kept = [task({ capture: { ...capture, keys: ["Ctrl+2"] } })];
+    await renderPage();
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Edit Daily commits" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Edit scheduled task",
+    });
+
+    const keys = within(dialog).getByLabelText(
+      "Keys to press first",
+    ) as HTMLInputElement;
+    expect(keys.value).toBe("Ctrl+2");
+    expect(
+      textOf(document.getElementById(keys.getAttribute("aria-describedby")!)),
+    ).toBe(
+      "Ajour presses these in the app's window before reading it, such as Ctrl+2 for Outlook's calendar.",
+    );
+
+    const save = within(dialog).getByRole("button", { name: "Save" });
+    for (const [typed, message] of [
+      [
+        "ctrl+3, enter",
+        "Ajour never presses Enter, Delete or Backspace, so no press can send or delete a message.",
+      ],
+      ["Cmd+2", "Cmd is a macOS key: use Ctrl."],
+      [
+        "Ctrl+Q+W",
+        `Ajour can't press "Ctrl+Q+W". Press a letter, a digit, F1–F12, an arrow, Home, End, Page Up, Page Down, Tab or Escape, with Ctrl, Alt or Shift.`,
+      ],
+      ["1 2 3 4 5 6", "At most 5 presses."],
+    ] as const) {
+      fireEvent.change(keys, { target: { value: typed } });
+      fireEvent.click(save);
+      await waitFor(() =>
+        expect(keys.getAttribute("aria-invalid")).toBe("true"),
+      );
+      expect(within(dialog).getByText(message)).toBeTruthy();
+      expect(keys.getAttribute("aria-describedby")).toContain(
+        within(dialog).getByText(message).id,
+      );
+      expect(document.activeElement).toBe(keys);
+    }
+    expect(api.updateScheduledTask).not.toHaveBeenCalled();
+
+    fireEvent.change(keys, { target: { value: "ctrl + 3  tab" } });
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(api.updateScheduledTask).toHaveBeenCalledWith(
+        "daily",
+        expect.objectContaining({
+          capture: { ...capture, keys: ["Ctrl+3", "Tab"] },
+        }),
+      ),
+    );
+  });
+
+  it("presses no key when the field is empty", async () => {
+    window.ajourDesktop = {
+      captureWindow: vi.fn(),
+      runtime: { platform: "darwin" },
+    } as unknown as typeof window.ajourDesktop;
+    const capture = { window: "Calendar", app: "Outlook" };
+    kept = [task({ capture: { ...capture, keys: ["Cmd+2"] } })];
+    await renderPage();
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Edit Daily commits" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Edit scheduled task",
+    });
+    const keys = within(dialog).getByLabelText("Keys to press first");
+    expect((keys as HTMLInputElement).value).toBe("Cmd+2");
+
+    fireEvent.change(keys, { target: { value: " " } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(api.updateScheduledTask).toHaveBeenCalledWith(
+        "daily",
+        expect.objectContaining({ capture }),
+      ),
+    );
+  });
 });

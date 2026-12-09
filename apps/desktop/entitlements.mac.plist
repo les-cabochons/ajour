@@ -5,5 +5,8 @@
     <!-- Modern Electron needs JIT, but not unsigned executable memory. -->
     <key>com.apple.security.cs.allow-jit</key>
     <true/>
+    <!-- A scheduled task presses its keys through System Events (#1046). -->
+    <key>com.apple.security.automation.apple-events</key>
+    <true/>
   </dict>
 </plist>

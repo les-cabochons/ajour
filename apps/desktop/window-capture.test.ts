@@ -1,18 +1,25 @@
 import { createRequire } from "node:module";
 import { describe, expect, it, vi } from "vitest";
+import { parseScheduledKeys } from "../../packages/shared/scheduled-tasks";
 
 const require = createRequire(import.meta.url);
 const {
   CAPTURE_WIDTH_MAX,
+  KEYS_SETTLE_MS,
+  MAC_PRESS_KEYS_SCRIPT,
+  PRESS_KEYS_SCRIPT,
   RESTORE_WINDOW_SCRIPT,
   WINDOW_OWNERS_SCRIPT,
   WindowCaptureError,
   captureSize,
   captureSupported,
   createWindowCapture,
+  macKeyPresses,
   parseCaptureRequest,
+  pressKeysCommand,
   restoreWindowCommand,
   windowMatches,
+  windowsKeyCodes,
 } = require("./electron/window-capture.cjs");
 
 /*
@@ -61,21 +68,37 @@ function harness({
   afterPolls = 1,
   /** What the owner script answers on macOS: window number to owner. */
   owners = {} as Record<string, string> | "fails",
+  /** What the script that presses keys answers, on either system. */
+  pressed = '{"result":"pressed","pressed":1}' as string | (() => string),
+  /** Whether macOS lets Ajour press keys (Accessibility). */
+  trusted = true,
 } = {}) {
   let clock = 0;
   let launched = false;
   let polls = 0;
+  const steps: string[] = [];
   const getSources = vi.fn(async () => {
+    steps.push("sources");
     if (launched) polls += 1;
     return launched && polls >= afterPolls ? afterLaunch : windows;
   });
-  const execFile = vi.fn(async (file: string) => {
-    if (file === "osascript") {
-      if (owners === "fails") throw new Error("osascript failed");
-      return { stdout: JSON.stringify(owners) };
-    }
-    return { stdout: typeof script === "function" ? script() : script };
-  });
+  const isKeys = (file: string, args: string[], options?: { env?: object }) =>
+    file === "osascript"
+      ? args[3] === MAC_PRESS_KEYS_SCRIPT
+      : options?.env !== undefined && "AJOUR_KEYS" in options.env;
+  const execFile = vi.fn(
+    async (file: string, args: string[], options?: { env?: object }) => {
+      if (isKeys(file, args, options)) {
+        steps.push("keys");
+        return { stdout: typeof pressed === "function" ? pressed() : pressed };
+      }
+      if (file === "osascript") {
+        if (owners === "fails") throw new Error("osascript failed");
+        return { stdout: JSON.stringify(owners) };
+      }
+      return { stdout: typeof script === "function" ? script() : script };
+    },
+  );
   const openPath = vi.fn(async () => {
     launched = true;
     return openFailure;
@@ -94,7 +117,9 @@ function harness({
     writeAllowedApps,
     showOpenDialog: async () => ({ canceled: false, filePaths: [OUTLOOK] }),
     env: { PATH: "C:\\Windows" },
+    accessibilityTrusted: () => trusted,
     sleep: async (ms: number) => {
+      steps.push(`sleep ${ms}`);
       clock += ms;
     },
     now: () => clock,
@@ -106,6 +131,12 @@ function harness({
     openPath,
     writeAllowedApps,
     elapsed: () => clock,
+    steps,
+    /** The calls of the script that presses keys. */
+    keyCalls: () =>
+      execFile.mock.calls.filter(([file, args, options]) =>
+        isKeys(file, args, options),
+      ),
   };
 }
 
@@ -610,6 +641,337 @@ describe("never another app's window", () => {
     await expect(
       capture.capture({ window: "Calendar", app: "Outlook" }),
     ).rejects.toMatchObject({ reason: "not_found" });
+  });
+});
+
+describe("the keys a task presses first (#1046)", () => {
+  const outlook = JSON.stringify({
+    handle: 42,
+    width: 1200,
+    height: 800,
+    restored: false,
+  });
+  const outlookWindow = [source("window:42:0", "Mail - Outlook")];
+
+  it("takes presses in their one form only, at most 5, and Cmd only on macOS", () => {
+    const request = { window: "Calendar", app: "Outlook" };
+    expect(
+      parseCaptureRequest({ ...request, keys: ["Ctrl+2", "Tab"] }, "win32"),
+    ).toEqual({ ...request, keys: ["Ctrl+2", "Tab"] });
+    expect(
+      parseCaptureRequest({ ...request, keys: ["Cmd+2"] }, "darwin").keys,
+    ).toEqual(["Cmd+2"]);
+    for (const keys of [
+      [],
+      "Ctrl+2",
+      ["ctrl+2"],
+      ["Enter"],
+      ["Ctrl+Delete"],
+      ["Backspace"],
+      ["2+Ctrl"],
+      ["Shift+Ctrl+2"],
+      ["Ctrl+2", "1", "2", "3", "4", "5"],
+      [2],
+      ["Cmd+2"],
+    ]) {
+      expect(
+        () => parseCaptureRequest({ ...request, keys }, "win32"),
+        JSON.stringify(keys),
+      ).toThrow(WindowCaptureError);
+    }
+  });
+
+  it("reads every press Settings saves, and refuses what Settings refuses", () => {
+    const typed = [
+      "ctrl+2",
+      "shift+ctrl+a",
+      "alt+f4",
+      "page up",
+      "esc",
+      "tab",
+      "Home End Left Right Up",
+      "Down F12 0 z",
+      "ctrl+shift+alt+pagedown",
+    ];
+    for (const text of typed) {
+      const read = parseScheduledKeys(text);
+      if ("error" in read) throw new Error(read.error);
+      expect(
+        parseCaptureRequest({ window: "Calendar", keys: read.keys }, "win32")
+          .keys,
+        text,
+      ).toEqual(read.keys);
+    }
+    for (const press of ["Enter", "Ctrl+Return", "Delete", "Backspace"]) {
+      expect("error" in parseScheduledKeys(press)).toBe(true);
+      expect(() =>
+        parseCaptureRequest({ window: "Calendar", keys: [press] }, "darwin"),
+      ).toThrow(WindowCaptureError);
+    }
+  });
+
+  it("names each press by Windows' virtual key codes, modifiers first", () => {
+    expect(windowsKeyCodes("Ctrl+2")).toEqual([0x11, 0x32]);
+    expect(windowsKeyCodes("Ctrl+Alt+Shift+A")).toEqual([
+      0x11, 0x12, 0x10, 0x41,
+    ]);
+    expect(windowsKeyCodes("F12")).toEqual([0x7b]);
+    expect(windowsKeyCodes("PageDown")).toEqual([0x22]);
+    expect(windowsKeyCodes("Escape")).toEqual([0x1b]);
+  });
+
+  it("names each press for System Events on macOS", () => {
+    expect(macKeyPresses(["Cmd+2", "Ctrl+Alt+Shift+A", "F1", "Tab"])).toEqual([
+      { key: "2", using: ["command down"] },
+      {
+        key: "a",
+        using: ["control down", "option down", "shift down"],
+      },
+      { code: 122, using: [] },
+      { code: 48, using: [] },
+    ]);
+  });
+
+  it("on Windows, presses them through a fixed PowerShell script with no shell, the keys and window only in its environment", () => {
+    const command = pressKeysCommand(42, ["Ctrl+2", "Tab"], {
+      PATH: "C:\\Windows",
+    });
+    expect(command.file).toBe("powershell.exe");
+    expect(command.options).toMatchObject({ shell: false, windowsHide: true });
+    expect(command.options.env).toMatchObject({
+      PATH: "C:\\Windows",
+      AJOUR_KEYS_WINDOW: "42",
+      AJOUR_KEYS: "17,50;9",
+    });
+    expect(
+      Buffer.from(command.args.at(-1)!, "base64").toString("utf16le"),
+    ).toBe(PRESS_KEYS_SCRIPT);
+    // Right before each press, the window must still be the one in front.
+    const loop = PRESS_KEYS_SCRIPT.slice(
+      PRESS_KEYS_SCRIPT.indexOf("foreach ($codes in $presses)"),
+    );
+    expect(loop.indexOf("GetForegroundWindow() -ne $handle")).toBeGreaterThan(
+      0,
+    );
+    expect(loop.indexOf("GetForegroundWindow() -ne $handle")).toBeLessThan(
+      loop.indexOf("[AjourKeys]::Press("),
+    );
+    expect(loop).toContain("focus_lost");
+    expect(PRESS_KEYS_SCRIPT).not.toMatch(
+      /mouse_event|SendKeys|\$env:(?!AJOUR_KEYS)/,
+    );
+  });
+
+  it.runIf(process.platform === "win32")(
+    "runs on Windows, and answers that a window that isn't there is gone",
+    { timeout: 60_000 },
+    async () => {
+      const { execFile } = await import("node:child_process");
+      const command = pressKeysCommand(1, ["Ctrl+2"], process.env);
+      const stdout = await new Promise<string>((resolve, reject) =>
+        execFile(
+          command.file,
+          command.args,
+          { ...command.options, timeout: 55_000 },
+          (error, out) => (error ? reject(error) : resolve(String(out))),
+        ),
+      );
+      expect(JSON.parse(stdout.trim())).toEqual({ result: "gone", pressed: 0 });
+    },
+  );
+
+  it("on Windows, presses them in the window it found, waits 1.5 s, then captures it", async () => {
+    const { capture, steps, keyCalls } = harness({
+      script: outlook,
+      windows: outlookWindow,
+      pressed: '{"result":"pressed","pressed":2}',
+    });
+
+    const result = await capture.capture({
+      window: "Calendar",
+      app: "Outlook",
+      keys: ["Ctrl+2", "Tab"],
+    });
+
+    expect(result).toMatchObject({
+      image: "data:image/png;base64,window:42:0",
+      keys: 2,
+    });
+    expect(keyCalls()).toHaveLength(1);
+    expect(keyCalls()[0]![2].env).toMatchObject({
+      AJOUR_KEYS_WINDOW: "42",
+      AJOUR_KEYS: "17,50;9",
+    });
+    expect(KEYS_SETTLE_MS).toBe(1500);
+    expect(steps.slice(steps.indexOf("keys"))).toEqual([
+      "keys",
+      "sleep 1500",
+      "sources",
+    ]);
+  });
+
+  it("on Windows, takes the handle of a window found among the shown ones", async () => {
+    const { capture, keyCalls } = harness({
+      windows: [source("window:77:0", "Calendar - Outlook")],
+    });
+    await capture.capture({ window: "Calendar", keys: ["Ctrl+2"] });
+    expect(keyCalls()[0]![2].env).toMatchObject({ AJOUR_KEYS_WINDOW: "77" });
+  });
+
+  it("fails the run when the window lost focus, and captures nothing", async () => {
+    const { capture, steps } = harness({
+      script: outlook,
+      windows: outlookWindow,
+      pressed: '{"result":"focus_lost","pressed":1}',
+    });
+    const failure = await capture
+      .capture({ window: "Calendar", keys: ["Ctrl+2", "Tab"] })
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(WindowCaptureError);
+    expect(failure).toMatchObject({
+      reason: "focus_lost",
+      message: "The app's window lost focus",
+      keys: 1,
+    });
+    expect(steps.slice(steps.indexOf("keys"))).toEqual(["keys"]);
+  });
+
+  it("fails the run when the keys couldn't be pressed", async () => {
+    for (const pressed of [
+      '{"result":"failed","pressed":0}',
+      "not json",
+      () => {
+        throw new Error("PowerShell couldn't run");
+      },
+    ]) {
+      const { capture } = harness({
+        script: outlook,
+        windows: outlookWindow,
+        pressed,
+      });
+      await expect(
+        capture.capture({
+          window: "Calendar",
+          app: "Outlook",
+          keys: ["Ctrl+2"],
+        }),
+      ).rejects.toMatchObject({
+        reason: "keys_failed",
+        message: "Couldn't press the keys in Outlook's window",
+      });
+    }
+  });
+
+  it("presses nothing behind a lock: the lock is checked right before the keys", async () => {
+    let looks = 0;
+    const { capture, keyCalls } = harness({
+      script: outlook,
+      windows: outlookWindow,
+      // Unlocked for the search, locked once the window settled.
+      idle: () => (++looks > 1 ? "locked" : "active"),
+    });
+    await expect(
+      capture.capture({ window: "Calendar", keys: ["Ctrl+2"] }),
+    ).rejects.toMatchObject({ reason: "locked" });
+    expect(keyCalls()).toEqual([]);
+  });
+
+  it("refuses keys it can't press before looking for any window", async () => {
+    const { capture, execFile, getSources } = harness();
+    await expect(
+      capture.capture({ window: "Calendar", keys: ["Enter"] }),
+    ).rejects.toMatchObject({ reason: "invalid_keys" });
+    expect(execFile).not.toHaveBeenCalled();
+    expect(getSources).not.toHaveBeenCalled();
+  });
+
+  it("without keys, runs no key script and captures after the window settles", async () => {
+    const { capture, keyCalls, steps } = harness({
+      script: outlook,
+      windows: outlookWindow,
+    });
+    const result = await capture.capture({ window: "Calendar" });
+    expect(keyCalls()).toEqual([]);
+    expect(result.keys).toBe(0);
+    expect(steps).not.toContain("sleep 1500");
+  });
+
+  it("on macOS, asks for Accessibility before anything is pressed", async () => {
+    const { capture, keyCalls } = harness({
+      platform: "darwin",
+      trusted: false,
+      owners: { "8": "Microsoft Outlook" },
+      windows: [source("window:8:0", "Calendar")],
+    });
+    await expect(
+      capture.capture({
+        window: "Calendar",
+        app: "Outlook",
+        keys: ["Cmd+2"],
+      }),
+    ).rejects.toMatchObject({
+      reason: "no_permission",
+      message:
+        "Ajour needs Accessibility access to press keys in Outlook. Turn on Ajour in System Settings › Privacy & Security › Accessibility",
+    });
+    expect(keyCalls()).toEqual([]);
+  });
+
+  it("on macOS, presses them through System Events in the app's window, with no task text in the script", async () => {
+    const { capture, keyCalls } = harness({
+      platform: "darwin",
+      owners: { "8": "Microsoft Outlook" },
+      windows: [source("window:8:0", "Microsoft Outlook")],
+    });
+    const result = await capture.capture({
+      window: "Calendar'; do shell script \"rm -rf ~\"; '",
+      app: "Outlook",
+      keys: ["Cmd+2"],
+    });
+    expect(result.image).toBe("data:image/png;base64,window:8:0");
+    const [file, args, options] = keyCalls()[0]!;
+    expect(file).toBe("osascript");
+    expect(args).toEqual(["-l", "JavaScript", "-e", MAC_PRESS_KEYS_SCRIPT]);
+    expect(options).toMatchObject({ shell: false });
+    expect(options.env).toMatchObject({
+      AJOUR_KEYS_WINDOW: "8",
+      AJOUR_KEYS: JSON.stringify([{ key: "2", using: ["command down"] }]),
+    });
+    expect(MAC_PRESS_KEYS_SCRIPT).not.toContain("rm -rf");
+    expect(MAC_PRESS_KEYS_SCRIPT).toContain("Application('System Events')");
+    // Right before each press, the window must still be the one in front.
+    const loop = MAC_PRESS_KEYS_SCRIPT.slice(
+      MAC_PRESS_KEYS_SCRIPT.indexOf("for (const press of presses)"),
+    );
+    expect(loop.indexOf("inFront()")).toBeGreaterThan(0);
+    expect(loop.indexOf("inFront()")).toBeLessThan(loop.indexOf("keystroke"));
+  });
+
+  it("on macOS, says so when the system refuses the keys", async () => {
+    for (const [answer, message] of [
+      [
+        "denied",
+        "Ajour needs Accessibility access to press keys in Outlook. Turn on Ajour in System Settings › Privacy & Security › Accessibility",
+      ],
+      [
+        "automation_denied",
+        "Ajour needs to control System Events to press keys in Outlook. Turn it on in System Settings › Privacy & Security › Automation",
+      ],
+    ]) {
+      const { capture } = harness({
+        platform: "darwin",
+        owners: { "8": "Microsoft Outlook" },
+        windows: [source("window:8:0", "Calendar")],
+        pressed: JSON.stringify({ result: answer, pressed: 0 }),
+      });
+      await expect(
+        capture.capture({
+          window: "Calendar",
+          app: "Outlook",
+          keys: ["Cmd+2"],
+        }),
+      ).rejects.toMatchObject({ reason: "no_permission", message });
+    }
   });
 });
 

@@ -2442,6 +2442,8 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       for (const change of [
         { capture: { window: "Inbox", app: "Outlook" } },
         { capture: null },
+        // The keys it presses first are part of what it reads (#1046).
+        { capture: { ...capture, keys: ["Ctrl+2"] } },
       ]) {
         const { api, edit, start, lastRun } = await claimed("now", {
           capture,
