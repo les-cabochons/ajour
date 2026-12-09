@@ -118,6 +118,7 @@ interface RunnerStorage {
   revokeMcpClient(clientId: string): Promise<boolean>;
   admitScheduledStart(
     start: ScheduledStart,
+    message: string,
   ): Promise<ScheduledStartRefusal | undefined>;
 }
 

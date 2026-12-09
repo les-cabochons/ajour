@@ -2325,7 +2325,8 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         storage.rebindMcpClient(clientId, binding),
       revokeMcpClient: (clientId) =>
         storage.revokeMcpClient(clientId, Date.now()),
-      admitScheduledStart: (start) => storage.admitScheduledStart(start),
+      admitScheduledStart: (start, message) =>
+        storage.admitScheduledStart(start, message),
     },
     sessions: agentSessions,
     plugins: {

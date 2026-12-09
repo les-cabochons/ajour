@@ -247,8 +247,9 @@ const STOP_NOTES: Record<Exclude<ScheduledStartRefusal, "gone">, string> = {
 /**
  * Whether the run a window claimed may start its chat's turn: the task
  * still exists, is on (unless Run now), still has the `activeFrom` the claim
- * read (unless Run now), and the claimed occurrence is still the one its
- * last run records as going. A refusal is final: it also ends that run as
+ * read (unless Run now), its prompt is still the message the window sends
+ * (Run now too), and the claimed occurrence is still the one its last run
+ * records as going. A refusal is final: it also ends that run as
  * stopped, so the task never stays "Running". The window asks on every try,
  * in one step with the admission, so an edit made while its claim was on
  * the way is never overtaken by the old prompt.
@@ -256,6 +257,7 @@ const STOP_NOTES: Record<Exclude<ScheduledStartRefusal, "gone">, string> = {
 export function checkScheduledStart(
   tasks: readonly ScheduledTask[],
   start: ScheduledStart,
+  message: string,
 ):
   | { refusal?: undefined }
   | { refusal: ScheduledStartRefusal; tasks: ScheduledTask[] } {
@@ -267,6 +269,7 @@ export function checkScheduledStart(
     Date.parse(run.occurrence) === Date.parse(start.occurrence);
   let refusal: ScheduledStartRefusal | undefined;
   if (!goes) refusal = "changed";
+  else if (task.prompt.trim() !== message.trim()) refusal = "changed";
   else if (start.kind === "scheduled") {
     if (!task.enabled) refusal = "disabled";
     else if (start.activeFrom !== task.activeFrom) refusal = "changed";

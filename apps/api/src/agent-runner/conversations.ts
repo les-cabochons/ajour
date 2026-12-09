@@ -117,6 +117,7 @@ export interface AgentConversationsOptions {
     /** Whether a scheduled run's claim still holds; the reason when not. */
     admitScheduledStart(
       start: ScheduledStart,
+      message: string,
     ): Promise<ScheduledStartRefusal | undefined>;
   };
   adapters: AgentCliAdapter[];
@@ -468,6 +469,7 @@ export class AgentConversations {
     if (request.task === "timesheet.chat" && request.scheduled) {
       const refusal = await this.options.storage.admitScheduledStart(
         request.scheduled,
+        request.message,
       );
       if (refusal) {
         throw new AgentRunError(SCHEDULED_REFUSALS[refusal], 409, refusal);

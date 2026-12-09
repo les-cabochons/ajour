@@ -2367,12 +2367,18 @@ export class AppApiStorage {
    */
   async admitScheduledStart(
     start: ScheduledStart,
+    message: string,
   ): Promise<ScheduledStartRefusal | undefined> {
     await this.mutationQueue;
     const state = await this.readState();
-    if (!checkScheduledStart(state.scheduledTasks, start).refusal) return;
+    if (!checkScheduledStart(state.scheduledTasks, start, message).refusal)
+      return;
     return this.mutate((current) => {
-      const checked = checkScheduledStart(current.scheduledTasks, start);
+      const checked = checkScheduledStart(
+        current.scheduledTasks,
+        start,
+        message,
+      );
       return {
         nextState: checked.refusal
           ? { ...current, scheduledTasks: checked.tasks }

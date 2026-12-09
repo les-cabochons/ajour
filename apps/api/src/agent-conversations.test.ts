@@ -2341,6 +2341,7 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       const start = () =>
         api.chat("scheduled-1", {
           whenIdle: true,
+          message: TASK.prompt,
           scheduled: {
             taskId: task.id,
             occurrence,
@@ -2405,6 +2406,20 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       );
     });
 
+    it("refuses for good a start whose prompt was edited after its claim, Run now too", async () => {
+      for (const kind of ["scheduled", "now"] as const) {
+        const { api, edit, start, lastRun } = await claimed(kind);
+        await edit({ prompt: "Only summarize. Do not write entries." });
+
+        const refused = await start();
+
+        expect(refused.status).toBe(409);
+        expect(refused.body.reason).toBe("changed");
+        expect(await lastRun()).toMatchObject({ outcome: "stopped" });
+        expect(await api.launches()).toHaveLength(0);
+      }
+    });
+
     it("takes Run now's start of a task that is off", async () => {
       const { api, edit, start } = await claimed("now");
       await edit({ enabled: false });
@@ -2447,7 +2462,11 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       };
       const users = (await api.chat("chat-1")).body;
 
-      const busy = await api.chat("scheduled-1", { whenIdle: true, scheduled });
+      const busy = await api.chat("scheduled-1", {
+        whenIdle: true,
+        message: TASK.prompt,
+        scheduled,
+      });
       expect(busy.status).toBe(409);
       expect(busy.body.reason).toBeUndefined();
 
@@ -2456,6 +2475,7 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       });
       const refused = await api.chat("scheduled-1", {
         whenIdle: true,
+        message: TASK.prompt,
         scheduled,
       });
       expect(refused.body.reason).toBe("disabled");
