@@ -236,7 +236,7 @@ it("opens Ajour's Chrome window to sign in, only when Ajour owns the browser", a
   const fetch = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith("/api/agents/browser/open"))
-      return Response.json({ shown: "launched" });
+      return Response.json({ started: true });
     if (url.endsWith("/api/deck/consents"))
       return Response.json({ consents: [] });
     if (url.endsWith("/api/deck/clones")) return Response.json({ clones: [] });

@@ -1,23 +1,25 @@
-import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AjourEvent } from "../../../packages/wide-events/catalog.ts";
 import { createRecordingSink } from "../../../packages/wide-events/sinks.ts";
+import { AjourChrome } from "./agent-runner/ajour-chrome.ts";
 import {
-  AjourChrome,
-  type ChromeContext,
-} from "./agent-runner/ajour-chrome.ts";
+  loadPlaywrightMcp,
+  type BrowserPageOwner,
+} from "./agent-runner/playwright-mcp.ts";
 import { BROWSER_MCP_PATH, BrowserMcp } from "./browser-mcp.ts";
 import { createApiEvents } from "./events.ts";
 import { createMcpClient } from "./mcp-clients.ts";
 import { serveWithEvent } from "./routes.ts";
 import { AppApiStorage } from "./storage.ts";
+import { currentTab, FakeChrome } from "./test-support/fake-chrome.ts";
 import { apiRequest, startLocalApi } from "./test-support/local-api.ts";
 
 /**
@@ -27,48 +29,30 @@ import { apiRequest, startLocalApi } from "./test-support/local-api.ts";
  * one Chrome.
  */
 
-/**
- * Chrome as Playwright's persistent context gives it. It starts with no
- * page, so Playwright's tools find none to read; Settings' button opens one.
- */
-class FakeChrome extends EventEmitter implements ChromeContext {
-  closed = false;
-  readonly openPages: (EventEmitter & {
-    bringToFront(): Promise<void>;
-    isClosed(): boolean;
-  })[] = [];
-  pages() {
-    return this.openPages;
-  }
-  async newPage() {
-    const page = Object.assign(new EventEmitter(), {
-      bringToFront: async () => undefined,
-      isClosed: () => false,
-    });
-    this.openPages.push(page);
-    return page;
-  }
-  browser() {
-    return null;
-  }
-  async close() {
-    this.closed = true;
-    this.emit("close");
-  }
-}
-
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function setup() {
+async function setup(
+  options: {
+    /** Runs before the request's body is read. */
+    beforeBody?: () => Promise<void>;
+    /** Runs before Playwright MCP's server for a session is made. */
+    beforeConnection?: () => Promise<void>;
+    /** Fills the temp root before the endpoint starts. */
+    leftovers?: (tempRoot: string) => Promise<void>;
+    /** The temp root is gone. */
+    noTempRoot?: boolean;
+  } = {},
+) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ajour-browser-mcp-"));
   cleanups.push(() =>
     rm(root, { recursive: true, force: true, maxRetries: 5 }),
   );
   const tempRoot = path.join(root, "temp");
-  await mkdir(tempRoot);
+  if (!options.noTempRoot) await mkdir(tempRoot);
+  await options.leftovers?.(tempRoot);
   const storage = new AppApiStorage(path.join(root, "state.json"));
   const sink = createRecordingSink<AjourEvent>();
   const events = createApiEvents({ sink, userDataPath: root });
@@ -86,9 +70,11 @@ async function setup() {
   const driving = new Set<string>();
   const browser = new BrowserMcp({
     chrome,
+    events,
     storage,
     drives: (clientId) => driving.has(clientId),
     readBody: async (request) => {
+      await options.beforeBody?.();
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk as Buffer);
       return chunks.length === 0
@@ -96,6 +82,12 @@ async function setup() {
         : JSON.parse(Buffer.concat(chunks).toString("utf8"));
     },
     tempRoot,
+    playwright: () => ({
+      createConnection: async (config, context) => {
+        await options.beforeConnection?.();
+        return loadPlaywrightMcp().createConnection(config, context);
+      },
+    }),
   });
   const server: Server = createServer((request, response) => {
     void serveWithEvent(
@@ -136,6 +128,33 @@ async function setup() {
     return { id: created.client.id, token: created.token };
   }
 
+  /**
+   * A client Ajour allowed the browser and that holds the agent slot now,
+   * as a run's or a chat's turn's.
+   */
+  async function driver(name: string, owner: BrowserPageOwner) {
+    const created = await agentClient(name);
+    browser.allow(created.id, owner);
+    driving.add(created.id);
+    return created;
+  }
+
+  /** The tab a session's `browser_tabs` list marks current, by its address. */
+  async function listTabs(client: Client): Promise<string | undefined> {
+    const result = await client.callTool({
+      name: "browser_tabs",
+      arguments: { action: "list" },
+    });
+    expect(result.isError).toBeFalsy();
+    const [content] = result.content as { type: string; text: string }[];
+    return currentTab(content!.text);
+  }
+
+  const sessionFolders = async () =>
+    (await readdir(tempRoot)).filter((name) =>
+      name.startsWith("ajour-browser-"),
+    );
+
   /** One raw request, as an agent or another local process sends it. */
   async function post(
     body: unknown,
@@ -164,6 +183,9 @@ async function setup() {
     tempRoot,
     connect,
     agentClient,
+    driver,
+    listTabs,
+    sessionFolders,
     post,
     requestEvents,
     sink,
@@ -212,7 +234,7 @@ describe("/mcp/browser", () => {
   it("refuses a web page's request, whatever its token", async () => {
     const api = await setup();
     const run = await api.agentClient("Workday run");
-    api.browser.allow(run.id);
+    api.browser.allow(run.id, { run: "r-1" });
     const response = await api.post(INITIALIZE, {
       Authorization: `Bearer ${run.token}`,
       Origin: "https://evil.example",
@@ -224,7 +246,7 @@ describe("/mcp/browser", () => {
   it("serves Playwright's tools to an allowed client, and its first tool call starts Chrome", async () => {
     const api = await setup();
     const run = await api.agentClient("Workday run");
-    api.browser.allow(run.id);
+    api.browser.allow(run.id, { run: "r-1" });
     api.driving.add(run.id);
     const { client } = await api.connect(run.token);
 
@@ -258,7 +280,7 @@ describe("/mcp/browser", () => {
   it("refuses a client after its token was revoked, even in its open session", async () => {
     const api = await setup();
     const chat = await api.agentClient("Timesheet chat");
-    api.browser.allow(chat.id);
+    api.browser.allow(chat.id, { chat: "timesheet:browser-1" });
     const { client } = await api.connect(chat.token);
     await client.listTools();
 
@@ -274,7 +296,7 @@ describe("/mcp/browser", () => {
   it("closes a client's sessions once Ajour takes the browser back, and refuses its next request", async () => {
     const api = await setup();
     const chat = await api.agentClient("Timesheet chat");
-    api.browser.allow(chat.id);
+    api.browser.allow(chat.id, { chat: "timesheet:browser-1" });
     const { client } = await api.connect(chat.token);
     await client.listTools();
 
@@ -294,8 +316,8 @@ describe("/mcp/browser", () => {
     const api = await setup();
     const run = await api.agentClient("Workday run");
     const chat = await api.agentClient("Timesheet chat");
-    api.browser.allow(run.id);
-    api.browser.allow(chat.id);
+    api.browser.allow(run.id, { run: "r-1" });
+    api.browser.allow(chat.id, { chat: "timesheet:browser-1" });
     const { transport } = await api.connect(run.token);
     const response = await api.post(
       { jsonrpc: "2.0", id: 2, method: "tools/list" },
@@ -312,8 +334,8 @@ describe("/mcp/browser", () => {
     const api = await setup();
     const run = await api.agentClient("Workday run");
     const chat = await api.agentClient("Timesheet chat");
-    api.browser.allow(run.id);
-    api.browser.allow(chat.id);
+    api.browser.allow(run.id, { run: "r-1" });
+    api.browser.allow(chat.id, { chat: "timesheet:browser-1" });
     const runAgent = await api.connect(run.token);
     const chatAgent = await api.connect(chat.token);
 
@@ -346,7 +368,7 @@ describe("/mcp/browser", () => {
   it("keeps Chrome open when a client's session ends, so the next process finds it as it was", async () => {
     const api = await setup();
     const chat = await api.agentClient("Codex chat");
-    api.browser.allow(chat.id);
+    api.browser.allow(chat.id, { chat: "timesheet:browser-1" });
     api.driving.add(chat.id);
     // Codex starts one process per turn: each opens its own session.
     for (let turn = 0; turn < 2; turn += 1) {
@@ -361,6 +383,174 @@ describe("/mcp/browser", () => {
     expect(api.launched).toHaveLength(1);
     expect(api.launched[0]!.closed).toBe(false);
     expect(api.chrome.isOpen()).toBe(true);
+  });
+});
+
+describe("/mcp/browser's sweep of an earlier Ajour's session folders", () => {
+  it("removes the folders whose Ajour is gone, keeps a running one's, and counts them", async () => {
+    // A process that ended: the Ajour that crashed.
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+    const api = await setup({
+      leftovers: async (tempRoot) => {
+        for (const [name, pid] of [
+          ["ajour-browser-crashed", gone],
+          ["ajour-browser-running", process.pid],
+        ] as const) {
+          await mkdir(path.join(tempRoot, name));
+          await writeFile(path.join(tempRoot, name, "ajour.pid"), String(pid));
+        }
+      },
+    });
+    await vi.waitFor(() =>
+      expect(
+        api.sink.events.find((event) => event.name === "browser_mcp.sweep"),
+      ).toMatchObject({
+        outcome: "ok",
+        kind: "job",
+        browser_mcp: { removed_folder_count: 1 },
+      }),
+    );
+    expect(await api.sessionFolders()).toEqual(["ajour-browser-running"]);
+  });
+
+  it("records a sweep that failed, without the folder's path", async () => {
+    const api = await setup({ noTempRoot: true });
+    await vi.waitFor(() =>
+      expect(
+        api.sink.events.find((event) => event.name === "browser_mcp.sweep"),
+      ).toMatchObject({
+        outcome: "error",
+        error: { code: "ENOENT" },
+        browser_mcp: { removed_folder_count: 0 },
+      }),
+    );
+    expect(
+      JSON.stringify(
+        api.sink.events.find((event) => event.name === "browser_mcp.sweep"),
+      ),
+    ).not.toContain("ajour-browser-mcp-");
+  });
+});
+
+/** A promise the test resolves, and one that says the code reached it. */
+function gate() {
+  let open!: () => void;
+  let reached!: () => void;
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  const arrived = new Promise<void>((resolve) => (reached = resolve));
+  return {
+    open,
+    arrived,
+    wait: async () => {
+      reached();
+      await opened;
+    },
+  };
+}
+
+describe("/mcp/browser when Ajour takes the browser back meanwhile", () => {
+  it("refuses an initialize whose body came in after the withdraw, and opens no session", async () => {
+    const body = gate();
+    const api = await setup({ beforeBody: body.wait });
+    const chat = await api.driver("Timesheet chat", {
+      chat: "timesheet:browser-1",
+    });
+    const response = api.post(INITIALIZE, {
+      Authorization: `Bearer ${chat.token}`,
+    });
+    await body.arrived;
+    await api.browser.withdraw(chat.id);
+    body.open();
+
+    expect((await response).status).toBe(403);
+    expect(api.requestEvents().at(-1)!.outcome_reason).toBe(
+      "browser_not_allowed",
+    );
+    expect(await api.sessionFolders()).toEqual([]);
+  });
+
+  it("drops a session that was opening when the withdraw came", async () => {
+    const connection = gate();
+    const api = await setup({ beforeConnection: connection.wait });
+    const chat = await api.driver("Timesheet chat", {
+      chat: "timesheet:browser-1",
+    });
+    const response = api.post(INITIALIZE, {
+      Authorization: `Bearer ${chat.token}`,
+    });
+    await connection.arrived;
+    await api.browser.withdraw(chat.id);
+    connection.open();
+
+    expect((await response).status).toBe(403);
+    expect(api.requestEvents().at(-1)!.outcome_reason).toBe(
+      "browser_not_allowed",
+    );
+    expect(await api.sessionFolders()).toEqual([]);
+  });
+});
+
+describe("/mcp/browser continues on the owner's page (#1048)", () => {
+  it("brings a chat back to the page it signed in on, after a plugin run used its own tab", async () => {
+    const api = await setup();
+    // The user opened Ajour's Chrome from Settings: its first tab is theirs.
+    await api.chrome.open();
+    api.launched[0]!.openPages[0]!.address = "https://start.example/";
+    const owner = { chat: "timesheet:browser-1" };
+    const first = await api.driver("Timesheet chat", owner);
+    const chatAgent = await api.connect(first.token);
+    expect(await api.listTabs(chatAgent.client)).toBe("about:blank");
+    // The agent opened the sign-in page, and the user signs in there.
+    const signIn = api.launched[0]!.openPages[1]!;
+    signIn.address = "https://login.example/";
+    await api.browser.withdraw(first.id);
+    api.driving.clear();
+
+    // A plugin run, meanwhile, gets a tab of its own.
+    const run = await api.driver("Workday run", { run: "r-1" });
+    const runAgent = await api.connect(run.token);
+    const runTab = await api.listTabs(runAgent.client);
+    expect(runTab).toBe("about:blank");
+    expect(api.launched[0]!.openPages).toHaveLength(3);
+    api.launched[0]!.openPages[2]!.address = "https://workday.example/";
+    await api.browser.withdraw(run.id);
+    api.driving.clear();
+
+    // The chat answers again, with a new client after it was reopened.
+    const next = await api.driver("Timesheet chat", owner);
+    const nextAgent = await api.connect(next.token);
+    expect(await api.listTabs(nextAgent.client)).toBe("https://login.example/");
+    expect(api.launched).toHaveLength(1);
+  });
+
+  it("starts a new session on the tab its owner selected last, with several tabs open", async () => {
+    const api = await setup();
+    const owner = { chat: "timesheet:browser-1" };
+    const chat = await api.driver("Timesheet chat", owner);
+    const first = await api.connect(chat.token);
+    await api.listTabs(first.client);
+    const chrome = api.launched[0]!;
+    chrome.openPages[0]!.address = "https://mail.example/";
+    await first.client.callTool({
+      name: "browser_tabs",
+      arguments: { action: "new" },
+    });
+    await first.client.callTool({
+      name: "browser_tabs",
+      arguments: { action: "new" },
+    });
+    chrome.openPages[1]!.address = "https://calendar.example/";
+    chrome.openPages[2]!.address = "https://intranet.example/";
+    const selected = await first.client.callTool({
+      name: "browser_tabs",
+      arguments: { action: "select", index: 1 },
+    });
+    expect(selected.isError).toBeFalsy();
+
+    // Codex starts a process per turn: a new session for the same client.
+    await first.transport.terminateSession();
+    const second = await api.connect(chat.token);
+    expect(await api.listTabs(second.client)).toBe("https://calendar.example/");
   });
 });
 
@@ -416,13 +606,13 @@ describe("Ajour's Chrome window in the local API", () => {
       browserMode: "ajour-chrome",
     });
     const first = await apiRequest(api.baseUrl, "/api/agents/browser/open", {});
-    expect(first).toEqual({ status: 200, body: { shown: "launched" } });
+    expect(first).toEqual({ status: 200, body: { started: true } });
     const again = await apiRequest(api.baseUrl, "/api/agents/browser/open", {});
-    expect(again).toEqual({ status: 200, body: { shown: "shown" } });
+    expect(again).toEqual({ status: 200, body: { started: false } });
     expect(api.launched).toHaveLength(1);
     expect(api.routeEvents("agent_browser.open").at(-1)).toMatchObject({
       outcome: "ok",
-      agent_browser: { shown: "shown" },
+      agent_browser: { started: false },
       http: { route: "/api/agents/browser/open" },
     });
 

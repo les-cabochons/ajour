@@ -358,7 +358,7 @@ const IMAGE_EXTENSIONS: Readonly<Record<string, string>> = {
 
 /** Why a turn with images is refused on an agent that can't read them. */
 export function noImagesMessage(label: string) {
-  return `${label} can't read images. Pick another agent in Settings > Agents, or send the message without the image.`;
+  return `${label} can't read images. Pick another agent in Settings › Agents, or send the message without the image.`;
 }
 
 /** A timesheet chat conversation's key, which no pull request's key can be. */
@@ -478,7 +478,7 @@ export class AgentConversations {
     );
     if (!adapter) {
       throw new AgentRunError(
-        "Pick an installed agent in Settings > Agents.",
+        "Pick an installed agent in Settings › Agents.",
         400,
       );
     }
@@ -1149,8 +1149,12 @@ export class AgentConversations {
       conversation.unit.set({ agent: { client_id: created.client.id } });
       // Ajour's Chrome window, shared with plugin runs: the chat reaches it
       // with its own token until it closes.
+      // Its sessions continue on the chat's page, the one its last answer
+      // used, even once the chat was closed and opened again (#1048).
       if (conversation.browserMode === "ajour-chrome") {
-        this.options.browser?.allow(created.client.id);
+        this.options.browser?.allow(created.client.id, {
+          chat: conversation.key,
+        });
       }
     }
     if (!conversation.workDirectory) {
@@ -1621,12 +1625,17 @@ export class AgentConversations {
     // A process that a stopped turn was still starting.
     await endProcess();
     const failures: {
-      step: "revoke_client" | "remove_work_folder";
+      step: "withdraw_browser" | "revoke_client" | "remove_work_folder";
       error: unknown;
     }[] = [];
     if (conversation.client) {
+      // Its own step, so a withdraw that failed never keeps the client.
       try {
         await this.options.browser?.withdraw(conversation.client.id);
+      } catch (error) {
+        failures.push({ step: "withdraw_browser", error });
+      }
+      try {
         await this.options.storage.revokeMcpClient(conversation.client.id);
       } catch (error) {
         failures.push({ step: "revoke_client", error });

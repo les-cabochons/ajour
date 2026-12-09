@@ -1,56 +1,13 @@
-import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AjourEvent } from "../../../../packages/wide-events/catalog.ts";
 import { createRecordingSink } from "../../../../packages/wide-events/sinks.ts";
 import { createApiEvents } from "../events.ts";
+import { FakeChrome } from "../test-support/fake-chrome.ts";
 import {
   AJOUR_CHROME_IDLE_MS,
   AjourChrome,
   AjourChromeStoppedError,
-  type ChromeContext,
-  type ChromePage,
 } from "./ajour-chrome.ts";
-
-/** A page of the fake Chrome, which records being brought to the front. */
-class FakePage extends EventEmitter implements ChromePage {
-  closed = false;
-  fronted = 0;
-  async bringToFront() {
-    this.fronted += 1;
-  }
-  isClosed() {
-    return this.closed;
-  }
-  /** The user closes the tab. */
-  closeByUser() {
-    this.closed = true;
-    this.emit("close");
-  }
-}
-
-/** Chrome as Playwright's persistent context gives it, with one blank page. */
-class FakeChrome extends EventEmitter implements ChromeContext {
-  readonly openPages: FakePage[] = [new FakePage()];
-  closed = false;
-  pages() {
-    return this.openPages.filter((page) => !page.closed);
-  }
-  async newPage() {
-    const page = new FakePage();
-    this.openPages.push(page);
-    return page;
-  }
-  async close() {
-    if (this.closed) return;
-    this.closed = true;
-    this.emit("close");
-  }
-  /** The user closes Chrome's last window, or Chrome crashes. */
-  quitByUser() {
-    this.closed = true;
-    this.emit("close");
-  }
-}
 
 function setup(options: { idleMs?: number; fail?: Error } = {}) {
   const sink = createRecordingSink<AjourEvent>();
@@ -93,20 +50,20 @@ describe("AjourChrome", () => {
     expect(second).toBe(first);
     expect(third).toBe(first);
     // Settings' button shows that Chrome, never a second one.
-    expect(await chrome.open()).toBe("shown");
+    expect(await chrome.open()).toEqual({ started: false });
     expect(launched).toHaveLength(1);
   });
 
   it("opens Chrome from Settings, showing the newest page and opening one only when there is none", async () => {
     const { chrome, launched } = setup();
-    expect(await chrome.open()).toBe("launched");
+    expect(await chrome.open()).toEqual({ started: true });
     const context = launched[0]!;
     expect(context.openPages).toHaveLength(1);
     expect(context.openPages[0]!.fronted).toBe(1);
 
     // The agent's page stays as it is: the button only brings it up.
     const agentPage = await context.newPage();
-    expect(await chrome.open()).toBe("shown");
+    expect(await chrome.open()).toEqual({ started: false });
     expect(agentPage.fronted).toBe(1);
     expect(context.openPages).toHaveLength(2);
 
@@ -114,6 +71,79 @@ describe("AjourChrome", () => {
     await chrome.open();
     expect(context.openPages).toHaveLength(3);
     expect(context.openPages[2]!.fronted).toBe(1);
+  });
+
+  it("starts an owner's next session on its last page, whatever page another owner used meanwhile (#1048)", async () => {
+    const { chrome, launched } = setup();
+    const chat = await chrome.session("chat:browser-1");
+    const context = launched[0]!;
+    // The chat takes the blank page Chrome starts with.
+    const chatPage = context.openPages[0]!;
+    expect(chat.context.pages()[0]).toBe(chatPage);
+
+    // A plugin run gets a tab of its own, never the chat's.
+    const run = await chrome.session("run:r-1");
+    const runPage = run.context.pages()[0];
+    expect(runPage).not.toBe(chatPage);
+    expect(context.openPages).toHaveLength(2);
+
+    // The chat's next session, as its next answer or once it was reopened.
+    const next = await chrome.session("chat:browser-1");
+    expect(next.context.pages()).toEqual([chatPage, runPage]);
+  });
+
+  it("follows the tab a session opened or selected, so the next session starts there", async () => {
+    const { chrome, launched } = setup();
+    const first = await chrome.session("chat:browser-1");
+    const context = launched[0]!;
+    // Playwright MCP lists the pages when the session's first tool runs.
+    first.context.pages();
+    const opened = await first.context.newPage();
+    expect((await chrome.session("chat:browser-1")).context.pages()[0]).toBe(
+      opened,
+    );
+
+    // A page another owner opened shows after the session's first ones, as
+    // in Playwright MCP's tab list: the blank page, the chat's, the run's.
+    const other = await chrome.session("run:r-1");
+    const otherPage = await other.context.newPage();
+    first.selected(2);
+    expect((await chrome.session("chat:browser-1")).context.pages()[0]).toBe(
+      otherPage,
+    );
+    first.selected(0);
+    expect((await chrome.session("chat:browser-1")).context.pages()[0]).toBe(
+      context.openPages[0],
+    );
+    // A tab that isn't there changes nothing.
+    first.selected(9);
+    expect((await chrome.session("chat:browser-1")).context.pages()[0]).toBe(
+      context.openPages[0],
+    );
+  });
+
+  it("gives a page whose owner closed it, or a finished run's, to the next owner with none", async () => {
+    const { chrome, launched } = setup();
+    const run = await chrome.session("run:r-1");
+    const context = launched[0]!;
+    const runPage = context.openPages[0]!;
+    expect(run.context.pages()[0]).toBe(runPage);
+    chrome.forget("run:r-1");
+    expect((await chrome.session("run:r-2")).context.pages()[0]).toBe(runPage);
+
+    runPage.closeByUser();
+    const next = await chrome.session("run:r-2");
+    expect(next.context.pages()[0]).toBe(context.openPages[1]);
+    expect(context.openPages).toHaveLength(2);
+  });
+
+  it("never gives an agent the page the user opened from Settings", async () => {
+    const { chrome, launched } = setup();
+    await chrome.open();
+    const userPage = launched[0]!.openPages[0]!;
+    const chat = await chrome.session("chat:browser-1");
+    expect(chat.context.pages()[0]).not.toBe(userPage);
+    expect(chat.context.pages()).toContain(userPage);
   });
 
   it("closes after the idle time with nobody holding it, and records why without a page's content", async () => {

@@ -351,7 +351,7 @@ describe("scheduledRunEnding", () => {
             reply: {
               kind: "failed",
               text: "",
-              message: "Pick an installed agent in Settings > Agents.",
+              message: "Pick an installed agent in Settings › Agents.",
             },
           },
         ]),
@@ -359,7 +359,7 @@ describe("scheduledRunEnding", () => {
     ).toEqual({
       outcome: "failed",
       chat: "chat-1",
-      reason: "Pick an installed agent in Settings > Agents.",
+      reason: "Pick an installed agent in Settings › Agents.",
     });
     expect(
       scheduledRunEnding(

@@ -588,6 +588,7 @@ The local API emits these (#305, #306):
 | `agent.conversation`, `agent.turn`    | `AgentConversations` in `apps/api/src/agent-runner/conversations.ts`: a conversation from its first turn to its close, a turn from its start to its end |
 | `agent.browser`                       | `AjourChrome` in `apps/api/src/agent-runner/ajour-chrome.ts`, from Chrome's launch to its close                                                         |
 | `browser_mcp.request`                 | `BrowserMcp.handle` in `apps/api/src/browser-mcp.ts`, on the request's event                                                                            |
+| `browser_mcp.sweep`                   | `BrowserMcp` in `apps/api/src/browser-mcp.ts`, once at the local API's start, for the session folders a crashed Ajour left                              |
 | `deck.guide_build`                    | `createGuideBuilds` in `apps/api/src/deck-guide-builds.ts`, for each guide build, from its start in the worker to its end                               |
 | `deck.clone_kept`                     | `createDeckClones` in `apps/api/src/deck-clones.ts`, once a run for each worktree folder its cleanup leaves where it was                                |
 | `deck.review_clone`                   | `createDeckReviewClones` in `apps/api/src/deck-review-clones.ts`, when one of Ajour's review clones is made, reused, deleted, or couldn't be made       |
@@ -817,11 +818,23 @@ Lifecycle facts only, never a URL, a page title or anything a page shows
   one it withdrew), `unknown_session` (another client's session, or none),
   `not_driving` (a tool call while another task or chat holds the turn
   slot) and `protocol_error` (one the transport rejects). `browser_unavailable`
-  is a request that comes while Ajour quits.
-- **`agent_browser.open`** is the Settings button. `agent_browser.shown` is
-  `launched` when it started Chrome and `shown` when it only showed it. It
-  ends `refused` with `browser_mode` in My Chrome mode, `chrome_missing`
+  is a request that comes while Ajour quits. `browser_not_allowed` also
+  covers a request whose client Ajour withdrew while its body came in or
+  its session opened.
+- **`browser_mcp.sweep`** is the sweep, once at the local API's start, of
+  the session folders an Ajour that crashed left in the temp folder.
+  `browser_mcp.removed_folder_count` counts the folders it removed. It is a
+  quiet noop when it removed none, and ends `error` when it couldn't read
+  the temp folder or remove one, with the error's type and code, never a
+  path.
+- **`agent_browser.open`** is the Settings button. `agent_browser.started`
+  is true when it started Chrome and false when it only showed it. It ends
+  `refused` with `browser_mode` in My Chrome mode, `chrome_missing`
   without Chrome, and `browser_unavailable` while Ajour quits.
+- A run's or a chat's end takes the browser back before it revokes the
+  client, as its own cleanup step: `agent.run` and `agent.conversation`
+  name a failure `withdraw_browser` in `cleanup.failed_steps`, and the
+  revoke still runs.
 
 ### The renderer (#307)
 
@@ -1088,7 +1101,10 @@ desktop typecheck checks main.cjs. It also throws when it registers.
 
 The local API's stop, split into the agent runner and the plugins with the
 operations still running, is the local API's own `api.stop` (#306), not
-`app.quit`'s.
+`app.quit`'s. `api.agent_runner_ms` is the agent runner's stop, from the
+drain's start, and `api.browser_ms` the close of Ajour's Chrome window after
+it (ADR 0032). A server that closes without a stop closes them too, and
+records a failure as an `api.stop` of its own.
 
 ## The catalog
 
@@ -1187,6 +1203,7 @@ channel to read the event each emits.
 | `backlog_item.unsnooze`              | command                                 | store command                                    |
 | `backlog_item.update`                | command                                 | store command                                    |
 | `browser_mcp.request`                | request                                 | local API                                        |
+| `browser_mcp.sweep`                  | job                                     | local API                                        |
 | `calendar.fetch`                     | job, request, plugin_operation          | route, plugin method, client call, renderer      |
 | `catalog.add_source`                 | command, ipc                            | IPC channel                                      |
 | `catalog.configure`                  | command, ipc                            | IPC channel                                      |

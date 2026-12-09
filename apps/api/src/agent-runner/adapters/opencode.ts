@@ -247,7 +247,7 @@ const said = (...events: ConversationEvent[]): Read => ({ events, reply: [] });
  */
 /** Why an ACP agent that doesn't advertise images gets no turn with them. */
 export const OPENCODE_NO_IMAGES =
-  "OpenCode can't read images with this model. Pick another agent in Settings > Agents, or send the message without the image.";
+  "OpenCode can't read images with this model. Pick another agent in Settings › Agents, or send the message without the image.";
 
 function createAcpCodec(
   workDirectory: string,

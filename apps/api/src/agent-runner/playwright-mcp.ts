@@ -3,7 +3,6 @@ import path from "node:path";
 import { readFileSync } from "node:fs";
 import type { AgentBrowserMode } from "../../../../packages/shared/agent-runs.ts";
 import type { BrowserServerSpec } from "./adapter.ts";
-import type { ChromeContext } from "./ajour-chrome.ts";
 
 const require = createRequire(import.meta.url);
 
@@ -44,14 +43,43 @@ export function browserServer({
 }
 
 /**
+ * Whose page a client's sessions on Ajour's Chrome window continue on
+ * (#1048): a new session makes its owner's last page its current tab.
+ */
+export type BrowserPageOwner =
+  /**
+   * A timesheet chat, by its conversation's key. Its page outlives the
+   * conversation, so the answer after a sign-in, or after the chat was
+   * reopened, finds the page where the last one stopped.
+   */
+  | { chat: string }
+  /** A plugin run, by its ID. Its page is free for others once it ends. */
+  | { run: string };
+
+/**
  * The browser the agent runner gives a plugin run and a browser chat (ADR
  * 0032): the server for the browser mode, and Ajour's Chrome window, which
  * a client reaches only between `allow` and `withdraw`.
  */
 export interface AgentBrowser {
   server(browserMode: AgentBrowserMode): BrowserServerSpec;
-  allow(clientId: string): void;
+  allow(clientId: string, owner: BrowserPageOwner): void;
   withdraw(clientId: string): Promise<void>;
+}
+
+/** A page of Ajour's Chrome: what Ajour does with it, never what it shows. */
+export interface ChromePage {
+  bringToFront(): Promise<void>;
+  isClosed(): boolean;
+  once(event: "close", listener: () => void): unknown;
+}
+
+/** Ajour's Chrome as Playwright's persistent context gives it. */
+export interface ChromeContext {
+  pages(): ChromePage[];
+  newPage(): Promise<ChromePage>;
+  close(): Promise<void>;
+  once(event: "close", listener: () => void): unknown;
 }
 
 /** What Ajour uses of the bundled Playwright MCP inside its own process. */

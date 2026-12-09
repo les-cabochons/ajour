@@ -442,12 +442,12 @@ it("stops a reply, and shows the API's refusal as the reply's failure", async ()
   expect(textOf(panel)).toContain("Stopped.");
 
   vi.mocked(api.startTimesheetChat).mockRejectedValueOnce(
-    new Error("Pick an installed agent in Settings > Agents."),
+    new Error("Pick an installed agent in Settings › Agents."),
   );
   type("Again");
   fireEvent.keyDown(composer(), { key: "Enter" });
   expect(textOf(await within(panel).findByRole("alert"))).toContain(
-    "Pick an installed agent in Settings > Agents.",
+    "Pick an installed agent in Settings › Agents.",
   );
 });
 
@@ -864,7 +864,7 @@ it("takes images dropped on the panel", async () => {
 it("keeps the images to send again when the agent can't read them", async () => {
   vi.mocked(api.startTimesheetChat).mockRejectedValueOnce(
     new Error(
-      "Codex can't read images. Pick another agent in Settings > Agents, or send the message without the image.",
+      "Codex can't read images. Pick another agent in Settings › Agents, or send the message without the image.",
     ),
   );
   const panel = await renderPanel();

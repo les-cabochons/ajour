@@ -388,6 +388,8 @@ export const catalog = defineCatalog({
         api: {
           port: operational<number>(),
           agent_runner_ms: operational<number>(),
+          /** How long Ajour's Chrome window took to close, after the agent runner stopped (ADR 0032). */
+          browser_ms: operational<number>(),
           /** How long the running requests and plugin operations took to finish, up to the drain's 5 s. */
           drain_ms: operational<number>(),
           plugins_ms: operational<number>(),
@@ -648,7 +650,12 @@ export const catalog = defineCatalog({
           /** Every cleanup step that failed. */
           failed_steps:
             operational<
-              ("end_session" | "revoke_client" | "remove_work_folder")[]
+              (
+                | "end_session"
+                | "withdraw_browser"
+                | "revoke_client"
+                | "remove_work_folder"
+              )[]
             >(),
           /** The first failed step's error: its type and code, never its message. */
           error: { type: operational(), code: operational() },
@@ -689,7 +696,9 @@ export const catalog = defineCatalog({
         cleanup: {
           outcome: operational<"ok" | "failed">(),
           failed_steps:
-            operational<("revoke_client" | "remove_work_folder")[]>(),
+            operational<
+              ("withdraw_browser" | "revoke_client" | "remove_work_folder")[]
+            >(),
           /** The first failed step's error: its type and code, never its message. */
           error: { type: operational(), code: operational() },
         },
@@ -822,11 +831,21 @@ export const catalog = defineCatalog({
         },
       },
     },
+    /**
+     * The sweep, at the local API's start, of the session folders /mcp/browser
+     * left in the temp root when an Ajour crashed. Never a folder's path.
+     */
+    "browser_mcp.sweep": {
+      kinds: ["job"],
+      fields: {
+        browser_mcp: { removed_folder_count: operational<number>() },
+      },
+    },
     /** Settings' Open Ajour's Chrome (ADR 0032). */
     "agent_browser.open": {
       kinds: ["command", "request"],
       reasons: [
-        /** Settings > Agents uses the user's own Chrome. */
+        /** Settings › Agents uses the user's own Chrome. */
         "browser_mode",
         "chrome_missing",
         "browser_unavailable",
@@ -834,7 +853,10 @@ export const catalog = defineCatalog({
       ],
       fields: {
         ...requestFields,
-        agent_browser: { shown: operational<"launched" | "shown">() },
+        agent_browser: {
+          /** The button started Chrome; false when it only showed it. */
+          started: operational<boolean>(),
+        },
       },
     },
     "agent_run.start": {

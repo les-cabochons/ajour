@@ -519,6 +519,10 @@ _Avoid_: Agent session (that is the timesheet's), chat, thread
 One message to an agent conversation and the answer it streams back. Only one agent turn or agent run goes at a time across Ajour; a turn that has to wait says what it waits for, another turn or an agent run, and any turn can be stopped.
 _Avoid_: Run, request, ask (an Ask is one kind of turn)
 
+**Agent slot**:
+The one place across Ajour where an agent works at a time. An agent run holds it for the whole run, an agent turn only while it runs, and an idle agent conversation never; the others wait in the order they asked. Only its holder drives Ajour's Chrome window. The code calls it the turn slot (`turn-slot.ts`).
+_Avoid_: Lock, queue, turn slot (in user-facing text)
+
 **Timesheet chat**:
 One chat in the agent panel where the user talks to their agent about their timesheet. Each is its own agent conversation, and each message an agent turn, which may carry images, such as a calendar to fill a week from; Ajour keeps them for that turn only. Its agent has the tools a client the user creates has, without agent sessions, and works with MCP off. A change it makes applies at once, as one action with one Undo. See ADR 0025.
 _Avoid_: Assistant, copilot, Deck chat (that is a pull request's)
@@ -538,6 +542,10 @@ _Avoid_: Tick, trigger
 **Window capture**:
 The image of one desktop app's window a scheduled run takes before its chat starts, for its agent to read, as the first message's image. Ajour brings the window up, first presses the keys the user set for the task, if any (#1046), captures it, then presses the task's keys after, if any, to put the app back; the agent never clicks or types in the app, and Ajour never captures the screen. See ADR 0031.
 _Avoid_: Screenshot of the screen, screen capture, screen reading
+
+**Ajour's Chrome window**:
+The one Chrome, with Ajour's own profile, that Ajour starts and keeps for its agents when Settings › Agents' browser is Ajour's Chrome window, as opposed to My Chrome, the user's own. Agent runs, scheduled runs' chats and the user, from Settings' Open Ajour's Chrome, share it. It stays open between answers, so a sign-in the user makes there is kept for later runs, and each run or chat continues on its own page; only the agent slot's holder drives it. Ajour closes it when it quits, or after 15 minutes when no agent may drive it and the window the user opened is closed. See ADR 0032.
+_Avoid_: Agent browser, headless browser, Playwright's browser
 
 **Agent indicator**:
 The corner control that shows whether agents are idle, active, waiting for the user, failed or in error.

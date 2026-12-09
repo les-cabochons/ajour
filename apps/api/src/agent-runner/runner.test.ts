@@ -166,6 +166,8 @@ async function setup(
     findExecutable?: (name: string) => Promise<string | null>;
     readPrompt?: () => Promise<string>;
     revokeError?: Error;
+    /** What taking Ajour's Chrome window back from the run's client throws. */
+    withdrawError?: Error;
     /** Runs while the client is revoked, before the revoke answers. */
     whileRevoking?: () => Promise<void>;
     /** Replaces the sink that collects `events`. */
@@ -228,9 +230,11 @@ async function setup(
     chromeInstalled: async () => options.chrome ?? true,
     browser: {
       server: () => ({ url: "http://127.0.0.1:8787/mcp/browser" }),
-      allow: (clientId) => browser.push(`allow ${clientId}`),
+      allow: (clientId, owner) =>
+        browser.push(`allow ${clientId} ${JSON.stringify(owner)}`),
       withdraw: async (clientId) => {
         browser.push(`withdraw ${clientId}`);
+        if (options.withdrawError) throw options.withdrawError;
       },
     },
     tempRoot: options.tempRoot ? path.join(work, options.tempRoot) : work,
@@ -610,20 +614,37 @@ describe("AgentRunner", () => {
       { wait: 300 },
       { exit: 0 },
     ]);
-    await runner.start(request);
+    const run = await runner.start(request);
     await waitForCli(report);
     const client = "c-Enter in Workday run";
-    expect(browser).toEqual([`allow ${client}`]);
+    // Its page is the run's own, free for others once it ends (#1048).
+    const allow = `allow ${client} ${JSON.stringify({ run: run.id })}`;
+    expect(browser).toEqual([allow]);
     expect(runner.drivesBrowser(client)).toBe(true);
     expect(runner.drivesBrowser("c-someone-else")).toBe(false);
     await settled(runner);
     // Withdrawn before its token is revoked, so no session outlives it.
-    expect(browser).toEqual([
-      `allow ${client}`,
-      `withdraw ${client}`,
-      "revoke",
-    ]);
+    expect(browser).toEqual([allow, `withdraw ${client}`, "revoke"]);
     expect(runner.drivesBrowser(client)).toBe(false);
+  });
+
+  it("still revokes the run's client when taking the browser back failed", async () => {
+    const { runner, events, revoked, browser } = await setup([{ exit: 0 }], {
+      withdrawError: Object.assign(new Error("EBUSY"), { code: "EBUSY" }),
+    });
+    await runner.start(request);
+    await settled(runner);
+    expect(browser.at(-1)).toBe("revoke");
+    expect(revoked).toHaveLength(1);
+    expect(runEvents(events)).toEqual([
+      expect.objectContaining({
+        cleanup: {
+          outcome: "failed",
+          failed_steps: ["withdraw_browser"],
+          error: { type: "Error", code: "EBUSY" },
+        },
+      }),
+    ]);
   });
 
   it("does not pass other AJOUR_ variables to the CLI", async () => {

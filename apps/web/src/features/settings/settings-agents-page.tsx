@@ -17,7 +17,7 @@ import {
 } from "@/lib/agent-runner";
 
 /**
- * Settings > Agents: which coding agent Ajour starts for plugin agent tasks
+ * Settings › Agents: which coding agent Ajour starts for plugin agent tasks
  * and Deck's questions, which browser it drives, the repositories Deck
  * may send to it, and the local clones its answers read. Each task's own settings sit on its plugin's
  * page, next to the connection settings of other plugins.

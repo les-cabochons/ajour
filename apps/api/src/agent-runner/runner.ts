@@ -205,7 +205,8 @@ type LaunchStep =
   | "spawn";
 
 /** What ends a run. A failure here never stops the others. */
-type CleanupStep = "end_session" | "revoke_client" | "remove_work_folder";
+type CleanupStep =
+  "end_session" | "withdraw_browser" | "revoke_client" | "remove_work_folder";
 
 interface StepFailure<Step extends string> {
   step: Step;
@@ -378,7 +379,7 @@ export class AgentRunner {
     return this.active?.run ?? null;
   }
 
-  /** Settings > Agents and the Commit page read this. */
+  /** Settings › Agents and the Commit page read this. */
   async overview(): Promise<AgentRunnerOverview> {
     const settings = await this.options.storage.getAgentRunnerSettings();
     const clis = await this.detectClis();
@@ -392,7 +393,7 @@ export class AgentRunner {
     };
   }
 
-  /** The agent Settings > Agents picks, as Settings shows it, or null for none. */
+  /** The agent Settings › Agents picks, as Settings shows it, or null for none. */
   async selectedCli(): Promise<AgentCliStatus | null> {
     const { cli } = await this.options.storage.getAgentRunnerSettings();
     if (!cli) return null;
@@ -484,7 +485,7 @@ export class AgentRunner {
           ...(mcpEnabled ? [] : ["Turn on MCP in Settings > MCP"]),
           ...(cli?.supported && cli.installed
             ? []
-            : ["Pick an installed agent in Settings > Agents"]),
+            : ["Pick an installed agent in Settings › Agents"]),
           ...fields
             .filter(
               (field) =>
@@ -719,7 +720,7 @@ export class AgentRunner {
       // Ajour's Chrome window, shared with any chat that has it: the run
       // reaches it with its own token until it ends.
       if (settings.browserMode === "ajour-chrome") {
-        this.options.browser.allow(client.id);
+        this.options.browser.allow(client.id, { run: runId });
       }
 
       step = "begin_session";
@@ -935,8 +936,13 @@ export class AgentRunner {
         failures.push({ step: "end_session", error });
       }
     }
+    // Its own step, so a withdraw that failed never keeps the client.
     try {
       await this.options.browser.withdraw(client.id);
+    } catch (error) {
+      failures.push({ step: "withdraw_browser", error });
+    }
+    try {
       await this.options.storage.revokeMcpClient(client.id);
     } catch (error) {
       failures.push({ step: "revoke_client", error });

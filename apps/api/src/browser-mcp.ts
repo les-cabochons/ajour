@@ -9,14 +9,18 @@ import type { Unit } from "../../../packages/wide-events/index.ts";
 import {
   AjourChromeStoppedError,
   type AjourChrome,
+  type ChromeSession,
 } from "./agent-runner/ajour-chrome.ts";
 import {
   loadPlaywrightMcp,
+  type BrowserPageOwner,
   type PlaywrightMcpModule,
   type PlaywrightMcpServer,
 } from "./agent-runner/playwright-mcp.ts";
+import { withoutContent } from "./event-errors.ts";
+import type { ApiEvents } from "./events.ts";
 import { authenticateMcpRequest } from "./mcp-clients.ts";
-import { mcpMethod, messageId } from "./mcp-server.ts";
+import { mcpMethod, messageId, writeMcpError } from "./mcp-server.ts";
 import type { AppApiStorage } from "./storage.ts";
 
 /**
@@ -25,8 +29,9 @@ import type { AppApiStorage } from "./storage.ts";
  * client of a run or a chat that Ajour allowed the browser reaches it, with
  * that client's token, as /mcp/ajour is reached; nothing else on the
  * computer can drive the signed-in browser. Each agent process opens its
- * own MCP session, and sessions share the one Chrome, so the next answer
- * finds the page the last one left.
+ * own MCP session, and sessions share the one Chrome. A session starts on
+ * its owner's last page (#1048), so the next answer finds the page the last
+ * one left, whatever other runs and chats did meanwhile.
  */
 
 export const BROWSER_MCP_PATH = "/mcp/browser";
@@ -46,9 +51,31 @@ function processAlive(pid: number): boolean {
   }
 }
 
+/** Ajour took the browser back from the client while its session opened. */
+class BrowserWithdrawnError extends Error {
+  constructor() {
+    super("This client doesn't have the browser.");
+    this.name = "BrowserWithdrawnError";
+  }
+}
+
+/** A client Ajour allowed the browser. */
+interface Allowed {
+  /** Lets go of its hold on Chrome. */
+  release: () => void;
+  owner: BrowserPageOwner;
+}
+
+/** The key Ajour's Chrome tracks an owner's last page by. */
+function ownerKey(owner: BrowserPageOwner): string {
+  return "chat" in owner ? `chat:${owner.chat}` : `run:${owner.run}`;
+}
+
 interface Session {
   id?: string;
   clientId: string;
+  /** Set at its first tool call, when Playwright MCP asks for Chrome. */
+  chrome?: ChromeSession;
   transport: StreamableHTTPServerTransport;
   server: PlaywrightMcpServer;
   /** Where Playwright writes the session's snapshots and screenshots. */
@@ -58,6 +85,7 @@ interface Session {
 
 export interface BrowserMcpOptions {
   chrome: AjourChrome;
+  events: ApiEvents;
   storage: Pick<AppApiStorage, "findMcpClientByTokenHash" | "touchMcpClient">;
   /**
    * Whether the client holds the agent slot now: a plugin run's for its
@@ -70,15 +98,6 @@ export interface BrowserMcpOptions {
   tempRoot: string;
   /** The bundled Playwright MCP. Tests give a fake. */
   playwright?: () => Pick<PlaywrightMcpModule, "createConnection">;
-}
-
-function writeError(response: ServerResponse, status: number, message: string) {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json; charset=utf-8",
-  };
-  if (status === 401) headers["WWW-Authenticate"] = "Bearer";
-  response.writeHead(status, headers);
-  response.end(JSON.stringify({ error: message }));
 }
 
 /** One of Playwright's own tools, or `other`, such as a tool a page registers. */
@@ -100,30 +119,57 @@ function isInitialize(body: unknown): boolean {
   return messages.some((message) => mcpMethod(message) === "initialize");
 }
 
+/** The tab a `browser_tabs` select call picks, when the body is one. */
+function selectedTab(body: unknown): number | undefined {
+  if (Array.isArray(body) || mcpMethod(body) !== "tools/call") return;
+  const params = (body as { params?: { name?: unknown; arguments?: unknown } })
+    .params;
+  if (params?.name !== "browser_tabs") return;
+  const args = params.arguments as
+    { action?: unknown; index?: unknown } | undefined;
+  return args?.action === "select" && Number.isInteger(args.index)
+    ? (args.index as number)
+    : undefined;
+}
+
 export class BrowserMcp {
   private readonly options: BrowserMcpOptions;
   /** The clients allowed the browser, each with its hold on Chrome. */
-  private readonly allowed = new Map<string, () => void>();
+  private readonly allowed = new Map<string, Allowed>();
   private readonly sessions = new Set<Session>();
 
   constructor(options: BrowserMcpOptions) {
     this.options = options;
-    void this.removeLeftoverFolders().catch(() => undefined);
+    void this.removeLeftoverFolders();
   }
 
-  /** Lets a run's or a chat's client reach the browser, and keeps Chrome from idling out meanwhile. */
-  allow(clientId: string) {
+  /**
+   * Lets a run's or a chat's client reach the browser, and keeps Chrome
+   * from idling out meanwhile. Its sessions continue on `owner`'s last page.
+   */
+  allow(clientId: string, owner: BrowserPageOwner) {
     if (this.allowed.has(clientId)) return;
-    this.allowed.set(clientId, this.options.chrome.hold());
+    this.allowed.set(clientId, {
+      release: this.options.chrome.hold(),
+      owner,
+    });
   }
 
   /**
    * Takes the browser back from a client, as its run or chat ends: its
-   * sessions close, and its next request is refused. Chrome stays open.
+   * sessions close, and its next request is refused. Chrome stays open. A
+   * run's page is then free for others; a chat keeps its page for its next
+   * answer.
    */
   async withdraw(clientId: string) {
-    this.allowed.get(clientId)?.();
+    const allowed = this.allowed.get(clientId);
     this.allowed.delete(clientId);
+    if (allowed) {
+      allowed.release();
+      if ("run" in allowed.owner) {
+        this.options.chrome.forget(ownerKey(allowed.owner));
+      }
+    }
     await Promise.all(
       [...this.sessions]
         .filter((session) => session.clientId === clientId)
@@ -138,7 +184,7 @@ export class BrowserMcp {
 
   /** Ajour quits: every session closes. */
   async close() {
-    for (const release of this.allowed.values()) release();
+    for (const { release } of this.allowed.values()) release();
     this.allowed.clear();
     await Promise.all(
       [...this.sessions].map((session) => this.closeSession(session)),
@@ -156,7 +202,7 @@ export class BrowserMcp {
     // Agents are not browsers: an Origin header means a web page calls.
     if (request.headers.origin) {
       unit.refuse("browser_origin");
-      writeError(
+      writeMcpError(
         response,
         403,
         "The browser endpoint does not accept browser requests.",
@@ -172,14 +218,17 @@ export class BrowserMcp {
         unit.set({ agent: { client_id: authentication.client.id } });
       }
       unit.refuse(`token_${authentication.kind}`);
-      writeError(response, 401, "Unknown or revoked token.");
+      writeMcpError(response, 401, "Unknown or revoked token.");
       return;
     }
     const clientId = authentication.client.id;
     unit.set({ agent: { client_id: clientId } });
-    if (!this.allowed.has(clientId)) {
+    const notAllowed = () => {
       unit.refuse("browser_not_allowed");
-      writeError(response, 403, "This client doesn't have the browser.");
+      writeMcpError(response, 403, "This client doesn't have the browser.");
+    };
+    if (!this.allowed.has(clientId)) {
+      notAllowed();
       return;
     }
 
@@ -187,6 +236,11 @@ export class BrowserMcp {
       request.method === "POST"
         ? await this.options.readBody(request)
         : undefined;
+    // Ajour may have taken the browser back while the body came in.
+    if (!this.allowed.has(clientId)) {
+      notAllowed();
+      return;
+    }
     if (body !== undefined) {
       unit.set({ mcp: { method: mcpMethod(body) } });
       if (mcpMethod(body) === "tools/call") {
@@ -203,7 +257,7 @@ export class BrowserMcp {
       // Another client's session is as unknown as one that ended.
       if (!session || session.clientId !== clientId) {
         unit.refuse("unknown_session");
-        writeError(response, 404, "Session not found.");
+        writeMcpError(response, 404, "Session not found.");
         return;
       }
     } else if (isInitialize(body)) {
@@ -217,15 +271,19 @@ export class BrowserMcp {
       try {
         session = await this.openSession(clientId);
       } catch (error) {
+        if (error instanceof BrowserWithdrawnError) {
+          notAllowed();
+          return;
+        }
         if (!(error instanceof AjourChromeStoppedError)) throw error;
         unit.refuse("browser_unavailable");
-        writeError(response, 503, error.message);
+        writeMcpError(response, 503, error.message);
         return;
       }
       unit.set({ browser_mcp: { session_opened: true } });
     } else {
       unit.refuse("unknown_session");
-      writeError(response, 400, "Start a session with initialize first.");
+      writeMcpError(response, 400, "Start a session with initialize first.");
       return;
     }
 
@@ -257,20 +315,45 @@ export class BrowserMcp {
     if (unit.outcome === undefined && response.statusCode >= 400) {
       unit.refuse("protocol_error");
     }
+    // The tab the agent picked is where its owner's next session starts.
+    const tab = selectedTab(body);
+    if (tab !== undefined) session.chrome?.selected(tab);
     // An initialize the transport refused opened no session.
     if (!session.id && session.transport.sessionId === undefined) {
       await this.closeSession(session);
     }
   }
 
+  /**
+   * Opens a session for the client, on its owner's page. A client Ajour
+   * took the browser back from meanwhile gets none: its withdraw already
+   * closed its sessions, so one added now would stay until Ajour quits.
+   */
   private async openSession(clientId: string): Promise<Session> {
     const { chrome, tempRoot } = this.options;
     const folder = await mkdtemp(path.join(tempRoot, SESSION_FOLDER_PREFIX));
     await writeFile(path.join(folder, OWNER_FILE), String(process.pid));
     const playwright = (this.options.playwright ?? loadPlaywrightMcp)();
-    const server = await playwright.createConnection({}, () =>
-      chrome.context(),
-    );
+    let session: Session | undefined;
+    const server = await playwright
+      .createConnection({}, async () => {
+        const allowed = this.allowed.get(clientId);
+        if (!allowed) throw new BrowserWithdrawnError();
+        const opened = await chrome.session(ownerKey(allowed.owner));
+        if (session) session.chrome = opened;
+        return opened.context;
+      })
+      .catch(async (error: unknown) => {
+        await rm(folder, { recursive: true, force: true }).catch(
+          () => undefined,
+        );
+        throw error;
+      });
+    if (!this.allowed.has(clientId)) {
+      await server.close().catch(() => undefined);
+      await rm(folder, { recursive: true, force: true }).catch(() => undefined);
+      throw new BrowserWithdrawnError();
+    }
     // The session's folder is the agent's workspace: Playwright writes its
     // snapshots and screenshots there, never in Ajour's own folder, and
     // asks the client for no roots, which over HTTP would wait for a
@@ -283,7 +366,7 @@ export class BrowserMcp {
     server.listRoots = async () => ({
       roots: [{ uri: pathToFileURL(folder).href }],
     });
-    const session: Session = {
+    const opened: Session = {
       clientId,
       server,
       folder,
@@ -291,14 +374,15 @@ export class BrowserMcp {
         sessionIdGenerator: () => randomUUID(),
         enableJsonResponse: true,
         onsessioninitialized: (id) => {
-          session.id = id;
+          opened.id = id;
         },
       }),
     };
-    session.transport.onclose = () => void this.closeSession(session);
-    this.sessions.add(session);
-    await server.connect(session.transport);
-    return session;
+    session = opened;
+    opened.transport.onclose = () => void this.closeSession(opened);
+    this.sessions.add(opened);
+    await server.connect(opened.transport);
+    return opened;
   }
 
   private closeSession(session: Session): Promise<void> {
@@ -318,25 +402,40 @@ export class BrowserMcp {
   /**
    * Removes the session folders an Ajour that crashed left in the temp
    * root: they may hold a page's snapshot. Only one whose process is gone
-   * is removed, so another running Ajour keeps its own.
+   * is removed, so another running Ajour keeps its own. Its
+   * `browser_mcp.sweep` event counts them, and records a failure.
    */
   private async removeLeftoverFolders() {
-    const { tempRoot } = this.options;
-    for (const entry of await readdir(tempRoot, { withFileTypes: true })) {
-      if (
-        !entry.isDirectory() ||
-        !entry.name.startsWith(SESSION_FOLDER_PREFIX)
-      ) {
-        continue;
+    const { tempRoot, events } = this.options;
+    const unit = events.start("browser_mcp.sweep", {
+      kind: "job",
+      trigger: "system",
+      detached: true,
+    });
+    let removed = 0;
+    try {
+      for (const entry of await readdir(tempRoot, { withFileTypes: true })) {
+        if (
+          !entry.isDirectory() ||
+          !entry.name.startsWith(SESSION_FOLDER_PREFIX)
+        ) {
+          continue;
+        }
+        const folder = path.join(tempRoot, entry.name);
+        const owner = Number(
+          await readFile(path.join(folder, OWNER_FILE), "utf8").catch(() => ""),
+        );
+        if (!Number.isInteger(owner) || owner <= 0 || processAlive(owner)) {
+          continue;
+        }
+        await rm(folder, { recursive: true, force: true });
+        removed += 1;
       }
-      const folder = path.join(tempRoot, entry.name);
-      const owner = Number(
-        await readFile(path.join(folder, OWNER_FILE), "utf8").catch(() => ""),
-      );
-      if (!Number.isInteger(owner) || owner <= 0 || processAlive(owner)) {
-        continue;
-      }
-      await rm(folder, { recursive: true, force: true }).catch(() => undefined);
+      if (removed === 0) unit.quiet();
+    } catch (error) {
+      unit.fail(withoutContent(error));
+    } finally {
+      unit.set({ browser_mcp: { removed_folder_count: removed } }).end();
     }
   }
 }

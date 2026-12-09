@@ -2786,7 +2786,7 @@ export async function openAjourChrome() {
     "openAjourChrome",
     "/api/agents/browser/open",
     { method: "POST", body: "{}" },
-    z.object({ shown: z.enum(["launched", "shown"]) }),
+    z.object({ started: z.boolean() }),
   );
 }
 

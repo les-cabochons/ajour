@@ -234,7 +234,7 @@ function PanelContent({
   // An older API doesn't say; its refusal then says it as the reply's failure.
   const imagesBlocked =
     cli?.installed && cli.images === false
-      ? `${cli.label} can't read images. Pick another agent in Settings > Agents.`
+      ? `${cli.label} can't read images. Pick another agent in Settings › Agents.`
       : undefined;
   const held = attachments[draftKey] ?? [];
 
