@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import type {
-  AgentCliAdapter,
-  ConversationAdapter,
-  ConversationEvent,
-  RunnerEvent,
+import {
+  isHttpServer,
+  type AgentCliAdapter,
+  type BrowserServerSpec,
+  type ConversationAdapter,
+  type ConversationEvent,
+  type RunnerEvent,
 } from "../adapter.ts";
 
 /**
@@ -20,6 +22,21 @@ const ISOLATED_ENV = {
   CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
   ENABLE_CLAUDEAI_MCP_SERVERS: "false",
 };
+
+/**
+ * Playwright MCP in the config file: Ajour's Chrome window over HTTP, with
+ * the token Claude Code expands from the environment as for Ajour's server
+ * (ADR 0032), or the stdio server it starts for the user's own Chrome.
+ */
+function playwrightServer(playwright: BrowserServerSpec) {
+  return isHttpServer(playwright)
+    ? {
+        type: "http",
+        url: playwright.url,
+        headers: { Authorization: "Bearer ${AJOUR_MCP_TOKEN}" },
+      }
+    : { type: "stdio", ...playwright };
+}
 
 function parseLine(line: string): Record<string, unknown> | null {
   try {
@@ -91,7 +108,7 @@ const claudeCodeConversation: ConversationAdapter = {
         },
         // A scheduled task's chat with "Use the browser" on (#1025).
         ...(input.playwright
-          ? { playwright: { type: "stdio", ...input.playwright } }
+          ? { playwright: playwrightServer(input.playwright) }
           : {}),
       },
     };
@@ -240,7 +257,7 @@ export const claudeCodeAdapter: AgentCliAdapter = {
           url: input.ajourMcpUrl,
           headers: { Authorization: "Bearer ${AJOUR_MCP_TOKEN}" },
         },
-        playwright: { type: "stdio", ...input.playwright },
+        playwright: playwrightServer(input.playwright),
       },
     };
     const args = [

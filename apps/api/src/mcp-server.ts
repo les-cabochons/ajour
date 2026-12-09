@@ -247,7 +247,7 @@ const MCP_METHODS: ReadonlySet<string> = new Set<McpMethod>([
 ]);
 
 /** The JSON-RPC method of a message, from a closed set. */
-function mcpMethod(message: unknown): McpMethod {
+export function mcpMethod(message: unknown): McpMethod {
   if (Array.isArray(message)) return "batch";
   const method = (message as { method?: unknown } | null | undefined)?.method;
   return typeof method === "string" && MCP_METHODS.has(method)
@@ -256,7 +256,7 @@ function mcpMethod(message: unknown): McpMethod {
 }
 
 /** A JSON-RPC message's id, or undefined for a notification. */
-function messageId(message: unknown): unknown {
+export function messageId(message: unknown): unknown {
   return (message as { id?: unknown } | null | undefined)?.id;
 }
 

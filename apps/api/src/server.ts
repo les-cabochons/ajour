@@ -337,7 +337,13 @@ import {
   findExecutable,
   resolveLoginShellPath,
 } from "./agent-runner/cli-path.ts";
-import { playwrightMcpServer } from "./agent-runner/playwright-mcp.ts";
+import { browserServer } from "./agent-runner/playwright-mcp.ts";
+import {
+  AjourChrome,
+  AjourChromeStoppedError,
+  type ChromeLauncher,
+} from "./agent-runner/ajour-chrome.ts";
+import { BROWSER_MCP_PATH, BrowserMcp } from "./browser-mcp.ts";
 import { AgentRunError, AgentRunner } from "./agent-runner/runner.ts";
 import { PICK_AN_AGENT } from "./agent-runner/launch.ts";
 import {
@@ -511,6 +517,10 @@ interface AppApiServerOptions {
   agentKillGraceMs?: number;
   /** Whether Google Chrome is installed. Tests answer it. */
   agentChromeInstalled?: () => Promise<boolean>;
+  /** Starts Ajour's Chrome window (ADR 0032). Tests give a fake Chrome. */
+  agentChromeLaunch?: ChromeLauncher;
+  /** How long Ajour's Chrome window stays open unused. Tests shorten it. */
+  agentChromeIdleMs?: number;
   /**
    * How the broker sends an API 4 plugin's requests. The desktop app passes
    * Electron's `net.request` on a session of the broker's own; tests pass a
@@ -572,6 +582,9 @@ interface AppApiRuntime {
   pluginManager: PluginManager;
   projectDataShapePluginManager: ProjectDataShapePluginManager;
   agentRunner: AgentRunner;
+  /** Ajour's Chrome window and its MCP endpoint (ADR 0032), which close after the runner. */
+  ajourChrome: AjourChrome;
+  browserMcp: BrowserMcp;
   processBroker: ProcessBroker;
   /** The package each plugin with a process session has, kept between checks. */
   sessionPackages: SessionPackageGate;
@@ -2306,7 +2319,25 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     refresh: (id) => handoffs.refreshFromHook(id),
     ...options.handoffHooks,
   });
-  const agentRunner = new AgentRunner({
+  // Ajour's Chrome window (ADR 0032): one Chrome, with Ajour's profile,
+  // that plugin runs, scheduled chats and Settings share.
+  const ajourChrome = new AjourChrome({
+    profileDirectory: path.join(storage.dataDirectory, "agent-browser-profile"),
+    events,
+    ...(options.agentChromeLaunch ? { launch: options.agentChromeLaunch } : {}),
+    ...(options.agentChromeIdleMs === undefined
+      ? {}
+      : { idleMs: options.agentChromeIdleMs }),
+  });
+  const browserMcp: BrowserMcp = new BrowserMcp({
+    chrome: ajourChrome,
+    storage,
+    // Only the holder of the agent slot drives the browser.
+    drives: (clientId): boolean => agentRunner.drivesBrowser(clientId),
+    readBody: readJsonBody,
+    tempRoot: os.tmpdir(),
+  });
+  const agentRunner: AgentRunner = new AgentRunner({
     storage: {
       getMcpSettings: () => storage.getMcpSettings(),
       getAgentRunnerSettings: () => storage.getAgentRunnerSettings(),
@@ -2356,8 +2387,16 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         : async () => options.agentCliPath!,
     chromeInstalled:
       options.agentChromeInstalled ?? (() => isChromeInstalled()),
-    playwright: playwrightMcpServer,
-    profileDirectory: path.join(storage.dataDirectory, "agent-browser-profile"),
+    browser: {
+      server: (browserMode) =>
+        browserServer({
+          browserMode,
+          // The port the API listens on, read at each start.
+          ajourChromeUrl: `http://${host}:${runtime.port}${BROWSER_MCP_PATH}`,
+        }),
+      allow: (clientId): void => browserMcp.allow(clientId),
+      withdraw: (clientId): Promise<void> => browserMcp.withdraw(clientId),
+    },
     tempRoot: os.tmpdir(),
     ajourMcpUrl: `http://${host}:${port}/mcp/ajour`,
     events,
@@ -2859,6 +2898,8 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     pluginManager,
     projectDataShapePluginManager,
     agentRunner,
+    ajourChrome,
+    browserMcp,
     processBroker,
     sessionPackages,
     stopping: false,
@@ -4139,6 +4180,40 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       );
       await storage.updateAgentRunnerSettings(payload);
       writeJson(response, 200, await agentRunner.overview());
+    },
+
+    // Settings' Open Ajour's Chrome (ADR 0032): starts or shows the one
+    // Chrome runs and chats share, so the user can sign in to their tools.
+    agentBrowserOpen: async ({ response, unit }) => {
+      const { browserMode } = await storage.getAgentRunnerSettings();
+      if (browserMode !== "ajour-chrome") {
+        unit.refuse("browser_mode");
+        writeJson(response, 409, {
+          error: "Settings > Agents uses your own Chrome.",
+        });
+        return;
+      }
+      const installed = await (
+        options.agentChromeInstalled ?? (() => isChromeInstalled())
+      )();
+      if (!installed) {
+        unit.refuse("chrome_missing");
+        writeJson(response, 400, {
+          error: "Install Google Chrome to use the browser.",
+        });
+        return;
+      }
+      let shown: "launched" | "shown";
+      try {
+        shown = await ajourChrome.open();
+      } catch (error) {
+        if (!(error instanceof AjourChromeStoppedError)) throw error;
+        unit.refuse("browser_unavailable");
+        writeJson(response, 503, { error: error.message });
+        return;
+      }
+      unit.set({ agent_browser: { shown } });
+      writeJson(response, 200, { shown });
     },
 
     // A plugin's agent tasks share their settings, so they save together.
@@ -7593,6 +7668,18 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           await serveHandoffHook(request, response, url, hookId, unit);
           return;
         }
+        if (url.pathname === BROWSER_MCP_PATH) {
+          try {
+            await browserMcp.handle(request, response, unit);
+          } catch (error) {
+            if (exchange.isHangUp(error)) return;
+            if (unit.outcome === undefined) unit.fail(withoutContent(error));
+            if (!response.headersSent) {
+              writeJson(response, 500, { error: errorMessage(error) });
+            }
+          }
+          return;
+        }
         if (isMcp) {
           try {
             return await handleMcpRequest(request, response, url.pathname, {
@@ -7803,7 +7890,12 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     mcpBridge.close();
     clearInterval(stallTimer);
     agentSessions.close();
-    void agentRunner.shutdown();
+    // Chrome closes once no run or chat can reach it any more.
+    void agentRunner
+      .shutdown()
+      .then(() => browserMcp.close())
+      .then(() => ajourChrome.shutdown())
+      .catch(() => undefined);
     sessionPackages.close();
     // A stop closes the server first, and drains the plugins itself.
     if (!runtime.stopping) {
@@ -8137,6 +8229,10 @@ export async function stopAppApiServer(server: Server): Promise<void> {
       unit?.set({ api: { plugins_ms: Date.now() - phaseStartedAt } });
     })();
     await runtime?.agentRunner.shutdown();
+    // Ajour's Chrome window closes with Ajour (ADR 0032), once no run or
+    // chat can reach it.
+    await runtime?.browserMcp.close();
+    await runtime?.ajourChrome.shutdown();
     unit?.set({ api: { agent_runner_ms: Date.now() - phaseStartedAt } });
     await pluginsStopped;
     await runtime?.processBroker.shutdown();

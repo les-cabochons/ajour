@@ -156,6 +156,7 @@ export const APP_API_CLIENT = {
   commitSelectedBacklogImportsToLocalStore: "backlog_import.commit",
   getAgentRunner: "agent_runner.status",
   updateAgentRunnerSettings: "agent_runner.configure",
+  openAjourChrome: "agent_browser.open",
   saveAgentTaskSettings: "agent_task.configure",
   startAgentRun: "agent_run.start",
   getMcpSettings: "mcp.status",

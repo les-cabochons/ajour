@@ -46,8 +46,16 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
     "The Ajour window didn't answer the agent's tool call in time.",
   bridge_unavailable:
     "No Ajour window was connected to answer the agent's tool call.",
+  browser_mode:
+    "Settings › Agents uses your own Chrome, so Ajour has no Chrome window of its own to open.",
+  browser_not_allowed:
+    "This agent client wasn't given Ajour's Chrome window: only a run's or a chat's client gets it, while it lasts.",
   browser_origin:
     "The request came from a web page, not from a tool, so it was refused.",
+  browser_unavailable:
+    "Ajour was quitting, so its Chrome window couldn't be used.",
+  chrome_missing:
+    "Google Chrome isn't installed, so Ajour couldn't open its Chrome window.",
   call_already_claimed:
     "The window had already claimed this tool call, so the second claim did nothing.",
   call_not_waiting:
@@ -157,7 +165,7 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
   keys_failed:
     "Ajour couldn't press a scheduled task's keys in its app's window, so it read nothing.",
   launch_failed:
-    "The app a scheduled task reads couldn't start from the path the user picked.",
+    "An app couldn't start: the app a scheduled task reads, from the path the user picked, or Ajour's Chrome window, often because Chrome was already open with Ajour's profile.",
   launch_flag:
     "Plugins are off because Ajour was started with a flag that turns them off.",
   launch_refused:
@@ -199,6 +207,8 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
     "The agent ended its turn without what the task asks for, such as a regrouped guide.",
   no_route: "No route of the local API matches that address.",
   flagged: "The review bot's guard kept what it wrote as a draft.",
+  not_driving:
+    "Another agent task or chat held the agent, so this agent's browser action was refused.",
   not_held: "Deck couldn't read the pull request at that head.",
   not_due:
     "That time of the scheduled task hadn't come yet, so it wasn't claimed.",
@@ -306,6 +316,8 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
     "The plugin stopped 3 times in 10 minutes, so it runs nothing until you turn it back on.",
   system_off: "Plugins are turned off for all of Ajour.",
   timeout: "It took longer than its time limit, so Ajour stopped waiting.",
+  unknown_session:
+    "The agent used a browser session that ended or isn't its own.",
   token_missing: "The agent didn't send its token.",
   token_refused:
     "The request to the local API didn't carry this window's token.",

@@ -151,6 +151,29 @@ describe("Codex conversation", () => {
     );
   });
 
+  it("reaches Ajour's Chrome window over HTTP with the token from the environment (ADR 0032)", () => {
+    const ajourChrome = { url: "http://127.0.0.1:8787/mcp/browser" };
+    for (const { args } of [
+      conversation.buildInvocation({
+        ...conversationInput,
+        playwright: ajourChrome,
+      }),
+      codexAdapter.buildInvocation({ ...input, playwright: ajourChrome }),
+    ]) {
+      const settings = config(args);
+      expect(settings).toEqual(
+        expect.arrayContaining([
+          `mcp_servers.playwright.url="${ajourChrome.url}"`,
+          'mcp_servers.playwright.bearer_token_env_var="AJOUR_MCP_TOKEN"',
+          "mcp_servers.playwright.required=true",
+          'mcp_servers.playwright.default_tools_approval_mode="approve"',
+        ]),
+      );
+      expect(settings.join(" ")).not.toContain("playwright.command");
+      expect(args.join(" ")).not.toContain(TOKEN);
+    }
+  });
+
   it("runs one isolated process per turn, with only Ajour's server and the turn on stdin", () => {
     expect(conversation.mode).toBe("per-turn");
     const { args, env, files } =

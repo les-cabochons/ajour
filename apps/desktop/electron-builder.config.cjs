@@ -70,11 +70,12 @@ module.exports = {
   // The fuses decided in #231, flipped in the packaged binary before signing.
   // scripts/check-fuses.cjs reads them back in the release workflows.
   //
-  // runAsNode stays on: the agent runner has the agent CLI start Playwright
-  // MCP with the app's own binary and ELECTRON_RUN_AS_NODE=1
-  // (apps/api/src/agent-runner/playwright-mcp.ts). Until that moves off it,
-  // anyone who can start Ajour.exe can run Node code as Ajour. #415 tracks
-  // moving Playwright MCP to HTTP so release builds can turn it off.
+  // runAsNode stays on: in My Chrome mode the agent runner has the agent CLI
+  // start Playwright MCP with the app's own binary and ELECTRON_RUN_AS_NODE=1
+  // (apps/api/src/agent-runner/playwright-mcp.ts). Ajour's Chrome window no
+  // longer needs it, as the local API serves Playwright MCP over HTTP (ADR
+  // 0032). Until the extension mode moves off it too, anyone who can start
+  // Ajour.exe can run Node code as Ajour. #415 tracks it.
   //
   // Asar integrity covers app.asar only, that is main and preload. The
   // renderer (dist-desktop) and the local API (internal-app-runtime) load

@@ -194,6 +194,8 @@ async function setup(
     name: string;
     scope?: { tools: readonly AgentTaskMcpTool[] };
   }[] = [];
+  /** What the runner did with Ajour's Chrome window, in order. */
+  const browser: string[] = [];
   const runner = new AgentRunner({
     storage: fakeStorage({
       cli: options.adapter?.id ?? "claude-code",
@@ -201,7 +203,10 @@ async function setup(
       revoked,
       clients,
       revokeError: options.revokeError,
-      whileRevoking: options.whileRevoking,
+      whileRevoking: async () => {
+        browser.push("revoke");
+        await options.whileRevoking?.();
+      },
     }),
     sessions,
     plugins: {
@@ -221,8 +226,13 @@ async function setup(
     readVersion: async () => options.versionOutput ?? "1.0.0",
     loginShellPath: async () => process.env.PATH ?? "",
     chromeInstalled: async () => options.chrome ?? true,
-    playwright: () => ({ command: "node", args: [], env: {} }),
-    profileDirectory: path.join(work, "profile"),
+    browser: {
+      server: () => ({ url: "http://127.0.0.1:8787/mcp/browser" }),
+      allow: (clientId) => browser.push(`allow ${clientId}`),
+      withdraw: async (clientId) => {
+        browser.push(`withdraw ${clientId}`);
+      },
+    },
     tempRoot: options.tempRoot ? path.join(work, options.tempRoot) : work,
     ajourMcpUrl: "http://127.0.0.1:8787/mcp/ajour",
     events: apiEvents,
@@ -231,7 +241,7 @@ async function setup(
       : { killGraceMs: options.killGraceMs }),
   });
   runners.push({ runner, limitMs: shutdownLimitMs(options.killGraceMs) });
-  return { runner, sessions, revoked, clients, events, work, report };
+  return { runner, sessions, revoked, clients, events, work, report, browser };
 }
 
 const request = {
@@ -593,6 +603,27 @@ describe("AgentRunner", () => {
     const line = JSON.parse((await readFile(report, "utf8")).trim());
     expect(line.hasToken).toBe(true);
     expect(JSON.stringify(line.argv)).not.toContain("ajour_");
+  });
+
+  it("lets its client reach Ajour's Chrome window for the run only, and drive it while it holds the slot (ADR 0032)", async () => {
+    const { runner, browser, report } = await setup([
+      { wait: 300 },
+      { exit: 0 },
+    ]);
+    await runner.start(request);
+    await waitForCli(report);
+    const client = "c-Enter in Workday run";
+    expect(browser).toEqual([`allow ${client}`]);
+    expect(runner.drivesBrowser(client)).toBe(true);
+    expect(runner.drivesBrowser("c-someone-else")).toBe(false);
+    await settled(runner);
+    // Withdrawn before its token is revoked, so no session outlives it.
+    expect(browser).toEqual([
+      `allow ${client}`,
+      `withdraw ${client}`,
+      "revoke",
+    ]);
+    expect(runner.drivesBrowser(client)).toBe(false);
   });
 
   it("does not pass other AJOUR_ variables to the CLI", async () => {

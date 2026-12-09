@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import os from "node:os";
@@ -156,6 +157,8 @@ async function startConversationApi(
     browserMode?: "my-chrome" | "ajour-chrome";
   } = {},
 ) {
+  // Ajour's Chrome window, faked: each start of it, and whether it closed.
+  const chromes: { closed: boolean }[] = [];
   const root = await mkdtemp(path.join(os.tmpdir(), "ajour-conversation-"));
   running.push(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
   const report = path.join(root, "report.jsonl");
@@ -187,6 +190,22 @@ async function startConversationApi(
       fakeOpencodeAdapter(report, () => mcpUrl, conversation),
     ],
     agentChromeInstalled: async () => true,
+    agentChromeLaunch: async () => {
+      const chrome = Object.assign(new EventEmitter(), {
+        closed: false,
+        pages: () => [],
+        browser: () => null,
+        newPage: async (): Promise<never> => {
+          throw new Error("The fake Chrome opens no page.");
+        },
+        async close() {
+          chrome.closed = true;
+          chrome.emit("close");
+        },
+      });
+      chromes.push(chrome);
+      return chrome;
+    },
     ...(options.idleMs ? { agentConversationIdleMs: options.idleMs } : {}),
     agentInterruptGraceMs: options.interruptGraceMs ?? 5000,
     ...(options.stallMs ? { agentTurnStallMs: options.stallMs } : {}),
@@ -228,6 +247,14 @@ async function startConversationApi(
 
   return {
     ...api,
+    /** Each start of Ajour's Chrome window, in order. */
+    chromes,
+    /** What each `browserMcp` step of the fake CLI got back, in order. */
+    async browserReplies(): Promise<{ status: number; reply: any }[]> {
+      return (await reportLines())
+        .filter((line) => line.browserMcp)
+        .map((line) => line.browserMcp);
+    },
     async startTurn(
       body: Record<string, unknown> = {},
     ): Promise<{ status: number; body: any }> {
@@ -2621,102 +2648,90 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       },
     );
 
+    /** A tool call on Ajour's Chrome window, as an agent's Playwright MCP makes it. */
+    const LIST_TABS = {
+      browserMcp: {
+        method: "tools/call",
+        params: { name: "browser_tabs", arguments: { action: "list" } },
+      },
+    };
+
     it(
-      "closes a warm browser chat on Ajour's Chrome before a plugin run starts, which can't share its profile (#1025)",
+      "keeps a warm browser chat open when a plugin run starts, both driving the one Chrome Ajour keeps (ADR 0032)",
       { timeout: 30_000 },
       async () => {
         const api = await startConversationApi(
           ({ index }) => [
             { session: `s-${index}` },
-            ...answer(`Answer ${index}`),
+            { readTurn: true },
+            LIST_TABS,
+            { stream: [`Answer ${index}`] },
+            { result: true },
             { readTurn: true },
           ],
           {
             browserMode: "ajour-chrome",
-            timesheet: [{ wait: 200 }, { exit: 0 }],
+            timesheet: [LIST_TABS, { exit: 0 }],
           },
         );
         await apiRequest(api.baseUrl, "/api/mcp/settings", { enabled: true });
-        const chat = await browserRun(api, "browser-1");
+        await browserRun(api, "browser-1");
+
+        expect((await api.startTimesheetTask()).status).toBe(201);
+        await vi.waitFor(async () =>
+          expect(await api.browserReplies()).toHaveLength(2),
+        );
+
+        // Neither closed the other: one Chrome, still open.
         expect(
           api
             .turnEvents()
             .some((event) => event.type === "conversation-closed"),
         ).toBe(false);
-
-        expect((await api.startTimesheetTask()).status).toBe(201);
-
-        expect(
-          api
-            .turnEvents()
-            .find((event) => event.type === "conversation-closed"),
-        ).toMatchObject({ conversationId: chat.conversationId });
-        await vi.waitFor(async () =>
-          expect(await api.launches()).toHaveLength(2),
-        );
+        expect(api.chromes).toHaveLength(1);
+        expect(api.chromes[0]!.closed).toBe(false);
+        for (const { status, reply } of await api.browserReplies()) {
+          expect(status).toBe(200);
+          expect(reply.error).toBeUndefined();
+        }
+        // The chat's process was never ended for the run.
+        expect(await api.launches()).toHaveLength(2);
       },
     );
 
     it(
-      "ends a browser chat's process on Ajour's Chrome before a plugin run, keeping the turn that waits behind the run (#1025)",
+      "keeps Ajour's Chrome window open between a Codex chat's answers, each from its own process (ADR 0032)",
       { timeout: 30_000 },
       async () => {
         const api = await startConversationApi(
-          ({ index }) =>
-            index === 0
-              ? [
-                  { session: "s-0" },
-                  ...answer("Answer 0"),
-                  { readTurn: true },
-                  { wait: 1500 },
-                  { stream: ["Busy 0"] },
-                  { result: true },
-                  { readTurn: true },
-                ]
-              : [
-                  { session: `s-${index}` },
-                  ...answer(`Then ${index}`),
-                  { readTurn: true },
-                ],
-          {
-            browserMode: "ajour-chrome",
-            timesheet: [{ wait: 200 }, { exit: 0 }],
-          },
+          () => [
+            { codexThread: "t-1" },
+            { codexReadTurn: true },
+            LIST_TABS,
+            { codexMessage: "Sign in in the Chrome window, then reply." },
+            { codexDone: true },
+          ],
+          { cli: "codex", browserMode: "ajour-chrome" },
         );
-        await apiRequest(api.baseUrl, "/api/mcp/settings", { enabled: true });
-        const chat = await browserRun(api, "browser-1");
-        const busy = (await api.chat("browser-1", { continues: true })).body;
-        await api.waitForTurnEvent(
-          "started",
-          (event) => event.turnId === busy.id,
-        );
-        // The run waits for the slot first, then the user's next message.
-        const run = api.startTimesheetTask();
-        await new Promise((resolve) => setTimeout(resolve, 300));
+        const first = await browserRun(api, "browser-1");
         const next = (
-          await api.chat("browser-1", { continues: true, message: "Then" })
+          await api.chat("browser-1", { continues: true, message: "Done" })
         ).body;
-        expect(next.state).toBe("waiting");
-
-        expect((await run).status).toBe(201);
-        await vi.waitFor(async () =>
-          expect(await api.launches()).toHaveLength(2),
+        await api.waitForTurnEvent(
+          "ended",
+          (event) => event.turnId === next.id,
         );
-        expect(
-          await api.waitForTurnEvent(
-            "ended",
-            (event) => event.turnId === next.id,
-          ),
-        ).toMatchObject({ outcome: "done" });
 
-        expect(next.conversationId).toBe(chat.conversationId);
-        expect(
-          api
-            .turnEvents()
-            .some((event) => event.type === "conversation-closed"),
-        ).toBe(false);
-        // The next turn went to a new process, after the run's.
-        expect(await api.launches()).toHaveLength(3);
+        expect(next.conversationId).toBe(first.conversationId);
+        expect(await api.launches()).toHaveLength(2);
+        expect(api.chromes).toHaveLength(1);
+        expect(api.chromes[0]!.closed).toBe(false);
+        const replies = await api.browserReplies();
+        expect(replies).toHaveLength(2);
+        for (const { status, reply } of replies) {
+          expect(status).toBe(200);
+          expect(reply.error).toBeUndefined();
+        }
       },
     );
 

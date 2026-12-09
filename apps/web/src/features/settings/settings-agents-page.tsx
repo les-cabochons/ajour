@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { AgentBrowserMode, AgentCliId } from "@ajour/shared/agent-runs";
 import { AppPanel, SettingRow } from "@/components/app-surface";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { OptionSelect } from "@/components/ui/option-select";
 import { AgentInstructionsSetting } from "./agent-instructions-setting";
@@ -8,7 +9,7 @@ import { DeckClonesSetting } from "./deck-clones-setting";
 import { DeckConsentsSetting } from "./deck-consents-setting";
 import { ReviewBotSetting } from "./review-bot-setting";
 import { ReviewPolicySetting } from "./review-policy-setting";
-import { updateAgentRunnerSettings } from "@/lib/app-api";
+import { openAjourChrome, updateAgentRunnerSettings } from "@/lib/app-api";
 import {
   refreshAgentRunner,
   setAgentRunner,
@@ -37,6 +38,7 @@ export function SettingsAgentsPage() {
 function AgentRunnerSetting() {
   const state = useAgentRunner();
   const [error, setError] = useState<string | null>(null);
+  const [opening, setOpening] = useState(false);
 
   // The overview loads once per page load, so a CLI or plugin installed since
   // then shows up when this page opens.
@@ -153,7 +155,7 @@ function AgentRunnerSetting() {
                   .
                 </>
               ) : (
-                "Ajour opens Chrome with its own profile. Sign in to your tools there the first time."
+                "Ajour opens Chrome with its own profile and keeps the window open between answers, so you can sign in when the agent asks."
               )
             }
             stacked
@@ -174,6 +176,30 @@ function AgentRunnerSetting() {
               }
             />
           </SettingRow>
+          {settings.browserMode === "ajour-chrome" ? (
+            <SettingRow
+              label="Sign in to your tools"
+              description="Opens Ajour's Chrome window. Sign in to Outlook and the other tools your tasks read once: Ajour keeps those sign-ins in its own profile for later runs."
+            >
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={opening}
+                onClick={() =>
+                  void run(async () => {
+                    setOpening(true);
+                    try {
+                      await openAjourChrome();
+                    } finally {
+                      setOpening(false);
+                    }
+                  })
+                }
+              >
+                Open Ajour&apos;s Chrome
+              </Button>
+            </SettingRow>
+          ) : null}
           <SettingRow
             label="Model"
             labelFor="agent-model"

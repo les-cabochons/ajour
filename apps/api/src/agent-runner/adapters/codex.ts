@@ -1,10 +1,11 @@
 import path from "node:path";
-import type {
-  AgentCliAdapter,
-  ConversationAdapter,
-  ConversationEvent,
-  RunnerEvent,
-  StdioServerSpec,
+import {
+  isHttpServer,
+  type AgentCliAdapter,
+  type BrowserServerSpec,
+  type ConversationAdapter,
+  type ConversationEvent,
+  type RunnerEvent,
 } from "../adapter.ts";
 
 type ConfigValue = string | number | boolean | string[];
@@ -50,13 +51,28 @@ function isolatedConfig(
   };
 }
 
-/** Playwright MCP, its tools approved, as a run and a browser chat get it. */
-function playwrightConfig(playwright: StdioServerSpec) {
+/**
+ * Playwright MCP, its tools approved, as a run and a browser chat get it:
+ * Ajour's Chrome window over HTTP with the run's token, as Ajour's server
+ * reads it (ADR 0032), or the stdio server Codex starts for the user's own
+ * Chrome.
+ */
+function playwrightConfig(playwright: BrowserServerSpec) {
+  const shared: Record<string, ConfigValue> = {
+    "mcp_servers.playwright.required": true,
+    "mcp_servers.playwright.default_tools_approval_mode": "approve",
+  };
+  if (isHttpServer(playwright)) {
+    return {
+      "mcp_servers.playwright.url": playwright.url,
+      "mcp_servers.playwright.bearer_token_env_var": "AJOUR_MCP_TOKEN",
+      ...shared,
+    };
+  }
   const config: Record<string, ConfigValue> = {
     "mcp_servers.playwright.command": playwright.command,
     "mcp_servers.playwright.args": playwright.args,
-    "mcp_servers.playwright.required": true,
-    "mcp_servers.playwright.default_tools_approval_mode": "approve",
+    ...shared,
   };
   for (const [name, value] of Object.entries(playwright.env)) {
     // Codex splits override paths on dots without parsing quoted keys.

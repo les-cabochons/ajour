@@ -16,6 +16,12 @@
 // to FAKE_CLI_REPORT when set, a { grandchildPid } line per escapee and a
 // { mcp: { status, reply } } line per MCP request.
 //
+// { "browserMcp": { "method": ..., "params": ... } } sends one request to
+// Ajour's Chrome window, FAKE_CLI_BROWSER_URL, with AJOUR_MCP_TOKEN, as an
+// agent drives it: the process's first one opens an MCP session (initialize
+// and its notification), and each sends that session's id. It reports
+// { browserMcp: { status, reply } }.
+//
 // A conversation speaks Claude Code's stream-json, its stdin open:
 // { "readTurn": true } waits for the next line on stdin, the next turn, and
 // exits 0 once stdin ends; { "session": "<id>" } prints the init event with
@@ -205,6 +211,28 @@ if (process.env.FAKE_CLI_REPORT) {
 }
 if (acp) readStdin();
 let mcpRequestId = 0;
+let browserSession;
+
+/** One JSON-RPC message to Ajour's Chrome window, in the process's session. */
+async function browserRequest(message) {
+  const response = await fetch(process.env.FAKE_CLI_BROWSER_URL, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.AJOUR_MCP_TOKEN}`,
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      ...(browserSession ? { "Mcp-Session-Id": browserSession } : {}),
+    },
+    body: JSON.stringify(message),
+  });
+  browserSession ??= response.headers.get("mcp-session-id") ?? undefined;
+  const text = await response.text();
+  try {
+    return { status: response.status, reply: JSON.parse(text) };
+  } catch {
+    return { status: response.status, reply: text };
+  }
+}
 for (const step of steps) {
   if (step.mcp) {
     // An array is a batch, with an id per request.
@@ -236,6 +264,40 @@ for (const step of steps) {
       process.env.FAKE_CLI_REPORT,
       JSON.stringify({ mcp: { status: response.status, reply } }) + "\n",
     );
+  }
+  if (step.browserMcp) {
+    if (!process.env.FAKE_CLI_BROWSER_URL) {
+      report({ browserMcp: { status: 0, reply: "No browser URL." } });
+      continue;
+    }
+    try {
+      if (!browserSession) {
+        await browserRequest({
+          jsonrpc: "2.0",
+          id: (mcpRequestId += 1),
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-06-18",
+            capabilities: {},
+            clientInfo: { name: "fake-cli", version: "1.0.0" },
+          },
+        });
+        await browserRequest({
+          jsonrpc: "2.0",
+          method: "notifications/initialized",
+        });
+      }
+      const result = await browserRequest({
+        jsonrpc: "2.0",
+        id: (mcpRequestId += 1),
+        ...step.browserMcp,
+      });
+      report({ browserMcp: result });
+    } catch (error) {
+      report({
+        browserMcp: { status: 0, reply: String(error.cause ?? error) },
+      });
+    }
   }
   if (step.resumeFails && resumed) {
     print({

@@ -294,6 +294,11 @@ export const ROUTES = {
     path: "/api/agents/settings",
     name: "agent_runner.configure",
   },
+  agentBrowserOpen: {
+    method: "POST",
+    path: "/api/agents/browser/open",
+    name: "agent_browser.open",
+  },
   agentTaskConfigure: {
     method: "POST",
     path: "/api/agents/plugins/:pluginId/settings",

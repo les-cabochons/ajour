@@ -566,6 +566,27 @@ describe("OpenCode conversation", () => {
     expect(config.permission["playwright_*"]).toBe("allow");
   });
 
+  it("reaches Ajour's Chrome window as a remote server with the token from the environment (ADR 0032)", () => {
+    const ajourChrome = { url: "http://127.0.0.1:8787/mcp/browser" };
+    for (const { files } of [
+      conversation.buildInvocation({
+        ...conversationInput,
+        playwright: ajourChrome,
+      }),
+      opencodeAdapter.buildInvocation({ ...input, playwright: ajourChrome }),
+    ]) {
+      const config = JSON.parse(files["opencode.json"]!);
+      expect(config.mcp.playwright).toEqual({
+        type: "remote",
+        url: ajourChrome.url,
+        oauth: false,
+        headers: { Authorization: "Bearer {env:AJOUR_MCP_TOKEN}" },
+      });
+      expect(config.permission["playwright_*"]).toBe("allow");
+      expect(JSON.stringify(files)).not.toContain(TOKEN);
+    }
+  });
+
   it("sets the model in the config when one is set", () => {
     const { files } = conversation.buildInvocation({
       ...conversationInput,

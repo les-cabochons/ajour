@@ -761,6 +761,82 @@ export const catalog = defineCatalog({
         },
       },
     },
+    /**
+     * Ajour's Chrome window (ADR 0032), from its start to its close: who
+     * started it, why it closed and counts. Never a page's address, title
+     * or content (ADR 0011).
+     */
+    "agent.browser": {
+      kinds: ["job"],
+      reasons: [
+        /** Chrome didn't start, as when another Chrome holds Ajour's profile. */
+        "launch_failed",
+      ],
+      fields: {
+        agent_browser: {
+          /** An agent's first tool call started it, or Settings' Open Ajour's Chrome. */
+          launched_by: operational<"agent" | "user">(),
+          launch_ms: operational<number>(),
+          /** `browser_closed`: the user closed its last window, or Chrome ended on its own. */
+          close_reason: operational<"idle" | "shutdown" | "browser_closed">(),
+          /** Agent tool calls it served. */
+          tool_call_count: operational<number>(),
+          /** Times Settings opened or showed it. */
+          open_count: operational<number>(),
+          /** Runs and chats allowed it while it ran. */
+          client_count: operational<number>(),
+        },
+      },
+    },
+    /**
+     * A request to Ajour's Chrome window's MCP endpoint, /mcp/browser (ADR
+     * 0032): its method, and a tool call's Playwright tool name. Never a
+     * call's arguments, such as an address, nor what a page shows.
+     */
+    "browser_mcp.request": {
+      kinds: ["request"],
+      reasons: [
+        "browser_origin",
+        "token_missing",
+        "token_unknown",
+        "token_revoked",
+        /** The client isn't a run's or a chat's that has the browser. */
+        "browser_not_allowed",
+        /** A request outside a session this client opened. */
+        "unknown_session",
+        /** A tool call from a client that doesn't hold the agent slot now. */
+        "not_driving",
+        "protocol_error",
+        "browser_unavailable",
+        ...requestReasons,
+      ],
+      fields: {
+        ...requestFields,
+        mcp: { method: operational<McpMethod>() },
+        agent: { client_id: operational() },
+        browser_mcp: {
+          /** One of Playwright's `browser_` tools, or `other`, such as a tool a page registers. */
+          tool: operational(),
+          /** The request opened the client's session, closing an older one. */
+          session_opened: operational<boolean>(),
+        },
+      },
+    },
+    /** Settings' Open Ajour's Chrome (ADR 0032). */
+    "agent_browser.open": {
+      kinds: ["command", "request"],
+      reasons: [
+        /** Settings > Agents uses the user's own Chrome. */
+        "browser_mode",
+        "chrome_missing",
+        "browser_unavailable",
+        ...requestReasons,
+      ],
+      fields: {
+        ...requestFields,
+        agent_browser: { shown: operational<"launched" | "shown">() },
+      },
+    },
     "agent_run.start": {
       kinds: ["command", "request"],
       reasons: [
