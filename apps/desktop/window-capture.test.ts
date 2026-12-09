@@ -749,17 +749,29 @@ describe("the keys a task presses first (#1046)", () => {
     expect(
       Buffer.from(command.args.at(-1)!, "base64").toString("utf16le"),
     ).toBe(PRESS_KEYS_SCRIPT);
-    // Right before each press, the window must still be the one in front.
+    // Each press checks the window in front right before its one SendInput
+    // call and right after it, with nothing to wait on between them, and
+    // lets go of what a partial or failed call left down.
+    const press = PRESS_KEYS_SCRIPT.slice(
+      PRESS_KEYS_SCRIPT.indexOf("public static string PressIn"),
+      PRESS_KEYS_SCRIPT.indexOf("static void Release"),
+    );
+    const order = [
+      "Front() != window",
+      "sent = Send(inputs)",
+      "finally",
+      "Release(codes, sent)",
+      "Front() == window",
+    ].map((step) => press.indexOf(step));
+    expect(order.every((at) => at > 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(press.match(/Send\(/g)).toHaveLength(1);
     const loop = PRESS_KEYS_SCRIPT.slice(
       PRESS_KEYS_SCRIPT.indexOf("foreach ($codes in $presses)"),
     );
-    expect(loop.indexOf("GetForegroundWindow() -ne $handle")).toBeGreaterThan(
-      0,
-    );
-    expect(loop.indexOf("GetForegroundWindow() -ne $handle")).toBeLessThan(
-      loop.indexOf("[AjourKeys]::Press("),
-    );
+    expect(loop).toContain("[AjourKeys]::PressIn($handle, $codes)");
     expect(loop).toContain("focus_lost");
+    expect(PRESS_KEYS_SCRIPT).not.toContain("GetForegroundWindow() -ne");
     expect(PRESS_KEYS_SCRIPT).not.toMatch(
       /mouse_event|SendKeys|\$env:(?!AJOUR_KEYS)/,
     );
@@ -941,40 +953,17 @@ describe("the keys a task presses first (#1046)", () => {
       AJOUR_KEYS: JSON.stringify([{ key: "2", using: ["command down"] }]),
     });
     expect(MAC_PRESS_KEYS_SCRIPT).not.toContain("rm -rf");
-    expect(MAC_PRESS_KEYS_SCRIPT).toContain("Application('System Events')");
+    // To the window owner's process only, never through System Events.
+    expect(MAC_PRESS_KEYS_SCRIPT).toContain("$.CGEventPostToPid(pid, event)");
+    expect(MAC_PRESS_KEYS_SCRIPT).not.toMatch(/System Events|CGEventPost\(/);
     // Right before each press, the window must still be the one in front.
     const loop = MAC_PRESS_KEYS_SCRIPT.slice(
-      MAC_PRESS_KEYS_SCRIPT.indexOf("for (const press of presses)"),
+      MAC_PRESS_KEYS_SCRIPT.indexOf("for (const key of keys)"),
     );
     expect(loop.indexOf("inFront()")).toBeGreaterThan(0);
-    expect(loop.indexOf("inFront()")).toBeLessThan(loop.indexOf("keystroke"));
-  });
-
-  it("on macOS, says so when the system refuses the keys", async () => {
-    for (const [answer, message] of [
-      [
-        "denied",
-        "Ajour needs Accessibility access to press keys in Outlook. Turn on Ajour in System Settings › Privacy & Security › Accessibility",
-      ],
-      [
-        "automation_denied",
-        "Ajour needs to control System Events to press keys in Outlook. Turn it on in System Settings › Privacy & Security › Automation",
-      ],
-    ]) {
-      const { capture } = harness({
-        platform: "darwin",
-        owners: { "8": "Microsoft Outlook" },
-        windows: [source("window:8:0", "Calendar")],
-        pressed: JSON.stringify({ result: answer, pressed: 0 }),
-      });
-      await expect(
-        capture.capture({
-          window: "Calendar",
-          app: "Outlook",
-          keys: ["Cmd+2"],
-        }),
-      ).rejects.toMatchObject({ reason: "no_permission", message });
-    }
+    expect(loop.indexOf("inFront()")).toBeLessThan(
+      loop.indexOf("post(key, true)"),
+    );
   });
 });
 
@@ -1111,37 +1100,9 @@ describe("the scripts check the keys again (#1046)", () => {
     },
   );
 
-  /** Runs the macOS script with System Events' calls faked: no window is on screen. */
-  const runMac = (presses: unknown) => {
-    const command = macPressKeysCommand(
-      5,
-      ["Cmd+2"],
-      {} as Record<string, string>,
-    );
-    const env: Record<string, string> = {
-      ...command.options.env,
-      AJOUR_KEYS: JSON.stringify(presses),
-    };
-    const context = vm.createContext({
-      ObjC: {
-        import: () => undefined,
-        unwrap: (value: unknown) => value,
-        deepUnwrap: () => [],
-        castRefToObject: (value: unknown) => value,
-      },
-      $: {
-        NSProcessInfo: {
-          processInfo: { environment: { objectForKey: (n: string) => env[n] } },
-        },
-        CGWindowListCopyWindowInfo: () => ({}),
-      },
-      Application: () => {
-        throw new Error("System Events must not be reached.");
-      },
-      delay: () => undefined,
-    });
-    return JSON.parse(vm.runInContext(command.args[3], context) as string);
-  };
+  /** Runs the macOS script in a fake Mac: no window is on screen. */
+  const runMac = (presses: unknown) =>
+    runMacScript({ presses, windows: [] }).answer;
 
   it("allow only the key codes and characters the parser allows on macOS", () => {
     const allowed = macKeyPresses(["F5", "Tab", "Escape", "PageDown", "Up"]);
@@ -1194,3 +1155,432 @@ describe("the scripts check the keys again (#1046)", () => {
     });
   });
 });
+
+/** A US keyboard: each character key's code and what it types. */
+const US_LAYOUT: Record<number, string> = Object.fromEntries(
+  [..."asdfhgzxcv"].map((key, code) => [code, key]),
+);
+Object.assign(US_LAYOUT, {
+  11: "b",
+  12: "q",
+  13: "w",
+  14: "e",
+  15: "r",
+  16: "y",
+  17: "t",
+  18: "1",
+  19: "2",
+  20: "3",
+  21: "4",
+  22: "6",
+  23: "5",
+  25: "9",
+  26: "7",
+  28: "8",
+  29: "0",
+  31: "o",
+  32: "u",
+  34: "i",
+  35: "p",
+  37: "l",
+  38: "j",
+  40: "k",
+  45: "n",
+  46: "m",
+  // Return, Tab and Space type too, but are never asked.
+  36: "\r",
+  48: "\t",
+  49: " ",
+});
+
+interface MacWindow {
+  kCGWindowNumber: number;
+  kCGWindowOwnerPID: number;
+  kCGWindowLayer: number;
+}
+
+/**
+ * Runs the macOS script in Node's vm with the Mac faked: the windows on
+ * screen, top first, the frontmost app, the keyboard layout, and each key
+ * event posted, to which process. `onPost` runs after each post, and may
+ * move focus or throw. System Events can't be reached.
+ */
+function runMacScript({
+  presses,
+  windows,
+  frontPid = windows[0]?.kCGWindowOwnerPID ?? 0,
+  layout = US_LAYOUT,
+  activates = true,
+  onPost,
+}: {
+  presses: unknown;
+  windows: MacWindow[];
+  frontPid?: number;
+  layout?: Record<number, string>;
+  /** Whether the window's app comes in front when the script asks. */
+  activates?: boolean;
+  onPost?: (world: MacWorld, count: number) => void;
+}) {
+  const world: MacWorld = { windows, frontPid, posted: [], activated: [] };
+  const command = macPressKeysCommand(5, ["Cmd+2"], {});
+  const env: Record<string, string> = {
+    ...command.options.env,
+    AJOUR_KEYS: JSON.stringify(presses),
+  };
+  let attempts = 0;
+  const context = vm.createContext({
+    ObjC: {
+      import: () => undefined,
+      unwrap: (value: unknown) => value,
+      deepUnwrap: () => world.windows,
+      castRefToObject: (value: unknown) => value,
+    },
+    $: {
+      NSProcessInfo: {
+        processInfo: { environment: { objectForKey: (n: string) => env[n] } },
+      },
+      CGWindowListCopyWindowInfo: () => ({}),
+      NSWorkspace: {
+        sharedWorkspace: {
+          get frontmostApplication() {
+            return {
+              isNil: () => false,
+              processIdentifier: world.frontPid,
+            };
+          },
+        },
+      },
+      NSRunningApplication: {
+        runningApplicationWithProcessIdentifier: (pid: number) => ({
+          isNil: () => false,
+          activateWithOptions: () => {
+            world.activated.push(pid);
+            if (activates) world.frontPid = pid;
+          },
+        }),
+      },
+      CGEventCreateKeyboardEvent: (
+        _source: unknown,
+        code: number,
+        down: boolean,
+      ) => ({ code, down, flags: 0 }),
+      CGEventKeyboardGetUnicodeString: (
+        event: { code: number },
+        _max: number,
+        length: number[],
+        chars: number[],
+      ) => {
+        const typed = layout[event.code];
+        length[0] = typed === undefined ? 0 : 1;
+        if (typed !== undefined) chars[0] = typed.charCodeAt(0);
+      },
+      CGEventSetFlags: (event: { flags: number }, flags: number) => {
+        event.flags = flags;
+      },
+      CGEventPostToPid: (
+        pid: number,
+        event: { code: number; down: boolean; flags: number },
+      ) => {
+        attempts += 1;
+        onPost?.(world, attempts);
+        world.posted.push({ pid, ...event });
+      },
+    },
+    Ref: () => [],
+    Application: () => {
+      throw new Error("System Events must not be reached.");
+    },
+    delay: () => undefined,
+  });
+  const answer = JSON.parse(
+    vm.runInContext(command.args[3], context) as string,
+  ) as { result: string; pressed: number };
+  return { answer, world };
+}
+
+interface MacWorld {
+  windows: MacWindow[];
+  frontPid: number;
+  posted: Array<{ pid: number; code: number; down: boolean; flags: number }>;
+  activated: number[];
+}
+
+const COMMAND = 0x100000;
+const outlookOnTop: MacWindow = {
+  kCGWindowNumber: 5,
+  kCGWindowOwnerPID: 77,
+  kCGWindowLayer: 0,
+};
+const ajourOnTop: MacWindow = {
+  kCGWindowNumber: 9,
+  kCGWindowOwnerPID: 100,
+  kCGWindowLayer: 0,
+};
+
+describe("the macOS script delivers the keys to the window's app only (#1046)", () => {
+  it("posts each key down and up, with its modifiers' flags, to the window owner's process", () => {
+    const { answer, world } = runMacScript({
+      presses: macKeyPresses(["Cmd+2", "Ctrl+Shift+A", "Tab"]),
+      windows: [outlookOnTop],
+    });
+    expect(answer).toEqual({ result: "pressed", pressed: 3 });
+    expect(world.posted).toEqual([
+      { pid: 77, code: 19, down: true, flags: COMMAND },
+      { pid: 77, code: 19, down: false, flags: COMMAND },
+      { pid: 77, code: 0, down: true, flags: 0x40000 | 0x20000 },
+      { pid: 77, code: 0, down: false, flags: 0x40000 | 0x20000 },
+      { pid: 77, code: 48, down: true, flags: 0 },
+      { pid: 77, code: 48, down: false, flags: 0 },
+    ]);
+  });
+
+  it("brings the window's app in front first when it isn't", () => {
+    const { answer, world } = runMacScript({
+      presses: macKeyPresses(["Cmd+2"]),
+      windows: [outlookOnTop],
+      frontPid: 100,
+    });
+    expect(world.activated).toEqual([77]);
+    expect(answer).toEqual({ result: "pressed", pressed: 1 });
+    expect(world.posted.every((one) => one.pid === 77)).toBe(true);
+  });
+
+  it("stops as focus_lost when another window, Ajour's included, comes in front, and posts nothing more", () => {
+    const { answer, world } = runMacScript({
+      presses: macKeyPresses(["Cmd+2", "Tab"]),
+      windows: [outlookOnTop],
+      // Ajour's window takes focus right after the first press.
+      onPost: (now, count) => {
+        if (count === 2) {
+          now.windows = [ajourOnTop, outlookOnTop];
+          now.frontPid = 100;
+        }
+      },
+    });
+    expect(answer).toEqual({ result: "focus_lost", pressed: 1 });
+    expect(world.posted).toHaveLength(2);
+    expect(world.posted.every((one) => one.pid === 77)).toBe(true);
+  });
+
+  it("presses nothing when the window isn't on top, or its app isn't the frontmost", () => {
+    for (const world of [
+      // Ajour's window is over Outlook's, in Outlook's app.
+      { windows: [ajourOnTop, outlookOnTop], frontPid: 77 },
+      // Outlook's window is on top, but another app stays the frontmost.
+      { windows: [outlookOnTop], frontPid: 100, activates: false },
+    ]) {
+      const { answer, world: after } = runMacScript({
+        presses: macKeyPresses(["Cmd+2"]),
+        ...world,
+      });
+      expect(after.activated).toEqual([77]);
+      expect(answer).toEqual({ result: "focus_lost", pressed: 0 });
+      expect(after.posted).toEqual([]);
+    }
+  });
+
+  it("lets go of a key it pushed down when a post fails, and answers failed", () => {
+    const { answer, world } = runMacScript({
+      presses: macKeyPresses(["Cmd+2", "Tab"]),
+      windows: [outlookOnTop],
+      // The key up of the first press fails once.
+      onPost: (_now, count) => {
+        if (count === 2) throw new Error("post failed");
+      },
+    });
+    expect(answer).toEqual({ result: "failed", pressed: 0 });
+    expect(world.posted).toEqual([
+      { pid: 77, code: 19, down: true, flags: COMMAND },
+      { pid: 77, code: 19, down: false, flags: COMMAND },
+    ]);
+  });
+
+  it("presses a letter as the key that types it on the layout in use, and fails a letter the layout can't type", () => {
+    // AZERTY: A and Q swap, and the number row types digits only with Shift.
+    const azerty: Record<number, string> = {
+      ...US_LAYOUT,
+      0: "q",
+      12: "a",
+      18: "&",
+      19: "é",
+    };
+    const french = runMacScript({
+      presses: macKeyPresses(["Cmd+A", "Cmd+2"]),
+      windows: [outlookOnTop],
+      layout: azerty,
+    });
+    expect(french.answer).toEqual({ result: "pressed", pressed: 2 });
+    expect(french.world.posted.filter((one) => one.down)).toEqual([
+      { pid: 77, code: 12, down: true, flags: COMMAND },
+      { pid: 77, code: 19, down: true, flags: COMMAND },
+    ]);
+    // A layout with no Latin letters: never a guess.
+    const cyrillic = runMacScript({
+      presses: macKeyPresses(["Cmd+A"]),
+      windows: [outlookOnTop],
+      layout: { 0: "ф" },
+    });
+    expect(cyrillic.answer).toEqual({ result: "failed", pressed: 0 });
+    expect(cyrillic.world.posted).toEqual([]);
+  });
+});
+
+describe.runIf(process.platform === "win32")(
+  "the Windows script, run with Windows' two calls replaced (#1046)",
+  () => {
+    /**
+     * Runs the real script with `Front` answering a throwaway window that is
+     * never shown, until its `frontFor`th call, and `Send` printing each
+     * call's keys and inserting none: `answers` says how many keys each call
+     * reports inserted, all by default, and `throwOn` which calls throw. No
+     * key reaches any app, and no window comes in front.
+     */
+    const runWindows = ({
+      keys,
+      answers = [],
+      frontFor = 999,
+      throwOn = [],
+    }: {
+      keys: string;
+      answers?: number[];
+      frontFor?: number;
+      throwOn?: number[];
+    }) => {
+      const stub = `Add-Type -AssemblyName System.Windows.Forms
+$global:form = New-Object System.Windows.Forms.Form
+$env:AJOUR_KEYS_WINDOW = [string]$global:form.Handle.ToInt64()
+$global:fronts = 0
+$global:sends = 0
+$global:answers = @(${answers.join(",")})
+$global:throwOn = @(${throwOn.join(",")})
+[AjourKeys]::Front = {
+  $global:fronts += 1
+  if ($global:fronts -le ${frontFor}) { $global:form.Handle } else { [IntPtr]::Zero }
+}
+[AjourKeys]::Send = {
+  param($inputs)
+  $global:sends += 1
+  [Console]::Out.WriteLine('send ' + ((@($inputs) | ForEach-Object { [string]$_.Union.Key.Vk + $(if ($_.Union.Key.Flags -band 2) { 'u' } else { 'd' }) }) -join ' '))
+  if ($global:throwOn -contains $global:sends) { throw 'SendInput failed.' }
+  if ($global:sends -le $global:answers.Length) { return [UInt32]$global:answers[$global:sends - 1] }
+  return [UInt32]$inputs.Length
+}
+`;
+      const marker = "$handle = [IntPtr][long]$env:AJOUR_KEYS_WINDOW";
+      expect(PRESS_KEYS_SCRIPT).toContain(marker);
+      const script = PRESS_KEYS_SCRIPT.replace(marker, `${stub}${marker}`);
+      const command = pressKeysCommand(1, ["Ctrl+2"], process.env);
+      return import("node:child_process").then(
+        ({ execFile }) =>
+          new Promise<{ sends: string[]; answer: unknown; failed: boolean }>(
+            (resolve) =>
+              execFile(
+                command.file,
+                [
+                  ...command.args.slice(0, -1),
+                  Buffer.from(script, "utf16le").toString("base64"),
+                ],
+                {
+                  ...command.options,
+                  env: { ...command.options.env, AJOUR_KEYS: keys },
+                  timeout: 100_000,
+                },
+                (error, out) => {
+                  const lines = String(out).trim().split(/\r?\n/);
+                  const json = lines.filter((line) => line.startsWith("{"));
+                  resolve({
+                    sends: lines
+                      .filter((line) => line.startsWith("send "))
+                      .map((line) => line.slice(5)),
+                    answer: json.length === 1 ? JSON.parse(json[0]!) : null,
+                    failed: error !== null,
+                  });
+                },
+              ),
+          ),
+      );
+    };
+
+    it(
+      "sends each press as one call, all keys down then up in reverse",
+      { timeout: 120_000 },
+      async () => {
+        expect(await runWindows({ keys: "17,50;9" })).toEqual({
+          sends: ["17d 50d 50u 17u", "9d 9u"],
+          answer: { result: "pressed", pressed: 2 },
+          failed: false,
+        });
+      },
+    );
+
+    it(
+      "lets go of every key a partial SendInput left down, modifiers included, and presses nothing more",
+      { timeout: 120_000 },
+      async () => {
+        const runs = await Promise.all([
+          // Only Ctrl's down went in: Ctrl is let go.
+          runWindows({ keys: "17,50;9", answers: [1] }),
+          // Both downs went in: 2 then Ctrl.
+          runWindows({ keys: "17,50;9", answers: [2] }),
+          // 2 went down and up: Ctrl only.
+          runWindows({ keys: "17,50;9", answers: [3] }),
+          // Nothing went in: nothing to let go.
+          runWindows({ keys: "17,50;9", answers: [0] }),
+          // Ctrl+Shift+A, Ctrl and Shift down: Shift, then Ctrl.
+          runWindows({ keys: "17,16,65", answers: [2] }),
+        ]);
+        expect(runs.map(({ sends }) => sends)).toEqual([
+          ["17d 50d 50u 17u", "17u"],
+          ["17d 50d 50u 17u", "50u", "17u"],
+          ["17d 50d 50u 17u", "17u"],
+          ["17d 50d 50u 17u"],
+          ["17d 16d 65d 65u 16u 17u", "16u", "17u"],
+        ]);
+        for (const run of runs) {
+          expect(run.answer).toEqual({ result: "failed", pressed: 0 });
+        }
+      },
+    );
+
+    it(
+      "lets go of every key of the press when SendInput throws",
+      { timeout: 120_000 },
+      async () => {
+        const run = await runWindows({ keys: "17,50;9", throwOn: [1] });
+        expect(run.sends).toEqual(["17d 50d 50u 17u", "50u", "17u"]);
+        expect(run.failed).toBe(true);
+        expect(run.answer).toBeNull();
+      },
+    );
+
+    it(
+      "checks the window in front right before and right after each call, and stops as focus_lost",
+      { timeout: 120_000 },
+      async () => {
+        const [after, before, beforeSecond] = await Promise.all([
+          // The window lost focus while the first press was sent.
+          runWindows({ keys: "17,50;9", frontFor: 2 }),
+          // It lost focus before the first press.
+          runWindows({ keys: "17,50;9", frontFor: 1 }),
+          // It lost focus between the presses.
+          runWindows({ keys: "17,50;9", frontFor: 3 }),
+        ]);
+        expect(after).toEqual({
+          sends: ["17d 50d 50u 17u"],
+          answer: { result: "focus_lost", pressed: 1 },
+          failed: false,
+        });
+        expect(before).toEqual({
+          sends: [],
+          answer: { result: "focus_lost", pressed: 0 },
+          failed: false,
+        });
+        expect(beforeSecond).toEqual({
+          sends: ["17d 50d 50u 17u"],
+          answer: { result: "focus_lost", pressed: 1 },
+          failed: false,
+        });
+      },
+    );
+  },
+);

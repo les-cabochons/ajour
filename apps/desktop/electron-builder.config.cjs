@@ -162,11 +162,6 @@ module.exports = {
     notarize: macSignedRelease,
     entitlements: path.resolve(desktopRoot, "entitlements.mac.plist"),
     entitlementsInherit: path.resolve(desktopRoot, "entitlements.mac.plist"),
-    extendInfo: {
-      // A scheduled task presses its keys through System Events (#1046).
-      NSAppleEventsUsageDescription:
-        "Ajour presses the keys you set for a scheduled task in the app it reads.",
-    },
     target: [
       {
         target: "dmg",

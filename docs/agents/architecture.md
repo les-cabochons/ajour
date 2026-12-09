@@ -1873,9 +1873,11 @@ and normalizes them for Settings and the local API, and main checks that
 one form again (`parseCaptureRequest` in `window-capture.cjs`). On Windows a
 fixed PowerShell script (`PRESS_KEYS_SCRIPT`, handle and virtual key codes in
 environment variables, no shell) brings the window in front and checks it is
-still in front right before each `SendInput`; on macOS a fixed `osascript`
-script (`MAC_PRESS_KEYS_SCRIPT`) does the same through System Events, after
-main checks Accessibility (`systemPreferences.isTrustedAccessibilityClient`).
+in front right before and right after each press's one `SendInput` call,
+letting go of any key a partial call left down; on macOS a fixed `osascript`
+script (`MAC_PRESS_KEYS_SCRIPT`) checks before each press and posts its keys
+to the window owner's process only (`CGEventPostToPid`), after main checks
+Accessibility (`systemPreferences.isTrustedAccessibilityClient`).
 Main waits 1.5 s after the last press, then captures. Right before a try to start the chat, once the local
 API says the agent is free (`free` on `GET /api/agent-chats/:chat/turn`, the
 same rule as the `whenIdle` admission), the window asks main over

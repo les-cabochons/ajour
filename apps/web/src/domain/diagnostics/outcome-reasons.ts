@@ -110,7 +110,7 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
   files_in_use:
     "An ajour command running in Linux holds its files, so the old version stays until it ends.",
   focus_lost:
-    "A scheduled task's app window wasn't in front right before a key press, so Ajour stopped pressing and read nothing.",
+    "A scheduled task's app window wasn't in front right before a key press, or lost focus while Ajour pressed one, so Ajour stopped pressing and read nothing.",
   folder_unavailable:
     "The repository folder or the worktree's folder is gone or can't be read, or its .ajour/worktrees is a link or a file, so nothing was made, listed, opened or deleted there.",
   folder_changed:
@@ -192,7 +192,7 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
   no_agent_task: "The plugin has no agent task with that id.",
   no_guide: "The pull request has no guide to regroup or ask about.",
   no_permission:
-    "The Mac didn't let Ajour press a scheduled task's keys: Ajour needs Accessibility access and the right to control System Events.",
+    "The Mac didn't let Ajour press a scheduled task's keys: Ajour needs Accessibility access.",
   no_origin:
     "The window's agent connection carried no origin, so it was refused.",
   no_result:

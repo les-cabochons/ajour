@@ -971,9 +971,9 @@ export const catalog = defineCatalog({
         "unverified",
         /** The keys to press aren't ones main presses (#1046). */
         "invalid_keys",
-        /** The window wasn't in front right before a press. */
+        /** The window wasn't in front right before a press, or right after it on Windows. */
         "focus_lost",
-        /** macOS: no Accessibility access, or no control of System Events. */
+        /** macOS: no Accessibility access. */
         "no_permission",
         "keys_failed",
       ],
