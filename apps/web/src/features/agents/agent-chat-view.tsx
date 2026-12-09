@@ -234,6 +234,7 @@ export function AgentChatView({
   const lastReply = [...chat.entries]
     .reverse()
     .find((entry) => entry.kind === "reply");
+  const firstMessage = chat.entries.find((entry) => entry.kind === "message");
   return (
     <div className="agent-chat" ref={end}>
       <NowCards snapshot={snapshot} actions={actions} />
@@ -242,6 +243,11 @@ export function AgentChatView({
           if (entry.kind === "message") {
             return (
               <li key={entryKey(entry)} className="agent-chat-message">
+                {chat.origin && entry === firstMessage ? (
+                  <span className="agent-chat-message-origin">
+                    Started by Ajour · {chat.origin.taskName}
+                  </span>
+                ) : null}
                 {entry.context?.selected ? (
                   <span className="agent-chat-message-context">
                     <Chip tone="accent">

@@ -2272,6 +2272,241 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
   );
 
   it(
+    "refuses a scheduled run's message while another chat's turn goes, without stopping it, and takes it once that turn ended (#1022)",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(({ index }) => [
+        { session: `s-${index}` },
+        { wait: 1500 },
+        ...answer(`Answer ${index}`),
+        { readTurn: true },
+      ]);
+
+      const users = (await api.chat("chat-1")).body;
+      const refused = await api.chat("scheduled-1", { whenIdle: true });
+
+      expect(refused.status).toBe(409);
+      expect(refused.body.error).toBe("Another agent turn or run is going.");
+      // The user's turn ends as it would have.
+      expect(
+        await api.waitForTurnEvent(
+          "ended",
+          (event) => event.turnId === users.id,
+        ),
+      ).toMatchObject({ outcome: "done" });
+      const scheduled = await api.chat("scheduled-1", { whenIdle: true });
+      expect(scheduled.status).toBe(201);
+      await api.waitForTurnEvent(
+        "ended",
+        (event) =>
+          event.turnId === scheduled.body.id && event.outcome === "done",
+      );
+      expect(await api.launches()).toHaveLength(2);
+    },
+  );
+
+  describe("a scheduled run's start checks its claim (#1021)", () => {
+    const TASK = {
+      name: "Daily commits",
+      prompt: "Turn today's commits into entries.",
+      time: "18:00",
+      days: [0, 1, 2, 3, 4, 5, 6],
+      timeZone: "America/Montreal",
+    };
+
+    /** A task with a run claimed, as its window would, and that run's start. */
+    async function claimed(kind: "scheduled" | "now" = "scheduled") {
+      const api = await startConversationApi(({ index }) => [
+        { session: `s-${index}` },
+        ...answer(`Answer ${index}`),
+        { readTurn: true },
+      ]);
+      const task = (await apiRequest(api.baseUrl, "/api/scheduled-tasks", TASK))
+        .body;
+      const occurrence = new Date(Date.now() - 60_000).toISOString();
+      const claim = await apiRequest(
+        api.baseUrl,
+        `/api/scheduled-tasks/${task.id}/occurrences`,
+        {
+          kind,
+          ...(kind === "scheduled" ? { activeFrom: task.activeFrom } : {}),
+          occurrence,
+          outcome: "running",
+          chat: "scheduled-1",
+        },
+      );
+      expect(claim.status).toBe(200);
+      const edit = (body: Record<string, unknown>) =>
+        apiRequest(api.baseUrl, `/api/scheduled-tasks/${task.id}`, body);
+      const start = () =>
+        api.chat("scheduled-1", {
+          whenIdle: true,
+          message: TASK.prompt,
+          scheduled: {
+            taskId: task.id,
+            occurrence,
+            kind,
+            ...(kind === "scheduled" ? { activeFrom: task.activeFrom } : {}),
+          },
+        });
+      const lastRun = async () =>
+        (
+          (await apiRequest(api.baseUrl, "/api/scheduled-tasks")).body as any[]
+        ).find((candidate) => candidate.id === task.id).lastRun;
+      return { api, task, edit, start, lastRun };
+    }
+
+    it("refuses for good a start of a task turned off after its claim, and stops its run", async () => {
+      const { api, edit, start, lastRun } = await claimed();
+      await edit({ enabled: false });
+
+      const refused = await start();
+
+      expect(refused.status).toBe(409);
+      expect(refused.body.reason).toBe("disabled");
+      expect(await lastRun()).toMatchObject({ outcome: "stopped" });
+      expect(await api.launches()).toHaveLength(0);
+    });
+
+    it("refuses for good a start of a task whose time changed after its claim", async () => {
+      const { api, edit, start, lastRun } = await claimed();
+      await edit({ time: "19:30" });
+
+      const refused = await start();
+
+      expect(refused.status).toBe(409);
+      expect(refused.body.reason).toBe("changed");
+      expect(await lastRun()).toMatchObject({ outcome: "stopped" });
+      expect(await api.launches()).toHaveLength(0);
+    });
+
+    it("refuses a start of a task removed after its claim", async () => {
+      const { api, task, start } = await claimed();
+      await fetch(`${api.baseUrl}/api/scheduled-tasks/${task.id}`, {
+        method: "DELETE",
+        headers: { ...windowTokenHeader, Origin: TEST_ORIGIN },
+      });
+
+      const refused = await start();
+
+      expect(refused.status).toBe(409);
+      expect(refused.body.reason).toBe("gone");
+    });
+
+    it("takes a start after an edit that leaves its times alone", async () => {
+      const { api, edit, start } = await claimed();
+      await edit({ name: "Evening commits" });
+
+      const started = await start();
+
+      expect(started.status).toBe(201);
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === started.body.id && event.outcome === "done",
+      );
+    });
+
+    it("refuses for good a start whose prompt was edited after its claim, Run now too", async () => {
+      for (const kind of ["scheduled", "now"] as const) {
+        const { api, edit, start, lastRun } = await claimed(kind);
+        await edit({ prompt: "Only summarize. Do not write entries." });
+
+        const refused = await start();
+
+        expect(refused.status).toBe(409);
+        expect(refused.body.reason).toBe("changed");
+        expect(await lastRun()).toMatchObject({ outcome: "stopped" });
+        expect(await api.launches()).toHaveLength(0);
+      }
+    });
+
+    it("takes Run now's start of a task that is off", async () => {
+      const { api, edit, start } = await claimed("now");
+      await edit({ enabled: false });
+
+      const started = await start();
+
+      expect(started.status).toBe(201);
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === started.body.id && event.outcome === "done",
+      );
+    });
+
+    it("keeps a busy answer retryable, then refuses it for good once the task was turned off", async () => {
+      const api = await startConversationApi(({ index }) => [
+        { session: `s-${index}` },
+        { wait: 1500 },
+        ...answer(`Answer ${index}`),
+        { readTurn: true },
+      ]);
+      const task = (await apiRequest(api.baseUrl, "/api/scheduled-tasks", TASK))
+        .body;
+      const occurrence = new Date(Date.now() - 60_000).toISOString();
+      await apiRequest(
+        api.baseUrl,
+        `/api/scheduled-tasks/${task.id}/occurrences`,
+        {
+          kind: "scheduled",
+          activeFrom: task.activeFrom,
+          occurrence,
+          outcome: "running",
+          chat: "scheduled-1",
+        },
+      );
+      const scheduled = {
+        taskId: task.id,
+        occurrence,
+        kind: "scheduled",
+        activeFrom: task.activeFrom,
+      };
+      const users = (await api.chat("chat-1")).body;
+
+      const busy = await api.chat("scheduled-1", {
+        whenIdle: true,
+        message: TASK.prompt,
+        scheduled,
+      });
+      expect(busy.status).toBe(409);
+      expect(busy.body.reason).toBeUndefined();
+
+      await apiRequest(api.baseUrl, `/api/scheduled-tasks/${task.id}`, {
+        enabled: false,
+      });
+      const refused = await api.chat("scheduled-1", {
+        whenIdle: true,
+        message: TASK.prompt,
+        scheduled,
+      });
+      expect(refused.body.reason).toBe("disabled");
+      await api.waitForTurnEvent("ended", (event) => event.turnId === users.id);
+    });
+  });
+
+  it(
+    "says whether a chat's turn still goes, as the window's authority on a lost reply (#1022)",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(({ index }) => [
+        { session: `s-${index}` },
+        { wait: 1500 },
+        ...answer(`Answer ${index}`),
+        { readTurn: true },
+      ]);
+      const going = async (chat: string) =>
+        (await apiRequest(api.baseUrl, `/api/agent-chats/${chat}/turn`)).body
+          .going;
+
+      expect(await going("chat-1")).toBe(false);
+      const turn = (await api.chat("chat-1")).body;
+      expect(await going("chat-1")).toBe(true);
+      expect(await going("chat-2")).toBe(false);
+      await api.waitForTurnEvent("ended", (event) => event.turnId === turn.id);
+      expect(await going("chat-1")).toBe(false);
+    },
+  );
+
+  it(
     "refuses a chat id the window can't have made",
     { timeout: 20_000 },
     async () => {

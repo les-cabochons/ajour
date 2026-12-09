@@ -37,8 +37,10 @@ import {
   SettingsWhatsNewPage,
   SettingsWorkflowPage,
   SettingsWorktreesPage,
+  SettingsScheduledTasksPage,
 } from "@/features/settings/settings-pages";
 import { hasLocalLogsBridge } from "@/features/settings/use-local-logs";
+import { hasScheduledTasks } from "@/lib/scheduled-tasks";
 import { hasWorktrees } from "@/lib/worktrees";
 import { isNarrowView } from "@/lib/use-narrow-view";
 import { lazy, Suspense, type ReactNode } from "react";
@@ -439,6 +441,22 @@ const settingsWorktreesRoute = createRoute({
   ),
 });
 
+const settingsScheduledTasksRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/scheduled-tasks",
+  // Desktop only: runs happen only while the desktop app runs (#1021).
+  beforeLoad: () => {
+    if (!hasScheduledTasks()) {
+      throw redirect({ to: "/settings/general", replace: true });
+    }
+  },
+  component: () => (
+    <RouteSuspense>
+      <SettingsScheduledTasksPage />
+    </RouteSuspense>
+  ),
+});
+
 const settingsTimeEntriesRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/time-entries",
@@ -535,6 +553,7 @@ const routeTree = rootRoute.addChildren([
       settingsCalendarRoute,
       settingsProjectsRoute,
       settingsWorktreesRoute,
+      settingsScheduledTasksRoute,
       settingsTimeEntriesRoute,
       settingsSyncReviewRoute,
       settingsStorageRoute,

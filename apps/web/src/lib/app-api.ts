@@ -32,6 +32,13 @@ import {
 } from "@ajour/shared/command-modes";
 import { repositoryFoldersSchema } from "@ajour/shared/repository-folders";
 import {
+  scheduledTaskSchema,
+  type ScheduledRunClaim,
+  type ScheduledRunEnd,
+  type ScheduledTaskInput,
+  type ScheduledTaskUpdate,
+} from "@ajour/shared/scheduled-tasks";
+import {
   itemWorktreesRouteSchema,
   repositoryBranchesSchema,
   listedWorktreesSchema,
@@ -588,6 +595,19 @@ export function cancelAgentTurn(turnId: string) {
     { method: "POST", body: "{}" },
     z.object({ cancelled: z.literal(true) }),
   );
+}
+
+/**
+ * Whether the local API still has a turn going for the timesheet chat: the
+ * authority on a scheduled run whose end the window may have missed.
+ */
+export function chatTurnGoing(chat: string) {
+  return appApiRequest(
+    "chatTurnGoing",
+    `/api/agent-chats/${encodeURIComponent(chat)}/turn`,
+    undefined,
+    z.object({ going: z.boolean() }),
+  ).then((answer) => answer.going);
 }
 
 /**
@@ -2894,6 +2914,91 @@ export async function markAgentsSeen() {
     "/api/mcp/seen",
     { method: "POST", body: "{}" },
     agentsSnapshotSchema,
+  );
+}
+
+const scheduledTasksSchema = z.array(scheduledTaskSchema);
+const scheduledTaskPath = (id: string) =>
+  `/api/scheduled-tasks/${encodeURIComponent(id)}`;
+
+/** Settings › Scheduled tasks (#1021), with each one's last run. */
+export function listScheduledTasks() {
+  return appApiRequest(
+    "listScheduledTasks",
+    "/api/scheduled-tasks",
+    undefined,
+    scheduledTasksSchema,
+  );
+}
+export function addScheduledTask(input: ScheduledTaskInput) {
+  return appApiRequest(
+    "addScheduledTask",
+    "/api/scheduled-tasks",
+    { method: "POST", body: JSON.stringify(input) },
+    scheduledTaskSchema,
+  );
+}
+/** Changes only what `update` names, such as its switch. */
+export function updateScheduledTask(id: string, update: ScheduledTaskUpdate) {
+  return appApiRequest(
+    "updateScheduledTask",
+    scheduledTaskPath(id),
+    { method: "POST", body: JSON.stringify(update) },
+    scheduledTaskSchema,
+    (unit) => {
+      unit.set({
+        scheduled_task: {
+          id,
+          ...(update.enabled !== undefined ? { enabled: update.enabled } : {}),
+        },
+      });
+    },
+  );
+}
+/** Removes a scheduled task, and answers the ones left. */
+export function removeScheduledTask(id: string) {
+  return appApiRequest(
+    "removeScheduledTask",
+    scheduledTaskPath(id),
+    { method: "DELETE" },
+    scheduledTasksSchema,
+    (unit) => {
+      unit.set({ scheduled_task: { id } });
+    },
+  );
+}
+/**
+ * Claims one of a task's times, to run it or as skipped. Refused with 409
+ * when that time already has a run, or a run of the task still goes: the
+ * window then runs nothing.
+ */
+export function claimScheduledRun(id: string, claim: ScheduledRunClaim) {
+  return appApiRequest(
+    "claimScheduledRun",
+    `${scheduledTaskPath(id)}/occurrences`,
+    { method: "POST", body: JSON.stringify(claim) },
+    scheduledTaskSchema,
+    (unit) => {
+      unit.set({
+        scheduled_task: {
+          id,
+          outcome: claim.outcome,
+          run_now: claim.kind === "now",
+        },
+      });
+    },
+  );
+}
+/** Records how a claimed run ended. */
+export function endScheduledRun(id: string, end: ScheduledRunEnd) {
+  return appApiRequest(
+    "endScheduledRun",
+    `${scheduledTaskPath(id)}/occurrences/end`,
+    { method: "POST", body: JSON.stringify(end) },
+    scheduledTaskSchema,
+    (unit) => {
+      unit.set({ scheduled_task: { id, outcome: end.outcome } });
+    },
   );
 }
 

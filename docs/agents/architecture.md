@@ -1056,7 +1056,8 @@ can't finish holds the file at the version before it. Version 8 moves secrets
 into the vault, 9 gives every connection read-only access, and 10 rewrites the
 official GitHub plugin's legacy saved addresses for plugin API 4 (see the plugin
 host section). Version 14 adds hand-off worktrees and where a hand off starts
-(see Hand-off worktrees).
+(see Hand-off worktrees). Version 15 adds `scheduledTasks` (see Scheduled
+tasks).
 
 Desktop bootstrap is recovery input, not an authoritative replica. Apply it once,
 merge projects by stable ID so local references remain valid, normalize the merged
@@ -1834,6 +1835,28 @@ window reads the same route for the hand-off sheet's row and for its Ask each
 time check (`loadStartOptions`, `HandoffHost.proceed`). The local API knows no
 project: it keeps the choice under whatever project id the window names, and
 only in the state file of this computer.
+
+**Scheduled tasks (#1021, #1022, ADR 0030).** The local API keeps the tasks
+in its state file (`scheduledTasks`, version 15, never synced) and owns the
+rule that each time runs once (`apps/api/src/scheduled-tasks.ts`); the window
+decides when one is due. `ScheduledTaskScheduler` in the app shell, desktop
+only, runs a tick of `lib/scheduled-tasks.ts` every 30 seconds, one at a time:
+it reads GET `/api/scheduled-tasks` as a poll, asks `scheduledTaskDecision`
+(`apps/web/src/domain/agents/scheduled-tasks.ts`, pure, wall-clock times in the task's
+IANA zone through `Intl`) about each task, and claims a due time with POST
+`/api/scheduled-tasks/:id/occurrences` (`running`, or `skipped` with "Ajour
+was closed" when it is more than 5 minutes late). The API records a claim as
+the task's `lastRun` only when no run of the task goes and the time is later
+than the last recorded one, else answers 409. A claimed run starts a
+timesheet chat with `whenIdle` (`startScheduledChat` in
+`lib/timesheet-chats.ts`), which `conversations.ts` refuses with 409 while any
+turn goes or the slot is held, so a scheduled run never replaces the user's
+conversation; the window retries each tick and ends the run `failed`, "Busy",
+after 30 minutes, or ends it `stopped` when its task was turned off or removed meanwhile. When the chat's reply ends, POST
+`/api/scheduled-tasks/:id/occurrences/end` records `done` (with the entries
+its receipts changed), `failed` or `stopped`. Run now in Settings claims the
+moment it was pressed. Each route emits a `scheduled_task.*` request event
+with the task id and the run's outcome, never the name, prompt or summary.
 
 **Automatic clean up (#864).** The local API doesn't know when a backlog item
 is finished, so the window starts each round: `lib/worktree-clean-up.ts` runs

@@ -1073,6 +1073,7 @@ channel to read the event each emits.
 | `agent.run`                          | job                                     | local API                                        |
 | `agent.session`                      | job                                     | local API                                        |
 | `agent.turn`                         | job                                     | local API                                        |
+| `agent_chat.turn`                    | request, command, job                   | route, client call                               |
 | `agent_client.create`                | command, request                        | route, client call                               |
 | `agent_client.revoke`                | command, request                        | route, client call                               |
 | `agent_comment.send`                 | job                                     | renderer                                         |
@@ -1321,6 +1322,12 @@ channel to read the event each emits.
 | `review_bot.guard`                   | job, request                            | route, client call                               |
 | `review_bot.send`                    | command, job, request                   | route, client call                               |
 | `route.change`                       | navigation                              | renderer                                         |
+| `scheduled_task.add`                 | request, command                        | route, client call                               |
+| `scheduled_task.claim`               | request, command, job                   | route, client call                               |
+| `scheduled_task.end`                 | request, command, job                   | route, client call                               |
+| `scheduled_task.list`                | request, command, job                   | route, client call                               |
+| `scheduled_task.remove`              | request, command                        | route, client call                               |
+| `scheduled_task.update`              | request, command                        | route, client call                               |
 | `schema.list`                        | command, request                        | route, client call                               |
 | `settle_comment.send`                | job                                     | renderer                                         |
 | `settle_rule.set`                    | command                                 | store command                                    |

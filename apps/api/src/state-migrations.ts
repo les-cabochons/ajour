@@ -415,6 +415,14 @@ export const STATE_MIGRATIONS: readonly StateMigration[] = [
   { version: 13, migrate: toVersion13 },
   // Hand-off worktrees and where a hand off starts (#860).
   { version: 14, migrate: toVersion14 },
+  // Scheduled tasks (#1021): none yet.
+  {
+    version: 15,
+    migrate: (state) => ({
+      ...state,
+      scheduledTasks: state.scheduledTasks ?? [],
+    }),
+  },
 ];
 
 /** The version this build writes. */

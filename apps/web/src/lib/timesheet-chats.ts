@@ -3,6 +3,8 @@ import { z } from "zod";
 import {
   agentTurnActionSchema,
   agentTurnBlockerSchema,
+  chatIdSchema,
+  type ScheduledStart,
   type TimesheetChatContext,
   type TimesheetChatImage,
 } from "@ajour/shared/agent-runs";
@@ -24,11 +26,16 @@ import {
   sendChatMessage,
   stopChatReply,
   type ChatMessageContext,
+  type ChatOrigin,
   type ReceiptUndo,
   type TimesheetChat,
 } from "@/domain/agents/timesheet-chat";
 import { watchAgentTurn, watchClosedConversations } from "@/lib/agent-turns";
-import { cancelAgentTurn, startTimesheetChat } from "@/lib/app-api";
+import {
+  appApiErrorStatus,
+  cancelAgentTurn,
+  startTimesheetChat,
+} from "@/lib/app-api";
 import { encodeChatImage } from "@/lib/chat-image-encode";
 
 /*
@@ -99,8 +106,15 @@ const replySchema = z.discriminatedUnion("kind", [
 ]);
 
 const storedChatSchema = z.object({
-  id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+  id: chatIdSchema,
   title: z.string().max(200),
+  origin: z
+    .object({
+      kind: z.literal("scheduled"),
+      taskId: z.string().max(64),
+      taskName: z.string().max(200),
+    })
+    .optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
   entries: z.array(
@@ -515,6 +529,81 @@ export async function sendTimesheetMessage(message: TimesheetMessage) {
       }
     }
   }
+}
+
+/** Calls `listener` on each change of the chats, until the returned stop. */
+export function subscribeTimesheetChats(listener: () => void) {
+  getState();
+  return subscribe(listener);
+}
+
+export interface ScheduledChatStart {
+  /** The chat's id, which the run's claim already names. */
+  chatId: string;
+  title: string;
+  origin: ChatOrigin;
+  /** The scheduled task's prompt, sent as the chat's first message. */
+  text: string;
+  context: TimesheetChatContext;
+  /** The run's claim, which the local API checks on every try. */
+  scheduled: ScheduledStart;
+}
+
+/**
+ * Starts a chat Ajour runs by itself, for a scheduled task (#1021): its
+ * first message is the task's prompt, and the chat says Ajour started it.
+ * It opens nothing and takes no focus: the chat shows in Recent. The start
+ * asks for an idle agent (`whenIdle`), so it never stops the user's turn.
+ * When the agent is busy it rejects with the API's 409 and keeps no chat,
+ * so the caller can try again. Any other refusal keeps the chat with the
+ * reply's failure, and rejects too.
+ */
+export async function startScheduledChat(start: ScheduledChatStart) {
+  const now = Date.now();
+  const messageId = crypto.randomUUID();
+  const sent = sendChatMessage(
+    { ...newChat(start.chatId, now), title: start.title, origin: start.origin },
+    { id: messageId, text: start.text, now },
+  );
+  if (!sent) throw new Error("The scheduled task has no prompt.");
+  let turn;
+  try {
+    turn = await startTimesheetChat({
+      task: "timesheet.chat",
+      chat: sent.id,
+      message: start.text.trim(),
+      context: start.context,
+      whenIdle: true,
+      scheduled: start.scheduled,
+    });
+  } catch (error) {
+    if (appApiErrorStatus(error) !== 409) {
+      putChat(
+        failChatReply(
+          sent,
+          error instanceof Error
+            ? error.message
+            : "Ajour couldn't send the message.",
+        ),
+      );
+    }
+    throw error;
+  }
+  putChat(chatReplyStarted(sent, messageId, turn.id, turn.conversationId));
+  watch(sent.id, turn.id);
+}
+
+/**
+ * Ends the chat's reply as failed with `message` once its turn is known to
+ * be gone, as when its end got lost: the chat stops showing a running
+ * reply, no longer follows that turn and takes new messages.
+ */
+export function failTimesheetChatReply(chatId: string, message: string) {
+  const chat = getState().chats.find((candidate) => candidate.id === chatId);
+  if (!chat) return;
+  forgetTurns(chat);
+  starting.delete(chatId);
+  updateChat(chatId, (current) => failChatReply(current, message));
 }
 
 /** Stops the chat's reply: its turn, or the message before its turn started. */

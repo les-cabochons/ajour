@@ -52,6 +52,19 @@ describe("getSettingsGroups", () => {
     expect(work(false)).not.toContain("/settings/calendar");
   });
 
+  it("lists Scheduled tasks under Agents, after Agents, only where the desktop app runs them", () => {
+    const agents = (hasScheduledTasks: boolean) =>
+      getSettingsGroups("wide", false, false, false, hasScheduledTasks)
+        .find((group) => group.label === "Agents")!
+        .pages.map((page) => page.label);
+    expect(agents(true).slice(0, 3)).toEqual([
+      "Agents",
+      "Scheduled tasks",
+      "MCP",
+    ]);
+    expect(agents(false)).not.toContain("Scheduled tasks");
+  });
+
   it("lists the groups App, Agents, Work and Data, in that order", () => {
     expect(getSettingsGroups("wide").map((group) => group.label)).toEqual([
       "App",

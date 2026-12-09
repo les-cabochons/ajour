@@ -20,6 +20,7 @@ import {
 } from "@/features/settings/settings-navigation";
 import { SettingsWindowPage } from "@/features/settings/settings-pages";
 import { hasLocalLogsBridge } from "@/features/settings/use-local-logs";
+import { hasScheduledTasks } from "@/lib/scheduled-tasks";
 import { hasWorktrees } from "@/lib/worktrees";
 import { useCalendarSources } from "@/lib/calendar-suggestions";
 
@@ -51,6 +52,7 @@ export function SettingsWindow({ location }: { location: SettingsLocation }) {
     calendars.length > 0,
     hasLocalLogsBridge(),
     hasWorktrees(),
+    hasScheduledTasks(),
   );
   const openEntry = [
     ...groups.flatMap((group) => group.pages),

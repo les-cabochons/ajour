@@ -3,6 +3,7 @@ import {
   RiArrowRightSLine as ChevronRight,
   RiBugLine as Bug,
   RiCalendarLine as CalendarIcon,
+  RiCalendarScheduleLine as Scheduled,
   RiDownloadLine as Download,
   RiFolderChartLine as FolderKanban,
   RiInboxLine as Inbox,
@@ -21,6 +22,7 @@ import {
   RiHardDrive2Line as Storage,
 } from "@remixicon/react";
 import { useCalendarSources } from "@/lib/calendar-suggestions";
+import { hasScheduledTasks } from "@/lib/scheduled-tasks";
 import { hasWorktrees } from "@/lib/worktrees";
 import { hasLocalLogsBridge } from "./use-local-logs";
 
@@ -38,13 +40,15 @@ export type SettingsNavigationView = "wide" | "narrow";
  * windows keep the separate import and export page. Deck is not a settings
  * page: the narrow view reaches it from the bottom switcher. Diagnostics is
  * listed only where the local log file is reachable: the desktop app's bridge.
- * Worktrees is listed only where hand offs run: the desktop app too.
+ * Worktrees is listed only where hand offs run: the desktop app too, and
+ * so is Scheduled tasks, which runs only while the desktop app does.
  */
 export function getSettingsGroups(
   view: SettingsNavigationView,
   hasCalendar = false,
   hasDiagnostics = false,
   hasWorktreesPage = false,
+  hasScheduledTasksPage = false,
 ) {
   return [
     {
@@ -73,6 +77,15 @@ export function getSettingsGroups(
       label: "Agents",
       pages: [
         { to: "/settings/agents", label: "Agents", icon: Terminal },
+        ...(hasScheduledTasksPage
+          ? [
+              {
+                to: "/settings/scheduled-tasks",
+                label: "Scheduled tasks",
+                icon: Scheduled,
+              } as const,
+            ]
+          : []),
         { to: "/settings/mcp", label: "MCP", icon: Agents },
         ...(hasWorktreesPage
           ? [
@@ -131,12 +144,14 @@ export function getSettingsPages(
   hasCalendar = false,
   hasDiagnostics = false,
   hasWorktreesPage = false,
+  hasScheduledTasksPage = false,
 ) {
   return getSettingsGroups(
     view,
     hasCalendar,
     hasDiagnostics,
     hasWorktreesPage,
+    hasScheduledTasksPage,
   ).flatMap((group) => group.pages);
 }
 
@@ -147,7 +162,7 @@ export function getSettingsPages(
  */
 export function settingsPageAt(pathname: string) {
   return [
-    ...getSettingsPages("wide", true, true, true),
+    ...getSettingsPages("wide", true, true, true, true),
     ...unlistedSettingsPages,
   ].find((page) => pathname === page.to || pathname.startsWith(`${page.to}/`));
 }
@@ -163,6 +178,7 @@ export function SettingsNavigation() {
     calendars.length > 0,
     hasLocalLogsBridge(),
     hasWorktrees(),
+    hasScheduledTasks(),
   );
 
   return (

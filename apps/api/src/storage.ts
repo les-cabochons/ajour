@@ -37,6 +37,26 @@ import {
   repositoryFolderSchema,
   type RepositoryFolder,
 } from "../../../packages/shared/repository-folders.ts";
+import type {
+  ScheduledRunClaim,
+  ScheduledRunEnd,
+  ScheduledTask,
+  ScheduledTaskChange,
+  ScheduledTaskCreate,
+} from "../../../packages/shared/scheduled-tasks.ts";
+import type {
+  ScheduledStart,
+  ScheduledStartRefusal,
+} from "../../../packages/shared/agent-runs.ts";
+import {
+  addScheduledTask,
+  checkScheduledStart,
+  claimScheduledRun,
+  endScheduledRun,
+  normalizeScheduledTasks,
+  removeScheduledTask,
+  updateScheduledTask,
+} from "./scheduled-tasks.ts";
 import {
   DECK_CACHE_DEFAULT_CAP_BYTES,
   deckCapBytesSchema,
@@ -640,6 +660,11 @@ interface AppApiStateV8 {
    */
   worktreeProjectStartIn: Record<string, WorktreeStartIn>;
   /**
+   * Settings › Scheduled tasks (#1021): prompts Ajour runs at a time of
+   * day, each with its last run. Never synced.
+   */
+  scheduledTasks: ScheduledTask[];
+  /**
    * Settings › Storage: the cap of Deck's content cache, in bytes, once the
    * user set one (#781). Never synced.
    */
@@ -984,6 +1009,7 @@ function createDefaultState(): AppApiState {
     },
     worktreeSources: {},
     worktreeProjectStartIn: {},
+    scheduledTasks: [],
     version: STATE_VERSION,
     connections: [],
     stagedImports: [],
@@ -1509,6 +1535,7 @@ function normalizeState(migrated: StoredStateRecord): AppApiState {
     worktreeSettings: normalizeWorktreeSettings(raw.worktreeSettings),
     worktreeSources: normalizeWorktreeSources(raw.worktreeSources),
     worktreeProjectStartIn: normalizeProjectStartIn(raw.worktreeProjectStartIn),
+    scheduledTasks: normalizeScheduledTasks(raw.scheduledTasks),
     ...normalizeDeckCacheCap(raw.deckCacheCapBytes),
     ...normalizeDeckReviewClonesCap(raw.deckReviewClonesCapBytes),
     // A step that held keeps the file below the current version.
@@ -2264,6 +2291,111 @@ export class AppApiStorage {
       };
     });
     return this.getProjectStartIn(projectId);
+  }
+
+  /** Settings › Scheduled tasks, in the order they were added. */
+  async listScheduledTasks(): Promise<ScheduledTask[]> {
+    return structuredClone((await this.readState()).scheduledTasks);
+  }
+
+  /** Applies one change of the rules to the tasks and answers its task. */
+  private changeScheduledTask(
+    change: (tasks: ScheduledTask[]) => {
+      tasks: ScheduledTask[];
+      task: ScheduledTask;
+    },
+  ): Promise<ScheduledTask> {
+    return this.mutate((state) => {
+      const { tasks, task } = change(state.scheduledTasks);
+      return {
+        nextState: { ...state, scheduledTasks: tasks },
+        result: structuredClone(task),
+      };
+    });
+  }
+
+  /** Adds a scheduled task, as the request's schema parsed it. */
+  async addScheduledTask(
+    input: ScheduledTaskCreate,
+    createdBy: string,
+  ): Promise<ScheduledTask> {
+    return this.changeScheduledTask((tasks) =>
+      addScheduledTask(tasks, input, {
+        id: randomUUID(),
+        now: Date.now(),
+        createdBy,
+      }),
+    );
+  }
+
+  async updateScheduledTask(
+    id: string,
+    update: ScheduledTaskChange,
+  ): Promise<ScheduledTask> {
+    return this.changeScheduledTask((tasks) =>
+      updateScheduledTask(tasks, id, update, Date.now()),
+    );
+  }
+
+  async removeScheduledTask(id: string): Promise<void> {
+    return this.mutate((state) => ({
+      nextState: {
+        ...state,
+        scheduledTasks: removeScheduledTask(state.scheduledTasks, id),
+      },
+      result: undefined,
+    }));
+  }
+
+  /**
+   * Records a window's claim of one of the task's times, once
+   * (`claimScheduledRun`). Throws `ScheduledTaskRefused` otherwise.
+   */
+  async claimScheduledRun(
+    id: string,
+    claim: ScheduledRunClaim,
+  ): Promise<ScheduledTask> {
+    return this.changeScheduledTask((tasks) =>
+      claimScheduledRun(tasks, id, claim, Date.now()),
+    );
+  }
+
+  /**
+   * Whether the claimed run may start its turn (`checkScheduledStart`):
+   * undefined when it may, else the reason, after the run is recorded as
+   * stopped. Writes nothing when it may.
+   */
+  async admitScheduledStart(
+    start: ScheduledStart,
+    message: string,
+  ): Promise<ScheduledStartRefusal | undefined> {
+    await this.mutationQueue;
+    const state = await this.readState();
+    if (!checkScheduledStart(state.scheduledTasks, start, message).refusal)
+      return;
+    return this.mutate((current) => {
+      const checked = checkScheduledStart(
+        current.scheduledTasks,
+        start,
+        message,
+      );
+      return {
+        nextState: checked.refusal
+          ? { ...current, scheduledTasks: checked.tasks }
+          : current,
+        result: checked.refusal,
+      };
+    });
+  }
+
+  /** Records how the task's claimed run ended (`endScheduledRun`). */
+  async endScheduledRun(
+    id: string,
+    end: ScheduledRunEnd,
+  ): Promise<ScheduledTask> {
+    return this.changeScheduledTask((tasks) =>
+      endScheduledRun(tasks, id, end, Date.now()),
+    );
   }
 
   /** The source last picked for the folder's new worktrees, if any. */

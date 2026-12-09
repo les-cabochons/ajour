@@ -1180,6 +1180,57 @@ describe("the privacy canary", () => {
     expectNoLeak();
   });
 
+  it("keeps a scheduled task's name, prompt, summary and reasons out of every event (#1021)", async () => {
+    const from = mark();
+    const { appApi } = app;
+    const task = await appApi.addScheduledTask({
+      name: `Task ${MARKER}`,
+      prompt: `Prompt ${MARKER}`,
+      time: "18:00",
+      days: [1, 2, 3, 4, 5],
+      timeZone: "America/Montreal",
+    });
+    await appApi.updateScheduledTask(task.id, {
+      name: `Renamed ${MARKER}`,
+      prompt: `Changed ${MARKER}`,
+    });
+    // A skipped time with a reason, then a run that ends with a summary.
+    await appApi.claimScheduledRun(task.id, {
+      kind: "scheduled",
+      activeFrom: task.activeFrom,
+      occurrence: new Date(Date.now() - 3_600_000).toISOString(),
+      outcome: "skipped",
+      reason: `Skipped ${MARKER}`,
+    });
+    const occurrence = new Date(Date.now() - 60_000).toISOString();
+    await appApi.claimScheduledRun(task.id, {
+      kind: "now",
+      occurrence,
+      outcome: "running",
+      chat: "canary-chat",
+    });
+    await appApi.endScheduledRun(task.id, {
+      occurrence,
+      outcome: "failed",
+      chat: "canary-chat",
+      summary: `Summary ${MARKER}`,
+      reason: `Failed ${MARKER}`,
+    });
+    await appApi.listScheduledTasks();
+    await appApi.removeScheduledTask(task.id);
+
+    expect(namesSince(from)).toEqual(
+      expect.arrayContaining([
+        "api request scheduled_task.add",
+        "api request scheduled_task.update",
+        "api request scheduled_task.claim",
+        "api request scheduled_task.end",
+        "api request scheduled_task.remove",
+      ]),
+    );
+    expectNoLeak();
+  });
+
   it("keeps calendar events' titles and IDs out of every event", async () => {
     const from = mark();
     const cache = new app.calendar.CalendarEventCache(

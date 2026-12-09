@@ -17,6 +17,8 @@ import type {
   CoreAgentTask,
   CoreTaskRunRequest,
   DeckAgentTask,
+  ScheduledStart,
+  ScheduledStartRefusal,
   TimesheetChatContext,
   TimesheetChatRequest,
 } from "../../../../packages/shared/agent-runs.ts";
@@ -90,6 +92,12 @@ function processAlive(pid: number): boolean {
   }
 }
 
+const SCHEDULED_REFUSALS: Record<ScheduledStartRefusal, string> = {
+  disabled: "That scheduled task was turned off.",
+  changed: "That scheduled task changed since its run was claimed.",
+  gone: "That scheduled task no longer exists.",
+};
+
 export interface AgentConversationsOptions {
   slot: TurnSlot;
   storage: {
@@ -106,6 +114,11 @@ export interface AgentConversationsOptions {
       binding: McpClientPullRequestBinding,
     ): Promise<boolean>;
     revokeMcpClient(clientId: string): Promise<boolean>;
+    /** Whether a scheduled run's claim still holds; the reason when not. */
+    admitScheduledStart(
+      start: ScheduledStart,
+      message: string,
+    ): Promise<ScheduledStartRefusal | undefined>;
   };
   adapters: AgentCliAdapter[];
   findExecutable: (name: string, pathValue: string) => Promise<string | null>;
@@ -451,8 +464,29 @@ export class AgentConversations {
     ) {
       throw new AgentRunError(`${adapter.label} is not installed.`, 400);
     }
+    // The last await: the claim is checked in the step that admits the turn,
+    // on every try, so a task edited meanwhile never runs its old prompt.
+    if (request.task === "timesheet.chat" && request.scheduled) {
+      const refusal = await this.options.storage.admitScheduledStart(
+        request.scheduled,
+        request.message,
+      );
+      if (refusal) {
+        throw new AgentRunError(SCHEDULED_REFUSALS[refusal], 409, refusal);
+      }
+    }
     if (this.stopping) {
       throw new AgentRunError("Ajour is quitting.", 409);
+    }
+    // A scheduled run waits for the agent instead of replacing the
+    // conversation of a turn that goes, or queueing behind a run (#1022).
+    if (
+      request.task === "timesheet.chat" &&
+      request.whenIdle &&
+      ((this.conversation?.turns.length ?? 0) > 0 ||
+        !this.options.slot.isFree())
+    ) {
+      throw new AgentRunError("Another agent turn or run is going.", 409);
     }
 
     // No await from here on: the conversation and its turn queue change in
@@ -524,6 +558,21 @@ export class AgentConversations {
     if (!found) return false;
     this.stopTurn(found.conversation, found.turn, "user");
     return true;
+  }
+
+  /**
+   * Whether a turn of the timesheet chat is running or waiting for the
+   * agent: what a scheduled run's window asks when its reply's end got lost.
+   */
+  chatTurnGoing(chat: string): boolean {
+    const { conversation } = this;
+    return (
+      conversation !== null &&
+      !conversation.closing &&
+      conversation.subject.kind === "timesheet-chat" &&
+      conversation.subject.binding.chat === chat &&
+      conversation.turns.length > 0
+    );
   }
 
   /**

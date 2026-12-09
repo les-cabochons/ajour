@@ -21,7 +21,8 @@ describe("state migrations", () => {
     };
     expect(await runStateMigrations(state, 11)).toEqual({
       ...state,
-      version: 14,
+      version: 15,
+      scheduledTasks: [],
       handoffs: [],
       handoffEnabledTools: {},
       worktrees: [],
@@ -44,7 +45,8 @@ describe("state migrations", () => {
     };
     expect(await runStateMigrations(state, 12)).toEqual({
       ...state,
-      version: 14,
+      version: 15,
+      scheduledTasks: [],
       handoffEnabledTools: {
         "agent-handoff": ["t3", "codex"],
         other: ["cli"],
@@ -57,7 +59,8 @@ describe("state migrations", () => {
   it("starts every tool off at version 13 on a device that never handed off", async () => {
     expect(await runStateMigrations({ version: 12, handoffs: [] }, 12)).toEqual(
       {
-        version: 14,
+        version: 15,
+        scheduledTasks: [],
         handoffs: [],
         handoffEnabledTools: {},
         worktrees: [],
@@ -98,7 +101,7 @@ describe("state migrations", () => {
       ]);
       await storage.setWorktreeSettings({ startIn: "main" });
       expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({
-        version: 14,
+        version: 15,
         worktrees: [],
         worktreeSettings: { startIn: "main" },
       });
@@ -136,7 +139,7 @@ describe("state migrations", () => {
       });
       expect(await reopened.getWorktreeSource("folder")).toBe("develop");
       expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({
-        version: 14,
+        version: 15,
         worktreeSources: { folder: "develop" },
       });
 
@@ -194,7 +197,7 @@ describe("state migrations", () => {
         settings: "main",
       });
       expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({
-        version: 14,
+        version: 15,
         worktreeProjectStartIn: { p: "ask" },
       });
     } finally {
@@ -304,7 +307,7 @@ describe("state migrations", () => {
   });
 
   it("ends at the current version, the last step's", () => {
-    expect(STATE_VERSION).toBe(14);
+    expect(STATE_VERSION).toBe(15);
     expect(STATE_MIGRATIONS.at(-1)?.version).toBe(STATE_VERSION);
     const versions = STATE_MIGRATIONS.map((step) => step.version);
     expect(versions).toEqual([...versions].sort((a, b) => a - b));

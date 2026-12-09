@@ -177,6 +177,22 @@ const requestReasons = [
 ] as const;
 
 /**
+ * Why the local API refused a change to a scheduled task (#1021): it is
+ * gone, its time already has a run, no run of it goes, the time hasn't
+ * come, it is off or changed since the window read it, or the list is full. `ScheduledTaskRefused` in the local API.
+ */
+const scheduledTaskReasons = [
+  ...requestReasons,
+  "not_found",
+  "already_claimed",
+  "not_running",
+  "not_due",
+  "disabled",
+  "changed",
+  "full",
+] as const;
+
+/**
  * Why the local API refused the window's claim of a bridge call (#796), as
  * `bridgeClaimRefusalReasons` in the shared agent tools lists them.
  */
@@ -753,6 +769,12 @@ export const catalog = defineCatalog({
       kinds: ["command", "request"],
       reasons: ["not_running", ...requestReasons],
       fields: { ...requestFields, agent: { turn_id: operational() } },
+    },
+    /** Whether a timesheet chat's turn is still going (#1022). */
+    "agent_chat.turn": {
+      kinds: ["request", "command", "job"],
+      reasons: requestReasons,
+      fields: { ...requestFields },
     },
     "agent_run.stop": {
       kinds: ["command", "request"],
@@ -2706,6 +2728,70 @@ export const catalog = defineCatalog({
           in: operational<"terminal" | "files">(),
           /** The terminal app it opened in. */
           terminal: operational(),
+        },
+      },
+    },
+    /**
+     * Settings › Scheduled tasks (#1021). Each names the task by its id and
+     * a run by its outcome, never the task's name or prompt (ADR 0011).
+     */
+    "scheduled_task.list": {
+      kinds: ["request", "command", "job"],
+      reasons: [...requestReasons],
+      fields: {
+        ...requestFields,
+        scheduled_task: { count: operational<number>() },
+      },
+    },
+    "scheduled_task.add": {
+      kinds: ["request", "command"],
+      reasons: [...scheduledTaskReasons],
+      fields: { ...requestFields, scheduled_task: { id: operational() } },
+    },
+    "scheduled_task.update": {
+      kinds: ["request", "command"],
+      reasons: [...scheduledTaskReasons],
+      fields: {
+        ...requestFields,
+        scheduled_task: {
+          id: operational(),
+          /** Whether the change turned it on or off, when it did. */
+          enabled: operational<boolean>(),
+        },
+      },
+    },
+    "scheduled_task.remove": {
+      kinds: ["request", "command"],
+      reasons: [...scheduledTaskReasons],
+      fields: { ...requestFields, scheduled_task: { id: operational() } },
+    },
+    /**
+     * A window claims one of a task's times, to run it or as skipped
+     * (#1022). Refused as `already_claimed` when that time, or a later
+     * one, already has a run, or a run still goes.
+     */
+    "scheduled_task.claim": {
+      kinds: ["request", "command", "job"],
+      reasons: [...scheduledTaskReasons],
+      fields: {
+        ...requestFields,
+        scheduled_task: {
+          id: operational(),
+          outcome: operational<"running" | "skipped">(),
+          /** Whether Run now claimed it, rather than the task's time. */
+          run_now: operational<boolean>(),
+        },
+      },
+    },
+    /** How a claimed run ended. */
+    "scheduled_task.end": {
+      kinds: ["request", "command", "job"],
+      reasons: [...scheduledTaskReasons],
+      fields: {
+        ...requestFields,
+        scheduled_task: {
+          id: operational(),
+          outcome: operational<"done" | "failed" | "stopped">(),
         },
       },
     },

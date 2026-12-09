@@ -684,6 +684,51 @@ it("lists the recent chats under the header's title, and opens one", async () =>
   expect(textOf(log)).toContain("Fill my week");
 });
 
+it("shows a chat a scheduled task started as started by Ajour, in Recent and on its first message", async () => {
+  window.localStorage.setItem(
+    TIMESHEET_CHATS_STORAGE_KEY,
+    JSON.stringify([
+      {
+        id: "scheduled-chat",
+        title: "Daily commits · Nov 23",
+        origin: {
+          kind: "scheduled",
+          taskId: "daily",
+          taskName: "Daily commits",
+        },
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        entries: [
+          {
+            kind: "message",
+            id: "m1",
+            at: Date.now(),
+            text: "Turn today's commits into entries.",
+          },
+          {
+            kind: "reply",
+            id: "m1:reply",
+            at: Date.now(),
+            reply: { kind: "done", text: "Added 6 entries." },
+          },
+        ],
+      },
+    ]),
+  );
+  resetTimesheetChatsForTests();
+  const panel = await renderPanel();
+
+  fireEvent.click(
+    within(panel).getByRole("button", {
+      name: /Daily commits · Nov 23\s*Started by Ajour/,
+    }),
+  );
+
+  const log = await within(panel).findByRole("log", { name: "Messages" });
+  expect(textOf(log)).toContain("Started by Ajour · Daily commits");
+  expect(textOf(log)).toContain("Turn today's commits into entries.");
+});
+
 it("is a full-height sheet in the narrow view", async () => {
   stubNarrowView(true);
   await renderRoutes({

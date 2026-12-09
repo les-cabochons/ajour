@@ -19,6 +19,8 @@ import type {
   CoreAgentTask,
   DeckAgentTask,
   PluginTaskRunRequest,
+  ScheduledStart,
+  ScheduledStartRefusal,
 } from "../../../../packages/shared/agent-runs.ts";
 import {
   agentTaskSettingFields,
@@ -114,6 +116,10 @@ interface RunnerStorage {
     binding: McpClientPullRequestBinding,
   ): Promise<boolean>;
   revokeMcpClient(clientId: string): Promise<boolean>;
+  admitScheduledStart(
+    start: ScheduledStart,
+    message: string,
+  ): Promise<ScheduledStartRefusal | undefined>;
 }
 
 interface RunnerPlugins {
@@ -330,6 +336,10 @@ export class AgentRunner {
   }
 
   /** Stops a turn that waits or runs. False when it isn't going. */
+  chatTurnGoing(chat: string): boolean {
+    return this.conversations.chatTurnGoing(chat);
+  }
+
   cancelTurn(turnId: string): boolean {
     return this.conversations.cancelTurn(turnId);
   }

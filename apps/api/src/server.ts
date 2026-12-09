@@ -47,6 +47,13 @@ import {
 import { summarizePluginAccess } from "../../../packages/shared/plugin-access.ts";
 import { FolderResolver } from "./repository-folders.ts";
 import { WorktreeRefused, Worktrees } from "./worktrees.ts";
+import { ScheduledTaskRefused } from "./scheduled-tasks.ts";
+import {
+  scheduledRunClaimSchema,
+  scheduledRunEndSchema,
+  scheduledTaskInputSchema,
+  scheduledTaskUpdateSchema,
+} from "../../../packages/shared/scheduled-tasks.ts";
 import { handoffWorkFolder } from "./handoff-state.ts";
 import {
   itemWorktreesRouteSchema,
@@ -901,6 +908,35 @@ function writeInvalidRequest(
     { error: errorMessage(error) },
     { Connection: "close" },
   );
+}
+
+/**
+ * Answers a scheduled task route with what `answer` gives, or with the
+ * refusal it threw (`ScheduledTaskRefused`), its status and reason.
+ */
+async function answerScheduledTask(
+  response: ServerResponse,
+  unit: Pick<
+    Unit<
+      AjourCatalog,
+      | "scheduled_task.add"
+      | "scheduled_task.update"
+      | "scheduled_task.remove"
+      | "scheduled_task.claim"
+      | "scheduled_task.end"
+    >,
+    "refuse"
+  >,
+  answer: () => Promise<{ status: number; body: unknown }>,
+) {
+  try {
+    const { status, body } = await answer();
+    writeJson(response, status, body);
+  } catch (error) {
+    if (!(error instanceof ScheduledTaskRefused)) throw error;
+    unit.refuse(error.reason);
+    writeJson(response, error.status, { error: error.message });
+  }
 }
 
 /** Reads a JSON body and checks it against the route's schema. */
@@ -2289,6 +2325,8 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         storage.rebindMcpClient(clientId, binding),
       revokeMcpClient: (clientId) =>
         storage.revokeMcpClient(clientId, Date.now()),
+      admitScheduledStart: (start, message) =>
+        storage.admitScheduledStart(start, message),
     },
     sessions: agentSessions,
     plugins: {
@@ -4008,6 +4046,56 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         await storage.listRepositoryFolders(params.projectId),
       );
     },
+    scheduledTaskList: async ({ response, unit }) => {
+      const tasks = await storage.listScheduledTasks();
+      unit.set({ scheduled_task: { count: tasks.length } });
+      writeJson(response, 200, tasks);
+    },
+    // Settings adds them; MCP clients will name themselves (#1023).
+    scheduledTaskAdd: async ({ request, response, unit }) => {
+      const input = await readRequest(request, scheduledTaskInputSchema);
+      await answerScheduledTask(response, unit, async () => {
+        const task = await storage.addScheduledTask(input, "settings");
+        unit.set({ scheduled_task: { id: task.id } });
+        return { status: 201, body: task };
+      });
+    },
+    scheduledTaskUpdate: async ({ request, response, params, unit }) => {
+      unit.set({ scheduled_task: { id: params.taskId } });
+      const update = await readRequest(request, scheduledTaskUpdateSchema);
+      if (update.enabled !== undefined) {
+        unit.set({ scheduled_task: { enabled: update.enabled } });
+      }
+      await answerScheduledTask(response, unit, async () => ({
+        status: 200,
+        body: await storage.updateScheduledTask(params.taskId, update),
+      }));
+    },
+    scheduledTaskRemove: async ({ response, params, unit }) => {
+      unit.set({ scheduled_task: { id: params.taskId } });
+      await answerScheduledTask(response, unit, async () => {
+        await storage.removeScheduledTask(params.taskId);
+        return { status: 200, body: await storage.listScheduledTasks() };
+      });
+    },
+    scheduledTaskClaim: async ({ request, response, params, unit }) => {
+      unit.set({ scheduled_task: { id: params.taskId } });
+      const claim = await readRequest(request, scheduledRunClaimSchema);
+      unit.set({ scheduled_task: { outcome: claim.outcome } });
+      await answerScheduledTask(response, unit, async () => ({
+        status: 200,
+        body: await storage.claimScheduledRun(params.taskId, claim),
+      }));
+    },
+    scheduledTaskEnd: async ({ request, response, params, unit }) => {
+      unit.set({ scheduled_task: { id: params.taskId } });
+      const end = await readRequest(request, scheduledRunEndSchema);
+      unit.set({ scheduled_task: { outcome: end.outcome } });
+      await answerScheduledTask(response, unit, async () => ({
+        status: 200,
+        body: await storage.endScheduledRun(params.taskId, end),
+      }));
+    },
     health: ({ response }) => {
       writeJson(response, 200, { ok: true });
     },
@@ -4148,7 +4236,10 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
               ? "no_agent_task"
               : "blocked",
         );
-        writeJson(response, error.status, { error: error.message });
+        writeJson(response, error.status, {
+          error: error.message,
+          ...(error.reason ? { reason: error.reason } : {}),
+        });
       }
     },
 
@@ -4166,6 +4257,12 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         return;
       }
       writeJson(response, 200, agentSessions.snapshot());
+    },
+
+    agentChatTurn: ({ response, params }) => {
+      writeJson(response, 200, {
+        going: agentRunner.chatTurnGoing(params.chat),
+      });
     },
 
     agentTurnCancel: ({ response, params, unit }) => {
