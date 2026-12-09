@@ -171,9 +171,16 @@ it("adds a task on weekdays by default, with day toggles named in full", async (
   fireEvent.click(
     within(dialog).getByRole("button", { name: "Add scheduled task" }),
   );
-  expect(textOf(await within(dialog).findByRole("alert"))).toContain(
-    "Give the task a name.",
+  const nameField = within(dialog).getByLabelText("Name");
+  await waitFor(() =>
+    expect(nameField.getAttribute("aria-invalid")).toBe("true"),
   );
+  expect(
+    textOf(
+      document.getElementById(nameField.getAttribute("aria-describedby")!),
+    ),
+  ).toBe("Give the task a name.");
+  expect(document.activeElement).toBe(nameField);
   expect(api.addScheduledTask).not.toHaveBeenCalled();
 
   fireEvent.change(within(dialog).getByLabelText("Name"), {
@@ -183,7 +190,7 @@ it("adds a task on weekdays by default, with day toggles named in full", async (
     target: { value: "Turn today's commits into entries." },
   });
   fireEvent.change(within(dialog).getByLabelText("Time"), {
-    target: { value: "09:00" },
+    target: { value: "9:00" },
   });
   fireEvent.click(day("Friday"));
   expect(day("Friday").getAttribute("aria-pressed")).toBe("false");
@@ -311,4 +318,68 @@ it("removes a task only once the user confirms", async () => {
     expect(api.removeScheduledTask).toHaveBeenCalledWith("daily"),
   );
   await screen.findByText(/No scheduled task yet/);
+});
+
+it("says beside the time field why a typed time can't be saved", async () => {
+  await renderPage();
+  await screen.findByText(/No scheduled task yet/);
+  fireEvent.click(screen.getByRole("button", { name: "Add scheduled task" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Add scheduled task",
+  });
+  fireEvent.change(within(dialog).getByLabelText("Name"), {
+    target: { value: "Daily commits" },
+  });
+  fireEvent.change(within(dialog).getByLabelText("Prompt"), {
+    target: { value: "Turn today's commits into entries." },
+  });
+  const time = within(dialog).getByLabelText("Time");
+  fireEvent.change(time, { target: { value: "25:00" } });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Add scheduled task" }),
+  );
+
+  await waitFor(() => expect(time.getAttribute("aria-invalid")).toBe("true"));
+  expect(
+    textOf(document.getElementById(time.getAttribute("aria-describedby")!)),
+  ).toBe("A time is HH:mm, from 00:00 to 23:59.");
+  await waitFor(() => expect(document.activeElement).toBe(time));
+  expect(api.addScheduledTask).not.toHaveBeenCalled();
+
+  // Clearing the days says so beside the days.
+  fireEvent.change(time, { target: { value: "18:00" } });
+  for (const name of ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]) {
+    fireEvent.click(within(dialog).getByRole("button", { name }));
+  }
+  const days = within(dialog).getByRole("group", { name: "Days" });
+  await waitFor(() => expect(days.getAttribute("aria-invalid")).toBe("true"));
+  expect(
+    textOf(document.getElementById(days.getAttribute("aria-describedby")!)),
+  ).toBe("Pick at least one day.");
+});
+
+it("keeps a task's time zone when an edit only changes its name", async () => {
+  kept = [task({ timeZone: "Europe/Paris" })];
+  await renderPage();
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Edit Daily commits" }),
+  );
+  const dialog = await screen.findByRole("dialog", {
+    name: "Edit scheduled task",
+  });
+  fireEvent.change(within(dialog).getByLabelText("Name"), {
+    target: { value: "Evening commits" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+  await waitFor(() =>
+    expect(api.updateScheduledTask).toHaveBeenCalledWith("daily", {
+      name: "Evening commits",
+      prompt: "Turn today's commits into entries.",
+      time: "18:00",
+      days: [1, 2, 3, 4, 5],
+      timeZone: "Europe/Paris",
+    }),
+  );
 });

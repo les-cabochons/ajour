@@ -185,18 +185,21 @@ export const timesheetChatImageSchema = z.object({
 });
 export type TimesheetChatImage = z.infer<typeof timesheetChatImageSchema>;
 
+/** A chat id, as the window makes it up: 1 to 64 letters, digits, - or _. */
+export const chatIdSchema = z
+  .string()
+  .regex(
+    /^[A-Za-z0-9_-]{1,64}$/,
+    "A chat id is 1 to 64 letters, digits, - or _.",
+  );
+
 /**
  * One message of an agent panel chat about the user's timesheet. Each chat
  * is its own conversation, keyed by `chat`, which the window makes up.
  */
 export const timesheetChatRequestSchema = z.object({
   task: z.literal("timesheet.chat"),
-  chat: z
-    .string()
-    .regex(
-      /^[A-Za-z0-9_-]{1,64}$/,
-      "A chat id is 1 to 64 letters, digits, - or _.",
-    ),
+  chat: chatIdSchema,
   message: z.string().trim().min(1).max(AGENT_TURN_MESSAGE_MAX),
   context: timesheetChatContextSchema.optional(),
   /**

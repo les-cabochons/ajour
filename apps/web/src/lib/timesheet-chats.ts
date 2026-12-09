@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   agentTurnActionSchema,
   agentTurnBlockerSchema,
+  chatIdSchema,
   type TimesheetChatContext,
   type TimesheetChatImage,
 } from "@ajour/shared/agent-runs";
@@ -104,7 +105,7 @@ const replySchema = z.discriminatedUnion("kind", [
 ]);
 
 const storedChatSchema = z.object({
-  id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+  id: chatIdSchema,
   title: z.string().max(200),
   origin: z
     .object({

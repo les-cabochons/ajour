@@ -130,6 +130,37 @@ describe("scheduled task records", () => {
     expect(written).not.toContain(INPUT.prompt);
   });
 
+  it("keeps a task's times counting from when they were set when only its name or prompt change", async () => {
+    const api = await start();
+    const added = (await apiRequest(api.baseUrl, "/api/scheduled-tasks", INPUT))
+      .body as ScheduledTask;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    const renamed = await apiRequest(
+      api.baseUrl,
+      `/api/scheduled-tasks/${added.id}`,
+      {
+        name: "Evening commits",
+        prompt: "Something else.",
+        time: INPUT.time,
+        days: INPUT.days,
+        timeZone: INPUT.timeZone,
+      },
+    );
+    expect(renamed.body).toMatchObject({
+      name: "Evening commits",
+      timeZone: INPUT.timeZone,
+      activeFrom: added.activeFrom,
+    });
+
+    const moved = await apiRequest(
+      api.baseUrl,
+      `/api/scheduled-tasks/${added.id}`,
+      { timeZone: "Europe/Paris" },
+    );
+    expect(moved.body.activeFrom).toBeGreaterThan(added.activeFrom);
+  });
+
   it("refuses a time, days, a time zone or a prompt it can't run", async () => {
     const api = await start();
     for (const bad of [

@@ -1,7 +1,9 @@
-import { useId, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import {
   SCHEDULED_TASK_NAME_MAX,
   SCHEDULED_TASK_PROMPT_MAX,
+  scheduledTaskDaysSchema,
+  scheduledTaskSchema,
   type ScheduledTask,
   type ScheduledTaskInput,
 } from "@ajour/shared/scheduled-tasks";
@@ -20,6 +22,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Toggle } from "@/components/ui/toggle";
 import {
   DEFAULT_SCHEDULED_DAYS,
+  parseTypedTime,
   WEEK_DAYS,
 } from "@/domain/agents/scheduled-tasks";
 
@@ -31,11 +34,27 @@ export function localTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
 
+/** The message of the first issue a schema found in `value`, if any. */
+function problemOf(
+  schema: {
+    safeParse(value: unknown): {
+      success: boolean;
+      error?: { issues: { message: string }[] };
+    };
+  },
+  value: unknown,
+): string {
+  const result = schema.safeParse(value);
+  return result.success ? "" : (result.error?.issues[0]?.message ?? "");
+}
+
 /**
  * Add scheduled task, or Edit on a row: a name, the prompt Ajour sends,
- * the time and the days, weekdays by default. Each day is a toggle button
- * named with its full name. Save answers the task, or the refusal it
- * shows in the dialog.
+ * the time, typed as HH:MM as Snooze's custom time is, and the days,
+ * weekdays by default. Each day is a toggle button named with its full
+ * name. A field the schemas refuse says why beside itself once Save was
+ * pressed, and Save answers the task, or the refusal the API gives, shown
+ * in the dialog. Editing keeps the task's time zone.
  */
 export function ScheduledTaskDialog({
   open,
@@ -87,6 +106,11 @@ function ScheduledTaskForm({
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [tried, setTried] = useState(false);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const promptRef = useRef<HTMLTextAreaElement>(null);
+  const timeRef = useRef<HTMLInputElement>(null);
+  const daysRef = useRef<HTMLDivElement>(null);
 
   const toggleDay = (day: number, pressed: boolean) =>
     setDays((current) =>
@@ -95,21 +119,45 @@ function ScheduledTaskForm({
         : current.filter((one) => one !== day),
     );
 
-  /** What keeps the form from saving, in the order of its fields. */
-  const refusal = !name.trim()
-    ? "Give the task a name."
-    : !prompt.trim()
-      ? "Write the prompt Ajour sends."
-      : !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)
-        ? "Pick a time."
-        : days.length === 0
-          ? "Pick at least one day."
-          : "";
+  const parsedTime = parseTypedTime(time);
+  /** What the schemas refuse, by field, in the order of the form. */
+  const problems = {
+    name: problemOf(scheduledTaskSchema.shape.name, name),
+    prompt: problemOf(scheduledTaskSchema.shape.prompt, prompt),
+    time:
+      parsedTime === undefined
+        ? problemOf(scheduledTaskSchema.shape.time, time.trim())
+        : "",
+    days: problemOf(scheduledTaskDaysSchema, days),
+  };
+  /** A problem shows only once Save was pressed. */
+  const shown = (field: keyof typeof problems) =>
+    tried ? problems[field] : "";
+  const nameError = shown("name");
+  const promptError = shown("prompt");
+  const timeError = shown("time");
+  const daysError = shown("days");
+  const nameErrorId = useId();
+  const promptErrorId = useId();
+  const timeErrorId = useId();
+  const daysErrorId = useId();
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (refusal) {
-      setError(refusal);
+    setTried(true);
+    const firstInvalid = (
+      [
+        ["name", nameRef],
+        ["prompt", promptRef],
+        ["time", timeRef],
+        ["days", daysRef],
+      ] as const
+    ).find(([field]) => problems[field]);
+    if (firstInvalid || parsedTime === undefined) {
+      const target = firstInvalid?.[1].current;
+      if (target instanceof HTMLElement) {
+        (target.querySelector<HTMLElement>("button") ?? target).focus();
+      }
       return;
     }
     setSaving(true);
@@ -118,9 +166,10 @@ function ScheduledTaskForm({
       await onSave({
         name: name.trim(),
         prompt: prompt.trim(),
-        time,
+        time: parsedTime,
         days: [...days],
-        timeZone: localTimeZone(),
+        // An edit keeps the zone the task runs in.
+        timeZone: task?.timeZone ?? localTimeZone(),
       });
     } catch (saveError) {
       setError(
@@ -132,6 +181,13 @@ function ScheduledTaskForm({
       setSaving(false);
     }
   };
+
+  const fieldError = (id: string, message: string) =>
+    message ? (
+      <p id={id} className="text-sm text-destructive">
+        {message}
+      </p>
+    ) : null;
 
   return (
     <form
@@ -150,40 +206,64 @@ function ScheduledTaskForm({
         <Label htmlFor={nameId}>Name</Label>
         <Input
           id={nameId}
+          ref={nameRef}
+          aria-invalid={nameError ? true : undefined}
+          aria-describedby={nameError ? nameErrorId : undefined}
           value={name}
           maxLength={SCHEDULED_TASK_NAME_MAX}
           placeholder="Daily commits"
           onChange={(event) => setName(event.target.value)}
         />
+        {fieldError(nameErrorId, nameError)}
       </div>
       <div className="grid min-w-0 gap-1.5">
         <Label htmlFor={promptId}>Prompt</Label>
         <Textarea
           id={promptId}
+          ref={promptRef}
+          aria-invalid={promptError ? true : undefined}
+          aria-describedby={promptError ? promptErrorId : undefined}
           value={prompt}
           rows={5}
           maxLength={SCHEDULED_TASK_PROMPT_MAX}
           placeholder="Turn today's commits into entries."
           onChange={(event) => setPrompt(event.target.value)}
         />
+        {fieldError(promptErrorId, promptError)}
       </div>
       <div className="grid min-w-0 gap-1.5">
-        <Label htmlFor={timeId}>Time</Label>
-        <Input
-          id={timeId}
-          type="time"
-          className="w-32"
-          value={time}
-          onChange={(event) => setTime(event.target.value)}
-        />
+        <span className="text-sm font-medium">Time</span>
+        {/* The time typed in place, as Snooze's custom time is. */}
+        <div className="composer-chips">
+          <div className="composer-chip composer-estimate">
+            <label htmlFor={timeId}>At</label>
+            <input
+              id={timeId}
+              ref={timeRef}
+              aria-label="Time"
+              aria-invalid={timeError ? true : undefined}
+              aria-describedby={timeError ? timeErrorId : undefined}
+              className="composer-estimate-input composer-time-input"
+              inputMode="numeric"
+              autoComplete="off"
+              placeholder="18:00"
+              value={time}
+              onChange={(event) => setTime(event.target.value)}
+            />
+          </div>
+        </div>
+        {fieldError(timeErrorId, timeError)}
       </div>
       <div className="grid min-w-0 gap-1.5">
         <span id={daysId} className="text-sm font-medium">
           Days
         </span>
         <div
+          ref={daysRef}
           role="group"
           aria-labelledby={daysId}
+          aria-invalid={daysError ? true : undefined}
+          aria-describedby={daysError ? daysErrorId : undefined}
           className="flex flex-wrap gap-1.5"
         >
           {WEEK_DAYS.map(({ day, short, name: dayName }) => (
@@ -199,6 +279,7 @@ function ScheduledTaskForm({
             </Toggle>
           ))}
         </div>
+        {fieldError(daysErrorId, daysError)}
       </div>
       <p role="alert" className="min-h-5 text-sm text-destructive">
         {error}

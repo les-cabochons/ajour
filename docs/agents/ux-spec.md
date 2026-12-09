@@ -1684,18 +1684,19 @@ A scheduled task is a prompt Ajour sends to the agent at a time of day (#1020, #
 ### Settings › Scheduled tasks
 
 - The page sits in the Agents group, after Agents. Its heading has **Add scheduled task**; under it, "Ajour sends each prompt to your agent at its time, as a chat in the agent panel. Only while Ajour runs: a time it misses is skipped."
-- With no task it says "No scheduled task yet. Add one to have Ajour send a prompt every day, such as "Turn today's commits into entries" at 18:00."
+- With no task it says "No scheduled task yet", and under it "Add one to have Ajour send a prompt every day, such as "Turn today's commits into entries" at 18:00."
 - Each task is a row in one card: its name, then when it runs and its next run, "Weekdays at 18:00 · Next: Today 18:00" ("Every day", "Weekends", or the days, "Mon, Wed at 9:00"; "Tomorrow" or the weekday, "Fri 18:00", for a later day; "Off" in place of the next run when it is off), then its last run: "Done · 6 entries", "Done", "Failed · Busy", "Stopped", "Skipped, Ajour was closed" or "Running…", with **Open chat** while Recent keeps the run's chat. Open chat closes Settings and opens the agent panel on it. A task another client added says "Added by <client>".
 - The row's controls: a Switch (Activate/Deactivate <name>), **Run now** (off while a run of it goes), Edit (a pencil with a tooltip) and Remove (a trash icon with a tooltip), which asks in an alert dialog, "Remove <name>?", "Ajour stops running it. The chats of its past runs stay.", with Cancel and **Remove task**.
-- Add and Edit open one dialog: Name, Prompt (several lines), Time (a time field, 18:00 for a new task) and Days, seven toggle buttons Mon to Sun, each named with its full day, weekdays pressed for a new task. Save says what's missing under the fields ("Give the task a name.", "Write the prompt Ajour sends.", "Pick a time.", "Pick at least one day.") and sends nothing until it's there. The task runs in the computer's time zone.
+- Add and Edit open one dialog: Name, Prompt (several lines), Time (typed as HH:MM, "9:30" or "09:30", 18:00 for a new task) and Days, seven toggle buttons Mon to Sun, each named with its full day, weekdays pressed for a new task. Save says what's missing under the field ("Give the task a name.", "Write the prompt Ajour sends.", "A time is HH:mm, from 00:00 to 23:59.", "Pick at least one day."), puts focus on the first, and sends nothing until it's there. A new task runs in the computer's time zone, and Edit keeps the zone the task has.
 - Turning a task on, or changing its time or days, starts it from now: a time it passed meanwhile is neither run nor skipped.
 
 ### Runs
 
 - At its time, on one of its days, Ajour starts a timesheet chat by itself: its first message is the task's prompt, marked "Started by Ajour · <name>", and its title is "<name> · Dec 5". It opens nothing and takes no focus: it shows in Recent, with a calendar mark read as "Started by Ajour". The user can open it, read the reply as it streams, Undo its writes and continue it like any chat.
-- A task runs once per time. Run now runs it at once, and counts as that day's run when the day's time already passed.
+- A task runs once per time. Run now runs it at once, and counts as that day's run when the day's time already passed, or when it was still going at that time (a Run now at 17:58 that lasts past 18:05 stands for 18:00, which is not skipped).
 - A time Ajour sees more than 5 minutes late, because it was quit or the computer slept, is skipped and the row says "Skipped, Ajour was closed". It is never caught up.
 - While another chat's reply, Deck's or an agent task holds the agent, the run waits and starts when it is free; after 30 minutes of waiting it fails as "Busy". A run never stops the user's own reply.
+- Turning a task off while its run waits for the agent ends the run as stopped, without starting it.
 - When the reply ends, the row's last run follows it: done with how many entries its writes changed, failed with why, or stopped.
 
 ## Saved secrets and the Vault

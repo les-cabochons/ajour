@@ -1842,7 +1842,7 @@ rule that each time runs once (`apps/api/src/scheduled-tasks.ts`); the window
 decides when one is due. `ScheduledTaskScheduler` in the app shell, desktop
 only, runs a tick of `lib/scheduled-tasks.ts` every 30 seconds, one at a time:
 it reads GET `/api/scheduled-tasks` as a poll, asks `scheduledTaskDecision`
-(`packages/shared/scheduled-tasks.ts`, pure, wall-clock times in the task's
+(`apps/web/src/domain/agents/scheduled-tasks.ts`, pure, wall-clock times in the task's
 IANA zone through `Intl`) about each task, and claims a due time with POST
 `/api/scheduled-tasks/:id/occurrences` (`running`, or `skipped` with "Ajour
 was closed" when it is more than 5 minutes late). The API records a claim as
@@ -1852,7 +1852,7 @@ timesheet chat with `whenIdle` (`startScheduledChat` in
 `lib/timesheet-chats.ts`), which `conversations.ts` refuses with 409 while any
 turn goes or the slot is held, so a scheduled run never replaces the user's
 conversation; the window retries each tick and ends the run `failed`, "Busy",
-after 30 minutes. When the chat's reply ends, POST
+after 30 minutes, or ends it `stopped` when its task was turned off or removed meanwhile. When the chat's reply ends, POST
 `/api/scheduled-tasks/:id/occurrences/end` records `done` (with the entries
 its receipts changed), `failed` or `stopped`. Run now in Settings claims the
 moment it was pressed. Each route emits a `scheduled_task.*` request event

@@ -910,7 +910,6 @@ function writeInvalidRequest(
   );
 }
 
-/** Reads a JSON body and checks it against the route's schema. */
 /**
  * Answers a scheduled task route with what `answer` gives, or with the
  * refusal it threw (`ScheduledTaskRefused`), its status and reason.
@@ -940,6 +939,7 @@ async function answerScheduledTask(
   }
 }
 
+/** Reads a JSON body and checks it against the route's schema. */
 async function readRequest<Value>(
   request: IncomingMessage,
   schema: { parse(value: unknown): Value },

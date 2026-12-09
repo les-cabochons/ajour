@@ -1,15 +1,41 @@
-import type {
-  ScheduledRun,
-  ScheduledRunEnd,
+import {
+  SCHEDULED_RUN_NOTE_MAX,
+  scheduledTaskTimeSchema,
+  type ScheduledRun,
+  type ScheduledRunEnding,
+  type ScheduledTask,
 } from "@ajour/shared/scheduled-tasks";
-import { SCHEDULED_RUN_NOTE_MAX } from "@ajour/shared/scheduled-tasks";
 import { chatGoing, type TimesheetChat } from "./timesheet-chat";
 
 /*
- * How Settings › Scheduled tasks says a task's schedule and runs, and how a
- * run's chat ends as the run's outcome (#1021, #1022). Plain words, and
- * never "rule".
+ * Scheduled tasks in the window (#1021, #1022, ADR 0030): when a task is
+ * due, how Settings › Scheduled tasks says a task's schedule and runs, and
+ * how a run's chat ends as the run's outcome. Plain words, and never "rule".
+ * The local API never needs these, so they live here and not in shared.
  */
+
+/**
+ * How late a time can still run: the window checks every 30 seconds, and
+ * a time it sees later than this, as after a launch or a wake from sleep,
+ * is skipped.
+ */
+export const SCHEDULED_RUN_GRACE_MS = 5 * 60_000;
+/** How long a due run waits for the agent before it fails as "Busy". */
+export const SCHEDULED_RUN_BUSY_MS = 30 * 60_000;
+/**
+ * How long ago a run the API still records as going, which no window
+ * holds, was claimed before it counts as stopped: the longest it could
+ * wait for the agent, and a margin.
+ */
+export const SCHEDULED_RUN_LEFT_LIMIT_MS = SCHEDULED_RUN_BUSY_MS + 5 * 60_000;
+
+/** Whether a run claimed at `claimedAt` waited long enough to fail as Busy. */
+export const busyWaitOver = (claimedAt: number, now: number) =>
+  now - claimedAt >= SCHEDULED_RUN_BUSY_MS;
+
+/** Whether a left run, last recorded at `at`, can no longer be going. */
+export const leftRunExpired = (at: number, now: number) =>
+  now - at > SCHEDULED_RUN_LEFT_LIMIT_MS;
 
 /** The days of the week, Monday first, by their number (0 is Sunday). */
 export const WEEK_DAYS: readonly {
@@ -60,43 +86,205 @@ export function describeSchedule(task: {
   return `${describeScheduledDays(task.days)} at ${describeScheduledTime(task.time)}`;
 }
 
-/** The wall clock of `instant` in `timeZone`: its day, as a key, and time. */
-function wallClockOf(instant: number, timeZone: string) {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    hourCycle: "h23",
-    weekday: "short",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "numeric",
-    minute: "2-digit",
-  }).formatToParts(instant);
-  const part = (type: Intl.DateTimeFormatPartTypes) =>
-    parts.find((one) => one.type === type)?.value ?? "";
+const DAY_MS = 86_400_000;
+
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+/** One formatter per time zone: building one is the costly part. */
+function formatterOf(timeZone: string): Intl.DateTimeFormat {
+  let formatter = formatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      weekday: "short",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric",
+    });
+    formatters.set(timeZone, formatter);
+  }
+  return formatter;
+}
+
+/** The wall clock of `instant` in `timeZone`. */
+function wallParts(instant: number, timeZone: string) {
+  const parts = formatterOf(timeZone).formatToParts(instant);
+  const field = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((part) => part.type === type)?.value ?? "";
+  const number = (type: Intl.DateTimeFormatPartTypes) => Number(field(type));
   return {
-    day: `${part("year")}-${part("month")}-${part("day")}`,
-    weekday: part("weekday"),
-    time: `${Number(part("hour")) % 24}:${part("minute")}`,
+    year: number("year"),
+    month: number("month"),
+    day: number("day"),
+    hour: number("hour") % 24,
+    minute: number("minute"),
+    second: number("second"),
+    weekday: field("weekday"),
   };
+}
+
+/** The wall clock of `instant` in `timeZone`, as UTC milliseconds. */
+function wallClock(instant: number, timeZone: string): number {
+  const wall = wallParts(instant, timeZone);
+  return Date.UTC(
+    wall.year,
+    wall.month - 1,
+    wall.day,
+    wall.hour,
+    wall.minute,
+    wall.second,
+  );
+}
+
+/** How far `timeZone`'s wall clock is ahead of UTC at `instant`. */
+const offsetAt = (instant: number, timeZone: string) =>
+  wallClock(instant, timeZone) - Math.floor(instant / 1000) * 1000;
+
+/**
+ * The instant the wall clock of `timeZone` reads `wall` (UTC fields). A
+ * time the clock skips, as 02:30 when daylight saving time starts, comes
+ * out an hour off, and a time it repeats comes out once.
+ */
+function instantOf(wall: number, timeZone: string): number {
+  const first = wall - offsetAt(wall, timeZone);
+  return wall - offsetAt(first, timeZone);
+}
+
+type ScheduleOf = Pick<ScheduledTask, "time" | "days" | "timeZone">;
+
+/** The task's time on its days, from the calendar day of `from`, forward or back. */
+function* occurrences(task: ScheduleOf, from: number, step: 1 | -1) {
+  const [hours, minutes] = task.time.split(":").map(Number) as [number, number];
+  const today = wallClock(from, task.timeZone);
+  const midnight = today - (today % DAY_MS);
+  // Eight days reach every weekday once, and the same one again.
+  for (let index = 0; index <= 8; index += 1) {
+    const day = midnight + step * index * DAY_MS;
+    if (!task.days.includes(new Date(day).getUTCDay())) continue;
+    yield instantOf(day + (hours * 60 + minutes) * 60_000, task.timeZone);
+  }
+}
+
+/** The task's latest time at or before `now`, or undefined when it has no day. */
+export function latestOccurrence(
+  task: ScheduleOf,
+  now: number,
+): number | undefined {
+  for (const instant of occurrences(task, now, -1)) {
+    if (instant <= now) return instant;
+  }
+  return undefined;
+}
+
+/** The task's first time after `now`, for its row's "Next". */
+export function nextOccurrence(
+  task: ScheduleOf,
+  now: number,
+): number | undefined {
+  for (const instant of occurrences(task, now, 1)) {
+    if (instant > now) return instant;
+  }
+  return undefined;
+}
+
+export type ScheduledTaskDecision =
+  | { kind: "fire"; occurrence: number }
+  | { kind: "skip"; occurrence: number }
+  | { kind: "none" };
+
+/**
+ * What the window does with the task at `now`: run its latest time when it
+ * came at most `SCHEDULED_RUN_GRACE_MS` ago, record it as skipped when it
+ * came earlier, or nothing. Nothing for an off task, a time before
+ * `activeFrom`, or while a run of the task still goes. A time is covered,
+ * and neither runs nor is skipped, when the last run's time is no earlier
+ * than it, or when the last run was recorded (`at`: its claim, or its end)
+ * at or after it, which means a run was going at that time: a Run now at
+ * 17:58 that lasts past 18:05 stands for 18:00, though it started before.
+ * So a task runs at most once per time.
+ */
+export function scheduledTaskDecision(
+  task: Pick<
+    ScheduledTask,
+    "time" | "days" | "timeZone" | "enabled" | "activeFrom" | "lastRun"
+  >,
+  now: number,
+): ScheduledTaskDecision {
+  if (!task.enabled || task.lastRun?.outcome === "running") {
+    return { kind: "none" };
+  }
+  const occurrence = latestOccurrence(task, now);
+  if (occurrence === undefined || occurrence < task.activeFrom) {
+    return { kind: "none" };
+  }
+  const last = task.lastRun;
+  if (
+    last &&
+    (Date.parse(last.occurrence) >= occurrence || last.at >= occurrence)
+  ) {
+    return { kind: "none" };
+  }
+  return now - occurrence <= SCHEDULED_RUN_GRACE_MS
+    ? { kind: "fire", occurrence }
+    : { kind: "skip", occurrence };
+}
+
+/**
+ * What a window does with a run it holds that still waits for the agent,
+ * given the task as the local API lists it now: `drop` it when the task is
+ * gone or another window ended or replaced the run (nothing to record),
+ * `stop` it when the task was turned off meanwhile, else `start` it.
+ */
+export function waitingRunVerdict(
+  run: { occurrence: string },
+  current: Pick<ScheduledTask, "enabled" | "lastRun"> | undefined,
+): "start" | "stop" | "drop" {
+  const last = current?.lastRun;
+  if (
+    !current ||
+    last?.outcome !== "running" ||
+    Date.parse(last.occurrence) !== Date.parse(run.occurrence)
+  ) {
+    return "drop";
+  }
+  return current.enabled ? "start" : "stop";
+}
+
+/**
+ * A time typed as "9:00" or "09:00", as "09:00", or undefined while it isn't
+ * one the schemas take. Like Snooze's custom time, a typed HH:MM.
+ */
+export function parseTypedTime(text: string): string | undefined {
+  const match = text.trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return undefined;
+  const parsed = scheduledTaskTimeSchema.safeParse(
+    `${match[1]!.padStart(2, "0")}:${match[2]}`,
+  );
+  return parsed.success ? parsed.data : undefined;
 }
 
 /**
  * When the task runs next, in its time zone: "Today 18:00", "Tomorrow
- * 9:00", or its weekday, "Fri 18:00".
+ * 9:00", or its weekday, "Fri 18:00". Tomorrow is the next calendar day of
+ * the zone, which a night the clock changes makes 23 or 25 hours away.
  */
 export function describeNextRun(
   instant: number,
   now: number,
   timeZone: string,
 ): string {
-  const next = wallClockOf(instant, timeZone);
-  const today = wallClockOf(now, timeZone);
-  // A day from now: the day after today, but for a night the clock changes.
-  const tomorrow = wallClockOf(now + 86_400_000, timeZone);
-  if (next.day === today.day) return `Today ${next.time}`;
-  if (next.day === tomorrow.day) return `Tomorrow ${next.time}`;
-  return `${next.weekday} ${next.time}`;
+  const next = wallParts(instant, timeZone);
+  const today = wallParts(now, timeZone);
+  const dayOf = (wall: typeof next) =>
+    Date.UTC(wall.year, wall.month - 1, wall.day);
+  const time = `${next.hour}:${String(next.minute).padStart(2, "0")}`;
+  if (dayOf(next) === dayOf(today)) return `Today ${time}`;
+  if (dayOf(next) === dayOf(today) + DAY_MS) return `Tomorrow ${time}`;
+  return `${next.weekday} ${time}`;
 }
 
 /**
@@ -133,10 +321,17 @@ const SHORT_MONTHS = [
   "Dec",
 ];
 
-/** A run's chat title: the task's name and the day, "Daily commits · Dec 5". */
-export function scheduledChatTitle(name: string, at: number): string {
-  const date = new Date(at);
-  return `${name} · ${SHORT_MONTHS[date.getMonth()]} ${date.getDate()}`;
+/**
+ * A run's chat title: the task's name and the day it was for, in the task's
+ * time zone, "Daily commits · Dec 5".
+ */
+export function scheduledChatTitle(
+  name: string,
+  at: number,
+  timeZone: string,
+): string {
+  const { month, day } = wallParts(at, timeZone);
+  return `${name} · ${SHORT_MONTHS[month - 1]} ${day}`;
 }
 
 /** How many entries the chat's writes changed, by their receipts. */
@@ -150,7 +345,8 @@ export function entriesWritten(chat: TimesheetChat): number {
   );
 }
 
-const note = (text: string) =>
+/** `text` cut to what a run's summary or reason can hold. */
+export const note = (text: string) =>
   text.length > SCHEDULED_RUN_NOTE_MAX
     ? `${text.slice(0, SCHEDULED_RUN_NOTE_MAX - 1).trimEnd()}…`
     : text;
@@ -161,7 +357,7 @@ const note = (text: string) =>
  */
 export function scheduledRunEnding(
   chat: TimesheetChat,
-): Omit<ScheduledRunEnd, "occurrence"> | undefined {
+): ScheduledRunEnding | undefined {
   if (chatGoing(chat)) return undefined;
   const reply = [...chat.entries]
     .reverse()

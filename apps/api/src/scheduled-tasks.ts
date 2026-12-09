@@ -1,11 +1,11 @@
 import {
   SCHEDULED_TASKS_MAX,
-  scheduledTaskInputSchema,
   scheduledTaskSchema,
-  scheduledTaskUpdateSchema,
   type ScheduledRunClaim,
   type ScheduledRunEnd,
   type ScheduledTask,
+  type ScheduledTaskChange,
+  type ScheduledTaskCreate,
 } from "../../../packages/shared/scheduled-tasks.ts";
 
 /*
@@ -70,10 +70,9 @@ function replace(
 /** Adds a task, on from now unless the input says off. */
 export function addScheduledTask(
   tasks: readonly ScheduledTask[],
-  input: unknown,
+  parsed: ScheduledTaskCreate,
   options: { id: string; now: number; createdBy: string },
 ): { tasks: ScheduledTask[]; task: ScheduledTask } {
-  const parsed = scheduledTaskInputSchema.parse(input);
   if (tasks.length >= SCHEDULED_TASKS_MAX) {
     throw new ScheduledTaskRefused(
       `Ajour keeps at most ${SCHEDULED_TASKS_MAX} scheduled tasks.`,
@@ -105,12 +104,11 @@ export function addScheduledTask(
 export function updateScheduledTask(
   tasks: readonly ScheduledTask[],
   id: string,
-  update: unknown,
+  update: ScheduledTaskChange,
   now: number,
 ): { tasks: ScheduledTask[]; task: ScheduledTask } {
-  const parsed = scheduledTaskUpdateSchema.parse(update);
   return replace(tasks, id, (task) => {
-    const next: ScheduledTask = { ...task, ...parsed };
+    const next: ScheduledTask = { ...task, ...update };
     const rescheduled =
       (next.enabled && !task.enabled) ||
       next.time !== task.time ||

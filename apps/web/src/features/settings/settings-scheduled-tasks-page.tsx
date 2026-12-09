@@ -4,12 +4,11 @@ import {
   RiDeleteBinLine as Trash,
   RiPencilLine as Pencil,
 } from "@remixicon/react";
-import {
-  nextOccurrence,
-  type ScheduledTask,
-  type ScheduledTaskInput,
+import type {
+  ScheduledTask,
+  ScheduledTaskInput,
 } from "@ajour/shared/scheduled-tasks";
-import { AppPanel, SettingRow } from "@/components/app-surface";
+import { AppPanel, MessagePanel, SettingRow } from "@/components/app-surface";
 import { TooltipButton } from "@/components/tooltip-button";
 import {
   AlertDialog,
@@ -22,12 +21,19 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { Switch } from "@/components/ui/switch";
 import { showErrorToast } from "@/components/ui/toast";
 import {
   describeLastRun,
   describeNextRun,
   describeSchedule,
+  nextOccurrence,
 } from "@/domain/agents/scheduled-tasks";
 import { openAgentPanel } from "@/features/agents/agent-bridge-state";
 import { useCloseSettings } from "@/features/settings/settings-link";
@@ -130,13 +136,14 @@ function ScheduledTaskRow({
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
                 <span>Last run: {describeLastRun(lastRun)}</span>
                 {chat && chatKept ? (
-                  <button
-                    type="button"
-                    className="text-primary underline-offset-2 hover:underline focus-visible:underline"
+                  <Button
+                    variant="link"
+                    size="xs"
+                    className="h-auto px-0"
                     onClick={() => onOpenChat(chat)}
                   >
                     Open chat
-                  </button>
+                  </Button>
                 ) : null}
               </span>
             ) : null}
@@ -260,14 +267,19 @@ export function SettingsScheduledTasksPage() {
           agent panel. Only while Ajour runs: a time it misses is skipped.
         </p>
         {tasks.kind === "error" ? (
-          <p role="alert" className="text-sm text-destructive">
+          <MessagePanel tone="warning" role="alert">
             Couldn't read the scheduled tasks.
-          </p>
+          </MessagePanel>
         ) : tasks.kind === "ready" && tasks.tasks.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            No scheduled task yet. Add one to have Ajour send a prompt every
-            day, such as "Turn today's commits into entries" at 18:00.
-          </p>
+          <Empty align="start" className="settings-card">
+            <EmptyHeader>
+              <EmptyTitle>No scheduled task yet</EmptyTitle>
+              <EmptyDescription>
+                Add one to have Ajour send a prompt every day, such as "Turn
+                today's commits into entries" at 18:00.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
         ) : tasks.kind === "ready" ? (
           <AppPanel as="ul" aria-label="Scheduled tasks">
             {tasks.tasks.map((task) => (

@@ -252,6 +252,57 @@ it("waits while the agent is busy, starts once it is free, and fails as Busy aft
   });
 });
 
+it("ends a run as stopped, without starting it, when its task is turned off while it waits", async () => {
+  apiKeeps(task());
+  vi.mocked(api.startTimesheetChat).mockRejectedValue(
+    new api.AppApiError("Another agent turn or run is going.", 409),
+  );
+  await tickScheduledTasks();
+  expect(api.startTimesheetChat).toHaveBeenCalledTimes(1);
+
+  // The user turns the task off, and the agent frees up.
+  kept[0]!.enabled = false;
+  vi.mocked(api.startTimesheetChat).mockImplementation(async (request) => ({
+    id: turnIds.turnId,
+    conversationId: "conv-1",
+    task: "timesheet.chat",
+    chat: request.chat,
+    state: "running",
+  }));
+  vi.setSystemTime(FRIDAY_SIX + 2 * MINUTE);
+  await tickScheduledTasks();
+
+  expect(api.startTimesheetChat).toHaveBeenCalledTimes(1);
+  expect(api.endScheduledRun).toHaveBeenCalledWith("daily", {
+    occurrence: new Date(FRIDAY_SIX).toISOString(),
+    outcome: "stopped",
+  });
+  expect(kept[0]!.lastRun).toMatchObject({ outcome: "stopped" });
+  expect(getTimesheetChats().chats).toEqual([]);
+});
+
+it("starts nothing for a waiting run whose task was removed", async () => {
+  apiKeeps(task());
+  vi.mocked(api.startTimesheetChat).mockRejectedValue(
+    new api.AppApiError("Another agent turn or run is going.", 409),
+  );
+  await tickScheduledTasks();
+
+  kept = [];
+  vi.mocked(api.startTimesheetChat).mockResolvedValue({
+    id: turnIds.turnId,
+    conversationId: "conv-1",
+    task: "timesheet.chat",
+    chat: "x",
+    state: "running",
+  });
+  vi.setSystemTime(FRIDAY_SIX + 2 * MINUTE);
+  await tickScheduledTasks();
+
+  expect(api.startTimesheetChat).toHaveBeenCalledTimes(1);
+  expect(api.endScheduledRun).not.toHaveBeenCalled();
+});
+
 it("ticks every 30 seconds, one tick at a time", async () => {
   apiKeeps();
   render(<ScheduledTaskScheduler />);

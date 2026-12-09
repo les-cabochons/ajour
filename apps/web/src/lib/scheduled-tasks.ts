@@ -1,15 +1,18 @@
 import { useSyncExternalStore } from "react";
-import {
-  SCHEDULED_RUN_BUSY_MS,
-  scheduledTaskDecision,
-  type ScheduledRunEnd,
-  type ScheduledTask,
+import type {
+  ScheduledRunEnding,
+  ScheduledTask,
 } from "@ajour/shared/scheduled-tasks";
 import {
   BUSY_REASON,
+  busyWaitOver,
+  leftRunExpired,
+  note,
   scheduledChatTitle,
   scheduledRunEnding,
+  scheduledTaskDecision,
   SKIPPED_CLOSED_REASON,
+  waitingRunVerdict,
 } from "@/domain/agents/scheduled-tasks";
 import { chatGoing } from "@/domain/agents/timesheet-chat";
 import {
@@ -55,7 +58,7 @@ function publish(next: ScheduledTasksState) {
 }
 
 /** Puts the task as the local API answered it in the list. */
-function publishTask(task: ScheduledTask) {
+export function putScheduledTask(task: ScheduledTask) {
   if (state.kind !== "ready") return;
   const found = state.tasks.some((candidate) => candidate.id === task.id);
   publish({
@@ -71,11 +74,6 @@ function publishTask(task: ScheduledTask) {
 /** Shows `tasks` as the list, as an answer of the local API gave it. */
 export function setScheduledTasks(tasks: readonly ScheduledTask[]) {
   publish({ kind: "ready", tasks });
-}
-
-/** Puts one task the local API answered in the list. */
-export function putScheduledTask(task: ScheduledTask) {
-  publishTask(task);
 }
 
 /**
@@ -129,14 +127,11 @@ export function holdsScheduledRun(taskId: string): boolean {
   return held.has(taskId) || claiming.has(taskId);
 }
 
-async function finish(
-  run: HeldRun,
-  ending: Omit<ScheduledRunEnd, "occurrence">,
-) {
+async function finish(run: HeldRun, ending: ScheduledRunEnding) {
   run.unfollow?.();
   held.delete(run.task.id);
   try {
-    publishTask(
+    putScheduledTask(
       await endScheduledRun(run.task.id, {
         ...ending,
         occurrence: run.occurrence,
@@ -171,7 +166,11 @@ async function attemptStart(run: HeldRun, now: number) {
   try {
     await startScheduledChat({
       chatId: run.chatId,
-      title: scheduledChatTitle(run.task.name, Date.parse(run.occurrence)),
+      title: scheduledChatTitle(
+        run.task.name,
+        Date.parse(run.occurrence),
+        run.task.timeZone,
+      ),
       origin: {
         kind: "scheduled",
         taskId: run.task.id,
@@ -184,7 +183,7 @@ async function attemptStart(run: HeldRun, now: number) {
     follow(run);
   } catch (error) {
     if (appApiErrorStatus(error) === 409) {
-      if (now - run.claimedAt >= SCHEDULED_RUN_BUSY_MS) {
+      if (busyWaitOver(run.claimedAt, now)) {
         await finish(run, { outcome: "failed", reason: BUSY_REASON });
       }
       return;
@@ -193,7 +192,7 @@ async function attemptStart(run: HeldRun, now: number) {
       outcome: "failed",
       chat: run.chatId,
       ...(error instanceof Error && error.message.trim()
-        ? { reason: error.message.trim().slice(0, 200) }
+        ? { reason: note(error.message.trim()) }
         : {}),
     });
   }
@@ -226,7 +225,7 @@ export async function runScheduledTask(
   } finally {
     claiming.delete(task.id);
   }
-  publishTask(claimed);
+  putScheduledTask(claimed);
   const run: HeldRun = {
     task: claimed,
     occurrence: iso,
@@ -247,7 +246,7 @@ export async function skipScheduledTask(
   if (holdsScheduledRun(task.id)) return;
   claiming.add(task.id);
   try {
-    publishTask(
+    putScheduledTask(
       await claimScheduledRun(task.id, {
         occurrence: new Date(occurrence).toISOString(),
         outcome: "skipped",
@@ -273,15 +272,15 @@ async function settleLeftRun(task: ScheduledTask, now: number) {
   const chat = run.chat
     ? getTimesheetChats().chats.find((candidate) => candidate.id === run.chat)
     : undefined;
-  let ending: Omit<ScheduledRunEnd, "occurrence"> | undefined;
+  let ending: ScheduledRunEnding | undefined;
   if (chat) {
     ending = chatGoing(chat) ? undefined : scheduledRunEnding(chat);
-  } else if (now - run.at > SCHEDULED_RUN_BUSY_MS + 5 * 60_000) {
+  } else if (leftRunExpired(run.at, now)) {
     ending = { outcome: "stopped" };
   }
   if (!ending) return;
   try {
-    publishTask(
+    putScheduledTask(
       await endScheduledRun(task.id, {
         ...ending,
         occurrence: run.occurrence,
@@ -302,16 +301,16 @@ export async function tickScheduledTasks(now = Date.now()) {
   for (const run of [...held.values()]) {
     if (run.going) continue;
     // A task removed while its run waited, or whose run another window
-    // ended, starts nothing.
-    const current = tasks.find((task) => task.id === run.task.id)?.lastRun;
-    if (
-      current?.outcome !== "running" ||
-      Date.parse(current.occurrence) !== Date.parse(run.occurrence)
-    ) {
+    // ended, starts nothing; one turned off ends the run as stopped.
+    const current = tasks.find((task) => task.id === run.task.id);
+    const verdict = waitingRunVerdict(run, current);
+    if (verdict === "drop") {
       held.delete(run.task.id);
-      continue;
+    } else if (verdict === "stop") {
+      await finish(run, { outcome: "stopped" });
+    } else {
+      await attemptStart(run, now);
     }
-    await attemptStart(run, now);
   }
   for (const task of tasks) {
     if (holdsScheduledRun(task.id)) continue;

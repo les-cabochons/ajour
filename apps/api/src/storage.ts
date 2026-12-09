@@ -41,6 +41,8 @@ import type {
   ScheduledRunClaim,
   ScheduledRunEnd,
   ScheduledTask,
+  ScheduledTaskChange,
+  ScheduledTaskCreate,
 } from "../../../packages/shared/scheduled-tasks.ts";
 import {
   addScheduledTask,
@@ -2291,17 +2293,15 @@ export class AppApiStorage {
     return structuredClone((await this.readState()).scheduledTasks);
   }
 
-  /** Adds a scheduled task. Throws a ZodError for input it can't take. */
-  async addScheduledTask(
-    input: unknown,
-    createdBy: string,
+  /** Applies one change of the rules to the tasks and answers its task. */
+  private changeScheduledTask(
+    change: (tasks: ScheduledTask[]) => {
+      tasks: ScheduledTask[];
+      task: ScheduledTask;
+    },
   ): Promise<ScheduledTask> {
     return this.mutate((state) => {
-      const { tasks, task } = addScheduledTask(state.scheduledTasks, input, {
-        id: randomUUID(),
-        now: Date.now(),
-        createdBy,
-      });
+      const { tasks, task } = change(state.scheduledTasks);
       return {
         nextState: { ...state, scheduledTasks: tasks },
         result: structuredClone(task),
@@ -2309,22 +2309,27 @@ export class AppApiStorage {
     });
   }
 
+  /** Adds a scheduled task, as the request's schema parsed it. */
+  async addScheduledTask(
+    input: ScheduledTaskCreate,
+    createdBy: string,
+  ): Promise<ScheduledTask> {
+    return this.changeScheduledTask((tasks) =>
+      addScheduledTask(tasks, input, {
+        id: randomUUID(),
+        now: Date.now(),
+        createdBy,
+      }),
+    );
+  }
+
   async updateScheduledTask(
     id: string,
-    update: unknown,
+    update: ScheduledTaskChange,
   ): Promise<ScheduledTask> {
-    return this.mutate((state) => {
-      const { tasks, task } = updateScheduledTask(
-        state.scheduledTasks,
-        id,
-        update,
-        Date.now(),
-      );
-      return {
-        nextState: { ...state, scheduledTasks: tasks },
-        result: structuredClone(task),
-      };
-    });
+    return this.changeScheduledTask((tasks) =>
+      updateScheduledTask(tasks, id, update, Date.now()),
+    );
   }
 
   async removeScheduledTask(id: string): Promise<void> {
@@ -2345,18 +2350,9 @@ export class AppApiStorage {
     id: string,
     claim: ScheduledRunClaim,
   ): Promise<ScheduledTask> {
-    return this.mutate((state) => {
-      const { tasks, task } = claimScheduledRun(
-        state.scheduledTasks,
-        id,
-        claim,
-        Date.now(),
-      );
-      return {
-        nextState: { ...state, scheduledTasks: tasks },
-        result: structuredClone(task),
-      };
-    });
+    return this.changeScheduledTask((tasks) =>
+      claimScheduledRun(tasks, id, claim, Date.now()),
+    );
   }
 
   /** Records how the task's claimed run ended (`endScheduledRun`). */
@@ -2364,18 +2360,9 @@ export class AppApiStorage {
     id: string,
     end: ScheduledRunEnd,
   ): Promise<ScheduledTask> {
-    return this.mutate((state) => {
-      const { tasks, task } = endScheduledRun(
-        state.scheduledTasks,
-        id,
-        end,
-        Date.now(),
-      );
-      return {
-        nextState: { ...state, scheduledTasks: tasks },
-        result: structuredClone(task),
-      };
-    });
+    return this.changeScheduledTask((tasks) =>
+      endScheduledRun(tasks, id, end, Date.now()),
+    );
   }
 
   /** The source last picked for the folder's new worktrees, if any. */

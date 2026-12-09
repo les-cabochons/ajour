@@ -531,6 +531,10 @@ _Avoid_: Rule, routine, cron job, automation
 One time of a scheduled task, claimed once with the local API: it runs as a timesheet chat Ajour starts, or is skipped when Ajour was closed at that time. Its outcome is the task's last run: done, failed, stopped or skipped.
 _Avoid_: Job, execution
 
+**Occurrence**:
+One time a scheduled task is due: the task's time on one of its days. A scheduled run claims an occurrence, and the local API records each once.
+_Avoid_: Tick, trigger
+
 **Agent indicator**:
 The corner control that shows whether agents are idle, active, waiting for the user, failed or in error.
 
