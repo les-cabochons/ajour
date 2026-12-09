@@ -1,11 +1,9 @@
 import {
   useEffect,
   useId,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
@@ -14,6 +12,7 @@ import {
   RiAddLine as Plus,
   RiArrowDownSLine as ChevronDown,
 } from "@remixicon/react";
+import { useAnchoredLayout } from "@/components/ui/anchored-list";
 import {
   Command,
   CommandEmpty,
@@ -73,17 +72,6 @@ interface SearchableSelectProps {
 /** The value of the create row, which no real option can have. */
 const CREATE_VALUE = "\u0000create";
 
-type PopoverSide = "top" | "bottom";
-
-interface PopoverLayout {
-  side: PopoverSide;
-  style: CSSProperties;
-}
-
-const POPOVER_GAP_PX = 6;
-const POPOVER_MARGIN_PX = 8;
-const POPOVER_MAX_HEIGHT_PX = 224;
-
 function normalizeSearchText(value: string) {
   return value
     .normalize("NFD")
@@ -132,9 +120,6 @@ export function SearchableSelect({
   const [query, setQuery] = useState("");
   const [isTyping, setIsTyping] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
-  const [popoverLayout, setPopoverLayout] = useState<PopoverLayout | null>(
-    null,
-  );
 
   const normalizedQuery = isTyping ? normalizeSearchText(query) : "";
   const filteredOptions = useMemo(
@@ -240,101 +225,16 @@ export function SearchableSelect({
       document.removeEventListener("mousedown", handleDocumentMouseDown);
   }, [isOpen]);
 
-  useLayoutEffect(() => {
-    if (!isOpen) {
-      setPopoverLayout(null);
-      return;
-    }
-
-    function updatePopoverLayout() {
-      const inputElement = inputRef.current;
-      const popoverElement = popoverRef.current;
-      if (!inputElement || !popoverElement) {
-        return;
-      }
-
-      const rect = inputElement.getBoundingClientRect();
-      const viewport = window.visualViewport;
-      const viewportWidth = viewport?.width ?? window.innerWidth;
-      const viewportHeight = viewport?.height ?? window.innerHeight;
-      const viewportOffsetLeft = viewport?.offsetLeft ?? 0;
-      const viewportOffsetTop = viewport?.offsetTop ?? 0;
-
-      const width = Math.min(
-        Math.max(rect.width, popoverMinWidth ?? 0),
-        Math.max(0, viewportWidth - POPOVER_MARGIN_PX * 2),
-      );
-      const left = Math.min(
-        Math.max(rect.left, viewportOffsetLeft + POPOVER_MARGIN_PX),
-        viewportOffsetLeft + viewportWidth - width - POPOVER_MARGIN_PX,
-      );
-
-      const contentHeight = Math.min(
-        popoverElement.scrollHeight,
-        POPOVER_MAX_HEIGHT_PX,
-      );
-      const spaceAbove = Math.max(
-        0,
-        rect.top - viewportOffsetTop - POPOVER_MARGIN_PX,
-      );
-      const spaceBelow = Math.max(
-        0,
-        viewportOffsetTop + viewportHeight - rect.bottom - POPOVER_MARGIN_PX,
-      );
-      const side: PopoverSide =
-        spaceBelow >= contentHeight || spaceBelow >= spaceAbove
-          ? "bottom"
-          : "top";
-      const availableHeight = side === "bottom" ? spaceBelow : spaceAbove;
-      const maxHeight = Math.min(POPOVER_MAX_HEIGHT_PX, availableHeight);
-      const renderedHeight = Math.min(popoverElement.scrollHeight, maxHeight);
-      const top =
-        side === "bottom"
-          ? Math.min(
-              rect.bottom + POPOVER_GAP_PX,
-              viewportOffsetTop +
-                viewportHeight -
-                renderedHeight -
-                POPOVER_MARGIN_PX,
-            )
-          : Math.max(
-              viewportOffsetTop + POPOVER_MARGIN_PX,
-              rect.top - POPOVER_GAP_PX - renderedHeight,
-            );
-
-      setPopoverLayout({
-        side,
-        style: {
-          top,
-          left,
-          width,
-          maxHeight,
-        },
-      });
-    }
-
-    updatePopoverLayout();
-
-    const viewport = window.visualViewport;
-    window.addEventListener("resize", updatePopoverLayout);
-    window.addEventListener("scroll", updatePopoverLayout, true);
-    viewport?.addEventListener("resize", updatePopoverLayout);
-    viewport?.addEventListener("scroll", updatePopoverLayout);
-
-    return () => {
-      window.removeEventListener("resize", updatePopoverLayout);
-      window.removeEventListener("scroll", updatePopoverLayout, true);
-      viewport?.removeEventListener("resize", updatePopoverLayout);
-      viewport?.removeEventListener("scroll", updatePopoverLayout);
-    };
-  }, [inputValue, isOpen, popoverMinWidth, visibleOptions.length]);
+  const popoverLayout = useAnchoredLayout(isOpen, inputRef, popoverRef, {
+    minWidth: popoverMinWidth,
+    remeasure: [inputValue, visibleOptions.length],
+  });
 
   function closeMenu() {
     setIsOpen(false);
     setIsTyping(false);
     setQuery("");
     setHighlightedIndex(-1);
-    setPopoverLayout(null);
   }
 
   function commitSelection(nextValue: string) {
@@ -344,7 +244,6 @@ export function SearchableSelect({
     setIsTyping(false);
     setQuery("");
     setHighlightedIndex(-1);
-    setPopoverLayout(null);
   }
 
   function openMenu() {

@@ -5,8 +5,12 @@ const path = require("node:path");
  * A scheduled task reads a desktop app by window capture only (#1025, ADR
  * 0031): main brings the app's window up, captures that one window, never
  * the whole screen, and gives the window a PNG it sends as the first
- * message's image. Nothing here clicks or types in the app. A capture never
- * reaches an event, a log or diagnostics: only how it went does.
+ * message's image. Nothing here clicks in the app. The only keys it presses
+ * are the few the user set in Settings (#1046): some before the capture,
+ * such as Ctrl+2 for Outlook's calendar, and some after it, such as Ctrl+1
+ * to put Outlook back on its mail, in that verified window only, while it
+ * is in front. A capture never reaches an event, a log or diagnostics: only
+ * how it went does, and how many keys were pressed, never which.
  */
 
 /** The longest window or app match, as the shared schema keeps it. */
@@ -25,16 +29,67 @@ const CAPTURE_WIDTH_MAX = 2560;
 const LIST_MAX = 100;
 /** The most apps the user picked to start that main keeps. */
 const ALLOWED_APPS_MAX = 50;
+/** The most key presses before a capture, as the shared schema keeps them. */
+const KEYS_MAX = 5;
+/** How long the window has to redraw after the last press. */
+const KEYS_SETTLE_MS = 1500;
+
+/**
+ * One press in the one form Settings saves it in
+ * (`parseScheduledKeys` in packages/shared/scheduled-tasks.ts): modifiers in
+ * the order Ctrl, Alt, Shift, Cmd, then one key. Enter, Delete and
+ * Backspace aren't keys here. The user chooses the others, and what they do
+ * in the app is the user's to decide. Main checks it again: it never trusts
+ * the window.
+ */
+const KEY_PRESS =
+  /^(Ctrl\+)?(Alt\+)?(Shift\+)?(Cmd\+)?([A-Z0-9]|F[1-9]|F1[0-2]|Up|Down|Left|Right|Home|End|PageUp|PageDown|Tab|Escape)$/;
+
+/**
+ * @typedef {"locked" | "not_found" | "launch_refused" | "launch_failed" | "unsupported_system" | "unverified" | "invalid_keys" | "focus_lost" | "no_permission" | "keys_failed"} WindowCaptureReason
+ */
+
+/**
+ * How the keys after a capture went (#1046), when the task has some: how
+ * many were pressed, and why not all, never which. They never fail a run.
+ * `keysAfterWarning` is the sentence the run's notice shows when the user
+ * can fix why they failed: Accessibility access, or keys Ajour couldn't
+ * press. A lost focus, a lock or a closed window are expected, and warn of
+ * nothing.
+ * @typedef {{ keysAfter?: number, keysAfterFailure?: WindowCaptureReason, keysAfterWarning?: string }} KeysAfter
+ */
+
+/**
+ * How the keys after went for a capture that failed after its first keys
+ * ran, by its error, whatever the error: a native one from the system is
+ * thrown as it is, so this keeps it beside the error rather than on it.
+ * @type {WeakMap<object, KeysAfter>}
+ */
+const keysAfterOfError = new WeakMap();
+
+/**
+ * How the keys after went for the failed capture that threw `error`, or
+ * undefined when it pressed none: main records it before it rethrows.
+ * @param {unknown} error
+ * @returns {KeysAfter | undefined}
+ */
+function keysAfterOf(error) {
+  return typeof error === "object" && error !== null
+    ? keysAfterOfError.get(error)
+    : undefined;
+}
 
 /** Why a capture failed, with the sentence the task's row shows. */
 class WindowCaptureError extends Error {
   /**
-   * @param {"locked" | "not_found" | "launch_refused" | "launch_failed" | "unsupported_system" | "unverified"} reason
+   * @param {WindowCaptureReason} reason
    * @param {string} message
+   * @param {number} [keys] How many keys were pressed before it failed.
    */
-  constructor(reason, message) {
+  constructor(reason, message, keys) {
     super(message);
     this.reason = reason;
+    if (keys !== undefined) this.keys = keys;
   }
 }
 
@@ -42,20 +97,48 @@ const text = (/** @type {unknown} */ value, /** @type {number} */ max) =>
   typeof value === "string" && value.trim() !== "" && value.length <= max;
 
 /**
- * The window to read, as the window sends it, or a thrown refusal: words
- * the title holds, the app's name when set, and the app to start when set,
- * an absolute path.
+ * The keys to press, or a thrown refusal: 1 to 5 presses, each in its one
+ * form, Cmd only on macOS.
  * @param {unknown} value
- * @returns {{ window: string, app?: string, launch?: string }}
+ * @param {NodeJS.Platform | undefined} platform
+ * @returns {string[]}
  */
-function parseCaptureRequest(value) {
+function parseKeys(value, platform) {
+  if (
+    !Array.isArray(value) ||
+    value.length < 1 ||
+    value.length > KEYS_MAX ||
+    value.some(
+      (press) =>
+        typeof press !== "string" ||
+        !KEY_PRESS.test(press) ||
+        (platform !== "darwin" && press.split("+").includes("Cmd")),
+    )
+  ) {
+    throw new WindowCaptureError(
+      "invalid_keys",
+      "Ajour can't press these keys. Set them again in the task's settings",
+    );
+  }
+  return [...value];
+}
+
+/**
+ * The window to read, as the window sends it, or a thrown refusal: words
+ * the title holds, the app's name when set, the app to start when set, an
+ * absolute path, and the keys to press first and after when set.
+ * @param {unknown} value
+ * @param {NodeJS.Platform} [platform] The system the keys are pressed on.
+ * @returns {{ window: string, app?: string, launch?: string, keys?: string[], keysAfter?: string[] }}
+ */
+function parseCaptureRequest(value, platform) {
   const request = /** @type {Record<string, unknown>} */ (value);
   if (
     typeof value !== "object" ||
     value === null ||
     Array.isArray(value) ||
     Object.keys(request).some(
-      (key) => !["window", "app", "launch"].includes(key),
+      (key) => !["window", "app", "launch", "keys", "keysAfter"].includes(key),
     ) ||
     !text(request.window, MATCH_MAX) ||
     (request.app !== undefined && !text(request.app, MATCH_MAX)) ||
@@ -73,7 +156,138 @@ function parseCaptureRequest(value) {
     ...(request.launch === undefined
       ? {}
       : { launch: /** @type {string} */ (request.launch) }),
+    ...(request.keys === undefined
+      ? {}
+      : { keys: parseKeys(request.keys, platform) }),
+    ...(request.keysAfter === undefined
+      ? {}
+      : { keysAfter: parseKeys(request.keysAfter, platform) }),
   };
+}
+
+/** Windows' virtual key codes of the modifiers and the named keys. */
+const WINDOWS_KEY_CODES = /** @type {Record<string, number>} */ ({
+  Ctrl: 0x11,
+  Alt: 0x12,
+  Shift: 0x10,
+  Tab: 0x09,
+  Escape: 0x1b,
+  PageUp: 0x21,
+  PageDown: 0x22,
+  End: 0x23,
+  Home: 0x24,
+  Left: 0x25,
+  Up: 0x26,
+  Right: 0x27,
+  Down: 0x28,
+});
+
+/**
+ * A press as Windows' virtual key codes, modifiers first: "Ctrl+2" is
+ * [0x11, 0x32]. A letter or a digit is its own code, F1 is 0x70.
+ * @param {string} press A press in its one form.
+ * @returns {number[]}
+ */
+function windowsKeyCodes(press) {
+  return press.split("+").map((part) => {
+    const named = WINDOWS_KEY_CODES[part];
+    if (named !== undefined) return named;
+    if (/^F\d+$/.test(part)) return 0x70 + Number(part.slice(1)) - 1;
+    return part.charCodeAt(0);
+  });
+}
+
+/** The inclusive range of integers `from` to `to`. */
+const range = (/** @type {number} */ from, /** @type {number} */ to) =>
+  Array.from({ length: to - from + 1 }, (_, index) => from + index);
+
+/**
+ * The only virtual key codes the Windows script presses: the modifiers, the
+ * named keys, digits, letters and F1 to F12. Enter, Delete and Backspace are
+ * not in it. The script checks every code against this list again.
+ */
+const WINDOWS_ALLOWED_CODES = [
+  ...Object.values(WINDOWS_KEY_CODES),
+  ...range(0x30, 0x39),
+  ...range(0x41, 0x5a),
+  ...range(0x70, 0x7b),
+];
+
+/** macOS' key codes of the keys that aren't characters, on any layout. */
+const MAC_KEY_CODES = /** @type {Record<string, number>} */ ({
+  F1: 122,
+  F2: 120,
+  F3: 99,
+  F4: 118,
+  F5: 96,
+  F6: 97,
+  F7: 98,
+  F8: 100,
+  F9: 101,
+  F10: 109,
+  F11: 103,
+  F12: 111,
+  Left: 123,
+  Right: 124,
+  Down: 125,
+  Up: 126,
+  Home: 115,
+  End: 119,
+  PageUp: 116,
+  PageDown: 121,
+  Tab: 48,
+  Escape: 53,
+});
+
+/** The modifiers' names in a macOS press, as the script reads them. */
+const MAC_MODIFIERS = /** @type {Record<string, string>} */ ({
+  Ctrl: "control down",
+  Alt: "option down",
+  Shift: "shift down",
+  Cmd: "command down",
+});
+
+/**
+ * The keys the character keys of a Mac keyboard have, Return (36), Tab (48)
+ * and Space (49) left out: the macOS script asks the layout in use which of
+ * them types a letter or a digit.
+ */
+const MAC_LAYOUT_CODES = range(0, 50).filter(
+  (code) => ![36, 48, 49].includes(code),
+);
+
+/** The number row's key of each digit, where the layout types it with Shift. */
+const MAC_NUMBER_ROW = /** @type {Record<string, number>} */ ({
+  1: 18,
+  2: 19,
+  3: 20,
+  4: 21,
+  5: 23,
+  6: 22,
+  7: 26,
+  8: 28,
+  9: 25,
+  0: 29,
+});
+
+/**
+ * The presses as the macOS script takes them: a letter or a digit as the
+ * character to type, any other key by its key code, and the modifiers held.
+ * @param {readonly string[]} keys Presses in their one form.
+ * @returns {Array<{ key?: string, code?: number, using: string[] }>}
+ */
+function macKeyPresses(keys) {
+  return keys.map((press) => {
+    const parts = press.split("+");
+    const key = /** @type {string} */ (parts.pop());
+    const using = parts.map(
+      (part) => /** @type {string} */ (MAC_MODIFIERS[part]),
+    );
+    const code = MAC_KEY_CODES[key];
+    return code === undefined
+      ? { key: key.toLowerCase(), using }
+      : { code, using };
+  });
 }
 
 const holds = (/** @type {string} */ haystack, /** @type {string} */ needle) =>
@@ -197,6 +411,321 @@ for (const one of list) {
 JSON.stringify(owners)
 `;
 
+/**
+ * Presses the task's keys in one window on Windows (#1046). The window's
+ * handle and the presses come in the environment, as numbers only, each
+ * checked again against the keys allowed (never Enter, Delete or
+ * Backspace): each press a list of virtual key codes, modifiers first,
+ * presses apart by `;`. With `AJOUR_KEYS_RAISE` at 1 (the keys before a
+ * capture, or after one with none before) it brings the window in front;
+ * at 0 (the keys after a capture that pressed some first) it never does,
+ * so a window the user moved to meanwhile keeps its focus and nothing is
+ * pressed. It presses each with `AjourKeys.PressIn`, which checks that the
+ * window is the one in front right before one `SendInput` call, and again
+ * right after it. `SendInput` queues its keys, down in order then up in
+ * reverse, with no other input between them, and Windows delivers them to
+ * the window in front later. Windows has no way to send a press with its
+ * modifiers to one window only, so this is best effort: focus can still
+ * move between the check and the call, or after the call while the keys
+ * wait in the queue, and the check after the call can still see the window
+ * in front before they are delivered. It narrows the race and catches most
+ * focus changes, stopping as `focus_lost` with nothing more pressed, but a
+ * change it misses sends that press to the window that took focus (ADR
+ * 0031). When Windows inserts only part of a press, or the call throws,
+ * every key it pushed down and didn't let go is let go, modifiers included,
+ * so none stays held.
+ * It answers `{ result, pressed }`: `pressed`, `focus_lost`, `gone` when
+ * the window closed, or `failed` when Windows took fewer keys than sent.
+ */
+const PRESS_KEYS_SCRIPT = `$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class AjourKeys {
+  [StructLayout(LayoutKind.Sequential)] public struct KeyInput { public ushort Vk; public ushort Scan; public uint Flags; public uint Time; public IntPtr Extra; }
+  // Only sizes the union as Windows expects it: no pointer input is sent.
+  [StructLayout(LayoutKind.Sequential)] public struct PointerInput { public int X; public int Y; public uint Data; public uint Flags; public uint Time; public IntPtr Extra; }
+  [StructLayout(LayoutKind.Explicit)] public struct InputUnion { [FieldOffset(0)] public PointerInput Pointer; [FieldOffset(0)] public KeyInput Key; }
+  [StructLayout(LayoutKind.Sequential)] public struct Input { public uint Type; public InputUnion Union; }
+  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr window);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr window);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr processId);
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint from, uint to, bool attach);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] inputs, int size);
+  // The window in front, and the call that inserts the keys. Only the tests
+  // replace them, to press nothing in a real app.
+  public static Func<IntPtr> Front = () => GetForegroundWindow();
+  public static Func<Input[], uint> Send = (inputs) => SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input)));
+  static Input KeyEvent(ushort code, bool up) {
+    Input input = new Input();
+    input.Type = 1;
+    input.Union.Key.Vk = code;
+    uint flags = up ? 2u : 0u;
+    // Page Up to Down: the navigation keys, not the keypad's.
+    if (code >= 0x21 && code <= 0x28) flags |= 1u;
+    input.Union.Key.Flags = flags;
+    return input;
+  }
+  public static IntPtr InFront() { return Front(); }
+  // Presses one combo in the window: "pressed", "lost_before" with nothing
+  // sent, "lost_after" when the window was no longer in front right after
+  // the call, or "failed" when Windows took fewer keys than sent.
+  // Everything is ready before the first check, so the check and the call
+  // run back to back. Best effort only: SendInput queues the keys and
+  // Windows delivers them later, so focus that moves after the second check
+  // and before delivery goes unseen.
+  public static string PressIn(IntPtr window, ushort[] codes) {
+    int count = codes.Length;
+    Input[] inputs = new Input[count * 2];
+    for (int i = 0; i < count; i++) {
+      inputs[i] = KeyEvent(codes[i], false);
+      inputs[count * 2 - 1 - i] = KeyEvent(codes[i], true);
+    }
+    if (Front() != window) return "lost_before";
+    // How many of the inputs Windows inserted; -1 while unknown.
+    long sent = -1;
+    try {
+      sent = Send(inputs);
+    } finally {
+      if (sent != inputs.Length) Release(codes, sent);
+    }
+    if (sent != inputs.Length) return "failed";
+    return Front() == window ? "pressed" : "lost_after";
+  }
+  // Lets go of each key whose down Windows inserted and whose up it didn't,
+  // the last down first, one call each. When the call threw, what it
+  // inserted is unknown, so every key of the press is let go: a key up for
+  // a key that isn't down does nothing.
+  static void Release(ushort[] codes, long sent) {
+    int count = codes.Length;
+    for (int i = count - 1; i >= 0; i--) {
+      bool down = sent < 0 || i < sent;
+      bool up = sent >= 0 && count * 2 - 1 - i < sent;
+      if (!down || up) continue;
+      try { Send(new Input[] { KeyEvent(codes[i], true) }); } catch (Exception) { }
+    }
+  }
+}
+'@
+$handle = [IntPtr][long]$env:AJOUR_KEYS_WINDOW
+$allowed = @(${WINDOWS_ALLOWED_CODES.join(",")})
+$presses = New-Object System.Collections.Generic.List[object]
+foreach ($press in ([string]$env:AJOUR_KEYS).Split(';')) {
+  $codes = [UInt16[]]@($press.Split(',') | ForEach-Object { [UInt16]::Parse($_) })
+  if ($codes.Length -lt 1 -or $codes.Length -gt 5 -or @($codes | Where-Object { $allowed -notcontains [int]$_ }).Length -gt 0) { throw 'Not a press.' }
+  $presses.Add($codes)
+}
+if ($presses.Count -lt 1 -or $presses.Count -gt 5) { throw 'Not the keys to press.' }
+if (-not [AjourKeys]::IsWindow($handle)) { @{ result = 'gone'; pressed = 0 } | ConvertTo-Json -Compress; exit 0 }
+$front = [AjourKeys]::InFront()
+if ($front -ne $handle -and $env:AJOUR_KEYS_RAISE -eq '1') {
+  # Windows lets a process bring a window in front only with the input of
+  # the window in front now.
+  $frontThread = [AjourKeys]::GetWindowThreadProcessId($front, [IntPtr]::Zero)
+  $ownThread = [AjourKeys]::GetCurrentThreadId()
+  $attached = $frontThread -ne 0 -and $frontThread -ne $ownThread -and [AjourKeys]::AttachThreadInput($ownThread, $frontThread, $true)
+  [void][AjourKeys]::BringWindowToTop($handle)
+  [void][AjourKeys]::SetForegroundWindow($handle)
+  if ($attached) { [void][AjourKeys]::AttachThreadInput($ownThread, $frontThread, $false) }
+  Start-Sleep -Milliseconds 300
+}
+$pressed = 0
+foreach ($codes in $presses) {
+  $done = [AjourKeys]::PressIn($handle, $codes)
+  if ($done -eq 'lost_before') { @{ result = 'focus_lost'; pressed = $pressed } | ConvertTo-Json -Compress; exit 0 }
+  if ($done -ne 'pressed' -and $done -ne 'lost_after') { @{ result = 'failed'; pressed = $pressed } | ConvertTo-Json -Compress; exit 0 }
+  $pressed += 1
+  if ($done -eq 'lost_after') { @{ result = 'focus_lost'; pressed = $pressed } | ConvertTo-Json -Compress; exit 0 }
+  Start-Sleep -Milliseconds 150
+}
+@{ result = 'pressed'; pressed = $pressed } | ConvertTo-Json -Compress
+`;
+
+/**
+ * The fixed PowerShell command that presses the keys in one window, run
+ * with `execFile` and no shell: the script goes encoded, and the window's
+ * handle and the keys' codes only in the environment.
+ * @param {number} handle The window's handle.
+ * @param {readonly string[]} keys Presses in their one form.
+ * @param {Record<string, string | undefined>} env
+ * @param {boolean} [raise] Whether it may bring the window in front first.
+ */
+function pressKeysCommand(handle, keys, env, raise = true) {
+  return {
+    file: "powershell.exe",
+    args: [
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-EncodedCommand",
+      Buffer.from(PRESS_KEYS_SCRIPT, "utf16le").toString("base64"),
+    ],
+    options: {
+      env: {
+        ...env,
+        AJOUR_KEYS_WINDOW: String(handle),
+        AJOUR_KEYS: keys
+          .map((press) => windowsKeyCodes(press).join(","))
+          .join(";"),
+        AJOUR_KEYS_RAISE: raise ? "1" : "0",
+      },
+      windowsHide: true,
+      shell: false,
+      timeout: 15_000,
+    },
+  };
+}
+
+/**
+ * Presses the task's keys in one window on macOS (#1046), with none of the
+ * task's words in the script: the window's number and the presses come in
+ * the environment, and the script checks their shape again. It brings the
+ * window's app in front when `AJOUR_KEYS_RAISE` is 1, never when it is 0
+ * (the keys after a capture that pressed some first), then, right before
+ * each press, checks that the
+ * window is the one in front and its app the frontmost, and stops with
+ * `focus_lost` when not. Each key goes to the window owner's process only,
+ * as a key down and a key up with the modifiers' flags, through
+ * `CGEventPostToPid`: a window that takes focus meanwhile, Ajour's own
+ * included, never gets one. A letter or a digit goes as the key that types
+ * it on the user's keyboard layout, found by asking the layout, so a press
+ * is never another key; a letter the layout can't type fails the run, and a
+ * digit it types only with Shift goes as its number-row key. A key the
+ * script pushed down and didn't let go, when a post throws, is let go
+ * before it answers. Posting keys needs Accessibility access, which main
+ * checks first (`isTrustedAccessibilityClient`).
+ */
+const MAC_PRESS_KEYS_SCRIPT = `ObjC.import('CoreGraphics')
+ObjC.import('AppKit')
+;(() => {
+  const env = $.NSProcessInfo.processInfo.environment
+  const read = (name) => ObjC.unwrap(env.objectForKey(name))
+  const answer = (result, pressed) => JSON.stringify({ result, pressed })
+  const target = Number(read('AJOUR_KEYS_WINDOW'))
+  let presses
+  try {
+    presses = JSON.parse(read('AJOUR_KEYS'))
+  } catch (error) {
+    return answer('failed', 0)
+  }
+  // Each modifier's flag on a key event.
+  const flags = { 'control down': 0x40000, 'option down': 0x80000, 'shift down': 0x20000, 'command down': 0x100000 }
+  // The only key codes it presses as such: Enter, Delete and Backspace are not here.
+  const allowedCodes = ${JSON.stringify(Object.values(MAC_KEY_CODES))}
+  const valid = Number.isInteger(target) && Array.isArray(presses) && presses.length >= 1 && presses.length <= 5 &&
+    presses.every((press) => press !== null && typeof press === 'object' && Array.isArray(press.using) &&
+      press.using.every((one) => Object.prototype.hasOwnProperty.call(flags, one)) &&
+      ((typeof press.key === 'string' && /^[a-z0-9]$/.test(press.key)) || (Number.isInteger(press.code) && allowedCodes.includes(press.code))))
+  if (!valid) return answer('failed', 0)
+  // The key that types a character on the keyboard layout in use, among the
+  // keys that type characters, never Return (36), Tab (48) or Space (49).
+  const typed = (code) => {
+    const length = Ref()
+    const chars = Ref()
+    $.CGEventKeyboardGetUnicodeString($.CGEventCreateKeyboardEvent(null, code, true), 1, length, chars)
+    return length[0] === 1 ? String.fromCharCode(chars[0]) : ''
+  }
+  const layoutCodes = ${JSON.stringify(MAC_LAYOUT_CODES)}
+  const numberRow = ${JSON.stringify(MAC_NUMBER_ROW)}
+  let keys
+  try {
+    keys = presses.map((press) => {
+      let code = press.code
+      if (press.key !== undefined) {
+        code = layoutCodes.find((one) => typed(one) === press.key)
+        if (code === undefined) code = numberRow[press.key]
+      }
+      return { code, flags: press.using.reduce((all, one) => all | flags[one], 0) }
+    })
+  } catch (error) {
+    return answer('failed', 0)
+  }
+  if (keys.some((key) => !Number.isInteger(key.code))) return answer('failed', 0)
+  const onScreen = () => ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, $.kCGNullWindowID))) || []
+  const mine = onScreen().find((one) => one.kCGWindowNumber === target)
+  if (!mine) return answer('gone', 0)
+  const pid = mine.kCGWindowOwnerPID
+  if (!Number.isInteger(pid) || pid <= 0) return answer('gone', 0)
+  const inFront = () => {
+    const top = onScreen().find((one) => one.kCGWindowLayer === 0)
+    const app = $.NSWorkspace.sharedWorkspace.frontmostApplication
+    return top !== undefined && top.kCGWindowNumber === target && !app.isNil() && app.processIdentifier === pid
+  }
+  if (read('AJOUR_KEYS_RAISE') === '1' && !inFront()) {
+    const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(pid)
+    if (!app.isNil()) app.activateWithOptions($.NSApplicationActivateIgnoringOtherApps)
+    delay(0.5)
+  }
+  // To the window owner's process only, never to the window in front.
+  const post = (key, down) => {
+    const event = $.CGEventCreateKeyboardEvent(null, key.code, down)
+    $.CGEventSetFlags(event, key.flags)
+    $.CGEventPostToPid(pid, event)
+  }
+  // The keys this script pushed down and hasn't let go yet.
+  const held = []
+  let pressed = 0
+  let result = 'pressed'
+  try {
+    for (const key of keys) {
+      if (!inFront()) {
+        result = 'focus_lost'
+        break
+      }
+      held.push(key)
+      post(key, true)
+      post(key, false)
+      held.pop()
+      pressed += 1
+      delay(0.15)
+    }
+  } catch (error) {
+    result = 'failed'
+  } finally {
+    // A key up for a key that isn't down does nothing.
+    for (const key of held.reverse()) {
+      try {
+        post(key, false)
+      } catch (error) {
+        // Nothing more it can do.
+      }
+    }
+  }
+  return answer(result, pressed)
+})()
+`;
+
+/**
+ * The fixed osascript command that presses the keys in one window on macOS,
+ * run with `execFile` and no shell: the script is fixed, and the window's
+ * number and the presses only in the environment.
+ * @param {number} id The window's number.
+ * @param {readonly string[]} keys Presses in their one form.
+ * @param {Record<string, string | undefined>} env
+ * @param {boolean} [raise] Whether it may bring the window's app in front.
+ */
+function macPressKeysCommand(id, keys, env, raise = true) {
+  return {
+    file: "osascript",
+    args: ["-l", "JavaScript", "-e", MAC_PRESS_KEYS_SCRIPT],
+    options: {
+      env: {
+        ...env,
+        AJOUR_KEYS_WINDOW: String(id),
+        AJOUR_KEYS: JSON.stringify(macKeyPresses(keys)),
+        AJOUR_KEYS_RAISE: raise ? "1" : "0",
+      },
+      shell: false,
+      timeout: 15_000,
+    },
+  };
+}
+
 /** The systems that can read a window, and tell when the screen is locked. */
 const captureSupported = (/** @type {NodeJS.Platform} */ platform) =>
   platform === "win32" || platform === "darwin";
@@ -242,6 +771,7 @@ function captureSize(window, display) {
  *   writeAllowedApps: (apps: string[]) => Promise<void>,
  *   showOpenDialog: (options: object) => Promise<{ canceled: boolean, filePaths: string[] }>,
  *   env?: Record<string, string | undefined>,
+ *   accessibilityTrusted?: () => boolean,
  *   sleep?: (ms: number) => Promise<void>,
  *   now?: () => number,
  * }} deps
@@ -445,6 +975,143 @@ function createWindowCapture(deps) {
     }
   }
 
+  /**
+   * Presses `keys` in the window found, and answers how many it pressed.
+   * Throws when the window lost focus, the system refused the keys, or they
+   * couldn't be pressed. `raise` lets the script bring the window in front
+   * first; without it, a window not in front gets nothing.
+   * @param {{ handle?: number, sourceId?: string }} found
+   * @param {{ window: string, app?: string }} request
+   * @param {readonly string[]} keys
+   * @param {boolean} raise
+   * @returns {Promise<number>}
+   */
+  async function pressKeys(found, request, keys, raise) {
+    const label = windowLabel(request);
+    const keysFailedError = (/** @type {number} */ pressed) =>
+      new WindowCaptureError(
+        "keys_failed",
+        `Couldn't press the keys in ${label}'s window`,
+        pressed,
+      );
+    const accessibilityError = (/** @type {number} */ pressed) =>
+      new WindowCaptureError(
+        "no_permission",
+        `Ajour needs Accessibility access to press keys in ${label}. Turn on Ajour in System Settings › Privacy & Security › Accessibility`,
+        pressed,
+      );
+    // The window's handle on Windows, its number on macOS: the one the
+    // source's id carries, `window:<id>:0`, when PowerShell gave none.
+    const id =
+      found.handle ??
+      Number(/^window:(\d+):/.exec(found.sourceId ?? "")?.[1] ?? NaN);
+    if (!Number.isSafeInteger(id) || id <= 0) throw keysFailedError(0);
+    const env = deps.env ?? process.env;
+    if (deps.platform === "darwin" && deps.accessibilityTrusted?.() === false) {
+      throw accessibilityError(0);
+    }
+    const command =
+      deps.platform === "win32"
+        ? pressKeysCommand(id, keys, env, raise)
+        : macPressKeysCommand(id, keys, env, raise);
+    /** @type {{ result?: unknown, pressed?: unknown }} */
+    let answer;
+    try {
+      const { stdout } = await deps.execFile(
+        command.file,
+        command.args,
+        command.options,
+      );
+      answer = JSON.parse(stdout.trim());
+    } catch {
+      throw keysFailedError(0);
+    }
+    const pressed =
+      typeof answer?.pressed === "number" && Number.isInteger(answer.pressed)
+        ? answer.pressed
+        : 0;
+    switch (answer?.result) {
+      case "pressed":
+        return pressed;
+      case "focus_lost":
+        throw new WindowCaptureError(
+          "focus_lost",
+          "The app's window lost focus",
+          pressed,
+        );
+      case "gone":
+        throw notFound(request);
+      default:
+        throw keysFailedError(pressed);
+    }
+  }
+
+  /**
+   * The capture of the window found, once it is ready.
+   * @param {{ handle?: number, sourceId?: string, width?: number, height?: number }} found
+   * @param {{ window: string, app?: string }} request
+   */
+  async function read(found, request) {
+    const size = captureSize(found, deps.display());
+    const windows = await ownedByApp(await sources(size), request);
+    const { handle, sourceId } = found;
+    const source =
+      (handle !== undefined
+        ? windows.find((one) => one.id.startsWith(`window:${handle}:`))
+        : undefined) ??
+      (sourceId !== undefined
+        ? windows.find((one) => one.id === sourceId)
+        : undefined) ??
+      pick(windows, request);
+    // The screen may have locked during the awaits above: the image goes
+    // nowhere then.
+    assertUnlocked();
+    if (!source || source.thumbnail.isEmpty()) throw notFound(request);
+    const { width, height } = source.thumbnail.getSize();
+    return { image: source.thumbnail.toDataURL(), width, height };
+  }
+
+  /**
+   * Presses the keys after a capture (#1046) in the window it reached, once
+   * the capture is over, whether it succeeded or failed, and answers how
+   * they went. It never throws: the run doesn't fail for them, and the
+   * image stays. Nothing is pressed behind a lock, nor in a window no
+   * longer in front: when the first keys brought the window in front, it
+   * stays the user's choice to leave it (`raise` false).
+   * @param {{ handle?: number, sourceId?: string }} found
+   * @param {{ window: string, app?: string, keys?: string[], keysAfter?: string[] }} request
+   * @returns {Promise<KeysAfter>}
+   */
+  async function pressKeysAfter(found, request) {
+    if (!request.keysAfter) return {};
+    try {
+      assertUnlocked();
+      return {
+        keysAfter: await pressKeys(
+          found,
+          request,
+          request.keysAfter,
+          !request.keys,
+        ),
+      };
+    } catch (error) {
+      const failure =
+        error instanceof WindowCaptureError ? error.reason : "keys_failed";
+      const warning =
+        failure === "no_permission" && error instanceof Error
+          ? // The same words as for the keys first.
+            error.message
+          : failure === "keys_failed"
+            ? `Couldn't press the keys to press after in ${windowLabel(request)}'s window, so it may not be back as it was`
+            : undefined;
+      return {
+        keysAfter: error instanceof WindowCaptureError ? (error.keys ?? 0) : 0,
+        keysAfterFailure: failure,
+        ...(warning ? { keysAfterWarning: warning } : {}),
+      };
+    }
+  }
+
   /** Why no window matched, as the task's row says it. */
   const notFound = (
     /** @type {{ window: string, app?: string, launch?: string }} */ request,
@@ -508,13 +1175,17 @@ function createWindowCapture(deps) {
     },
 
     /**
-     * Captures the window `value` names as a PNG data URL. Throws a
-     * `WindowCaptureError` when the screen is locked, the app couldn't
-     * start, or no window matched within 20 seconds.
+     * Captures the window `value` names as a PNG data URL, after pressing
+     * its keys in it when it has some, then presses its keys after, when it
+     * has some (`pressKeysAfter`). Throws a `WindowCaptureError` when the
+     * screen is locked, the app couldn't start, no window matched within 20
+     * seconds, or its first keys couldn't be pressed in that window. For an
+     * error thrown after the first keys ran, whatever its kind,
+     * `keysAfterOf` answers how the keys after went.
      * @param {unknown} value
      */
     async capture(value) {
-      const request = parseCaptureRequest(value);
+      const request = parseCaptureRequest(value, deps.platform);
       assertSupported();
       assertUnlocked();
       /** @type {{ handle?: number, sourceId?: string, width?: number, height?: number, restored: boolean } | undefined} */
@@ -529,28 +1200,38 @@ function createWindowCapture(deps) {
       // A window brought up or started needs a moment to draw.
       await sleep(SETTLE_MS);
       assertUnlocked();
-      const size = captureSize(found, deps.display());
-      const windows = await ownedByApp(await sources(size), request);
-      const { handle, sourceId } = found;
-      const source =
-        (handle !== undefined
-          ? windows.find((one) => one.id.startsWith(`window:${handle}:`))
-          : undefined) ??
-        (sourceId !== undefined
-          ? windows.find((one) => one.id === sourceId)
-          : undefined) ??
-        pick(windows, request);
-      // The screen may have locked during the awaits above: the image goes
-      // nowhere then.
-      assertUnlocked();
-      if (!source || source.thumbnail.isEmpty()) throw notFound(request);
-      const { width, height } = source.thumbnail.getSize();
+      let keys = 0;
+      if (request.keys) {
+        keys = await pressKeys(found, request, request.keys, true);
+      }
+      // The window is reached and its first keys ran: the keys after are
+      // pressed whether the capture below succeeds or fails.
+      /** @type {Awaited<ReturnType<typeof read>>} */
+      let image;
+      try {
+        if (request.keys) {
+          // The app redraws, such as Outlook turning to its calendar.
+          await sleep(KEYS_SETTLE_MS);
+          assertUnlocked();
+        }
+        image = await read(found, request);
+      } catch (error) {
+        const after = await pressKeysAfter(found, request);
+        if (
+          after.keysAfter !== undefined &&
+          typeof error === "object" &&
+          error !== null
+        ) {
+          keysAfterOfError.set(error, after);
+        }
+        throw error;
+      }
       return {
-        image: source.thumbnail.toDataURL(),
-        width,
-        height,
+        ...image,
         launched,
         restored: found.restored,
+        keys,
+        ...(await pressKeysAfter(found, request)),
       };
     },
   };
@@ -558,14 +1239,23 @@ function createWindowCapture(deps) {
 
 module.exports = {
   CAPTURE_WIDTH_MAX,
+  KEYS_SETTLE_MS,
   LAUNCH_WAIT_MS,
+  MAC_PRESS_KEYS_SCRIPT,
+  PRESS_KEYS_SCRIPT,
   RESTORE_WINDOW_SCRIPT,
+  WINDOWS_ALLOWED_CODES,
   WINDOW_OWNERS_SCRIPT,
   WindowCaptureError,
   captureSize,
   captureSupported,
   createWindowCapture,
+  keysAfterOf,
+  macKeyPresses,
+  macPressKeysCommand,
   parseCaptureRequest,
+  pressKeysCommand,
   restoreWindowCommand,
   windowMatches,
+  windowsKeyCodes,
 };

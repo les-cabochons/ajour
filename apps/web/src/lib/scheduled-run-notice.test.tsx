@@ -7,7 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Toaster } from "@/components/ui/toast";
 import { installDomShims } from "@/test-support/dom";
 import {
@@ -143,4 +143,91 @@ it("asks the desktop app for a system notification while the window is hidden", 
     undefined,
   );
   expect(screen.queryByText("Daily commits stopped")).toBeNull();
+});
+
+it("shows the warning of keys after a capture with a done run, and keeps it until dismissed (#1046)", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    render(<Toaster />);
+    const warning =
+      "Ajour needs Accessibility access to press keys in Outlook. Turn on Ajour in System Settings › Privacy & Security › Accessibility";
+
+    act(() =>
+      noticeScheduledRun(
+        "Outlook meetings",
+        { outcome: "done", chat: "chat-1", summary: "2 entries" },
+        { warning },
+      ),
+    );
+
+    expect(screen.getByText("Outlook meetings added 2 entries")).toBeTruthy();
+    expect(screen.getByText(warning)).toBeTruthy();
+    // A done notice goes after 12 seconds; one that asks the user to act
+    // stays.
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(screen.getByText(warning)).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("sends the warning in the system notification's body while the window is hidden", async () => {
+  const showNotice = vi.fn(async () => true);
+  window.ajourDesktop = { showNotice };
+  visibility("hidden");
+  const warning = "Couldn't press the keys to press after in Outlook's window";
+
+  noticeScheduledRun(
+    "Outlook meetings",
+    { outcome: "done", chat: "chat-1" },
+    { warning },
+  );
+
+  expect(showNotice).toHaveBeenCalledWith(
+    {
+      title: "Outlook meetings is done",
+      body: warning,
+      chatId: "chat-1",
+      outcome: "done",
+    },
+    undefined,
+  );
+});
+
+describe("a capture that failed with a warning (#1046)", () => {
+  const warning =
+    "Ajour needs Accessibility access to press keys in Outlook. Turn on Ajour in System Settings › Privacy & Security › Accessibility";
+  const failed = {
+    outcome: "failed",
+    reason: "Couldn't read Outlook's window",
+  } as const;
+
+  it("shows the warning after the failure's reason in the toast", async () => {
+    render(<Toaster />);
+
+    act(() => noticeScheduledRun("Outlook meetings", failed, { warning }));
+
+    // An error toast is also announced, so its words can show twice.
+    expect(
+      (await screen.findAllByText(`Couldn't read Outlook's window. ${warning}`))
+        .length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("sends it in the system notification while the window is hidden", () => {
+    const showNotice = vi.fn(async () => true);
+    window.ajourDesktop = { showNotice };
+    visibility("hidden");
+
+    noticeScheduledRun("Outlook meetings", failed, { warning });
+
+    expect(showNotice).toHaveBeenCalledWith(
+      {
+        title: "Outlook meetings failed",
+        body: `Couldn't read Outlook's window. ${warning}`,
+        outcome: "failed",
+      },
+      undefined,
+    );
+  });
 });

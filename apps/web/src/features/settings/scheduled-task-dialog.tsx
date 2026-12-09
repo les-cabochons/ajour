@@ -1,9 +1,18 @@
-import { useId, useRef, useState, type FormEvent } from "react";
+import {
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import {
   RiArrowDownSLine as ChevronDown,
   RiWindowLine as WindowIcon,
 } from "@remixicon/react";
 import {
+  formatScheduledKeys,
+  parseScheduledKeys,
   SCHEDULED_CAPTURE_MATCH_MAX,
   SCHEDULED_TASK_NAME_MAX,
   SCHEDULED_TASK_PROMPT_MAX,
@@ -32,6 +41,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { TimeField } from "@/components/ui/time-field";
 import { Toggle } from "@/components/ui/toggle";
 import type { ScheduledTaskDraft } from "@/domain/agents/scheduled-task-starters";
 import {
@@ -108,6 +118,57 @@ export function ScheduledTaskDialog({
         ) : null}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * Keys Ajour presses in the app's window (#1046), first or after: a plain
+ * field with its help line, and its error under it once Save was pressed.
+ */
+function KeysField({
+  label,
+  help,
+  placeholder,
+  value,
+  onChange,
+  error,
+  inputRef,
+}: {
+  label: string;
+  help: ReactNode;
+  placeholder: string;
+  value: string;
+  onChange: (value: string) => void;
+  error: string;
+  inputRef: RefObject<HTMLInputElement | null>;
+}) {
+  const id = useId();
+  const helpId = useId();
+  const errorId = useId();
+  return (
+    <div className="grid min-w-0 gap-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <Input
+        id={id}
+        ref={inputRef}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `${helpId} ${errorId}` : helpId}
+        value={value}
+        maxLength={120}
+        autoComplete="off"
+        spellCheck={false}
+        placeholder={placeholder}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <p id={helpId} className="text-sm text-muted-foreground">
+        {help}
+      </p>
+      {error ? (
+        <p id={errorId} className="text-sm text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -213,6 +274,19 @@ function ScheduledTaskForm({
   const [captureApp, setCaptureApp] = useState(initialCapture?.app ?? "");
   const [launch, setLaunch] = useState(initialCapture?.launch);
   const [launchError, setLaunchError] = useState("");
+  // Keys Ajour presses in the app's window before reading it, and after it
+  // to put the app back (#1046). Cmd is read only on macOS.
+  const onMac = window.ajourDesktop?.runtime?.platform === "darwin";
+  const [keysText, setKeysText] = useState(
+    formatScheduledKeys(initialCapture?.keys ?? []),
+  );
+  const keysRef = useRef<HTMLInputElement>(null);
+  const parsedKeys = parseScheduledKeys(keysText, { mac: onMac });
+  const [keysAfterText, setKeysAfterText] = useState(
+    formatScheduledKeys(initialCapture?.keysAfter ?? []),
+  );
+  const keysAfterRef = useRef<HTMLInputElement>(null);
+  const parsedKeysAfter = parseScheduledKeys(keysAfterText, { mac: onMac });
   const startWithId = useId();
   const launchNameId = useId();
   const launchErrorId = useId();
@@ -249,6 +323,9 @@ function ScheduledTaskForm({
     window: readsApp
       ? problemOf(scheduledTaskCaptureSchema.shape.window, captureWindow)
       : "",
+    keys: readsApp && "error" in parsedKeys ? parsedKeys.error : "",
+    keysAfter:
+      readsApp && "error" in parsedKeysAfter ? parsedKeysAfter.error : "",
   };
   /** A problem shows only once Save was pressed. */
   const shown = (field: keyof typeof problems) =>
@@ -258,6 +335,8 @@ function ScheduledTaskForm({
   const timeError = shown("time");
   const daysError = shown("days");
   const windowError = shown("window");
+  const keysError = shown("keys");
+  const keysAfterError = shown("keysAfter");
   const nameErrorId = useId();
   const promptErrorId = useId();
   const timeErrorId = useId();
@@ -273,6 +352,8 @@ function ScheduledTaskForm({
         ["time", timeRef],
         ["days", daysRef],
         ["window", windowRef],
+        ["keys", keysRef],
+        ["keysAfter", keysAfterRef],
       ] as const
     ).find(([field]) => problems[field]);
     if (firstInvalid || parsedTime === undefined) {
@@ -299,6 +380,12 @@ function ScheduledTaskForm({
                 window: captureWindow.trim(),
                 ...(captureApp.trim() ? { app: captureApp.trim() } : {}),
                 ...(launch ? { launch } : {}),
+                ...("keys" in parsedKeys && parsedKeys.keys.length > 0
+                  ? { keys: parsedKeys.keys }
+                  : {}),
+                ...("keys" in parsedKeysAfter && parsedKeysAfter.keys.length > 0
+                  ? { keysAfter: parsedKeysAfter.keys }
+                  : {}),
               },
             }
           : task?.capture
@@ -388,22 +475,21 @@ function ScheduledTaskForm({
       </div>
       <div className="grid min-w-0 gap-1.5">
         <span className="text-sm font-medium">Time</span>
-        {/* The time typed in place, as Snooze's custom time is. */}
+        {/* Typed in place, or picked from a list every 30 minutes (#1045). */}
         <div className="composer-chips">
           <div className="composer-chip composer-estimate">
             <label htmlFor={timeId}>At</label>
-            <input
+            <TimeField
               id={timeId}
               ref={timeRef}
               aria-label="Time"
               aria-invalid={timeError ? true : undefined}
               aria-describedby={timeError ? timeErrorId : undefined}
               className="composer-estimate-input composer-time-input"
-              inputMode="numeric"
-              autoComplete="off"
               placeholder="18:00"
+              chevron
               value={time}
-              onChange={(event) => setTime(event.target.value)}
+              onChange={setTime}
             />
           </div>
         </div>
@@ -459,9 +545,9 @@ function ScheduledTaskForm({
               <p id={readsAppHelpId} className="text-sm text-muted-foreground">
                 At each run, Ajour brings up the app's window and sends a
                 screenshot of that window only with the prompt. The agent reads
-                the screenshot; it never clicks or types in the app. A locked
-                screen fails the run. Leave the app on its calendar view for the
-                best result.
+                the screenshot. Ajour presses only the keys you set, and the
+                agent never clicks or types. A locked screen fails the run.
+                Leave the app on its calendar view for the best result.
               </p>
             </div>
             <Switch
@@ -548,6 +634,24 @@ function ScheduledTaskForm({
                   {launchError}
                 </p>
               ) : null}
+              <KeysField
+                label="Keys to press first"
+                help="Ajour presses these in the app's window before reading it, such as Ctrl+2 for Outlook's calendar."
+                placeholder="Ctrl+2"
+                value={keysText}
+                onChange={setKeysText}
+                error={keysError}
+                inputRef={keysRef}
+              />
+              <KeysField
+                label="Keys to press after"
+                help="Ajour presses these after reading the window, to put the app back, such as Ctrl+1 for Outlook's Mail."
+                placeholder="Ctrl+1"
+                value={keysAfterText}
+                onChange={setKeysAfterText}
+                error={keysAfterError}
+                inputRef={keysAfterRef}
+              />
             </div>
           ) : null}
         </div>

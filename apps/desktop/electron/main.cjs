@@ -29,6 +29,7 @@ const {
   screen,
   session,
   shell,
+  systemPreferences,
   Tray,
   WebContentsView,
 } = require("electron");
@@ -96,6 +97,7 @@ const {
 const { createIpcListeners, refusedSender } = require("./ipc-listeners.cjs");
 const {
   createWindowCapture,
+  keysAfterOf,
   WindowCaptureError,
 } = require("./window-capture.cjs");
 const { createSystemNotices } = require("./system-notices.cjs");
@@ -779,8 +781,10 @@ ipc.handle("ajour:set-terminal-app", async (event, value) => {
 });
 
 // A scheduled task reads a desktop app by capturing its window only, never
-// the screen, and never clicks or types in it (window-capture.cjs, #1025).
-// Main starts only an app the user picked in its own dialog, kept here.
+// the screen, and never clicks in it (window-capture.cjs, #1025). The only
+// keys it presses are the ones the user set in Settings, before and after
+// the capture, in that window only (#1046). Main starts only an app the user picked in its own dialog,
+// kept here.
 const captureAppsFile = () =>
   path.join(app.getPath("userData"), "capture-apps.json");
 const windowCapture = createWindowCapture({
@@ -829,6 +833,9 @@ const windowCapture = createWindowCapture({
     mainWindow
       ? dialog.showOpenDialog(mainWindow, options)
       : dialog.showOpenDialog(options),
+  // macOS: keys need Accessibility access. False asks nothing of the user.
+  accessibilityTrusted: () =>
+    systemPreferences?.isTrustedAccessibilityClient?.(false) ?? false,
 });
 ipc.handle("ajour:list-capture-windows", async (event) => {
   assertActiveDesktopWindow(event, "list the windows to read");
@@ -853,15 +860,81 @@ ipc.handle("ajour:capture-window", async (event, request) => {
         restored: capture.restored,
         width: capture.width,
         height: capture.height,
+        // How many keys it pressed first, never which (#1046).
+        keys: capture.keys,
+        // And after the capture, with why they failed: never the run's.
+        ...keysAfterFields(capture),
       },
     });
-    return { image: capture.image };
+    return { image: capture.image, ...keysAfterWarning(capture) };
   } catch (error) {
-    if (!(error instanceof WindowCaptureError)) throw error;
+    // How the keys after went, also for an error the system threw, which
+    // is rethrown as it is once recorded.
+    const after = keysAfterOf(error) ?? {};
+    events.current()?.set({ window_capture: keysAfterFields(after) });
+    if (!(error instanceof WindowCaptureError)) {
+      if (after.keysAfterWarning === undefined) throw error;
+      // Rethrown, the warning would be lost on the way to the window: the
+      // event records the error, and the window gets a failure with it.
+      events.current()?.fail(error);
+      return {
+        failed: `Couldn't read ${captureRequestLabel(request)}'s window`,
+        ...keysAfterWarning(after),
+      };
+    }
+    if (error.keys !== undefined) {
+      events.current()?.set({ window_capture: { keys: error.keys } });
+    }
     events.current()?.refuse(error.reason);
-    return { failed: error.message };
+    return { failed: error.message, ...keysAfterWarning(after) };
   }
 });
+
+/**
+ * How the keys after a capture went, as `window_capture.capture` records
+ * them: how many, and why they failed, never which (#1046). Nothing when
+ * the task has none.
+ * @param {{ keysAfter?: number, keysAfterFailure?: string }} capture
+ */
+function keysAfterFields(capture) {
+  // Never `keysAfterWarning`: its words name the app.
+  return {
+    ...(capture.keysAfter === undefined
+      ? {}
+      : { keys_after: capture.keysAfter }),
+    ...(capture.keysAfterFailure === undefined
+      ? {}
+      : { keys_after_failure: capture.keysAfterFailure }),
+  };
+}
+
+/**
+ * What a failure names the app a capture reads by, as the window's own
+ * failure does: its app, else its window's words. Only called for a request
+ * the capture already took.
+ * @param {unknown} request
+ */
+function captureRequestLabel(request) {
+  const { app, window } = /** @type {{ app?: unknown, window?: unknown }} */ (
+    request ?? {}
+  );
+  return typeof app === "string" && app.trim()
+    ? app.trim()
+    : typeof window === "string" && window.trim()
+      ? window.trim()
+      : "the app";
+}
+
+/**
+ * The warning the window shows with the run's notice when the keys after
+ * failed for a reason the user can fix, such as Accessibility access.
+ * @param {{ keysAfterWarning?: string }} capture
+ */
+function keysAfterWarning(capture) {
+  return capture.keysAfterWarning === undefined
+    ? {}
+    : { warning: capture.keysAfterWarning };
+}
 
 // How a scheduled run went, while the window is hidden (#1026). A click
 // shows the window and opens the run's chat there.

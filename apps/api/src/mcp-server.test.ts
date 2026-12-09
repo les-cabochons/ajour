@@ -2485,6 +2485,8 @@ describe("scheduled task tools (#1023)", () => {
         ...TASK,
         browser: true,
         capture: { window: "Calendar", launch: "C:\evil.exe" },
+        keys: ["Alt+F4"],
+        keysAfter: ["Alt+F4"],
       },
     });
 
@@ -2499,6 +2501,66 @@ describe("scheduled task tools (#1023)", () => {
       .body as { browser: boolean; capture?: unknown }[];
     expect(stored!.browser).toBe(true);
     expect(stored!.capture).toBeUndefined();
+    expect(stored).not.toHaveProperty("keys");
+    expect(stored).not.toHaveProperty("keysAfter");
+  });
+
+  it("says that a task presses keys first, never which (#1046)", async () => {
+    const { baseUrl } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl);
+    const agent = await connectAgent(baseUrl, token);
+    await apiRequest(baseUrl, "/api/scheduled-tasks", {
+      name: "Outlook meetings",
+      prompt: "Read today's meetings.",
+      time: "09:00",
+      days: [1, 2, 3, 4, 5],
+      timeZone: "America/Montreal",
+      capture: { window: "Calendar", app: "Outlook", keys: ["Ctrl+2"] },
+    });
+
+    const listed = await agent.callTool({
+      name: "list_scheduled_tasks",
+      arguments: {},
+    });
+
+    const [task] = (
+      listed.structuredContent as { tasks: { capture: unknown }[] }
+    ).tasks;
+    expect(task!.capture).toEqual({
+      window: "Calendar",
+      app: "Outlook",
+      pressesKeys: true,
+    });
+    expect(JSON.stringify(listed)).not.toContain("Ctrl+2");
+  });
+
+  it("says that a task presses keys when it presses them only after, never which (#1046)", async () => {
+    const { baseUrl } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl);
+    const agent = await connectAgent(baseUrl, token);
+    await apiRequest(baseUrl, "/api/scheduled-tasks", {
+      name: "Outlook meetings",
+      prompt: "Read today's meetings.",
+      time: "09:00",
+      days: [1, 2, 3, 4, 5],
+      timeZone: "America/Montreal",
+      capture: { window: "Calendar", app: "Outlook", keysAfter: ["Ctrl+1"] },
+    });
+
+    const listed = await agent.callTool({
+      name: "list_scheduled_tasks",
+      arguments: {},
+    });
+
+    const [task] = (
+      listed.structuredContent as { tasks: { capture: unknown }[] }
+    ).tasks;
+    expect(task!.capture).toEqual({
+      window: "Calendar",
+      app: "Outlook",
+      pressesKeys: true,
+    });
+    expect(JSON.stringify(listed)).not.toContain("Ctrl+1");
   });
 });
 

@@ -688,12 +688,16 @@ declare global {
       /**
        * Brings up the window and captures it only, never the screen, as a
        * PNG data URL; `failed` says why it couldn't, such as "Your screen
-       * was locked".
+       * was locked". `warning` says what the user can fix about the keys
+       * pressed after the capture, such as Accessibility access (#1046).
        */
       captureWindow?: (
         request: ScheduledTaskCapture,
         trace?: TraceCarrier,
-      ) => Promise<{ image: string } | { failed: string }>;
+      ) => Promise<
+        | { image: string; warning?: string }
+        | { failed: string; warning?: string }
+      >;
       /**
        * Shows a system notification of how a scheduled run went (#1026).
        * False when the system has none.

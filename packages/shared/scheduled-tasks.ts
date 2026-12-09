@@ -81,6 +81,150 @@ export const scheduledRunSchema = z.object({
 export type ScheduledRun = z.infer<typeof scheduledRunSchema>;
 
 /**
+ * The most key presses a capture makes before it reads the window, and
+ * again after it (#1046).
+ */
+export const SCHEDULED_KEYS_MAX = 5;
+
+/** The modifiers a press may hold, in the order its one form names them. */
+const KEY_MODIFIERS = ["Ctrl", "Alt", "Shift", "Cmd"] as const;
+type KeyModifier = (typeof KEY_MODIFIERS)[number];
+
+const MODIFIER_ALIASES: Readonly<Record<string, KeyModifier>> = {
+  ctrl: "Ctrl",
+  control: "Ctrl",
+  ctl: "Ctrl",
+  alt: "Alt",
+  option: "Alt",
+  opt: "Alt",
+  shift: "Shift",
+  cmd: "Cmd",
+  command: "Cmd",
+  meta: "Cmd",
+  "⌘": "Cmd",
+};
+
+/** The named keys a press may end with, by what a user may type. */
+const NAMED_KEYS: Readonly<Record<string, string>> = {
+  up: "Up",
+  arrowup: "Up",
+  uparrow: "Up",
+  down: "Down",
+  arrowdown: "Down",
+  downarrow: "Down",
+  left: "Left",
+  arrowleft: "Left",
+  leftarrow: "Left",
+  right: "Right",
+  arrowright: "Right",
+  rightarrow: "Right",
+  home: "Home",
+  end: "End",
+  pageup: "PageUp",
+  pgup: "PageUp",
+  pagedown: "PageDown",
+  pagedn: "PageDown",
+  pgdn: "PageDown",
+  pgdown: "PageDown",
+  tab: "Tab",
+  escape: "Escape",
+  esc: "Escape",
+};
+
+/**
+ * Keys never pressed. The user chooses the others, and what they do in
+ * their app is theirs: Alt+S sends a draft in classic Outlook.
+ */
+const REFUSED_KEYS = new Set(["enter", "return", "delete", "del", "backspace"]);
+
+const REFUSED_KEY_MESSAGE = "Ajour never presses Enter, Delete or Backspace.";
+
+const unreadable = (press: string) =>
+  `Ajour can't press "${press}". Press a letter, a digit, F1–F12, an arrow, Home, End, Page Up, Page Down, Tab or Escape, with Ctrl, Alt or Shift.`;
+
+/** One press in its one form, such as "Ctrl+Shift+A", or why not. */
+function readKeyPress(press: string): { press: string } | { error: string } {
+  const modifiers = new Set<KeyModifier>();
+  let key: string | undefined;
+  for (const part of press.split("+")) {
+    const name = part.toLowerCase();
+    const modifier = MODIFIER_ALIASES[name];
+    if (modifier) {
+      modifiers.add(modifier);
+      continue;
+    }
+    if (REFUSED_KEYS.has(name)) return { error: REFUSED_KEY_MESSAGE };
+    const named = /^[a-z0-9]$/.test(name)
+      ? name.toUpperCase()
+      : /^f([1-9]|1[0-2])$/.test(name)
+        ? name.toUpperCase()
+        : NAMED_KEYS[name];
+    if (!named || key !== undefined) return { error: unreadable(press) };
+    key = named;
+  }
+  if (key === undefined) return { error: unreadable(press) };
+  return {
+    press: [...KEY_MODIFIERS.filter((one) => modifiers.has(one)), key].join(
+      "+",
+    ),
+  };
+}
+
+/**
+ * The keys a task presses in the app's window before reading it, or after
+ * it (#1046), as typed in Settings: presses apart by commas or spaces, each a key with
+ * optional modifiers, "Ctrl+2, Tab". Answers each in its one form
+ * ("Ctrl+2"), or the first reason one can't be pressed. `mac: false`
+ * refuses Cmd, which only macOS has; left out, Cmd is read.
+ */
+export function parseScheduledKeys(
+  text: string,
+  options: { mac?: boolean } = {},
+): { keys: string[] } | { error: string } {
+  const presses = text
+    .replace(/\s*\+\s*/g, "+")
+    .replace(/\b(page|pg)\s+(up|down|dn)\b/gi, "$1$2")
+    .replace(/\b(up|down|left|right)\s+arrow\b/gi, "$1arrow")
+    .replace(/\barrow\s+(up|down|left|right)\b/gi, "arrow$1")
+    .split(/[\s,]+/)
+    .filter(Boolean);
+  if (presses.length > SCHEDULED_KEYS_MAX) {
+    return { error: `At most ${SCHEDULED_KEYS_MAX} presses.` };
+  }
+  const keys: string[] = [];
+  for (const press of presses) {
+    const read = readKeyPress(press);
+    if ("error" in read) return read;
+    if (options.mac === false && read.press.split("+").includes("Cmd")) {
+      return { error: "Cmd is a macOS key: use Ctrl." };
+    }
+    keys.push(read.press);
+  }
+  return { keys };
+}
+
+/** The saved presses as the field shows them: "Ctrl+2, Tab". */
+export function formatScheduledKeys(keys: readonly string[]): string {
+  return keys.join(", ");
+}
+
+/** One press, saved in its one form: "ctrl+2" is kept as "Ctrl+2". */
+export const scheduledKeyPressSchema = z
+  .string()
+  .max(40)
+  .transform((value, context) => {
+    const read = parseScheduledKeys(value);
+    if ("error" in read || read.keys.length !== 1) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "error" in read ? read.error : unreadable(value.trim()),
+      });
+      return z.NEVER;
+    }
+    return read.keys[0]!;
+  });
+
+/**
  * The desktop app a run reads (#1025): at run time Ajour brings up the
  * window whose title holds `window` (and whose app is `app`, when set),
  * captures that window only, and sends the capture as the first message's
@@ -104,13 +248,34 @@ export const scheduledTaskCaptureSchema = z
      * the system's file dialog: a Windows .exe or .lnk, a macOS .app.
      */
     launch: z.string().min(1).max(SCHEDULED_CAPTURE_LAUNCH_MAX).optional(),
+    /**
+     * Keys Ajour presses in the app's window before it reads it (#1046),
+     * such as "Ctrl+2" for Outlook's calendar. Only Settings sets them, as
+     * only Settings sets the window.
+     */
+    keys: z
+      .array(scheduledKeyPressSchema)
+      .min(1)
+      .max(SCHEDULED_KEYS_MAX)
+      .optional(),
+    /**
+     * Keys Ajour presses in the same window once the capture is over
+     * (#1046), to put the app back, such as "Ctrl+1" for Outlook's mail.
+     * The same rules as `keys`, and only Settings sets them.
+     */
+    keysAfter: z
+      .array(scheduledKeyPressSchema)
+      .min(1)
+      .max(SCHEDULED_KEYS_MAX)
+      .optional(),
   })
   .strict();
 export type ScheduledTaskCapture = z.infer<typeof scheduledTaskCaptureSchema>;
 
 /**
  * Whether two captures read the same window: an edit of the window's words,
- * the app or the app to start makes a run's claim stale, as a prompt's does.
+ * the app, the app to start or the keys it presses, before or after,
+ * makes a run's claim stale, as a prompt's does.
  */
 export function sameScheduledCapture(
   left: Partial<ScheduledTaskCapture> | undefined,
@@ -120,7 +285,9 @@ export function sameScheduledCapture(
   return (
     left.window === right.window &&
     left.app === right.app &&
-    left.launch === right.launch
+    left.launch === right.launch &&
+    (left.keys ?? []).join(" ") === (right.keys ?? []).join(" ") &&
+    (left.keysAfter ?? []).join(" ") === (right.keysAfter ?? []).join(" ")
   );
 }
 

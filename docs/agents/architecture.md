@@ -1866,8 +1866,34 @@ task's record, and `AgentConversations` opens the conversation with the
 its prompt; a later turn of the chat gets it while the record still has it on (in
 memory: `scheduledChats` maps each chat to its task, and each later turn
 reads the record's flag again through `storage.scheduledTaskBrowser`). A
-task's `capture` (`{ window, app?, launch? }`) names a desktop app whose
-window the run reads. Right before a try to start the chat, once the local
+task's `capture` (`{ window, app?, launch?, keys?, keysAfter? }`) names a
+desktop app whose window the run reads, up to 5 keys main presses in that
+window first, and up to 5 it presses there once the capture is over, to put
+the app back (#1046): `parseScheduledKeys` in `packages/shared/scheduled-tasks.ts` reads
+and normalizes them for Settings and the local API, and main checks that
+one form again (`parseCaptureRequest` in `window-capture.cjs`). On Windows a
+fixed PowerShell script (`PRESS_KEYS_SCRIPT`, handle and virtual key codes in
+environment variables, no shell) brings the window in front and checks it is
+in front right before and right after each press's one `SendInput` call (best
+effort: `SendInput` queues the keys, so focus that moves before Windows
+delivers them can go unseen, ADR 0031), letting go of any key a partial call
+left down; on macOS a fixed `osascript`
+script (`MAC_PRESS_KEYS_SCRIPT`) checks before each press and posts its keys
+to the window owner's process only (`CGEventPostToPid`), after main checks
+Accessibility (`systemPreferences.isTrustedAccessibilityClient`).
+Main waits 1.5 s after the last press, then captures. Then, whether the
+capture succeeded or failed, once the window was reached and the first keys
+all went in, `pressKeysAfter` presses the keys after through the same
+scripts and lock check, with `AJOUR_KEYS_RAISE` at 0 when there were first
+keys, so it never brings the window back in front. Their failure never fails
+the capture: main records only `window_capture.keys_after` and
+`keys_after_failure`, also for a native error (`keysAfterOf`), which it
+rethrows unless there is a warning: then it fails the event with the error
+and answers `{ failed, warning }`,
+and returns a failure the user can fix (Accessibility, keys it couldn't
+press) as `warning` beside the image or the failure; the scheduler
+(`lib/scheduled-tasks.ts`) keeps it with the run and `noticeScheduledRun`
+says it in the run's notice. Right before a try to start the chat, once the local
 API says the agent is free (`free` on `GET /api/agent-chats/:chat/turn`, the
 same rule as the `whenIdle` admission), the window asks main over
 `ajour:capture-window` (`window-capture.cjs`); while the agent is busy a try

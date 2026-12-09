@@ -556,7 +556,11 @@ describe("a task that reads a desktop app (#1025)", () => {
     URL.revokeObjectURL = vi.fn();
   });
 
-  function desktop(answer: { image: string } | { failed: string }) {
+  function desktop(
+    answer:
+      | { image: string; warning?: string }
+      | { failed: string; warning?: string },
+  ) {
     const captureWindow = vi.fn(
       async (_request: unknown, _trace?: unknown) => answer,
     );
@@ -610,6 +614,80 @@ describe("a task that reads a desktop app (#1025)", () => {
       expect.objectContaining({
         images: [{ mediaType: "image/png", data: btoa("encoded-9") }],
       }),
+    );
+  });
+
+  it("says in the run's notice why the keys after the capture couldn't put the app back, once its reply ends (#1046)", async () => {
+    const warning =
+      "Ajour needs Accessibility access to press keys in Outlook. Turn on Ajour in System Settings › Privacy & Security › Accessibility";
+    desktop({ image: PNG, warning });
+    apiKeeps(task({ capture: { ...OUTLOOK, keysAfter: ["Cmd+1"] } }));
+
+    await tickScheduledTasks();
+    // The run goes on: its chat starts with the image.
+    expect(api.startTimesheetChat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        images: [{ mediaType: "image/png", data: btoa("encoded-9") }],
+      }),
+    );
+    expect(noticeScheduledRun).not.toHaveBeenCalled();
+
+    const chatId = vi.mocked(api.claimScheduledRun).mock.calls[0]![1].chat!;
+    send({ type: "ended", ...turnIds, outcome: "done" });
+
+    await vi.waitFor(() =>
+      expect(noticeScheduledRun).toHaveBeenCalledWith(
+        "Daily commits",
+        { outcome: "done", chat: chatId },
+        { warning },
+      ),
+    );
+    // The row records how the run went, never the warning.
+    expect(api.endScheduledRun).toHaveBeenCalledWith("daily", {
+      occurrence: new Date(FRIDAY_SIX).toISOString(),
+      outcome: "done",
+      chat: chatId,
+    });
+  });
+
+  it("says the warning with a capture that failed", async () => {
+    const warning =
+      "Couldn't press the keys to press after in Outlook's window";
+    desktop({ failed: "Couldn't find Outlook's window", warning });
+    apiKeeps(task({ capture: { ...OUTLOOK, keysAfter: ["Ctrl+1"] } }));
+
+    await tickScheduledTasks();
+
+    await vi.waitFor(() =>
+      expect(noticeScheduledRun).toHaveBeenCalledWith(
+        "Daily commits",
+        { outcome: "failed", reason: "Couldn't find Outlook's window" },
+        { warning },
+      ),
+    );
+  });
+
+  it("keeps the warning of a capture that failed with an error of the system's own (#1046)", async () => {
+    const warning =
+      "Ajour needs Accessibility access to press keys in Outlook. Turn on Ajour in System Settings › Privacy & Security › Accessibility";
+    // Main's answer when desktopCapturer threw and the keys after failed.
+    desktop({ failed: "Couldn't read Outlook's window", warning });
+    apiKeeps(task({ capture: { ...OUTLOOK, keysAfter: ["Cmd+1"] } }));
+
+    await tickScheduledTasks();
+
+    await vi.waitFor(() =>
+      expect(api.endScheduledRun).toHaveBeenCalledWith("daily", {
+        occurrence: new Date(FRIDAY_SIX).toISOString(),
+        outcome: "failed",
+        reason: "Couldn't read Outlook's window",
+      }),
+    );
+    expect(api.startTimesheetChat).not.toHaveBeenCalled();
+    expect(noticeScheduledRun).toHaveBeenCalledWith(
+      "Daily commits",
+      { outcome: "failed", reason: "Couldn't read Outlook's window" },
+      { warning },
     );
   });
 
