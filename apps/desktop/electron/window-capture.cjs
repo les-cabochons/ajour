@@ -162,6 +162,22 @@ function windowsKeyCodes(press) {
   });
 }
 
+/** The inclusive range of integers `from` to `to`. */
+const range = (/** @type {number} */ from, /** @type {number} */ to) =>
+  Array.from({ length: to - from + 1 }, (_, index) => from + index);
+
+/**
+ * The only virtual key codes the Windows script presses: the modifiers, the
+ * named keys, digits, letters and F1 to F12. Enter, Delete and Backspace are
+ * not in it. The script checks every code against this list again.
+ */
+const WINDOWS_ALLOWED_CODES = [
+  ...Object.values(WINDOWS_KEY_CODES),
+  ...range(0x30, 0x39),
+  ...range(0x41, 0x5a),
+  ...range(0x70, 0x7b),
+];
+
 /** The key codes of System Events for the keys that aren't characters. */
 const MAC_KEY_CODES = /** @type {Record<string, number>} */ ({
   F1: 122,
@@ -339,7 +355,8 @@ JSON.stringify(owners)
 
 /**
  * Presses the task's keys in one window on Windows (#1046). The window's
- * handle and the presses come in the environment, as numbers only: each
+ * handle and the presses come in the environment, as numbers only, each
+ * checked again against the keys allowed (never Enter, Delete or Backspace): each
  * press a list of virtual key codes, modifiers first, presses apart by
  * `;`. It brings the window in front, then, right before each press,
  * checks that the window is still the one in front, and stops with
@@ -389,10 +406,11 @@ public static class AjourKeys {
 }
 '@
 $handle = [IntPtr][long]$env:AJOUR_KEYS_WINDOW
+$allowed = @(${WINDOWS_ALLOWED_CODES.join(",")})
 $presses = New-Object System.Collections.Generic.List[object]
 foreach ($press in ([string]$env:AJOUR_KEYS).Split(';')) {
   $codes = [UInt16[]]@($press.Split(',') | ForEach-Object { [UInt16]::Parse($_) })
-  if ($codes.Length -lt 1 -or $codes.Length -gt 5 -or @($codes | Where-Object { $_ -lt 1 -or $_ -gt 254 }).Length -gt 0) { throw 'Not a press.' }
+  if ($codes.Length -lt 1 -or $codes.Length -gt 5 -or @($codes | Where-Object { $allowed -notcontains [int]$_ }).Length -gt 0) { throw 'Not a press.' }
   $presses.Add($codes)
 }
 if ($presses.Count -lt 1 -or $presses.Count -gt 5) { throw 'Not the keys to press.' }
@@ -477,10 +495,12 @@ ObjC.import('AppKit')
     return answer('failed', 0)
   }
   const modifiers = ['control down', 'option down', 'shift down', 'command down']
+  // The only key codes it presses: Enter, Delete and Backspace are not here.
+  const allowedCodes = ${JSON.stringify(Object.values(MAC_KEY_CODES))}
   const valid = Number.isInteger(target) && Array.isArray(presses) && presses.length >= 1 && presses.length <= 5 &&
     presses.every((press) => press !== null && typeof press === 'object' && Array.isArray(press.using) &&
       press.using.every((one) => modifiers.includes(one)) &&
-      ((typeof press.key === 'string' && /^[a-z0-9]$/.test(press.key)) || (Number.isInteger(press.code) && press.code >= 0 && press.code < 128)))
+      ((typeof press.key === 'string' && /^[a-z0-9]$/.test(press.key)) || (Number.isInteger(press.code) && allowedCodes.includes(press.code))))
   if (!valid) return answer('failed', 0)
   const onScreen = () => ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, $.kCGNullWindowID))) || []
   const mine = onScreen().find((one) => one.kCGWindowNumber === target)
@@ -516,6 +536,30 @@ ObjC.import('AppKit')
   return answer('pressed', pressed)
 })()
 `;
+
+/**
+ * The fixed osascript command that presses the keys in one window on macOS,
+ * run with `execFile` and no shell: the script is fixed, and the window's
+ * number and the presses only in the environment.
+ * @param {number} id The window's number.
+ * @param {readonly string[]} keys Presses in their one form.
+ * @param {Record<string, string | undefined>} env
+ */
+function macPressKeysCommand(id, keys, env) {
+  return {
+    file: "osascript",
+    args: ["-l", "JavaScript", "-e", MAC_PRESS_KEYS_SCRIPT],
+    options: {
+      env: {
+        ...env,
+        AJOUR_KEYS_WINDOW: String(id),
+        AJOUR_KEYS: JSON.stringify(macKeyPresses(keys)),
+      },
+      shell: false,
+      timeout: 15_000,
+    },
+  };
+}
 
 /** The systems that can read a window, and tell when the screen is locked. */
 const captureSupported = (/** @type {NodeJS.Platform} */ platform) =>
@@ -776,13 +820,13 @@ function createWindowCapture(deps) {
    */
   async function pressKeys(found, request) {
     const label = windowLabel(request);
-    const failed = (/** @type {number} */ pressed) =>
+    const keysFailedError = (/** @type {number} */ pressed) =>
       new WindowCaptureError(
         "keys_failed",
         `Couldn't press the keys in ${label}'s window`,
         pressed,
       );
-    const accessibility = (/** @type {number} */ pressed) =>
+    const accessibilityError = (/** @type {number} */ pressed) =>
       new WindowCaptureError(
         "no_permission",
         `Ajour needs Accessibility access to press keys in ${label}. Turn on Ajour in System Settings › Privacy & Security › Accessibility`,
@@ -793,27 +837,15 @@ function createWindowCapture(deps) {
     const id =
       found.handle ??
       Number(/^window:(\d+):/.exec(found.sourceId ?? "")?.[1] ?? NaN);
-    if (!Number.isSafeInteger(id) || id <= 0) throw failed(0);
+    if (!Number.isSafeInteger(id) || id <= 0) throw keysFailedError(0);
     const env = deps.env ?? process.env;
     if (deps.platform === "darwin" && deps.accessibilityTrusted?.() === false) {
-      throw accessibility(0);
+      throw accessibilityError(0);
     }
     const command =
       deps.platform === "win32"
         ? pressKeysCommand(id, request.keys, env)
-        : {
-            file: "osascript",
-            args: ["-l", "JavaScript", "-e", MAC_PRESS_KEYS_SCRIPT],
-            options: {
-              env: {
-                ...env,
-                AJOUR_KEYS_WINDOW: String(id),
-                AJOUR_KEYS: JSON.stringify(macKeyPresses(request.keys)),
-              },
-              shell: false,
-              timeout: 15_000,
-            },
-          };
+        : macPressKeysCommand(id, request.keys, env);
     /** @type {{ result?: unknown, pressed?: unknown }} */
     let answer;
     try {
@@ -824,7 +856,7 @@ function createWindowCapture(deps) {
       );
       answer = JSON.parse(stdout.trim());
     } catch {
-      throw failed(0);
+      throw keysFailedError(0);
     }
     const pressed =
       typeof answer?.pressed === "number" && Number.isInteger(answer.pressed)
@@ -842,7 +874,7 @@ function createWindowCapture(deps) {
       case "gone":
         throw notFound(request);
       case "denied":
-        throw accessibility(pressed);
+        throw accessibilityError(pressed);
       case "automation_denied":
         throw new WindowCaptureError(
           "no_permission",
@@ -850,7 +882,7 @@ function createWindowCapture(deps) {
           pressed,
         );
       default:
-        throw failed(pressed);
+        throw keysFailedError(pressed);
     }
   }
 
@@ -981,12 +1013,14 @@ module.exports = {
   MAC_PRESS_KEYS_SCRIPT,
   PRESS_KEYS_SCRIPT,
   RESTORE_WINDOW_SCRIPT,
+  WINDOWS_ALLOWED_CODES,
   WINDOW_OWNERS_SCRIPT,
   WindowCaptureError,
   captureSize,
   captureSupported,
   createWindowCapture,
   macKeyPresses,
+  macPressKeysCommand,
   parseCaptureRequest,
   pressKeysCommand,
   restoreWindowCommand,

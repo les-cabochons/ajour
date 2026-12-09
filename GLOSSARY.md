@@ -536,7 +536,7 @@ One time a scheduled task is due: the task's time on one of its days. A schedule
 _Avoid_: Tick, trigger
 
 **Window capture**:
-The image of one desktop app's window a scheduled run takes before its chat starts, for its agent to read, as the first message's image. Ajour brings the window up and captures it; the agent never clicks or types in the app, and Ajour never captures the screen. See ADR 0031.
+The image of one desktop app's window a scheduled run takes before its chat starts, for its agent to read, as the first message's image. Ajour brings the window up, first presses the keys the user set for the task, if any (#1046), and captures it; the agent never clicks or types in the app, and Ajour never captures the screen. See ADR 0031.
 _Avoid_: Screenshot of the screen, screen capture, screen reading
 
 **Agent indicator**:

@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import vm from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { parseScheduledKeys } from "../../packages/shared/scheduled-tasks";
 
@@ -9,12 +10,14 @@ const {
   MAC_PRESS_KEYS_SCRIPT,
   PRESS_KEYS_SCRIPT,
   RESTORE_WINDOW_SCRIPT,
+  WINDOWS_ALLOWED_CODES,
   WINDOW_OWNERS_SCRIPT,
   WindowCaptureError,
   captureSize,
   captureSupported,
   createWindowCapture,
   macKeyPresses,
+  macPressKeysCommand,
   parseCaptureRequest,
   pressKeysCommand,
   restoreWindowCommand,
@@ -1052,3 +1055,142 @@ function harnessLockingDuringCapture() {
   });
   return { capture };
 }
+
+describe("the scripts check the keys again (#1046)", () => {
+  it("allow only letters, digits, F1 to F12, arrows, Home, End, PageUp, PageDown, Tab, Escape and the modifiers on Windows", () => {
+    const allowed = new Set<number>(WINDOWS_ALLOWED_CODES);
+    expect(allowed.size).toBe(
+      3 + 1 + 1 + 8 + 10 + 26 + 12, // modifiers, Tab, Escape, navigation, digits, letters, F keys
+    );
+    for (const press of ["Ctrl+Alt+Shift+A", "Z", "0", "F12", "PageDown"]) {
+      expect(
+        windowsKeyCodes(press).every((code: number) => allowed.has(code)),
+      ).toBe(true);
+    }
+    // Enter, Backspace, Delete, Space, and codes the old 1 to 254 check took.
+    for (const code of [0x0d, 0x08, 0x2e, 0x20, 0x1b + 1, 254, 1]) {
+      expect(allowed.has(code)).toBe(false);
+    }
+    expect(PRESS_KEYS_SCRIPT).toContain("$allowed -notcontains");
+    expect(PRESS_KEYS_SCRIPT).not.toContain("-gt 254");
+    // Fixed: no task text, whatever the keys.
+    const command = pressKeysCommand(7, ["Ctrl+2"], {});
+    expect(
+      Buffer.from(command.args.at(-1)!, "base64").toString("utf16le"),
+    ).toBe(PRESS_KEYS_SCRIPT);
+  });
+
+  it.runIf(process.platform === "win32")(
+    "refuse Enter, Delete and Backspace in the Windows script itself, before any window is looked at",
+    { timeout: 120_000 },
+    async () => {
+      const { execFile } = await import("node:child_process");
+      const run = (codes: string) => {
+        const command = pressKeysCommand(1, ["Ctrl+2"], process.env);
+        return new Promise<string>((resolve, reject) =>
+          execFile(
+            command.file,
+            command.args,
+            {
+              ...command.options,
+              env: { ...command.options.env, AJOUR_KEYS: codes },
+              timeout: 55_000,
+            },
+            (error, out) => (error ? reject(error) : resolve(String(out))),
+          ),
+        );
+      };
+      for (const codes of ["13", "17,13", "8", "46", "50;13", "255"]) {
+        await expect(run(codes)).rejects.toThrow();
+      }
+      // A press it allows still reaches the window check.
+      expect(JSON.parse((await run("17,50")).trim())).toEqual({
+        result: "gone",
+        pressed: 0,
+      });
+    },
+  );
+
+  /** Runs the macOS script with System Events' calls faked: no window is on screen. */
+  const runMac = (presses: unknown) => {
+    const command = macPressKeysCommand(
+      5,
+      ["Cmd+2"],
+      {} as Record<string, string>,
+    );
+    const env: Record<string, string> = {
+      ...command.options.env,
+      AJOUR_KEYS: JSON.stringify(presses),
+    };
+    const context = vm.createContext({
+      ObjC: {
+        import: () => undefined,
+        unwrap: (value: unknown) => value,
+        deepUnwrap: () => [],
+        castRefToObject: (value: unknown) => value,
+      },
+      $: {
+        NSProcessInfo: {
+          processInfo: { environment: { objectForKey: (n: string) => env[n] } },
+        },
+        CGWindowListCopyWindowInfo: () => ({}),
+      },
+      Application: () => {
+        throw new Error("System Events must not be reached.");
+      },
+      delay: () => undefined,
+    });
+    return JSON.parse(vm.runInContext(command.args[3], context) as string);
+  };
+
+  it("allow only the key codes and characters the parser allows on macOS", () => {
+    const allowed = macKeyPresses(["F5", "Tab", "Escape", "PageDown", "Up"]);
+    expect(runMac(allowed)).toEqual({ result: "gone", pressed: 0 });
+    expect(runMac(macKeyPresses(["Ctrl+Alt+Shift+Cmd+a"]))).toEqual({
+      result: "gone",
+      pressed: 0,
+    });
+    // Return 36, Keypad Enter 76, Delete 51, Forward Delete 117, Space 49:
+    // all below 128, none allowed.
+    for (const code of [36, 76, 51, 117, 49, 0, 127, 128]) {
+      expect(runMac([{ code, using: [] }])).toEqual({
+        result: "failed",
+        pressed: 0,
+      });
+    }
+    for (const key of [
+      String.fromCharCode(10),
+      String.fromCharCode(8),
+      " ",
+      "A",
+      "ab",
+    ]) {
+      expect(runMac([{ key, using: [] }])).toEqual({
+        result: "failed",
+        pressed: 0,
+      });
+    }
+    expect(runMac([{ code: 122, using: ["fn down"] }])).toEqual({
+      result: "failed",
+      pressed: 0,
+    });
+    expect(MAC_PRESS_KEYS_SCRIPT).not.toContain("press.code < 128");
+  });
+
+  it("builds the macOS command as the Windows one is: fixed script, no shell, the keys only in the environment", () => {
+    const command = macPressKeysCommand(8, ["Cmd+2"], { PATH: "/usr/bin" });
+    expect(command.file).toBe("osascript");
+    expect(command.args).toEqual([
+      "-l",
+      "JavaScript",
+      "-e",
+      MAC_PRESS_KEYS_SCRIPT,
+    ]);
+    expect(command.options).toMatchObject({ shell: false, timeout: 15_000 });
+    expect(command.options.env).toEqual({
+      PATH: "/usr/bin",
+      AJOUR_KEYS_WINDOW: "8",
+      AJOUR_KEYS: JSON.stringify([{ key: "2", using: ["command down"] }]),
+    });
+  });
+});

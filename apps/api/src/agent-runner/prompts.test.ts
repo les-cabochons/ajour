@@ -109,7 +109,7 @@ describe("a timesheet chat's prompts (ADR 0025)", () => {
     expect(prompt).toContain(
       "ask the user to sign in in the Chrome window and to reply when they are done",
     );
-    expect(prompt).toContain("Never close the browser");
+    expect(prompt).toContain("Never close the browser (no browser_close)");
     expect(prompt).not.toContain("stop and say so");
   });
 

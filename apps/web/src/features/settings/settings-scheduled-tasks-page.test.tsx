@@ -520,7 +520,7 @@ describe("what a run reads (#1025)", () => {
     );
   });
 
-  it("reads Outlook's window: picks an open window and the app to start, and says the agent never clicks or types in it", async () => {
+  it("reads Outlook's window: picks an open window and the app to start, and says it presses only the keys you set and the agent never clicks or types", async () => {
     const listCaptureWindows = vi.fn(async () => [
       { title: "Calendar - alex@acme.com - Outlook" },
       { title: "Untitled - Notepad" },
@@ -547,7 +547,8 @@ describe("what a run reads (#1025)", () => {
     const help = textOf(
       document.getElementById(readsApp.getAttribute("aria-describedby")!),
     );
-    expect(help).toContain("it never clicks or types in the app");
+    expect(help).toContain("Ajour presses only the keys you set");
+    expect(help).toContain("the agent never clicks or types");
     expect(help).toContain("Leave the app on its calendar view");
     const windowField = within(dialog).getByLabelText(
       "Window title holds",

@@ -479,9 +479,9 @@ function ScheduledTaskForm({
               <p id={readsAppHelpId} className="text-sm text-muted-foreground">
                 At each run, Ajour brings up the app's window and sends a
                 screenshot of that window only with the prompt. The agent reads
-                the screenshot; it never clicks or types in the app. A locked
-                screen fails the run. Leave the app on its calendar view for the
-                best result.
+                the screenshot. Ajour presses only the keys you set, and the
+                agent never clicks or types. A locked screen fails the run.
+                Leave the app on its calendar view for the best result.
               </p>
             </div>
             <Switch
