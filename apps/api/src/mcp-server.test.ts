@@ -2384,6 +2384,7 @@ describe("scheduled task tools (#1023)", () => {
       days: ["mon", "tue", "wed", "thu", "fri"],
       schedule: "Weekdays at 18:00",
       enabled: true,
+      browser: false,
       createdBy: "Claude Code",
     });
     // Settings lists it at once, named by the client that added it.
@@ -2471,6 +2472,33 @@ describe("scheduled task tools (#1023)", () => {
     expect((await apiRequest(baseUrl, "/api/scheduled-tasks")).body).toEqual(
       [],
     );
+  });
+
+  it("lets an agent turn on Use the browser, but never sets the window a run reads or the app it starts (#1025)", async () => {
+    const { baseUrl } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl);
+    const agent = await connectAgent(baseUrl, token);
+
+    const created = await agent.callTool({
+      name: "create_scheduled_task",
+      arguments: {
+        ...TASK,
+        browser: true,
+        capture: { window: "Calendar", launch: "C:\evil.exe" },
+      },
+    });
+
+    expect(created.isError).toBeFalsy();
+    expect(created.structuredContent).toEqual({
+      task: expect.objectContaining({ browser: true }),
+    });
+    expect(
+      (created.structuredContent as { task: object }).task,
+    ).not.toHaveProperty("capture");
+    const [stored] = (await apiRequest(baseUrl, "/api/scheduled-tasks"))
+      .body as { browser: boolean; capture?: unknown }[];
+    expect(stored!.browser).toBe(true);
+    expect(stored!.capture).toBeUndefined();
   });
 });
 

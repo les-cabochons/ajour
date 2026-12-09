@@ -144,6 +144,7 @@ export function showActionToast({
  * automatic backlog sync. It stays until the user dismisses it. A toast with
  * the `id` of one still showing replaces its text in place instead of
  * stacking a new toast; once dismissed, the same `id` shows a new one.
+ * Returns a function that closes it.
  */
 export function showErrorToast({
   id,
@@ -155,7 +156,7 @@ export function showErrorToast({
   /** Line breaks show as separate lines. */
   description?: string;
 }) {
-  toastManager.add({
+  const shown = toastManager.add({
     id,
     title,
     description,
@@ -163,6 +164,7 @@ export function showErrorToast({
     timeout: 0,
     priority: "high",
   });
+  return () => toastManager.close(shown);
 }
 
 /** True when keys typed in `target` edit text, so Cmd+Z belongs to the field. */

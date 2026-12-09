@@ -509,6 +509,8 @@ interface AppApiServerOptions {
   agentTurnStallMs?: number;
   /** Time between SIGTERM and SIGKILL for an agent's CLI. Tests shorten it. */
   agentKillGraceMs?: number;
+  /** Whether Google Chrome is installed. Tests answer it. */
+  agentChromeInstalled?: () => Promise<boolean>;
   /**
    * How the broker sends an API 4 plugin's requests. The desktop app passes
    * Electron's `net.request` on a session of the broker's own; tests pass a
@@ -2329,6 +2331,9 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         storage.revokeMcpClient(clientId, Date.now()),
       admitScheduledStart: (start, message) =>
         storage.admitScheduledStart(start, message),
+      scheduledTaskBrowser: async (taskId) =>
+        (await storage.listScheduledTasks()).find((task) => task.id === taskId)
+          ?.browser ?? false,
     },
     sessions: agentSessions,
     plugins: {
@@ -2349,7 +2354,8 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       options.agentCliPath === undefined
         ? resolveLoginShellPath
         : async () => options.agentCliPath!,
-    chromeInstalled: () => isChromeInstalled(),
+    chromeInstalled:
+      options.agentChromeInstalled ?? (() => isChromeInstalled()),
     playwright: playwrightMcpServer,
     profileDirectory: path.join(storage.dataDirectory, "agent-browser-profile"),
     tempRoot: os.tmpdir(),
@@ -4284,6 +4290,8 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     agentChatTurn: ({ response, params }) => {
       writeJson(response, 200, {
         going: agentRunner.chatTurnGoing(params.chat),
+        // Whether a scheduled run's start would find the agent free (#1025).
+        free: agentRunner.agentIdle(),
       });
     },
 

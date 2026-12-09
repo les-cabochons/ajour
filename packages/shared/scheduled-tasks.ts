@@ -19,6 +19,10 @@ export const SCHEDULED_TASK_PROMPT_MAX = AGENT_TURN_MESSAGE_MAX;
 export const SCHEDULED_TASKS_MAX = 50;
 /** The longest summary or reason a run records, such as "6 entries". */
 export const SCHEDULED_RUN_NOTE_MAX = 200;
+/** The longest window or app match a desktop app capture keeps. */
+export const SCHEDULED_CAPTURE_MATCH_MAX = 120;
+/** The longest path of the app a capture starts. */
+export const SCHEDULED_CAPTURE_LAUNCH_MAX = 1024;
 
 const isTimeZone = (value: string) => {
   try {
@@ -76,6 +80,50 @@ export const scheduledRunSchema = z.object({
 });
 export type ScheduledRun = z.infer<typeof scheduledRunSchema>;
 
+/**
+ * The desktop app a run reads (#1025): at run time Ajour brings up the
+ * window whose title holds `window` (and whose app is `app`, when set),
+ * captures that window only, and sends the capture as the first message's
+ * image. The agent reads the capture; it never clicks or types in the app.
+ */
+export const scheduledTaskCaptureSchema = z
+  .object({
+    /** Words the window's title holds, such as "Calendar". */
+    window: z
+      .string()
+      .trim()
+      .min(1, "Say which window to read.")
+      .max(SCHEDULED_CAPTURE_MATCH_MAX),
+    /**
+     * The app that shows it, such as "Outlook": its program's name, or
+     * words its title holds.
+     */
+    app: z.string().trim().min(1).max(SCHEDULED_CAPTURE_MATCH_MAX).optional(),
+    /**
+     * The app to start when no window matches, as the user picked it in
+     * the system's file dialog: a Windows .exe or .lnk, a macOS .app.
+     */
+    launch: z.string().min(1).max(SCHEDULED_CAPTURE_LAUNCH_MAX).optional(),
+  })
+  .strict();
+export type ScheduledTaskCapture = z.infer<typeof scheduledTaskCaptureSchema>;
+
+/**
+ * Whether two captures read the same window: an edit of the window's words,
+ * the app or the app to start makes a run's claim stale, as a prompt's does.
+ */
+export function sameScheduledCapture(
+  left: Partial<ScheduledTaskCapture> | undefined,
+  right: Partial<ScheduledTaskCapture> | undefined,
+): boolean {
+  if (!left || !right) return !left && !right;
+  return (
+    left.window === right.window &&
+    left.app === right.app &&
+    left.launch === right.launch
+  );
+}
+
 export const scheduledTaskSchema = z.object({
   id: z.string().min(1).max(64),
   name: z
@@ -92,8 +140,13 @@ export const scheduledTaskSchema = z.object({
   days: scheduledTaskDaysSchema,
   timeZone: scheduledTaskTimeZoneSchema,
   enabled: z.boolean(),
-  /** Reserved for "Use the browser" (#1025): always false for now. */
+  /**
+   * "Use the browser" (#1025): its runs get the Playwright MCP server, as a
+   * plugin's agent task does, so the agent can open the user's web pages.
+   */
   browser: z.boolean(),
+  /** "Read a desktop app" (#1025): the window each run captures. */
+  capture: scheduledTaskCaptureSchema.optional(),
   /** "settings", or the name of the agent client that added it (#1023). */
   createdBy: z.string().trim().min(1).max(SCHEDULED_TASK_NAME_MAX),
   createdAt: z.number(),
@@ -116,6 +169,9 @@ export const scheduledTaskInputSchema = z
     days: scheduledTaskDaysSchema,
     timeZone: scheduledTaskTimeZoneSchema,
     enabled: z.boolean().optional(),
+    browser: z.boolean().optional(),
+    /** The window to read; null reads none, as a change that removes it. */
+    capture: scheduledTaskCaptureSchema.nullable().optional(),
   })
   .strict();
 export type ScheduledTaskInput = z.input<typeof scheduledTaskInputSchema>;

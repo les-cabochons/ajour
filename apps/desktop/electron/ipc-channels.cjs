@@ -153,6 +153,21 @@ const IPC_CHANNELS = {
   "ajour:list-log-actions": { event: "logs.actions", mode: "invoke" },
   "ajour:aggregate-logs": { event: "logs.aggregate", mode: "invoke" },
   "ajour:set-logs-tail": { event: "logs.tail", mode: "invoke" },
+  // Scheduled tasks that read a desktop app (window-capture.cjs, #1025):
+  // the picker's windows, the app to start, and the capture of one window.
+  "ajour:list-capture-windows": {
+    event: "window_capture.list",
+    mode: "invoke",
+  },
+  "ajour:choose-capture-app": {
+    event: "window_capture.choose_app",
+    mode: "invoke",
+  },
+  "ajour:capture-window": { event: "window_capture.capture", mode: "invoke" },
+  // How a scheduled run went, as a system notification while the window is
+  // hidden (system-notices.cjs, #1026). A click comes back on
+  // `ajour:notice-clicked`, which, like every push, needs no entry.
+  "ajour:show-notice": { event: "notice.show", mode: "invoke" },
   // The one channel of a plugin's hidden page, not the window's
   // (plugin-renderer-runtime.cjs).
   "ajour:plugin-renderer": {

@@ -61,6 +61,12 @@ export const apiWriteToolInputSchemas = {
       .default(["mon", "tue", "wed", "thu", "fri"]),
     /** An IANA time zone; the computer's own when left out. */
     timeZone: scheduledTaskTimeZoneSchema.optional(),
+    /**
+     * Use the browser (#1025): its runs may open web pages in Chrome. An
+     * agent can't make a task read a desktop app: only Settings sets the
+     * window a run captures and the app it may start (ADR 0031).
+     */
+    browser: z.boolean().optional(),
   }),
   delete_scheduled_task: z.object({ id: z.string().min(1).max(64) }),
 } as const;
@@ -82,6 +88,15 @@ export const agentScheduledTaskSchema = z.object({
   /** "Weekdays at 18:00", to say back to the user. */
   schedule: z.string(),
   enabled: z.boolean(),
+  /** Whether its runs may open web pages in Chrome (#1025). */
+  browser: z.boolean(),
+  /**
+   * The desktop app window its runs read (#1025), as Settings set it. The
+   * app it may start stays on the computer.
+   */
+  capture: z
+    .object({ window: z.string(), app: z.string().optional() })
+    .optional(),
   /** "settings", "chat", or the agent client that added it. */
   createdBy: z.string(),
   lastRun: z

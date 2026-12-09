@@ -89,6 +89,10 @@ const claudeCodeConversation: ConversationAdapter = {
           url: input.ajourMcpUrl,
           headers: { Authorization: "Bearer ${AJOUR_MCP_TOKEN}" },
         },
+        // A scheduled task's chat with "Use the browser" on (#1025).
+        ...(input.playwright
+          ? { playwright: { type: "stdio", ...input.playwright } }
+          : {}),
       },
     };
     return {
@@ -117,6 +121,7 @@ const claudeCodeConversation: ConversationAdapter = {
         ...(input.readRoot ? ["--add-dir", input.readRoot] : []),
         "--allowedTools",
         "mcp__ajour",
+        ...(input.playwright ? ["mcp__playwright"] : []),
         ...(input.readRoot ? networkReadRule(input.readRoot) : []),
         "--permission-mode",
         "dontAsk",

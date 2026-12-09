@@ -18,6 +18,7 @@ import type {
   CoreTaskRunRequest,
   DeckAgentTask,
   ScheduledStart,
+  ScheduledStartAdmission,
   ScheduledStartRefusal,
   TimesheetChatContext,
   TimesheetChatRequest,
@@ -39,6 +40,7 @@ import type {
   ConversationCodec,
   ConversationEvent,
   ConversationInput,
+  StdioServerSpec,
   TurnImage,
 } from "./adapter.ts";
 import { defaultReadVersion } from "./cli-path.ts";
@@ -114,11 +116,32 @@ export interface AgentConversationsOptions {
       binding: McpClientPullRequestBinding,
     ): Promise<boolean>;
     revokeMcpClient(clientId: string): Promise<boolean>;
-    /** Whether a scheduled run's claim still holds; the reason when not. */
+    /**
+     * Whether a scheduled run's claim still holds, the reason when not, and
+     * what the task's record allows the run, such as the browser.
+     */
     admitScheduledStart(
       start: ScheduledStart,
       message: string,
-    ): Promise<ScheduledStartRefusal | undefined>;
+    ): Promise<ScheduledStartAdmission>;
+    /**
+     * Whether the scheduled task's record has "Use the browser" on now:
+     * false once it is removed. Read at each later turn of its chat.
+     */
+    scheduledTaskBrowser(taskId: string): Promise<boolean>;
+  };
+  /**
+   * The browser a scheduled task's chat gets when its record has "Use the
+   * browser" on (#1025): Playwright MCP, as a plugin task's run has it.
+   * Without it, no chat gets the browser.
+   */
+  browser?: {
+    chromeInstalled: () => Promise<boolean>;
+    playwright: (input: {
+      browserMode: AgentRunnerSettings["browserMode"];
+      profileDirectory: string;
+    }) => StdioServerSpec;
+    profileDirectory: string;
   };
   adapters: AgentCliAdapter[];
   findExecutable: (name: string, pathValue: string) => Promise<string | null>;
@@ -363,6 +386,13 @@ interface Conversation {
   adapter: AgentCliAdapter;
   protocol: ConversationAdapter;
   model: string;
+  /**
+   * The Playwright MCP server its processes start with: only a chat that a
+   * scheduled task with "Use the browser" on started (#1025).
+   */
+  browser?: StdioServerSpec;
+  /** The browser mode `browser` was made for: a change replaces the chat. */
+  browserMode?: AgentRunnerSettings["browserMode"];
   unit: ConversationUnit;
   /** Its turns, first the running one or the one that waits for the slot. */
   turns: Turn[];
@@ -398,6 +428,13 @@ export class AgentConversations {
     string,
     { cli: AgentCliId; id: string; head?: string }
   >();
+  /**
+   * The scheduled task that started each chat, by chat key, newest last.
+   * A later turn the user adds gets the browser only while that task's
+   * record has it on, read again at the turn's admission. In memory: after
+   * a restart, those turns have no browser.
+   */
+  private readonly scheduledChats = new Map<string, string>();
   private stopping = false;
 
   constructor(options: AgentConversationsOptions) {
@@ -464,28 +501,49 @@ export class AgentConversations {
     ) {
       throw new AgentRunError(`${adapter.label} is not installed.`, 400);
     }
+    // The scheduled task that started this chat, which the browser follows.
+    const scheduledTask =
+      request.task !== "timesheet.chat"
+        ? undefined
+        : (request.scheduled?.taskId ??
+          this.scheduledChats.get(timesheetChatKey(request.chat)));
+    // Read before the admission, which must stay the last await.
+    const chromeMissing =
+      scheduledTask !== undefined &&
+      settings.browserMode === "ajour-chrome" &&
+      this.options.browser !== undefined &&
+      !(await this.options.browser.chromeInstalled());
+    // A chat gets the browser only when its scheduled task's record says so
+    // at this turn's admission, never on the window's word.
+    let browser = false;
     // The last await: the claim is checked in the step that admits the turn,
     // on every try, so a task edited meanwhile never runs its old prompt.
     if (request.task === "timesheet.chat" && request.scheduled) {
-      const refusal = await this.options.storage.admitScheduledStart(
+      const admission = await this.options.storage.admitScheduledStart(
         request.scheduled,
         request.message,
       );
-      if (refusal) {
-        throw new AgentRunError(SCHEDULED_REFUSALS[refusal], 409, refusal);
+      if (admission.refusal) {
+        throw new AgentRunError(
+          SCHEDULED_REFUSALS[admission.refusal],
+          409,
+          admission.refusal,
+        );
       }
+      browser = admission.browser;
+    } else if (scheduledTask !== undefined) {
+      browser = await this.options.storage.scheduledTaskBrowser(scheduledTask);
+    }
+    browser &&= this.options.browser !== undefined;
+    if (browser && chromeMissing) {
+      throw new AgentRunError("Install Google Chrome to use the browser.", 400);
     }
     if (this.stopping) {
       throw new AgentRunError("Ajour is quitting.", 409);
     }
     // A scheduled run waits for the agent instead of replacing the
     // conversation of a turn that goes, or queueing behind a run (#1022).
-    if (
-      request.task === "timesheet.chat" &&
-      request.whenIdle &&
-      ((this.conversation?.turns.length ?? 0) > 0 ||
-        !this.options.slot.isFree())
-    ) {
+    if (request.task === "timesheet.chat" && request.whenIdle && !this.idle()) {
       throw new AgentRunError("Another agent turn or run is going.", 409);
     }
 
@@ -510,16 +568,25 @@ export class AgentConversations {
         ? timesheetChatKey(request.chat)
         : request.pullRequest;
     let conversation = this.conversation;
-    // Another pull request or chat, CLI or model replaces it; a new head
-    // doesn't.
+    // Another pull request or chat, CLI, model or browser replaces it; a
+    // new head doesn't.
     if (
       conversation &&
       (conversation.key !== key ||
         conversation.adapter.id !== adapter.id ||
-        conversation.model !== settings.model)
+        conversation.model !== settings.model ||
+        (conversation.browser !== undefined) !== browser ||
+        (browser && conversation.browserMode !== settings.browserMode))
     ) {
       this.close(conversation, "replaced");
       conversation = null;
+    }
+    if (scheduledTask !== undefined) {
+      this.scheduledChats.delete(key);
+      this.scheduledChats.set(key, scheduledTask);
+      if (this.scheduledChats.size > REMEMBERED_SESSIONS) {
+        this.scheduledChats.delete(this.scheduledChats.keys().next().value!);
+      }
     }
     conversation ??= this.open(
       key,
@@ -527,6 +594,7 @@ export class AgentConversations {
       adapter,
       adapter.conversation,
       settings,
+      browser,
     );
 
     const free = conversation.turns.length === 0 && this.options.slot.isFree();
@@ -558,6 +626,21 @@ export class AgentConversations {
     if (!found) return false;
     this.stopTurn(found.conversation, found.turn, "user");
     return true;
+  }
+
+  /**
+   * Whether the agent is free for a scheduled run's turn (`whenIdle`): no
+   * turn runs or waits, and no agent task holds the slot. A run that reads
+   * a desktop app asks it before capturing, so a busy agent never brings
+   * the app's window up on each try; the start's own check stays the
+   * authority.
+   */
+  idle(): boolean {
+    return (
+      !this.stopping &&
+      (this.conversation?.turns.length ?? 0) === 0 &&
+      this.options.slot.isFree()
+    );
   }
 
   /**
@@ -642,6 +725,36 @@ export class AgentConversations {
     return true;
   }
 
+  /**
+   * Frees Ajour's own Chrome profile for a plugin run, which holds the slot,
+   * so no turn of the chat runs: a plugin run's browser can't share that
+   * profile folder with a warm chat's. An idle chat closes. One whose next
+   * turn waits for the slot keeps that turn and only ends its process, so
+   * the turn continues the conversation in a new one. Waits for the
+   * processes to end. A chat on the user's own Chrome is left alone.
+   */
+  async releaseBrowserProfile() {
+    const { conversation } = this;
+    if (
+      conversation &&
+      conversation.browser !== undefined &&
+      conversation.browserMode === "ajour-chrome"
+    ) {
+      const next = conversation.turns[0];
+      if (!next) {
+        this.close(conversation, "replaced");
+      } else if (!next.started) {
+        const cli = conversation.process;
+        if (cli) {
+          this.terminate(cli);
+          await cli.proc.finished;
+        }
+      }
+    }
+    // Also one that closed a moment ago and still ends its processes.
+    await Promise.all([...this.closing]);
+  }
+
   /** Ajour is quitting: every turn stops and the conversation closes. */
   async shutdown() {
     this.stopping = true;
@@ -655,6 +768,7 @@ export class AgentConversations {
     adapter: AgentCliAdapter,
     protocol: ConversationAdapter,
     settings: AgentRunnerSettings,
+    browser = false,
   ): Conversation {
     const id = randomUUID();
     const unit = this.options.events.start("agent.conversation", {
@@ -667,6 +781,7 @@ export class AgentConversations {
         conversation_id: id,
         cli: adapter.id,
         conversation_mode: protocol.mode,
+        ...(browser ? { browser_mode: settings.browserMode } : {}),
       },
     });
     const remembered = this.sessions.get(key);
@@ -688,6 +803,15 @@ export class AgentConversations {
       adapter,
       protocol,
       model: settings.model,
+      ...(browser && this.options.browser
+        ? {
+            browserMode: settings.browserMode,
+            browser: this.options.browser.playwright({
+              browserMode: settings.browserMode,
+              profileDirectory: this.options.browser.profileDirectory,
+            }),
+          }
+        : {}),
       unit,
       turns: [],
       ...(resumes ? { providerSession: remembered.id } : {}),
@@ -1101,8 +1225,11 @@ export class AgentConversations {
       prompt:
         subject.kind === "pull-request"
           ? buildConversationPrompt(subject.binding)
-          : buildTimesheetChatPrompt(),
+          : buildTimesheetChatPrompt({
+              browser: Boolean(conversation.browser),
+            }),
       ajourMcpUrl: this.options.ajourMcpUrl,
+      ...(conversation.browser ? { playwright: conversation.browser } : {}),
       model: conversation.model,
       baseEnv: { ...childEnv(process.env), PATH: pathValue },
       token: conversation.client.token,

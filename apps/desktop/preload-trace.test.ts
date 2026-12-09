@@ -92,6 +92,8 @@ async function loadPreload({ runtime = null }: { runtime?: unknown } = {}) {
       return electron;
     },
     window: { addEventListener: () => undefined },
+    // A sandboxed preload sees `process.platform`.
+    process: { platform: process.platform },
     setTimeout,
   });
   const push = (channel: string, ...args: unknown[]) => {

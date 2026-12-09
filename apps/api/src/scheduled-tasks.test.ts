@@ -166,6 +166,48 @@ describe("scheduled task records", () => {
     expect(moved.body.activeFrom).toBeGreaterThan(added.activeFrom);
   });
 
+  it("keeps Use the browser and the desktop app a task reads, and a change of null takes the app away (#1025)", async () => {
+    const api = await start();
+    const capture = {
+      window: "Calendar",
+      app: "Outlook",
+      launch: "C:\\Program Files\\Microsoft Office\\OUTLOOK.EXE",
+    };
+    const added = (
+      await apiRequest(api.baseUrl, "/api/scheduled-tasks", {
+        ...INPUT,
+        browser: true,
+        capture,
+      })
+    ).body as ScheduledTask;
+    expect(added).toMatchObject({ browser: true, capture });
+
+    const plain = (await apiRequest(api.baseUrl, "/api/scheduled-tasks", INPUT))
+      .body as ScheduledTask;
+    expect(plain.browser).toBe(false);
+    expect(plain.capture).toBeUndefined();
+
+    const kept = await apiRequest(
+      api.baseUrl,
+      `/api/scheduled-tasks/${added.id}`,
+      { browser: false },
+    );
+    expect(kept.body).toMatchObject({ browser: false, capture });
+    const without = await apiRequest(
+      api.baseUrl,
+      `/api/scheduled-tasks/${added.id}`,
+      { capture: null },
+    );
+    expect(without.body.capture).toBeUndefined();
+    expect(
+      (
+        await apiRequest(api.baseUrl, `/api/scheduled-tasks/${added.id}`, {
+          capture: { window: " " },
+        })
+      ).status,
+    ).toBe(400);
+  });
+
   it("refuses a time, days, a time zone or a prompt it can't run", async () => {
     const api = await start();
     for (const bad of [
@@ -425,6 +467,39 @@ describe("Undo of a create (#1023)", () => {
       /changed since/,
     );
     expect(removeScheduledTask([ran], "task-1", added.task).tasks).toEqual([]);
+  });
+
+  it("leaves a task whose browser or desktop app the user changed since (#1025)", () => {
+    const added = addScheduledTask([], INPUT_FOR_ADD, {
+      id: "task-1",
+      now: 1_000,
+      createdBy: "chat",
+    });
+    for (const edited of [
+      { ...added.task, browser: true },
+      { ...added.task, capture: { window: "Calendar" } },
+    ]) {
+      expect(() => removeScheduledTask([edited], "task-1", added.task)).toThrow(
+        /changed since/,
+      );
+    }
+    const reading = { ...added.task, capture: { window: "Calendar" } };
+    for (const capture of [
+      { window: "Inbox" },
+      { window: "Calendar", app: "Outlook" },
+      { window: "Calendar", launch: "C:\Outlook.exe" },
+    ]) {
+      expect(() =>
+        removeScheduledTask([{ ...reading, capture }], "task-1", reading),
+      ).toThrow(/changed since/);
+    }
+    expect(
+      removeScheduledTask(
+        [{ ...reading, capture: { window: "Calendar" } }],
+        "task-1",
+        reading,
+      ).tasks,
+    ).toEqual([]);
   });
 });
 

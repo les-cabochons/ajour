@@ -1,9 +1,11 @@
 import type {
   ScheduledStart,
+  ScheduledStartAdmission,
   ScheduledStartRefusal,
 } from "../../../packages/shared/agent-runs.ts";
 import {
   SCHEDULED_TASKS_MAX,
+  sameScheduledCapture,
   scheduledTaskSchema,
   type ScheduledRunClaim,
   type ScheduledRunEnd,
@@ -101,7 +103,8 @@ export function addScheduledTask(
     days: parsed.days,
     timeZone: parsed.timeZone,
     enabled: parsed.enabled ?? true,
-    browser: false,
+    browser: parsed.browser ?? false,
+    ...(parsed.capture ? { capture: parsed.capture } : {}),
     createdBy: options.createdBy,
     createdAt: options.now,
     activeFrom: options.now,
@@ -121,7 +124,11 @@ export function updateScheduledTask(
   now: number,
 ): { tasks: ScheduledTask[]; task: ScheduledTask } {
   return replace(tasks, id, (task) => {
-    const next: ScheduledTask = { ...task, ...update };
+    const { capture, ...rest } = update;
+    const next: ScheduledTask = { ...task, ...rest };
+    // Null takes the desktop app away; absent leaves it.
+    if (capture === null) delete next.capture;
+    else if (capture) next.capture = capture;
     const rescheduled =
       (next.enabled && !task.enabled) ||
       next.time !== task.time ||
@@ -165,7 +172,8 @@ export function scheduledTaskEdited(
     before.days.join() !== after.days.join() ||
     before.timeZone !== after.timeZone ||
     before.enabled !== after.enabled ||
-    before.browser !== after.browser
+    before.browser !== after.browser ||
+    !sameScheduledCapture(before.capture, after.capture)
   );
 }
 
@@ -313,18 +321,20 @@ const STOP_NOTES: Record<Exclude<ScheduledStartRefusal, "gone">, string> = {
  * Whether the run a window claimed may start its chat's turn: the task
  * still exists, is on (unless Run now), still has the `activeFrom` the claim
  * read (unless Run now), its prompt is still the message the window sends
- * (Run now too), and the claimed occurrence is still the one its last run
+ * (Run now too), it still reads the desktop app the window captured (Run
+ * now too), and the claimed occurrence is still the one its last run
  * records as going. A refusal is final: it also ends that run as
  * stopped, so the task never stays "Running". The window asks on every try,
  * in one step with the admission, so an edit made while its claim was on
- * the way is never overtaken by the old prompt.
+ * the way is never overtaken by the old prompt. An admitted start says what
+ * the record allows the run: the browser only when the task has it on.
  */
 export function checkScheduledStart(
   tasks: readonly ScheduledTask[],
   start: ScheduledStart,
   message: string,
 ):
-  | { refusal?: undefined }
+  | Extract<ScheduledStartAdmission, { refusal?: undefined }>
   | { refusal: ScheduledStartRefusal; tasks: ScheduledTask[] } {
   const task = tasks.find((candidate) => candidate.id === start.taskId);
   if (!task) return { refusal: "gone", tasks: [...tasks] };
@@ -335,11 +345,13 @@ export function checkScheduledStart(
   let refusal: ScheduledStartRefusal | undefined;
   if (!goes) refusal = "changed";
   else if (task.prompt.trim() !== message.trim()) refusal = "changed";
-  else if (start.kind === "scheduled") {
+  else if (!sameScheduledCapture(task.capture, start.capture)) {
+    refusal = "changed";
+  } else if (start.kind === "scheduled") {
     if (!task.enabled) refusal = "disabled";
     else if (start.activeFrom !== task.activeFrom) refusal = "changed";
   }
-  if (!refusal) return {};
+  if (!refusal) return { browser: task.browser };
   // Another run's record is never overwritten.
   if (!goes || refusal === "gone") return { refusal, tasks: [...tasks] };
   return {

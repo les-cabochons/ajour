@@ -20,7 +20,7 @@ import type {
   DeckAgentTask,
   PluginTaskRunRequest,
   ScheduledStart,
-  ScheduledStartRefusal,
+  ScheduledStartAdmission,
 } from "../../../../packages/shared/agent-runs.ts";
 import {
   agentTaskSettingFields,
@@ -119,7 +119,8 @@ interface RunnerStorage {
   admitScheduledStart(
     start: ScheduledStart,
     message: string,
-  ): Promise<ScheduledStartRefusal | undefined>;
+  ): Promise<ScheduledStartAdmission>;
+  scheduledTaskBrowser(taskId: string): Promise<boolean>;
 }
 
 interface RunnerPlugins {
@@ -285,6 +286,11 @@ export class AgentRunner {
       loginShellPath: options.loginShellPath,
       tempRoot: options.tempRoot,
       ajourMcpUrl: options.ajourMcpUrl,
+      browser: {
+        chromeInstalled: options.chromeInstalled,
+        playwright: options.playwright,
+        profileDirectory: options.profileDirectory,
+      },
       events: options.events,
       publish: options.publishTurnEvent ?? (() => undefined),
       admits: options.admitsTurn ?? (async () => false),
@@ -335,9 +341,19 @@ export class AgentRunner {
     return this.conversations.completeTurn(turnId);
   }
 
-  /** Stops a turn that waits or runs. False when it isn't going. */
+  /** Whether a turn of the timesheet chat runs or waits. */
   chatTurnGoing(chat: string): boolean {
     return this.conversations.chatTurnGoing(chat);
+  }
+
+  /** Closes a warm chat that holds Ajour's Chrome profile, before a run opens it. */
+  releaseBrowserProfile(): Promise<void> {
+    return this.conversations.releaseBrowserProfile();
+  }
+
+  /** Whether a scheduled run's turn would find the agent free now. */
+  agentIdle(): boolean {
+    return this.conversations.idle();
   }
 
   cancelTurn(turnId: string): boolean {
@@ -616,6 +632,11 @@ export class AgentRunner {
       // A turn can hold the slot for minutes, and the settings, MCP, the CLI
       // or the browser can change meanwhile: check again with what holds now.
       if (waited) prepared = await this.prepareRun(request);
+      // A warm scheduled chat keeps Ajour's Chrome profile open for minutes:
+      // the run's browser couldn't start beside it.
+      if (prepared.settings.browserMode === "ajour-chrome") {
+        await this.conversations.releaseBrowserProfile();
+      }
       if (signal?.aborted) {
         throw new AgentRunError("The agent task's start was cancelled.", 409);
       }

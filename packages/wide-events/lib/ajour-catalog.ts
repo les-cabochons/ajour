@@ -670,6 +670,11 @@ export const catalog = defineCatalog({
           cli_version: operational(),
           /** `warm` keeps one process across turns; `per-turn` starts one per turn. */
           conversation_mode: operational<"warm" | "per-turn">(),
+          /**
+           * Set when the conversation has the browser: a chat a scheduled
+           * task with "Use the browser" on started (#1025).
+           */
+          browser_mode: operational<"ajour-chrome" | "my-chrome">(),
           turn_count: operational<number>(),
           launch_count: operational<number>(),
           /** Launches that continued an earlier conversation of the provider. */
@@ -922,6 +927,74 @@ export const catalog = defineCatalog({
       },
     },
     "terminal.read": { kinds: ["ipc"], reasons: [], fields: {} },
+    /**
+     * The open windows a scheduled task can read (#1025): how many, never
+     * their titles.
+     */
+    "window_capture.list": {
+      kinds: ["ipc"],
+      reasons: ["foreign_sender"],
+      fields: {
+        ipc: ipcFields,
+        window_capture: { count: operational<number>() },
+      },
+    },
+    /** The app a scheduled task starts, picked in the system's dialog. */
+    "window_capture.choose_app": {
+      kinds: ["ipc"],
+      reasons: ["foreign_sender"],
+      fields: {
+        ipc: ipcFields,
+        window_capture: { chosen: operational<boolean>() },
+      },
+    },
+    /**
+     * One window captured for a scheduled run (#1025): whether the app was
+     * started or its window restored, and the capture's size, never the
+     * window's title, its app or the image (ADR 0011).
+     */
+    "window_capture.capture": {
+      kinds: ["ipc"],
+      reasons: [
+        "foreign_sender",
+        /** The screen was locked. */
+        "locked",
+        /** No window matched, also 20 seconds after starting its app. */
+        "not_found",
+        /** The app to start isn't one the user picked on this computer. */
+        "launch_refused",
+        "launch_failed",
+        /** Linux: Electron can't see a lock screen there. */
+        "unsupported_system",
+        /** The lock state or a window's owning app couldn't be read. */
+        "unverified",
+      ],
+      fields: {
+        ipc: ipcFields,
+        window_capture: {
+          launched: operational<boolean>(),
+          restored: operational<boolean>(),
+          width: operational<number>(),
+          height: operational<number>(),
+        },
+      },
+    },
+    /**
+     * A system notification of how a scheduled run went (#1026), while the
+     * window was hidden: its outcome, never its text.
+     */
+    "notice.show": {
+      kinds: ["ipc"],
+      reasons: ["foreign_sender"],
+      fields: {
+        ipc: ipcFields,
+        notice: {
+          outcome: operational<"done" | "failed" | "stopped">(),
+          /** False when the system has no notifications. */
+          shown: operational<boolean>(),
+        },
+      },
+    },
     "terminal.update": { kinds: ["ipc"], reasons: [], fields: {} },
     "plugin.open": {
       kinds: ["job"],

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { TimesheetChatImage } from "@ajour/shared/agent-runs";
 import type {
   ScheduledRunEnding,
   ScheduledTask,
@@ -6,6 +7,8 @@ import type {
 import {
   BUSY_REASON,
   busyWaitOver,
+  CHANGED_REASON,
+  captureLabel,
   leftRunExpired,
   LOST_REPLY_REASON,
   note,
@@ -18,6 +21,7 @@ import {
 } from "@/domain/agents/scheduled-tasks";
 import { chatGoing } from "@/domain/agents/timesheet-chat";
 import {
+  agentFreeForScheduledRun,
   AppApiError,
   appApiErrorStatus,
   asPoll,
@@ -34,7 +38,9 @@ import {
   startScheduledChat,
   subscribeTimesheetChats,
 } from "@/lib/timesheet-chats";
+import { noticeScheduledRun } from "@/lib/scheduled-run-notice";
 import { todayIsoDate } from "@/lib/utils";
+import { captureTaskWindow } from "@/lib/window-capture";
 
 /*
  * Scheduled tasks in the window (#1021, #1022, ADR 0030): the list Settings
@@ -43,7 +49,9 @@ import { todayIsoDate } from "@/lib/utils";
  * `ScheduledTaskScheduler`'s tick or Run now), claims it, and runs it as a
  * timesheet chat Ajour starts. A run waits while the agent is busy and
  * fails as "Busy" after 30 minutes. When its chat's reply ends, the run's
- * outcome goes back to the API as the task's last run.
+ * outcome goes back to the API as the task's last run, and a notice says
+ * how it went (#1026). A task that reads a desktop app captures its window
+ * first, and a capture that fails ends the run with its reason (#1025).
  */
 
 /** Scheduled tasks run only in the desktop app, where the local API lives. */
@@ -165,6 +173,11 @@ export function holdsScheduledRun(taskId: string): boolean {
 async function finish(run: HeldRun, ending: ScheduledRunEnding) {
   run.unfollow?.();
   held.delete(run.task.id);
+  // A run stopped before its chat started, as one turned off while it
+  // waited, has nothing to tell; a failure always says why.
+  if (run.going || ending.outcome !== "stopped") {
+    noticeScheduledRun(run.task.name, ending);
+  }
   try {
     putScheduledTask(
       await endScheduledRun(run.task.id, {
@@ -201,6 +214,18 @@ function refusedForGood(error: unknown) {
 }
 
 /**
+ * Whether the agent is free for the run's start. A question that fails
+ * counts as no: the next tick asks again, and the busy wait still ends it.
+ */
+async function agentFree(chat: string): Promise<boolean> {
+  try {
+    return await asPoll(() => agentFreeForScheduledRun(chat));
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Starts the run's chat, or leaves it waiting while the agent is busy. A
  * run that waited 30 minutes fails as "Busy", checked before each try, so
  * one woken from sleep never starts that late.
@@ -209,6 +234,26 @@ async function attemptStart(run: HeldRun, now: number) {
   if (busyWaitOver(run.claimedAt, now)) {
     await finish(run, { outcome: "failed", reason: BUSY_REASON });
     return;
+  }
+  // The desktop app the claim read is captured right before the try the
+  // local API would admit, so the agent reads the window as it is when its
+  // turn starts. Capturing brings the app's window up, so while the agent
+  // is busy a try captures nothing and waits for the next tick. The API
+  // refuses the start when the task reads another app since, and a start
+  // that finds the agent busy again after all captures again next time.
+  const { capture } = run.task;
+  let image: TimesheetChatImage | undefined;
+  if (capture) {
+    if (!(await agentFree(run.chatId))) return;
+    const captured = await captureTaskWindow(capture).catch(() => ({
+      failed: `Couldn't read ${captureLabel(capture)}'s window`,
+    }));
+    if ("failed" in captured) {
+      // No chat starts: the row and the notice say why.
+      await finish(run, { outcome: "failed", reason: note(captured.failed) });
+      return;
+    }
+    image = captured.image;
   }
   try {
     await startScheduledChat({
@@ -230,7 +275,9 @@ async function attemptStart(run: HeldRun, now: number) {
         occurrence: run.occurrence,
         kind: run.kind,
         ...(run.kind === "scheduled" ? { activeFrom: run.activeFrom } : {}),
+        ...(capture ? { capture } : {}),
       },
+      ...(image ? { images: [image] } : {}),
     });
     run.going = true;
     follow(run);
@@ -417,11 +464,17 @@ export async function tickScheduledTasks(now = Date.now()) {
     // A task removed while its run waited, or whose run another window
     // ended, starts nothing; one turned off ends the run as stopped.
     const current = tasks.find((task) => task.id === run.task.id);
-    const verdict = waitingRunVerdict(run, current);
+    const verdict = waitingRunVerdict(
+      { ...run, capture: run.task.capture },
+      current,
+    );
     if (verdict === "drop") {
       held.delete(run.task.id);
     } else if (verdict === "stop") {
       await finish(run, { outcome: "stopped" });
+    } else if (verdict === "changed") {
+      // Not captured with the settings the user replaced.
+      await finish(run, { outcome: "stopped", reason: CHANGED_REASON });
     } else {
       await attemptStart(run, now);
     }

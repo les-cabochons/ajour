@@ -78,6 +78,12 @@ export interface ConversationInput {
   /** The provider's ID of an earlier conversation to continue. */
   resume?: string;
   /**
+   * Playwright MCP, for a chat a scheduled task with "Use the browser" on
+   * started (#1025): the adapter adds it beside Ajour's server and allows
+   * its tools. Absent: the conversation has no browser.
+   */
+  playwright?: StdioServerSpec;
+  /**
    * A folder the CLI may read with its own read-only file tools, and never
    * change: the worktree of the user's clone at the pull request's head
    * (#795). Only for an adapter whose `readsFiles` is true.

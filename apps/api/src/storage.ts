@@ -46,7 +46,7 @@ import type {
 } from "../../../packages/shared/scheduled-tasks.ts";
 import type {
   ScheduledStart,
-  ScheduledStartRefusal,
+  ScheduledStartAdmission,
 } from "../../../packages/shared/agent-runs.ts";
 import {
   addScheduledTask,
@@ -2376,23 +2376,23 @@ export class AppApiStorage {
   async admitScheduledStart(
     start: ScheduledStart,
     message: string,
-  ): Promise<ScheduledStartRefusal | undefined> {
+  ): Promise<ScheduledStartAdmission> {
     await this.mutationQueue;
     const state = await this.readState();
-    if (!checkScheduledStart(state.scheduledTasks, start, message).refusal)
-      return;
-    return this.mutate((current) => {
+    const read = checkScheduledStart(state.scheduledTasks, start, message);
+    if (!read.refusal) return { browser: read.browser };
+    return this.mutate<ScheduledStartAdmission>((current) => {
       const checked = checkScheduledStart(
         current.scheduledTasks,
         start,
         message,
       );
-      return {
-        nextState: checked.refusal
-          ? { ...current, scheduledTasks: checked.tasks }
-          : current,
-        result: checked.refusal,
-      };
+      return checked.refusal
+        ? {
+            nextState: { ...current, scheduledTasks: checked.tasks },
+            result: { refusal: checked.refusal },
+          }
+        : { nextState: current, result: { browser: checked.browser } };
     });
   }
 

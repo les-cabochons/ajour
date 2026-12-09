@@ -152,6 +152,8 @@ async function startConversationApi(
     statePath?: string;
     /** Claude Code as an adapter that can't take a turn's images. */
     withoutImages?: boolean;
+    /** The browser mode in Settings > Agents; "my-chrome" by default. */
+    browserMode?: "my-chrome" | "ajour-chrome";
   } = {},
 ) {
   const root = await mkdtemp(path.join(os.tmpdir(), "ajour-conversation-"));
@@ -184,6 +186,7 @@ async function startConversationApi(
       fakeCodexAdapter(report, () => mcpUrl, conversation),
       fakeOpencodeAdapter(report, () => mcpUrl, conversation),
     ],
+    agentChromeInstalled: async () => true,
     ...(options.idleMs ? { agentConversationIdleMs: options.idleMs } : {}),
     agentInterruptGraceMs: options.interruptGraceMs ?? 5000,
     ...(options.stallMs ? { agentTurnStallMs: options.stallMs } : {}),
@@ -194,7 +197,7 @@ async function startConversationApi(
   mcpUrl = `${api.baseUrl}/mcp/ajour`;
   await apiRequest(api.baseUrl, "/api/agents/settings", {
     cli: options.cli ?? "claude-code",
-    browserMode: "my-chrome",
+    browserMode: options.browserMode ?? "my-chrome",
   });
   // The user allowed the repository's pull requests with this agent.
   expect(
@@ -2321,14 +2324,21 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
     };
 
     /** A task with a run claimed, as its window would, and that run's start. */
-    async function claimed(kind: "scheduled" | "now" = "scheduled") {
+    async function claimed(
+      kind: "scheduled" | "now" = "scheduled",
+      extra: Record<string, unknown> = {},
+    ) {
       const api = await startConversationApi(({ index }) => [
         { session: `s-${index}` },
         ...answer(`Answer ${index}`),
         { readTurn: true },
       ]);
-      const task = (await apiRequest(api.baseUrl, "/api/scheduled-tasks", TASK))
-        .body;
+      const task = (
+        await apiRequest(api.baseUrl, "/api/scheduled-tasks", {
+          ...TASK,
+          ...extra,
+        })
+      ).body;
       const occurrence = new Date(Date.now() - 60_000).toISOString();
       const claim = await apiRequest(
         api.baseUrl,
@@ -2344,7 +2354,7 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       expect(claim.status).toBe(200);
       const edit = (body: Record<string, unknown>) =>
         apiRequest(api.baseUrl, `/api/scheduled-tasks/${task.id}`, body);
-      const start = () =>
+      const start = (scheduled: Record<string, unknown> = {}) =>
         api.chat("scheduled-1", {
           whenIdle: true,
           message: TASK.prompt,
@@ -2353,6 +2363,7 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
             occurrence,
             kind,
             ...(kind === "scheduled" ? { activeFrom: task.activeFrom } : {}),
+            ...scheduled,
           },
         });
       const lastRun = async () =>
@@ -2426,6 +2437,37 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       }
     });
 
+    it("refuses for good a start whose desktop app changed after its claim, and takes one that captured what its claim read (#1025)", async () => {
+      const capture = { window: "Calendar", app: "Outlook" };
+      for (const change of [
+        { capture: { window: "Inbox", app: "Outlook" } },
+        { capture: null },
+      ]) {
+        const { api, edit, start, lastRun } = await claimed("now", {
+          capture,
+        });
+        await edit(change);
+
+        const refused = await start({ capture });
+
+        expect(refused.status).toBe(409);
+        expect(refused.body.reason).toBe("changed");
+        expect(await lastRun()).toMatchObject({ outcome: "stopped" });
+        expect(await api.launches()).toHaveLength(0);
+      }
+      // A window that captured nothing for a task that reads an app.
+      const unread = await claimed("now", { capture });
+      expect((await unread.start()).body.reason).toBe("changed");
+
+      const { api, start } = await claimed("now", { capture });
+      const started = await start({ capture });
+      expect(started.status).toBe(201);
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === started.body.id && event.outcome === "done",
+      );
+    });
+
     it("takes Run now's start of a task that is off", async () => {
       const { api, edit, start } = await claimed("now");
       await edit({ enabled: false });
@@ -2438,6 +2480,226 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
         (event) => event.turnId === started.body.id && event.outcome === "done",
       );
     });
+
+    it(
+      "gives the chat Playwright MCP only while the task's record has Use the browser on, read again at each of the chat's turns (#1025)",
+      { timeout: 30_000 },
+      async () => {
+        const api = await startConversationApi(({ index }) => [
+          { session: `s-${index}` },
+          ...answer(`Answer ${index}`),
+          ...answer(`Again ${index}`),
+          { readTurn: true },
+        ]);
+        const run = async (browser: boolean, chat: string) => {
+          const task = (
+            await apiRequest(api.baseUrl, "/api/scheduled-tasks", {
+              ...TASK,
+              name: chat,
+              browser,
+            })
+          ).body;
+          expect(task.browser).toBe(browser);
+          const occurrence = new Date(Date.now() - 60_000).toISOString();
+          await apiRequest(
+            api.baseUrl,
+            `/api/scheduled-tasks/${task.id}/occurrences`,
+            { kind: "now", occurrence, outcome: "running", chat },
+          );
+          const started = await api.chat(chat, {
+            whenIdle: true,
+            message: TASK.prompt,
+            scheduled: { taskId: task.id, occurrence, kind: "now" },
+          });
+          expect(started.status).toBe(201);
+          await api.waitForTurnEvent(
+            "ended",
+            (event) => event.turnId === started.body.id,
+          );
+          return task as { id: string };
+        };
+        const usesBrowser = (launch: Launch) =>
+          launch.argv.includes("mcp__playwright");
+
+        const plain = await run(false, "plain-1");
+        const browsing = await run(true, "browser-1");
+        const next = async (chat: string) => {
+          const turn = await api.chat(chat, { continues: true });
+          expect(turn.status).toBe(201);
+          await api.waitForTurnEvent(
+            "ended",
+            (event) => event.turnId === turn.body.id,
+          );
+        };
+        const setBrowser = (id: string, browser: boolean) =>
+          apiRequest(api.baseUrl, `/api/scheduled-tasks/${id}`, { browser });
+        // The user's next message in that chat keeps it.
+        await next("browser-1");
+        // Each later turn reads the task's record again, never the window.
+        await setBrowser(browsing.id, false);
+        await next("browser-1");
+        await setBrowser(plain.id, true);
+        await next("plain-1");
+
+        const launches = await api.launches();
+        expect(launches.map(usesBrowser)).toEqual([false, true, false, true]);
+      },
+    );
+
+    /** A scheduled task with Use the browser on, run once in its chat. */
+    async function browserRun(
+      api: Awaited<ReturnType<typeof startConversationApi>>,
+      chat: string,
+    ) {
+      const task = (
+        await apiRequest(api.baseUrl, "/api/scheduled-tasks", {
+          ...TASK,
+          name: chat,
+          browser: true,
+        })
+      ).body;
+      const occurrence = new Date(Date.now() - 60_000).toISOString();
+      await apiRequest(
+        api.baseUrl,
+        `/api/scheduled-tasks/${task.id}/occurrences`,
+        { kind: "now", occurrence, outcome: "running", chat },
+      );
+      const started = await api.chat(chat, {
+        whenIdle: true,
+        message: TASK.prompt,
+        scheduled: { taskId: task.id, occurrence, kind: "now" },
+      });
+      expect(started.status).toBe(201);
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === started.body.id,
+      );
+      return started.body;
+    }
+
+    it(
+      "opens a new browser chat when the browser mode changed, instead of keeping the old mode (#1025)",
+      { timeout: 30_000 },
+      async () => {
+        const api = await startConversationApi(({ index }) => [
+          { session: `s-${index}` },
+          ...answer(`Answer ${index}`),
+          ...answer(`Again ${index}`),
+          { readTurn: true },
+        ]);
+        const first = await browserRun(api, "browser-1");
+        await apiRequest(api.baseUrl, "/api/agents/settings", {
+          browserMode: "ajour-chrome",
+        });
+        const next = (await api.chat("browser-1", { continues: true })).body;
+        await api.waitForTurnEvent(
+          "ended",
+          (event) => event.turnId === next.id,
+        );
+
+        expect(next.conversationId).not.toBe(first.conversationId);
+        expect(await api.launches()).toHaveLength(2);
+      },
+    );
+
+    it(
+      "closes a warm browser chat on Ajour's Chrome before a plugin run starts, which can't share its profile (#1025)",
+      { timeout: 30_000 },
+      async () => {
+        const api = await startConversationApi(
+          ({ index }) => [
+            { session: `s-${index}` },
+            ...answer(`Answer ${index}`),
+            { readTurn: true },
+          ],
+          {
+            browserMode: "ajour-chrome",
+            timesheet: [{ wait: 200 }, { exit: 0 }],
+          },
+        );
+        await apiRequest(api.baseUrl, "/api/mcp/settings", { enabled: true });
+        const chat = await browserRun(api, "browser-1");
+        expect(
+          api
+            .turnEvents()
+            .some((event) => event.type === "conversation-closed"),
+        ).toBe(false);
+
+        expect((await api.startTimesheetTask()).status).toBe(201);
+
+        expect(
+          api
+            .turnEvents()
+            .find((event) => event.type === "conversation-closed"),
+        ).toMatchObject({ conversationId: chat.conversationId });
+        await vi.waitFor(async () =>
+          expect(await api.launches()).toHaveLength(2),
+        );
+      },
+    );
+
+    it(
+      "ends a browser chat's process on Ajour's Chrome before a plugin run, keeping the turn that waits behind the run (#1025)",
+      { timeout: 30_000 },
+      async () => {
+        const api = await startConversationApi(
+          ({ index }) =>
+            index === 0
+              ? [
+                  { session: "s-0" },
+                  ...answer("Answer 0"),
+                  { readTurn: true },
+                  { wait: 1500 },
+                  { stream: ["Busy 0"] },
+                  { result: true },
+                  { readTurn: true },
+                ]
+              : [
+                  { session: `s-${index}` },
+                  ...answer(`Then ${index}`),
+                  { readTurn: true },
+                ],
+          {
+            browserMode: "ajour-chrome",
+            timesheet: [{ wait: 200 }, { exit: 0 }],
+          },
+        );
+        await apiRequest(api.baseUrl, "/api/mcp/settings", { enabled: true });
+        const chat = await browserRun(api, "browser-1");
+        const busy = (await api.chat("browser-1", { continues: true })).body;
+        await api.waitForTurnEvent(
+          "started",
+          (event) => event.turnId === busy.id,
+        );
+        // The run waits for the slot first, then the user's next message.
+        const run = api.startTimesheetTask();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        const next = (
+          await api.chat("browser-1", { continues: true, message: "Then" })
+        ).body;
+        expect(next.state).toBe("waiting");
+
+        expect((await run).status).toBe(201);
+        await vi.waitFor(async () =>
+          expect(await api.launches()).toHaveLength(2),
+        );
+        expect(
+          await api.waitForTurnEvent(
+            "ended",
+            (event) => event.turnId === next.id,
+          ),
+        ).toMatchObject({ outcome: "done" });
+
+        expect(next.conversationId).toBe(chat.conversationId);
+        expect(
+          api
+            .turnEvents()
+            .some((event) => event.type === "conversation-closed"),
+        ).toBe(false);
+        // The next turn went to a new process, after the run's.
+        expect(await api.launches()).toHaveLength(3);
+      },
+    );
 
     it("keeps a busy answer retryable, then refuses it for good once the task was turned off", async () => {
       const api = await startConversationApi(({ index }) => [
@@ -2509,6 +2771,32 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       expect(await going("chat-2")).toBe(false);
       await api.waitForTurnEvent("ended", (event) => event.turnId === turn.id);
       expect(await going("chat-1")).toBe(false);
+    },
+  );
+
+  it(
+    "says whether the agent is free for a scheduled run's start, as its admission would (#1025)",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(({ index }) => [
+        { session: `s-${index}` },
+        { wait: 1500 },
+        ...answer(`Answer ${index}`),
+        { readTurn: true },
+      ]);
+      const free = async (chat: string) =>
+        (await apiRequest(api.baseUrl, `/api/agent-chats/${chat}/turn`)).body
+          .free;
+
+      expect(await free("scheduled-1")).toBe(true);
+      const turn = (await api.chat("chat-1")).body;
+      // Busy for any chat while another chat's turn goes.
+      expect(await free("scheduled-1")).toBe(false);
+      expect((await api.chat("scheduled-1", { whenIdle: true })).status).toBe(
+        409,
+      );
+      await api.waitForTurnEvent("ended", (event) => event.turnId === turn.id);
+      expect(await free("scheduled-1")).toBe(true);
     },
   );
 

@@ -1,5 +1,7 @@
 import type { DeckClone, DeckCloneSource } from "@ajour/shared/deck";
 import type { RepositoryFolder } from "@ajour/shared/repository-folders";
+import type { ScheduledTaskCapture } from "@ajour/shared/scheduled-tasks";
+import type { SystemNotice } from "@/domain/agents/scheduled-tasks";
 import type {
   CatalogPluginDownloadResponse,
   PluginInstallResponse,
@@ -671,6 +673,39 @@ declare global {
         callback: (events: LoggedEvent[]) => void,
         trace?: TraceCarrier,
       ) => Promise<() => void>;
+      /**
+       * The open windows a scheduled task can read (#1025): their titles
+       * and app icons, as data URLs, never their content.
+       */
+      listCaptureWindows?: (
+        trace?: TraceCarrier,
+      ) => Promise<{ title: string; icon?: string }[]>;
+      /**
+       * The system's file dialog to pick the app a scheduled task starts
+       * when its window isn't open. Null when cancelled.
+       */
+      chooseCaptureApp?: (trace?: TraceCarrier) => Promise<string | null>;
+      /**
+       * Brings up the window and captures it only, never the screen, as a
+       * PNG data URL; `failed` says why it couldn't, such as "Your screen
+       * was locked".
+       */
+      captureWindow?: (
+        request: ScheduledTaskCapture,
+        trace?: TraceCarrier,
+      ) => Promise<{ image: string } | { failed: string }>;
+      /**
+       * Shows a system notification of how a scheduled run went (#1026).
+       * False when the system has none.
+       */
+      showNotice?: (
+        notice: SystemNotice,
+        trace?: TraceCarrier,
+      ) => Promise<boolean>;
+      /** Runs `callback` with the chat of each notice the user clicked. */
+      onNoticeClicked?: (
+        callback: (notice: { chatId: string }) => void,
+      ) => () => void;
       /**
        * Sends a batch of the renderer's wide events to the local log file,
        * one way: it never waits for main (#440).

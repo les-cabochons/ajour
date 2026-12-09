@@ -150,13 +150,19 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
     "The settings sent were outside what's allowed, so nothing changed.",
   invalid_signature:
     "The download's signature didn't check out, so it wasn't used.",
+  launch_failed:
+    "The app a scheduled task reads couldn't start from the path the user picked.",
   launch_flag:
     "Plugins are off because Ajour was started with a flag that turns them off.",
+  launch_refused:
+    "A scheduled task asked to start an app the user didn't pick on this computer, so nothing started.",
   listen_error: "The local API couldn't start listening for connections.",
   load_cancelled: "Loading the window was cancelled.",
   load_failed: "The page failed to load.",
   local_only_target:
     "The task to merge into exists only in Ajour, not in the project source.",
+  locked:
+    "The screen was locked, so the scheduled task's window wasn't captured.",
   locked_week:
     "The change touches a submitted week, which stays locked, so nothing was written.",
   lossy_not_allowed:
@@ -333,6 +339,10 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
     "Plugins are off because this operating system can't sandbox them.",
   unsupported_platform:
     "The ajour command isn't available for this computer's platform.",
+  unsupported_system:
+    "This system can't show whether the screen is locked, so a desktop app isn't read.",
+  unverified:
+    "Ajour couldn't tell whether the screen was locked, or which app owned a window, so the scheduled task's window wasn't captured.",
   update_cancelled: "Installing the update was cancelled during the quit.",
   url_not_allowed: "That address isn't one Ajour allows here.",
   user_denied: "You said no when asked whether the command may run.",

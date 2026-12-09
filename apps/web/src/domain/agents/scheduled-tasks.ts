@@ -1,9 +1,12 @@
 import {
+  SCHEDULED_CAPTURE_MATCH_MAX,
   SCHEDULED_RUN_NOTE_MAX,
+  sameScheduledCapture,
   scheduledTaskTimeSchema,
   type ScheduledRun,
   type ScheduledRunEnding,
   type ScheduledTask,
+  type ScheduledTaskCapture,
 } from "@ajour/shared/scheduled-tasks";
 import { chatGoing, type TimesheetChat } from "./timesheet-chat";
 
@@ -81,6 +84,11 @@ export const DAILY_COMMITS_STARTER = {
 export const SKIPPED_CLOSED_REASON = "Ajour was closed";
 /** Why a run that waited 30 minutes for the agent failed. */
 export const BUSY_REASON = "Busy";
+/**
+ * Why a waiting run stopped when what it reads changed since its claim, as
+ * the local API says it of a changed prompt.
+ */
+export const CHANGED_REASON = "Changed before it started";
 
 const DAY_MS = 86_400_000;
 
@@ -241,12 +249,18 @@ export function scheduledTaskDecision(
  * What a window does with a run it holds that still waits for the agent,
  * given the task as the local API lists it now: `drop` it when the task is
  * gone or another window ended or replaced the run (nothing to record),
- * `stop` it when the task was turned off meanwhile, else `start` it.
+ * `stop` it when the task was turned off meanwhile, `changed` when the
+ * desktop app it reads changed since the claim (#1025), so nothing is
+ * captured with settings the user replaced, else `start` it.
  */
 export function waitingRunVerdict(
-  run: { occurrence: string; kind?: "scheduled" | "now" },
-  current: Pick<ScheduledTask, "enabled" | "lastRun"> | undefined,
-): "start" | "stop" | "drop" {
+  run: {
+    occurrence: string;
+    kind?: "scheduled" | "now";
+    capture?: ScheduledTaskCapture;
+  },
+  current: Pick<ScheduledTask, "enabled" | "lastRun" | "capture"> | undefined,
+): "start" | "stop" | "changed" | "drop" {
   const last = current?.lastRun;
   if (
     !current ||
@@ -256,7 +270,10 @@ export function waitingRunVerdict(
     return "drop";
   }
   // Run now runs a task that is off.
-  return current.enabled || run.kind === "now" ? "start" : "stop";
+  if (!current.enabled && run.kind !== "now") return "stop";
+  return sameScheduledCapture(run.capture, current.capture)
+    ? "start"
+    : "changed";
 }
 
 /**
@@ -385,6 +402,83 @@ export function scheduledRunEnding(
     chat: chat.id,
     ...(written > 0
       ? { summary: written === 1 ? "1 entry" : `${written} entries` }
+      : {}),
+  };
+}
+
+/**
+ * How a scheduled run ended, as the window shows it and asks the desktop
+ * app to show it as a system notification while hidden (#1026). Main's
+ * `parseNoticeRequest` (`apps/desktop/electron/system-notices.cjs`) checks
+ * the same fields.
+ */
+export interface SystemNotice {
+  title: string;
+  /** A line under the title, such as a failure's reason. */
+  body?: string;
+  /** The run's chat, which a click opens. */
+  chatId?: string;
+  outcome: ScheduledRunEnding["outcome"];
+}
+
+/**
+ * The notice of how a run ended (#1026): "Daily commits added 6 entries",
+ * "Daily commits failed" with its reason under it, "Daily commits stopped".
+ * A skipped time has none.
+ */
+export function scheduledRunNotice(
+  name: string,
+  ending: ScheduledRunEnding,
+): SystemNotice {
+  const chat = ending.chat ? { chatId: ending.chat } : {};
+  switch (ending.outcome) {
+    case "done":
+      return {
+        title: ending.summary
+          ? `${name} added ${ending.summary}`
+          : `${name} is done`,
+        ...chat,
+        outcome: "done",
+      };
+    case "failed":
+      return {
+        title: `${name} failed`,
+        ...(ending.reason ? { body: ending.reason } : {}),
+        ...chat,
+        outcome: "failed",
+      };
+    case "stopped":
+      return { title: `${name} stopped`, ...chat, outcome: "stopped" };
+  }
+}
+
+/** What a run that reads a desktop app names it by: its app, else its window. */
+export function captureLabel(capture: ScheduledTaskCapture): string {
+  return capture.app ?? capture.window;
+}
+
+/**
+ * The match a window picked in the dialog suggests: its title's first part
+ * as the window's words, and its last as the app, when the title has
+ * several, such as "Calendar - alex@acme.com - Outlook". The user can edit
+ * both.
+ */
+export function captureMatchOf(
+  title: string,
+): Pick<ScheduledTaskCapture, "window" | "app"> {
+  const parts = title
+    .split(/\s+[-–—|]\s+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const first = (parts[0] ?? title.trim()).slice(
+    0,
+    SCHEDULED_CAPTURE_MATCH_MAX,
+  );
+  const last = parts.length > 1 ? parts.at(-1) : undefined;
+  return {
+    window: first,
+    ...(last && last !== first
+      ? { app: last.slice(0, SCHEDULED_CAPTURE_MATCH_MAX) }
       : {}),
   };
 }

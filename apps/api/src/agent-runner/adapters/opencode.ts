@@ -5,6 +5,7 @@ import type {
   ConversationCodec,
   ConversationEvent,
   RunnerEvent,
+  StdioServerSpec,
   TurnImage,
 } from "../adapter.ts";
 
@@ -60,6 +61,15 @@ function ajourServer(url: string) {
     url,
     oauth: false,
     headers: { Authorization: "Bearer {env:AJOUR_MCP_TOKEN}" },
+  };
+}
+
+/** Playwright MCP as a local server OpenCode starts. */
+function playwrightServer(playwright: StdioServerSpec) {
+  return {
+    type: "local",
+    command: [playwright.command, ...playwright.args],
+    environment: playwright.env,
   };
 }
 
@@ -138,7 +148,13 @@ const opencodeConversation: ConversationAdapter = {
       env: isolatedEnv(input.baseEnv, input.workDirectory, input.token),
       files: {
         "opencode.json": configFile(
-          { ajour: ajourServer(input.ajourMcpUrl) },
+          {
+            ajour: ajourServer(input.ajourMcpUrl),
+            // A scheduled task's chat with "Use the browser" on (#1025).
+            ...(input.playwright
+              ? { playwright: playwrightServer(input.playwright) }
+              : {}),
+          },
           {
             default_agent: "ajour",
             ...(input.model ? { model: input.model } : {}),
@@ -484,11 +500,7 @@ export const opencodeAdapter: AgentCliAdapter = {
       files: {
         "opencode.json": configFile({
           ajour: ajourServer(input.ajourMcpUrl),
-          playwright: {
-            type: "local",
-            command: [input.playwright.command, ...input.playwright.args],
-            environment: input.playwright.env,
-          },
+          playwright: playwrightServer(input.playwright),
         }),
         "prompt.md": input.prompt,
       },

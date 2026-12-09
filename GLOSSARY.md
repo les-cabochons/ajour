@@ -535,6 +535,10 @@ _Avoid_: Job, execution
 One time a scheduled task is due: the task's time on one of its days. A scheduled run claims an occurrence, and the local API records each once.
 _Avoid_: Tick, trigger
 
+**Window capture**:
+The image of one desktop app's window a scheduled run takes before its chat starts, for its agent to read, as the first message's image. Ajour brings the window up and captures it; the agent never clicks or types in the app, and Ajour never captures the screen. See ADR 0031.
+_Avoid_: Screenshot of the screen, screen capture, screen reading
+
 **Agent indicator**:
 The corner control that shows whether agents are idle, active, waiting for the user, failed or in error.
 

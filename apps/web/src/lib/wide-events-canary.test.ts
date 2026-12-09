@@ -1181,7 +1181,7 @@ describe("the privacy canary", () => {
     expectNoLeak();
   });
 
-  it("keeps a scheduled task's name, prompt, summary and reasons out of every event (#1021)", async () => {
+  it("keeps a scheduled task's name, prompt, desktop app, summary and reasons out of every event (#1021, #1025)", async () => {
     const from = mark();
     const { appApi } = app;
     const task = await appApi.addScheduledTask({
@@ -1190,10 +1190,17 @@ describe("the privacy canary", () => {
       time: "18:00",
       days: [1, 2, 3, 4, 5],
       timeZone: "America/Montreal",
+      browser: true,
+      capture: {
+        window: `Window ${MARKER}`,
+        app: `App ${MARKER}`,
+        launch: `/Applications/${MARKER}.app`,
+      },
     });
     await appApi.updateScheduledTask(task.id, {
       name: `Renamed ${MARKER}`,
       prompt: `Changed ${MARKER}`,
+      capture: { window: `Other window ${MARKER}` },
     });
     // A skipped time with a reason, then a run that ends with a summary.
     await appApi.claimScheduledRun(task.id, {
