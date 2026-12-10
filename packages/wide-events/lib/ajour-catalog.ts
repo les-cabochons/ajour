@@ -1070,6 +1070,8 @@ export const catalog = defineCatalog({
         "unverified",
         /** The keys to press aren't ones main presses (#1046). */
         "invalid_keys",
+        /** The window never came in front, within 2 s, to press its keys (#1061). */
+        "not_in_front",
         /** The window wasn't in front right before a press, or right after it on Windows. */
         "focus_lost",
         /** macOS: no Accessibility access. */
@@ -1095,6 +1097,7 @@ export const catalog = defineCatalog({
             | "locked"
             | "unverified"
             | "not_found"
+            | "not_in_front"
             | "focus_lost"
             | "no_permission"
             | "keys_failed"

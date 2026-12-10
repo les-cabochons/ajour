@@ -167,6 +167,29 @@ const dialogFocused = (dialog: HTMLElement) =>
     ).toBe(true),
   );
 
+/**
+ * Presses one key in a keys field (#1061): `code` is where it is on the
+ * keyboard. Answers whether the browser kept its own job for it.
+ */
+const press = (
+  field: HTMLElement,
+  code: string,
+  modifiers: {
+    ctrl?: boolean;
+    alt?: boolean;
+    shift?: boolean;
+    meta?: boolean;
+  } = {},
+) =>
+  fireEvent.keyDown(field, {
+    code,
+    key: code,
+    ctrlKey: modifiers.ctrl ?? false,
+    altKey: modifiers.alt ?? false,
+    shiftKey: modifiers.shift ?? false,
+    metaKey: modifiers.meta ?? false,
+  });
+
 const rows = () =>
   within(screen.getByRole("list", { name: "Scheduled tasks" })).getAllByRole(
     "listitem",
@@ -669,7 +692,7 @@ describe("what a run reads (#1025)", () => {
     );
   });
 
-  it("presses keys in the app's window first: read and saved in one form, and a press it can't read is a field error (#1046)", async () => {
+  it("records the keys to press first as the user presses them, and a press it can't make is a field error (#1046, #1061)", async () => {
     window.ajourDesktop = {
       captureWindow: vi.fn(),
       runtime: { platform: "win32" },
@@ -691,20 +714,39 @@ describe("what a run reads (#1025)", () => {
     expect(
       textOf(document.getElementById(keys.getAttribute("aria-describedby")!)),
     ).toBe(
-      "Ajour presses these in the app's window before reading it, such as Ctrl+2 for Outlook's calendar.",
+      "Press up to 5 keys Ajour presses in the app's window before reading it, such as Ctrl+2 for Outlook's calendar. Backspace removes the last, Delete clears them.",
     );
 
+    // Typing never lands: each key pressed is recorded, by where it is on
+    // the keyboard, so Shift+2 is never "@". Backspace removes the last.
+    fireEvent.change(keys, { target: { value: "hello" } });
+    expect(keys.value).toBe("Ctrl+2");
+    press(keys, "Digit3", { ctrl: true });
+    press(keys, "Digit2", { shift: true });
+    expect(keys.value).toBe("Ctrl+2, Ctrl+3, Shift+2");
+    press(keys, "Backspace");
+    expect(keys.value).toBe("Ctrl+2, Ctrl+3");
+    // A modifier alone adds nothing; at most 5 presses are kept.
+    press(keys, "ControlLeft", { ctrl: true });
+    for (const code of ["KeyA", "KeyB", "KeyC", "KeyD"]) press(keys, code);
+    expect(keys.value).toBe("Ctrl+2, Ctrl+3, A, B, C");
+    // Delete clears them.
+    press(keys, "Delete");
+    expect(keys.value).toBe("");
+
     const save = within(dialog).getByRole("button", { name: "Save" });
-    for (const [typed, message] of [
-      ["ctrl+3, enter", "Ajour never presses Enter, Delete or Backspace."],
-      ["Cmd+2", "Cmd is a macOS key: use Ctrl."],
+    for (const [pressed, message] of [
       [
-        "Ctrl+Q+W",
-        `Ajour can't press "Ctrl+Q+W". Press a letter, a digit, F1–F12, an arrow, Home, End, Page Up, Page Down, Tab or Escape, with Ctrl, Alt or Shift.`,
+        () => press(keys, "Digit2", { meta: true }),
+        "Cmd is a macOS key: use Ctrl.",
       ],
-      ["1 2 3 4 5 6", "At most 5 presses."],
+      [
+        () => press(keys, "Space", { ctrl: true }),
+        `Ajour can't press "Ctrl+Space". Press a letter, a digit, F1–F12, an arrow, Home, End, Page Up, Page Down, Tab or Escape, with Ctrl, Alt or Shift.`,
+      ],
     ] as const) {
-      fireEvent.change(keys, { target: { value: typed } });
+      press(keys, "Delete");
+      pressed();
       fireEvent.click(save);
       await waitFor(() =>
         expect(keys.getAttribute("aria-invalid")).toBe("true"),
@@ -717,19 +759,25 @@ describe("what a run reads (#1025)", () => {
     }
     expect(api.updateScheduledTask).not.toHaveBeenCalled();
 
-    fireEvent.change(keys, { target: { value: "ctrl + 3  tab" } });
+    // Tab and Shift+Tab keep moving between fields; Ctrl+Tab is recorded.
+    press(keys, "Delete");
+    press(keys, "Digit3", { ctrl: true });
+    expect(press(keys, "Tab")).toBe(true);
+    expect(press(keys, "Tab", { shift: true })).toBe(true);
+    expect(press(keys, "Tab", { ctrl: true })).toBe(false);
+    expect(keys.value).toBe("Ctrl+3, Ctrl+Tab");
     fireEvent.click(save);
     await waitFor(() =>
       expect(api.updateScheduledTask).toHaveBeenCalledWith(
         "daily",
         expect.objectContaining({
-          capture: { ...capture, keys: ["Ctrl+3", "Tab"] },
+          capture: { ...capture, keys: ["Ctrl+3", "Ctrl+Tab"] },
         }),
       ),
     );
   });
 
-  it("presses keys after reading the window, under the first keys, with the same checks (#1046)", async () => {
+  it("records the keys to press after under the first keys, with the same checks, and Escape keeps the dialog open (#1046, #1061)", async () => {
     window.ajourDesktop = {
       captureWindow: vi.fn(),
       runtime: { platform: "win32" },
@@ -756,16 +804,18 @@ describe("what a run reads (#1025)", () => {
     expect(
       textOf(document.getElementById(after.getAttribute("aria-describedby")!)),
     ).toBe(
-      "Ajour presses these after reading the window, to put the app back, such as Ctrl+1 for Outlook's Mail.",
+      "Press up to 5 keys Ajour presses after reading the window, to put the app back, such as Ctrl+1 for Outlook's Mail. Backspace removes the last, Delete clears them.",
     );
 
     const save = within(dialog).getByRole("button", { name: "Save" });
-    for (const [typed, message] of [
-      ["ctrl+1 backspace", "Ajour never presses Enter, Delete or Backspace."],
-      ["Cmd+1", "Cmd is a macOS key: use Ctrl."],
-      ["1 2 3 4 5 6", "At most 5 presses."],
+    for (const [pressed, message] of [
+      [
+        () => press(after, "Digit1", { meta: true }),
+        "Cmd is a macOS key: use Ctrl.",
+      ],
     ] as const) {
-      fireEvent.change(after, { target: { value: typed } });
+      press(after, "Delete");
+      pressed();
       fireEvent.click(save);
       await waitFor(() =>
         expect(after.getAttribute("aria-invalid")).toBe("true"),
@@ -779,7 +829,14 @@ describe("what a run reads (#1025)", () => {
     }
     expect(api.updateScheduledTask).not.toHaveBeenCalled();
 
-    fireEvent.change(after, { target: { value: "ctrl + 1, escape" } });
+    press(after, "Delete");
+    press(after, "Digit1", { ctrl: true });
+    // Escape is a key to press: recorded, and the dialog stays open.
+    press(after, "Escape");
+    expect(after.value).toBe("Ctrl+1, Escape");
+    expect(screen.getByRole("dialog", { name: "Edit scheduled task" })).toBe(
+      dialog,
+    );
     fireEvent.click(save);
     await waitFor(() =>
       expect(api.updateScheduledTask).toHaveBeenCalledWith(
@@ -805,7 +862,8 @@ describe("what a run reads (#1025)", () => {
       name: "Edit scheduled task",
     });
     const after = within(dialog).getByLabelText("Keys to press after");
-    fireEvent.change(after, { target: { value: "Escape" } });
+    press(after, "Delete");
+    press(after, "Escape");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(api.updateScheduledTask).toHaveBeenLastCalledWith(
@@ -837,7 +895,7 @@ describe("what a run reads (#1025)", () => {
         .value,
     ).toBe("");
 
-    fireEvent.change(keys, { target: { value: " " } });
+    press(keys, "Delete");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(api.updateScheduledTask).toHaveBeenCalledWith(

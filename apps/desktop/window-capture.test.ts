@@ -841,13 +841,32 @@ describe("the keys a task presses first (#1046)", () => {
       pressed: '{"result":"focus_lost","pressed":1}',
     });
     const failure = await capture
-      .capture({ window: "Calendar", keys: ["Ctrl+2", "Tab"] })
+      .capture({ window: "Calendar", app: "Outlook", keys: ["Ctrl+2", "Tab"] })
       .catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(WindowCaptureError);
     expect(failure).toMatchObject({
       reason: "focus_lost",
-      message: "The app's window lost focus",
+      message:
+        "Another window came in front while Ajour pressed the keys in Outlook",
       keys: 1,
+    });
+    expect(steps.slice(steps.indexOf("keys"))).toEqual(["keys"]);
+  });
+
+  it("fails the run, saying so, when the window never came in front to press its keys (#1061)", async () => {
+    const { capture, steps } = harness({
+      script: outlook,
+      windows: outlookWindow,
+      pressed: '{"result":"not_in_front","pressed":0}',
+    });
+    const failure = await capture
+      .capture({ window: "Calendar", app: "Outlook", keys: ["Ctrl+2"] })
+      .catch((error: unknown) => error);
+    expect(failure).toMatchObject({
+      reason: "not_in_front",
+      message:
+        "Ajour couldn't bring Outlook's window in front to press its keys",
+      keys: 0,
     });
     expect(steps.slice(steps.indexOf("keys"))).toEqual(["keys"]);
   });
@@ -1737,7 +1756,7 @@ describe("the macOS script delivers the keys to the window's app only (#1046)", 
     expect(world.posted.every((one) => one.pid === 77)).toBe(true);
   });
 
-  it("presses nothing when the window isn't on top, or its app isn't the frontmost", () => {
+  it("presses nothing, and answers not_in_front, when the window never comes on top or its app never becomes the frontmost (#1061)", () => {
     for (const world of [
       // Ajour's window is over Outlook's, in Outlook's app.
       { windows: [ajourOnTop, outlookOnTop], frontPid: 77 },
@@ -1748,8 +1767,9 @@ describe("the macOS script delivers the keys to the window's app only (#1046)", 
         presses: macKeyPresses(["Cmd+2"]),
         ...world,
       });
-      expect(after.activated).toEqual([77]);
-      expect(answer).toEqual({ result: "focus_lost", pressed: 0 });
+      // Activated again every 100 ms for 2 s.
+      expect(after.activated).toEqual(Array.from({ length: 20 }, () => 77));
+      expect(answer).toEqual({ result: "not_in_front", pressed: 0 });
       expect(after.posted).toEqual([]);
     }
   });
@@ -1813,6 +1833,7 @@ describe.runIf(process.platform === "win32")(
     const runWindows = ({
       keys,
       answers = [],
+      frontFrom = 1,
       frontFor = 999,
       throwOn = [],
       raise = true,
@@ -1820,6 +1841,8 @@ describe.runIf(process.platform === "win32")(
       keys: string;
       raise?: boolean;
       answers?: number[];
+      /** The first call of `Front` that answers the window. */
+      frontFrom?: number;
       frontFor?: number;
       throwOn?: number[];
     }) => {
@@ -1832,7 +1855,11 @@ $global:answers = @(${answers.join(",")})
 $global:throwOn = @(${throwOn.join(",")})
 [AjourKeys]::Front = {
   $global:fronts += 1
-  if ($global:fronts -le ${frontFor}) { $global:form.Handle } else { [IntPtr]::Zero }
+  if ($global:fronts -ge ${frontFrom} -and $global:fronts -le ${frontFor}) { $global:form.Handle } else { [IntPtr]::Zero }
+}
+[AjourKeys]::Raise = {
+  param($window)
+  [Console]::Out.WriteLine('send raise')
 }
 [AjourKeys]::Send = {
   param($inputs)
@@ -1948,6 +1975,29 @@ $global:throwOn = @(${throwOn.join(",")})
           answer: { result: "pressed", pressed: 1 },
           failed: false,
         });
+      },
+    );
+
+    it(
+      "brings the window in front, trying again until it comes, then presses (#1061)",
+      { timeout: 120_000 },
+      async () => {
+        // In front after the third raise.
+        expect(await runWindows({ keys: "17,50", frontFrom: 4 })).toEqual({
+          sends: ["raise", "raise", "raise", "17d 50d 50u 17u"],
+          answer: { result: "pressed", pressed: 1 },
+          failed: false,
+        });
+      },
+    );
+
+    it(
+      "presses nothing and answers not_in_front when the window never comes in front within 2 s (#1061)",
+      { timeout: 120_000 },
+      async () => {
+        const run = await runWindows({ keys: "17,50", frontFor: 0 });
+        expect(run.sends).toEqual(Array.from({ length: 20 }, () => "raise"));
+        expect(run.answer).toEqual({ result: "not_in_front", pressed: 0 });
       },
     );
 

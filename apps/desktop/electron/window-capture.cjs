@@ -46,7 +46,7 @@ const KEY_PRESS =
   /^(Ctrl\+)?(Alt\+)?(Shift\+)?(Cmd\+)?([A-Z0-9]|F[1-9]|F1[0-2]|Up|Down|Left|Right|Home|End|PageUp|PageDown|Tab|Escape)$/;
 
 /**
- * @typedef {"locked" | "not_found" | "launch_refused" | "launch_failed" | "unsupported_system" | "unverified" | "invalid_keys" | "focus_lost" | "no_permission" | "keys_failed"} WindowCaptureReason
+ * @typedef {"locked" | "not_found" | "launch_refused" | "launch_failed" | "unsupported_system" | "unverified" | "invalid_keys" | "not_in_front" | "focus_lost" | "no_permission" | "keys_failed"} WindowCaptureReason
  */
 
 /**
@@ -417,8 +417,10 @@ JSON.stringify(owners)
  * checked again against the keys allowed (never Enter, Delete or
  * Backspace): each press a list of virtual key codes, modifiers first,
  * presses apart by `;`. With `AJOUR_KEYS_RAISE` at 1 (the keys before a
- * capture, or after one with none before) it brings the window in front;
- * at 0 (the keys after a capture that pressed some first) it never does,
+ * capture, or after one with none before) it brings the window in front,
+ * raising it again every 100 ms until it is, for up to 2 s, since a window
+ * just restored can take longer than one try, and answers `not_in_front`
+ * with nothing pressed when it never comes; at 0 (the keys after a capture that pressed some first) it never does,
  * so a window the user moved to meanwhile keeps its focus and nothing is
  * pressed. It presses each with `AjourKeys.PressIn`, which checks that the
  * window is the one in front right before one `SendInput` call, and again
@@ -434,7 +436,8 @@ JSON.stringify(owners)
  * 0031). When Windows inserts only part of a press, or the call throws,
  * every key it pushed down and didn't let go is let go, modifiers included,
  * so none stays held.
- * It answers `{ result, pressed }`: `pressed`, `focus_lost`, `gone` when
+ * It answers `{ result, pressed }`: `pressed`, `not_in_front`,
+ * `focus_lost`, `gone` when
  * the window closed, or `failed` when Windows took fewer keys than sent.
  */
 const PRESS_KEYS_SCRIPT = `$ErrorActionPreference = 'Stop'
@@ -452,14 +455,34 @@ public static class AjourKeys {
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
   [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr window);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr processId);
   [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint from, uint to, bool attach);
   [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
   [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] inputs, int size);
-  // The window in front, and the call that inserts the keys. Only the tests
-  // replace them, to press nothing in a real app.
+  // The window in front, the call that inserts the keys, and the one that
+  // brings the window in front. Only the tests replace them, to press
+  // nothing in a real app and bring no window in front.
   public static Func<IntPtr> Front = () => GetForegroundWindow();
   public static Func<Input[], uint> Send = (inputs) => SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input)));
+  public static Action<IntPtr> Raise = (window) => RaiseNow(window);
+  // Restores the window when minimised and asks Windows to bring it in
+  // front. Windows lets a process do that only with the input of the window
+  // in front now, so the call runs attached to it.
+  static void RaiseNow(IntPtr window) {
+    IntPtr front = GetForegroundWindow();
+    uint frontThread = GetWindowThreadProcessId(front, IntPtr.Zero);
+    uint own = GetCurrentThreadId();
+    bool attached = frontThread != 0 && frontThread != own && AttachThreadInput(own, frontThread, true);
+    try {
+      if (IsIconic(window)) ShowWindow(window, 9);
+      BringWindowToTop(window);
+      SetForegroundWindow(window);
+    } finally {
+      if (attached) AttachThreadInput(own, frontThread, false);
+    }
+  }
   static Input KeyEvent(ushort code, bool up) {
     Input input = new Input();
     input.Type = 1;
@@ -523,14 +546,18 @@ if ($presses.Count -lt 1 -or $presses.Count -gt 5) { throw 'Not the keys to pres
 if (-not [AjourKeys]::IsWindow($handle)) { @{ result = 'gone'; pressed = 0 } | ConvertTo-Json -Compress; exit 0 }
 $front = [AjourKeys]::InFront()
 if ($front -ne $handle -and $env:AJOUR_KEYS_RAISE -eq '1') {
-  # Windows lets a process bring a window in front only with the input of
-  # the window in front now.
-  $frontThread = [AjourKeys]::GetWindowThreadProcessId($front, [IntPtr]::Zero)
-  $ownThread = [AjourKeys]::GetCurrentThreadId()
-  $attached = $frontThread -ne 0 -and $frontThread -ne $ownThread -and [AjourKeys]::AttachThreadInput($ownThread, $frontThread, $true)
-  [void][AjourKeys]::BringWindowToTop($handle)
-  [void][AjourKeys]::SetForegroundWindow($handle)
-  if ($attached) { [void][AjourKeys]::AttachThreadInput($ownThread, $frontThread, $false) }
+  # A window just restored can take a while to come in front, and Windows
+  # may refuse the first try: it is raised again until it is in front, for
+  # up to 2 s.
+  $tries = 0
+  while ($front -ne $handle -and $tries -lt 20) {
+    [AjourKeys]::Raise.Invoke($handle)
+    Start-Sleep -Milliseconds 100
+    $tries += 1
+    $front = [AjourKeys]::InFront()
+  }
+  if ($front -ne $handle) { @{ result = 'not_in_front'; pressed = 0 } | ConvertTo-Json -Compress; exit 0 }
+  # In front: a moment for it to take the keyboard.
   Start-Sleep -Milliseconds 300
 }
 $pressed = 0
@@ -658,8 +685,13 @@ ObjC.import('AppKit')
   }
   if (read('AJOUR_KEYS_RAISE') === '1' && !inFront()) {
     const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(pid)
-    if (!app.isNil()) app.activateWithOptions($.NSApplicationActivateIgnoringOtherApps)
-    delay(0.5)
+    // Activated again every 100 ms until the window is in front, for up to 2 s.
+    for (let tries = 0; tries < 20 && !inFront(); tries += 1) {
+      if (!app.isNil()) app.activateWithOptions($.NSApplicationActivateIgnoringOtherApps)
+      delay(0.1)
+    }
+    if (!inFront()) return answer('not_in_front', 0)
+    delay(0.3)
   }
   // To the window owner's process only, never to the window in front.
   const post = (key, down) => {
@@ -1033,10 +1065,16 @@ function createWindowCapture(deps) {
     switch (answer?.result) {
       case "pressed":
         return pressed;
+      case "not_in_front":
+        throw new WindowCaptureError(
+          "not_in_front",
+          `Ajour couldn't bring ${label}'s window in front to press its keys`,
+          pressed,
+        );
       case "focus_lost":
         throw new WindowCaptureError(
           "focus_lost",
-          "The app's window lost focus",
+          `Another window came in front while Ajour pressed the keys in ${label}`,
           pressed,
         );
       case "gone":
