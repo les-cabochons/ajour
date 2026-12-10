@@ -118,7 +118,7 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
   files_in_use:
     "An ajour command running in Linux holds its files, so the old version stays until it ends.",
   focus_lost:
-    "A scheduled task's app window wasn't in front right before a key press, or lost focus while Ajour pressed one, so Ajour stopped pressing and read nothing.",
+    "Another window came in front while Ajour pressed a scheduled task's keys in its app's window, so Ajour stopped pressing and read nothing.",
   folder_unavailable:
     "The repository folder or the worktree's folder is gone or can't be read, or its .ajour/worktrees is a link or a file, so nothing was made, listed, opened or deleted there.",
   folder_changed:
@@ -213,6 +213,8 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
   not_due:
     "That time of the scheduled task hadn't come yet, so it wasn't claimed.",
   not_found: "There was nothing of that name to change.",
+  not_in_front:
+    "A scheduled task's app window didn't come in front within 2 seconds, so Ajour pressed none of its keys and read nothing.",
   not_open:
     "Deck no longer held that pull request at that commit, so nothing was asked.",
   no_transport: "Plugins reach the network only from the desktop app.",

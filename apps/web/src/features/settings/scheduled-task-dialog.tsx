@@ -38,6 +38,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import {
+  applyKeyRecording,
+  recordKey,
+} from "@/domain/agents/scheduled-key-recording";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
@@ -122,13 +126,15 @@ export function ScheduledTaskDialog({
 }
 
 /**
- * Keys Ajour presses in the app's window (#1046), first or after: a plain
- * field with its help line, and its error under it once Save was pressed.
+ * Keys Ajour presses in the app's window (#1046), first or after: a field
+ * that records each press the user makes in it (#1061), with its help line,
+ * and its error under it once Save was pressed. Backspace removes the last
+ * press and Delete clears them; Tab, Shift+Tab and Enter keep their own
+ * jobs. Escape is recorded, and the dialog stays open.
  */
 function KeysField({
   label,
   help,
-  placeholder,
   value,
   onChange,
   error,
@@ -136,7 +142,6 @@ function KeysField({
 }: {
   label: string;
   help: ReactNode;
-  placeholder: string;
   value: string;
   onChange: (value: string) => void;
   error: string;
@@ -154,11 +159,22 @@ function KeysField({
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? `${helpId} ${errorId}` : helpId}
         value={value}
-        maxLength={120}
         autoComplete="off"
         spellCheck={false}
-        placeholder={placeholder}
-        onChange={(event) => onChange(event.target.value)}
+        placeholder="Press the keys"
+        // Typed text never lands: each key pressed is recorded instead.
+        onChange={() => undefined}
+        onPaste={(event) => event.preventDefault()}
+        onDrop={(event) => event.preventDefault()}
+        onKeyDown={(event) => {
+          const recording = recordKey(event);
+          if (recording.kind === "browser") return;
+          event.preventDefault();
+          // Escape is a key to press: the dialog stays open.
+          event.stopPropagation();
+          const next = applyKeyRecording(value, recording);
+          if (next !== value) onChange(next);
+        }}
       />
       <p id={helpId} className="text-sm text-muted-foreground">
         {help}
@@ -636,8 +652,7 @@ function ScheduledTaskForm({
               ) : null}
               <KeysField
                 label="Keys to press first"
-                help="Ajour presses these in the app's window before reading it, such as Ctrl+2 for Outlook's calendar."
-                placeholder="Ctrl+2"
+                help="Press up to 5 keys Ajour presses in the app's window before reading it, such as Ctrl+2 for Outlook's calendar. Backspace removes the last, Delete clears them."
                 value={keysText}
                 onChange={setKeysText}
                 error={keysError}
@@ -645,8 +660,7 @@ function ScheduledTaskForm({
               />
               <KeysField
                 label="Keys to press after"
-                help="Ajour presses these after reading the window, to put the app back, such as Ctrl+1 for Outlook's Mail."
-                placeholder="Ctrl+1"
+                help="Press up to 5 keys Ajour presses after reading the window, to put the app back, such as Ctrl+1 for Outlook's Mail. Backspace removes the last, Delete clears them."
                 value={keysAfterText}
                 onChange={setKeysAfterText}
                 error={keysAfterError}
