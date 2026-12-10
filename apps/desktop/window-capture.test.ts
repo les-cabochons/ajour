@@ -758,11 +758,11 @@ describe("the keys a task presses first (#1046)", () => {
       PRESS_KEYS_SCRIPT.indexOf("static void Release"),
     );
     const order = [
-      "Front() != window",
+      "!AppInFront(window)",
       "sent = Send(inputs)",
       "finally",
       "Release(codes, sent)",
-      "Front() == window",
+      "AppInFront(window) ?",
     ].map((step) => press.indexOf(step));
     expect(order.every((at) => at > 0)).toBe(true);
     expect(order).toEqual([...order].sort((a, b) => a - b));
@@ -1514,7 +1514,7 @@ describe("the scripts check the keys again (#1046)", () => {
     });
     // Each script brings the window in front only when told to.
     expect(PRESS_KEYS_SCRIPT).toContain(
-      "if ($front -ne $handle -and $env:AJOUR_KEYS_RAISE -eq '1') {",
+      "if (-not $inFront -and $env:AJOUR_KEYS_RAISE -eq '1') {",
     );
     expect(MAC_PRESS_KEYS_SCRIPT).toContain(
       "if (read('AJOUR_KEYS_RAISE') === '1' && !inFront()) {",
@@ -1837,9 +1837,16 @@ describe.runIf(process.platform === "win32")(
       frontFor = 999,
       throwOn = [],
       raise = true,
+      inFront = "window",
     }: {
       keys: string;
       raise?: boolean;
+      /**
+       * What `Front` answers while the window is in front: the window, a
+       * sibling window of the same process, or the desktop's window, which
+       * another process owns.
+       */
+      inFront?: "window" | "sibling" | "other";
       answers?: number[];
       /** The first call of `Front` that answers the window. */
       frontFrom?: number;
@@ -1848,6 +1855,9 @@ describe.runIf(process.platform === "win32")(
     }) => {
       const stub = `Add-Type -AssemblyName System.Windows.Forms
 $global:form = New-Object System.Windows.Forms.Form
+$global:sibling = New-Object System.Windows.Forms.Form
+Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class AjourTestDesktop { [DllImport("user32.dll")] public static extern IntPtr GetDesktopWindow(); }'
+$global:shown = @{ window = $global:form.Handle; sibling = $global:sibling.Handle; other = [AjourTestDesktop]::GetDesktopWindow() }['${inFront}']
 $env:AJOUR_KEYS_WINDOW = [string]$global:form.Handle.ToInt64()
 $global:fronts = 0
 $global:sends = 0
@@ -1855,7 +1865,7 @@ $global:answers = @(${answers.join(",")})
 $global:throwOn = @(${throwOn.join(",")})
 [AjourKeys]::Front = {
   $global:fronts += 1
-  if ($global:fronts -ge ${frontFrom} -and $global:fronts -le ${frontFor}) { $global:form.Handle } else { [IntPtr]::Zero }
+  if ($global:fronts -ge ${frontFrom} -and $global:fronts -le ${frontFor}) { $global:shown } else { [IntPtr]::Zero }
 }
 [AjourKeys]::Raise = {
   param($window)
@@ -1998,6 +2008,24 @@ $global:throwOn = @(${throwOn.join(",")})
         const run = await runWindows({ keys: "17,50", frontFor: 0 });
         expect(run.sends).toEqual(Array.from({ length: 20 }, () => "raise"));
         expect(run.answer).toEqual({ result: "not_in_front", pressed: 0 });
+      },
+    );
+
+    it(
+      "takes another window of the app's process in front as the app's, and never another app's (#1061)",
+      { timeout: 120_000 },
+      async () => {
+        const [sibling, other] = await Promise.all([
+          runWindows({ keys: "17,50", inFront: "sibling" }),
+          runWindows({ keys: "17,50", inFront: "other" }),
+        ]);
+        expect(sibling).toEqual({
+          sends: ["17d 50d 50u 17u"],
+          answer: { result: "pressed", pressed: 1 },
+          failed: false,
+        });
+        expect(other.sends).toEqual(Array.from({ length: 20 }, () => "raise"));
+        expect(other.answer).toEqual({ result: "not_in_front", pressed: 0 });
       },
     );
 
