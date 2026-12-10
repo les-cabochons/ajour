@@ -9,7 +9,10 @@ import {
 const key = (
   code: string,
   modifiers: Partial<
-    Pick<RecordedKeyEvent, "ctrlKey" | "altKey" | "shiftKey" | "metaKey">
+    Pick<
+      RecordedKeyEvent,
+      "key" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey"
+    >
   > = {},
 ): RecordedKeyEvent => ({
   key: code,
@@ -56,7 +59,32 @@ describe("a key pressed in a keys field (#1061)", () => {
     }
   });
 
+  it("names a letter as the layout types it, and a digit by its number-row key", () => {
+    // AZERTY: the key in QWERTY's Q place types A, the number row types é.
+    expect(recordKey(key("KeyQ", { key: "a", ctrlKey: true }))).toEqual({
+      kind: "add",
+      press: "Ctrl+A",
+    });
+    expect(recordKey(key("KeyQ", { key: "A", shiftKey: true }))).toEqual({
+      kind: "add",
+      press: "Shift+A",
+    });
+    expect(recordKey(key("Digit2", { key: "é", ctrlKey: true }))).toEqual({
+      kind: "add",
+      press: "Ctrl+2",
+    });
+    // Option+A types å on macOS: the letter of its place.
+    expect(recordKey(key("KeyA", { key: "å", altKey: true }))).toEqual({
+      kind: "add",
+      press: "Alt+A",
+    });
+  });
+
   it("keeps a key Ajour can't press by its name, so Save says why", () => {
+    expect(recordKey(key("CapsLock"))).toEqual({
+      kind: "add",
+      press: "CapsLock",
+    });
     const recorded = recordKey(key("Space", { ctrlKey: true }));
     expect(recorded).toEqual({ kind: "add", press: "Ctrl+Space" });
     expect(parseScheduledKeys("Ctrl+Space")).toMatchObject({
