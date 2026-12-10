@@ -420,10 +420,14 @@ JSON.stringify(owners)
  * capture, or after one with none before) it brings the window in front,
  * raising it again every 100 ms until it is, for up to 2 s, since a window
  * just restored can take longer than one try, and answers `not_in_front`
- * with nothing pressed when it never comes; at 0 (the keys after a capture that pressed some first) it never does,
- * so a window the user moved to meanwhile keeps its focus and nothing is
- * pressed. It presses each with `AjourKeys.PressIn`, which checks that the
- * window is the one in front right before one `SendInput` call, and again
+ * with nothing pressed when it never comes; at 0 (the keys after a capture
+ * that pressed some first) it never does, so a window the user moved to
+ * meanwhile keeps its focus and nothing is pressed. The window counts as in
+ * front when the window in front is it, another of its app's process, or a
+ * popup one of them owns (#1061): the new Outlook's process has several top-level windows, and the
+ * one its main window handle names isn't always the one Windows reports in
+ * front. It presses each with `AjourKeys.PressIn`, which checks that the
+ * app's window is in front right before one `SendInput` call, and again
  * right after it. `SendInput` queues its keys, down in order then up in
  * reverse, with no other input between them, and Windows delivers them to
  * the window in front later. Windows has no way to send a press with its
@@ -458,6 +462,8 @@ public static class AjourKeys {
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr processId);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint flags);
   [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint from, uint to, bool attach);
   [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
   [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] inputs, int size);
@@ -493,7 +499,22 @@ public static class AjourKeys {
     input.Union.Key.Flags = flags;
     return input;
   }
-  public static IntPtr InFront() { return Front(); }
+  static uint ProcessOf(IntPtr window) {
+    uint process = 0;
+    if (window != IntPtr.Zero) GetWindowThreadProcessId(window, out process);
+    return process;
+  }
+  // Whether the window in front is the window, or another of its app's
+  // process, or a popup one of them owns: the app's window, as Windows
+  // reports it in front.
+  public static bool AppInFront(IntPtr window) {
+    IntPtr front = Front();
+    if (front == window) return true;
+    uint process = ProcessOf(window);
+    if (process == 0 || front == IntPtr.Zero) return false;
+    // GA_ROOTOWNER: the window that owns the popup, up the chain.
+    return ProcessOf(front) == process || ProcessOf(GetAncestor(front, 3)) == process;
+  }
   // Presses one combo in the window: "pressed", "lost_before" with nothing
   // sent, "lost_after" when the window was no longer in front right after
   // the call, or "failed" when Windows took fewer keys than sent.
@@ -508,7 +529,7 @@ public static class AjourKeys {
       inputs[i] = KeyEvent(codes[i], false);
       inputs[count * 2 - 1 - i] = KeyEvent(codes[i], true);
     }
-    if (Front() != window) return "lost_before";
+    if (!AppInFront(window)) return "lost_before";
     // How many of the inputs Windows inserted; -1 while unknown.
     long sent = -1;
     try {
@@ -517,7 +538,7 @@ public static class AjourKeys {
       if (sent != inputs.Length) Release(codes, sent);
     }
     if (sent != inputs.Length) return "failed";
-    return Front() == window ? "pressed" : "lost_after";
+    return AppInFront(window) ? "pressed" : "lost_after";
   }
   // Lets go of each key whose down Windows inserted and whose up it didn't,
   // the last down first, one call each. When the call threw, what it
@@ -544,19 +565,19 @@ foreach ($press in ([string]$env:AJOUR_KEYS).Split(';')) {
 }
 if ($presses.Count -lt 1 -or $presses.Count -gt 5) { throw 'Not the keys to press.' }
 if (-not [AjourKeys]::IsWindow($handle)) { @{ result = 'gone'; pressed = 0 } | ConvertTo-Json -Compress; exit 0 }
-$front = [AjourKeys]::InFront()
-if ($front -ne $handle -and $env:AJOUR_KEYS_RAISE -eq '1') {
+$inFront = [AjourKeys]::AppInFront($handle)
+if (-not $inFront -and $env:AJOUR_KEYS_RAISE -eq '1') {
   # A window just restored can take a while to come in front, and Windows
   # may refuse the first try: it is raised again until it is in front, for
   # up to 2 s.
   $tries = 0
-  while ($front -ne $handle -and $tries -lt 20) {
+  while (-not $inFront -and $tries -lt 20) {
     [AjourKeys]::Raise.Invoke($handle)
     Start-Sleep -Milliseconds 100
     $tries += 1
-    $front = [AjourKeys]::InFront()
+    $inFront = [AjourKeys]::AppInFront($handle)
   }
-  if ($front -ne $handle) { @{ result = 'not_in_front'; pressed = 0 } | ConvertTo-Json -Compress; exit 0 }
+  if (-not $inFront) { @{ result = 'not_in_front'; pressed = 0 } | ConvertTo-Json -Compress; exit 0 }
   # In front: a moment for it to take the keyboard.
   Start-Sleep -Milliseconds 300
 }
