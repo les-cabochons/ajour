@@ -1,0 +1,539 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent work alternatives</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* ---------- page (thread) ---------- */
+.doc{font-family:var(--font-sans,system-ui);color:var(--foreground);font-size:14px;line-height:1.5;max-width:100%}
+.doc h2{font-size:17px;font-weight:600;margin:28px 0 6px}
+.doc h3{font-size:14px;font-weight:600;margin:18px 0 4px}
+.doc p{margin:4px 0 8px;color:var(--foreground)}
+.doc .lede{color:var(--muted-foreground)}
+.doc .muted{color:var(--muted-foreground)}
+.doc code{font-family:var(--font-mono,ui-monospace);font-size:12.5px;background:var(--muted);padding:1px 4px;border-radius:4px}
+.doc ul{margin:4px 0 8px;padding-left:18px}
+.doc li{margin:2px 0}
+.trace{list-style:none;padding:0;margin:8px 0;counter-reset:t}
+.trace li{counter-increment:t;position:relative;padding:6px 0 6px 30px;border-bottom:1px solid var(--border)}
+.trace li:before{content:counter(t);position:absolute;left:0;top:7px;width:20px;height:20px;border-radius:50%;background:var(--muted);font-size:11px;display:grid;place-items:center;font-weight:600}
+.tbl{width:100%;border-collapse:collapse;font-size:13px;margin:6px 0 10px}
+.tbl th,.tbl td{text-align:left;padding:6px 8px 6px 0;border-bottom:1px solid var(--border);vertical-align:top}
+.tbl th{font-weight:500;color:var(--muted-foreground)}
+.tbl td.n{font-family:var(--font-mono,ui-monospace);white-space:nowrap}
+.lvl{margin:8px 0 14px}
+.lvl h3{margin:12px 0 4px}
+.tk{display:flex;gap:8px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.tk .ty{font-family:var(--font-mono,ui-monospace);font-size:11.5px;color:var(--muted-foreground);min-width:66px}
+.tk .nm{flex:1 1 260px;font-weight:500}
+.tk .bl{font-size:12px;color:var(--muted-foreground);flex-basis:100%;padding-left:74px}
+.mock{margin:14px 0 26px}
+.mock .cap{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.mock .cap b{font-size:15px}
+.mock .cap span{color:var(--muted-foreground);font-size:13px}
+.mock .why{margin:4px 0 8px;font-size:13.5px}
+.scroller{overflow-x:auto;overflow-y:hidden;border-radius:10px;border:1px solid var(--border);-webkit-overflow-scrolling:touch}
+.scaler{width:1040px;transform-origin:0 0}
+.hint{font-size:12px;color:var(--muted-foreground);margin-top:4px}
+
+/* ---------- Ajour app mockup ---------- */
+.aj{
+  --a-bg:oklch(1 0 0);--a-fg:oklch(.17 .006 285);--a-mfg:oklch(.52 .012 285);--a-ter:oklch(.62 .01 285);
+  --a-border:oklch(.915 .004 285);--a-row:color-mix(in srgb,var(--a-border) 70%,transparent);
+  --a-pri:oklch(.52 .19 285);--a-pri-m:color-mix(in srgb,var(--a-pri) 12%,transparent);
+  --a-warn:oklch(.66 .16 60);--a-warn-bg:color-mix(in srgb,var(--a-warn) 12%,transparent);
+  --a-ok:oklch(.6 .16 150);--a-ok-bg:color-mix(in srgb,var(--a-ok) 10%,transparent);
+  --a-red:oklch(.577 .245 27.3);
+  --a-side:oklch(.975 .002 285);--a-acc:oklch(.945 .003 285);--a-tint:oklch(.985 .002 285);
+  --a-hover:color-mix(in srgb,var(--a-fg) 4.5%,transparent);--a-hl:color-mix(in srgb,var(--a-fg) 3%,transparent);
+  font-family:Geist,var(--font-sans,system-ui);font-size:13px;line-height:1.4;color:var(--a-fg);background:var(--a-bg);
+  font-variant-numeric:tabular-nums;display:grid;grid-template-columns:200px 1fr;height:640px;overflow:hidden;text-align:left
+}
+@media (prefers-color-scheme:dark){.aj{
+  --a-bg:oklch(.15 .004 285);--a-fg:oklch(.95 .003 285);--a-mfg:oklch(.68 .008 285);--a-ter:oklch(.56 .008 285);
+  --a-border:oklch(1 0 0/11%);--a-row:oklch(1 0 0/6.5%);--a-pri:oklch(.64 .17 285);
+  --a-warn:oklch(.78 .15 70);--a-ok:oklch(.72 .17 150);--a-red:oklch(.7 .19 22);
+  --a-side:oklch(.175 .004 285);--a-acc:oklch(.225 .004 285);--a-tint:oklch(.175 .004 285);
+  --a-hover:oklch(1 0 0/6%);--a-hl:oklch(1 0 0/4%)}}
+.aj *{box-sizing:border-box}
+.aj .mono{font-family:"Geist Mono",var(--font-mono,ui-monospace);font-size:12px}
+.aj .m{color:var(--a-mfg)} .aj .t{color:var(--a-ter)}
+/* sidebar */
+.aj .sb{background:var(--a-side);border-right:1px solid var(--a-border);display:flex;flex-direction:column;padding:10px 8px;gap:2px;min-height:0}
+.aj .brand{display:flex;align-items:center;gap:8px;height:28px;padding:0 6px;font-weight:600}
+.aj .brand i{width:16px;height:16px;border-radius:4px;background:var(--a-pri);display:inline-block}
+.aj .srch{height:28px;border:1px solid var(--a-border);border-radius:6px;display:flex;align-items:center;padding:0 8px;color:var(--a-ter);margin:6px 0 8px;background:var(--a-bg)}
+.aj .nav{height:28px;display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:6px;color:var(--a-fg)}
+.aj .nav.on{background:var(--a-acc);font-weight:500}
+.aj .nav .ic{width:14px;height:14px;border:1.5px solid var(--a-mfg);border-radius:3px}
+.aj .nav .ct{margin-left:auto;font-size:11px;color:var(--a-mfg)}
+.aj .nav .ct.hl{color:var(--a-pri);font-weight:600}
+.aj .sbh{font-size:12px;color:var(--a-mfg);padding:12px 8px 4px;display:flex;justify-content:space-between}
+.aj .sbi{height:28px;display:flex;align-items:center;gap:7px;padding:0 8px;border-radius:6px;white-space:nowrap;overflow:hidden}
+.aj .sbi span.tx{overflow:hidden;text-overflow:ellipsis}
+.aj .sbi.on{background:var(--a-acc)}
+.aj .dock{margin-top:auto;border-top:1px solid var(--a-border);padding:8px 6px 0;display:flex;align-items:center;gap:8px}
+.aj .dock .rd{width:8px;height:8px;border-radius:50%;background:var(--a-ok)}
+/* main */
+.aj .main{display:flex;flex-direction:column;min-width:0;min-height:0}
+.aj .top{height:48px;border-bottom:1px solid var(--a-border);display:flex;align-items:center;gap:10px;padding:0 24px;flex:none}
+.aj .top .ttl{font-weight:600;font-size:14px}
+.aj .crumb{color:var(--a-mfg)} .aj .crumb b{color:var(--a-fg);font-weight:500}
+.aj .sp{flex:1}
+.aj .btn{height:28px;border:1px solid var(--a-border);border-radius:6px;padding:0 10px;display:inline-flex;align-items:center;gap:6px;background:var(--a-bg);color:var(--a-fg);font-size:13px;white-space:nowrap}
+.aj .btn.pri{background:var(--a-pri);border-color:var(--a-pri);color:#fff}
+.aj .btn.sm{height:24px;padding:0 8px;font-size:12px}
+.aj .seg{display:inline-flex;border:1px solid var(--a-border);border-radius:6px;overflow:hidden;height:28px}
+.aj .seg span{padding:0 10px;display:flex;align-items:center;color:var(--a-mfg)}
+.aj .seg span.on{background:var(--a-acc);color:var(--a-fg);font-weight:500}
+.aj .total{font-family:"Geist Mono",monospace;font-size:12px;color:var(--a-mfg)}
+.aj .bar-row{height:40px;border-bottom:1px solid var(--a-row);display:flex;align-items:center;gap:8px;padding:0 24px;flex:none}
+.aj .fchip{height:24px;border:1px dashed var(--a-border);border-radius:6px;padding:0 8px;display:inline-flex;align-items:center;gap:5px;color:var(--a-mfg);font-size:12px}
+.aj .fchip.set{border-style:solid;color:var(--a-fg)}
+.aj .body{flex:1;overflow:hidden;min-height:0;display:flex}
+.aj .col{flex:1;min-width:0;overflow:hidden;padding:0 24px}
+.aj .panel{width:340px;border-left:1px solid var(--a-border);background:var(--a-bg);flex:none;overflow:hidden;display:flex;flex-direction:column}
+/* group header + rows */
+.aj .gh{height:30px;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--a-mfg);border-bottom:1px solid var(--a-row);margin-top:8px}
+.aj .gh b{color:var(--a-fg);font-weight:500}
+.aj .row{height:36px;display:grid;align-items:center;border-bottom:1px solid var(--a-row);gap:10px}
+.aj .row.sub{padding-left:22px}
+.aj .row.sub2{padding-left:44px}
+.aj .row.sel{background:var(--a-hl)}
+.aj .ti{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:8px;min-width:0}
+.aj .ti .tx{overflow:hidden;text-overflow:ellipsis}
+.aj .key{font-family:"Geist Mono",monospace;font-size:11.5px;color:var(--a-ter)}
+.aj .head{height:30px;display:grid;align-items:center;gap:10px;font-size:12px;color:var(--a-mfg);border-bottom:1px solid var(--a-border)}
+/* ring = workflow state (pie fills) */
+.aj .ring{width:13px;height:13px;border-radius:50%;flex:none;border:1.5px solid var(--c,var(--a-mfg));background:conic-gradient(var(--c,var(--a-mfg)) var(--p,0%),transparent 0);background-clip:content-box;padding:1.5px}
+.aj .ring.todo{--p:0%;--c:var(--a-mfg)}
+.aj .ring.prog{--p:50%;--c:oklch(.62 .14 250)}
+.aj .ring.rev{--p:75%;--c:var(--a-pri)}
+.aj .ring.done{--p:100%;--c:var(--a-mfg);padding:0;position:relative}
+.aj .ring.draft{border-style:dashed;--c:var(--a-ter)}
+/* chips & marks */
+.aj .chip{height:20px;border-radius:4px;border:1px solid var(--a-border);padding:0 6px;display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--a-mfg);white-space:nowrap}
+.aj .chip .dot{width:6px;height:6px;border-radius:50%;background:var(--dc,var(--a-mfg))}
+.aj .mk{display:inline-flex;align-items:center;gap:5px;font-size:12px;white-space:nowrap}
+.aj .mk.work{color:var(--a-ok)} .aj .mk.work:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--a-ok)}
+.aj .mk.need{color:var(--a-warn);font-weight:500}
+.aj .mk.need:before{content:"!";width:13px;height:13px;border-radius:50%;background:var(--a-warn);color:#fff;font-size:9.5px;font-weight:700;display:grid;place-items:center}
+.aj .mk.blk{color:var(--a-mfg)}
+.aj .mk.blk:before{content:"";width:9px;height:9px;border:1.5px solid var(--a-mfg);border-radius:2px;transform:rotate(45deg) scale(.75)}
+/* avatars */
+.aj .av{width:18px;height:18px;border-radius:50%;background:var(--a-acc);font-size:9.5px;font-weight:600;display:inline-grid;place-items:center;color:var(--a-fg);flex:none}
+.aj .av.me{background:var(--a-pri);color:#fff}
+.aj .av.ag{border-radius:5px;background:var(--a-pri-m);color:var(--a-pri);font-size:11px}
+.aj .av.none{background:transparent;border:1px dashed var(--a-border)}
+/* progress */
+.aj .pb{height:4px;border-radius:2px;background:var(--a-acc);display:flex;overflow:hidden;min-width:60px}
+.aj .pb i{display:block;height:100%}
+.aj .pb .d{background:var(--a-mfg)} .aj .pb .r{background:color-mix(in srgb,var(--a-pri) 55%,transparent)} .aj .pb .p{background:color-mix(in srgb,var(--a-mfg) 35%,transparent)}
+.aj .seg-bar{display:flex;gap:2px}
+.aj .seg-bar i{flex:1;height:4px;border-radius:2px;background:var(--a-acc)}
+.aj .seg-bar i.d{background:var(--a-mfg)} .aj .seg-bar i.r{background:color-mix(in srgb,var(--a-pri) 55%,transparent)} .aj .seg-bar i.p{background:color-mix(in srgb,var(--a-mfg) 35%,transparent)}
+/* detail page */
+.aj .dp{padding:18px 24px 0;display:flex;gap:24px;flex:1;min-height:0;overflow:hidden}
+.aj .dmain{flex:1;min-width:0}
+.aj .h1{font-size:20px;font-weight:600;margin:0 0 6px;display:flex;align-items:center;gap:10px}
+.aj .chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.aj .figs{display:flex;gap:32px;align-items:flex-end;margin-bottom:10px}
+.aj .fig .l{font-size:12px;color:var(--a-mfg)}
+.aj .fig .v{font-size:16px;font-weight:500}
+.aj .fig .v.big{font-size:28px;line-height:1.1;font-weight:500}
+.aj .fig .v small{font-size:13px;color:var(--a-mfg);font-weight:400}
+.aj .tabs{display:flex;gap:18px;border-bottom:1px solid var(--a-border);margin-top:14px;height:34px;align-items:flex-end}
+.aj .tabs span{padding-bottom:8px;color:var(--a-mfg)}
+.aj .tabs span.on{color:var(--a-fg);font-weight:500;box-shadow:inset 0 -2px 0 var(--a-fg)}
+.aj .tabs span em{font-style:normal;color:var(--a-ter);margin-left:4px}
+.aj .side{width:300px;flex:none;display:flex;flex-direction:column;gap:12px}
+.aj .card{background:var(--a-tint);border:1px solid var(--a-border);border-radius:8px;padding:10px 12px}
+.aj .card h4{margin:0 0 6px;font-size:12px;color:var(--a-mfg);font-weight:500;display:flex;justify-content:space-between}
+.aj .crow{display:flex;align-items:center;gap:8px;min-height:28px}
+.aj .crow .tx{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aj .prop{display:grid;grid-template-columns:90px 1fr;min-height:26px;align-items:center}
+.aj .prop .k{color:var(--a-mfg);font-size:12px}
+/* board */
+.aj .board{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;padding:12px 24px;flex:1;min-height:0;overflow:hidden}
+.aj .bcol h5{margin:0 0 8px;font-size:12px;font-weight:500;display:flex;align-items:center;gap:6px;color:var(--a-fg)}
+.aj .bcol h5 span{color:var(--a-ter);font-weight:400}
+.aj .lane{font-size:12px;color:var(--a-mfg);grid-column:1/-1;display:flex;gap:8px;align-items:center;border-top:1px solid var(--a-row);padding-top:8px}
+.aj .bc{border:1px solid var(--a-border);border-radius:8px;padding:8px 9px;margin-bottom:8px;background:var(--a-bg)}
+.aj .bc .bt{font-size:12.5px;line-height:1.35;margin-bottom:6px}
+.aj .bc .bm{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--a-mfg)}
+.aj .bc.need{box-shadow:inset 3px 0 0 var(--a-warn)}
+/* timeline */
+.aj .tl{list-style:none;margin:0;padding:0}
+.aj .tl li{display:grid;grid-template-columns:18px 1fr auto;gap:8px;padding:7px 0;border-bottom:1px solid var(--a-row);align-items:start;font-size:12.5px}
+.aj .tl li .when{color:var(--a-ter);font-size:11.5px}
+.aj .tl li .via{color:var(--a-ter)}
+/* settings */
+.aj .set{padding:18px 24px;overflow:hidden;flex:1}
+.aj .set h2{font-size:20px;font-weight:600;margin:0 0 4px}
+.aj .scard{border:1px solid var(--a-border);border-radius:8px;margin:12px 0;overflow:hidden}
+.aj .scard .sr{display:grid;grid-template-columns:150px 1fr 1fr;gap:12px;align-items:center;min-height:36px;padding:0 12px;border-top:1px solid var(--a-row)}
+.aj .scard .sr:first-child{border-top:0}
+.aj .scard .sr.hd{min-height:30px;color:var(--a-mfg);font-size:12px;background:var(--a-tint)}
+.aj .sel-in{height:28px;border:1px solid var(--a-border);border-radius:6px;display:inline-flex;align-items:center;padding:0 8px;gap:6px;background:var(--a-bg)}
+.aj .tok{font-family:"Geist Mono",monospace;font-size:11.5px;background:var(--a-acc);border-radius:4px;padding:1px 5px}
+.aj .note{font-size:12px;color:var(--a-mfg)}
+.aj .ok-line{color:var(--a-fg);font-size:12.5px;display:flex;gap:6px;align-items:center}
+.aj .ok-line:before{content:"✓";color:var(--a-ok);font-weight:700}
+/* ---------- alternatives G and H ---------- */
+.aj .sph{min-height:44px;display:grid;align-items:center;gap:10px;border-bottom:1px solid var(--a-row);margin-top:10px;background:var(--a-tint);padding:0 8px;border-radius:6px 6px 0 0}
+.aj .sph.closed{border-radius:6px;margin-top:6px}
+.aj .sph .ti{font-weight:500}
+.aj .chev{width:12px;color:var(--a-mfg);font-size:10px;flex:none;text-align:center}
+.aj .lbl{height:18px;border-radius:9px;border:1px solid var(--a-border);padding:0 7px;font-size:11px;color:var(--a-mfg);display:inline-flex;align-items:center;flex:none}
+.aj .spst{font-size:12px;color:var(--a-mfg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.aj .spst b{color:var(--a-fg);font-weight:500}
+.aj .fix{font-size:12px;color:var(--a-pri);white-space:nowrap}
+.aj .why2{font-size:12px;color:var(--a-mfg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.aj .row2{min-height:52px;display:grid;align-items:center;border-bottom:1px solid var(--a-row);gap:10px;padding:6px 0}
+.aj .row2 .l2{font-size:12px;color:var(--a-mfg);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.aj .wth{display:inline-flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap;color:var(--a-mfg)}
+.aj .sec{height:32px;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--a-mfg);border-bottom:1px solid var(--a-border);margin-top:14px}
+.aj .sec b{color:var(--a-fg);font-weight:500}
+.aj .exp{border-bottom:1px solid var(--a-row);padding:4px 0 12px 23px;background:var(--a-hl)}
+.aj .quote{font-size:12.5px;line-height:1.45;border-left:2px solid var(--a-border);padding:2px 0 2px 10px;margin:4px 0 8px}
+.aj .composer{border:1px solid var(--a-border);border-radius:8px;background:var(--a-bg);padding:8px 10px;display:flex;flex-direction:column;gap:8px}
+.aj .composer .ph{color:var(--a-ter);font-size:12.5px;height:34px}
+.aj .composer .acts{display:flex;gap:6px;align-items:center}
+.aj .rpane{width:250px;flex:none;border-left:1px solid var(--a-border);padding:12px 16px;overflow:hidden}
+.aj .rpane h6{margin:4px 0 6px;font-size:12px;font-weight:500;color:var(--a-mfg);display:flex;justify-content:space-between}
+.aj .srow{padding:7px 0;border-bottom:1px solid var(--a-row)}
+.aj .srow .t1{display:flex;gap:7px;align-items:center;min-width:0}
+.aj .srow .t1 .tx{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aj .srow .t2{display:flex;gap:8px;align-items:center;margin-top:5px;font-size:11.5px;color:var(--a-mfg)}
+.aj .flow{display:grid;grid-template-columns:1fr 28px 1fr 28px 1fr;gap:0;align-items:start;margin-top:12px}
+.aj .flow h5{margin:0 0 8px;font-size:12px;font-weight:500;color:var(--a-mfg)}
+.aj .arrow{align-self:stretch;display:flex;align-items:center;justify-content:center;color:var(--a-ter);font-size:16px}
+.aj .nd{border:1px solid var(--a-border);border-radius:8px;padding:8px 10px;margin-bottom:8px;background:var(--a-bg)}
+.aj .nd .h{display:flex;gap:7px;align-items:center;font-size:12.5px}
+.aj .nd .h .tx{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aj .nd .s{display:flex;gap:8px;align-items:center;margin-top:6px;font-size:11.5px;color:var(--a-mfg)}
+.aj .nd .subs{margin-top:6px;border-top:1px solid var(--a-row);padding-top:4px}
+.aj .nd .subs div{display:flex;gap:6px;align-items:center;font-size:11.5px;min-height:22px;color:var(--a-mfg)}
+.aj .nd.need{box-shadow:inset 3px 0 0 var(--a-warn)}
+.aj .nd.dim{opacity:.6}
+.aj .qline{font-size:12px;color:var(--a-mfg);display:flex;gap:8px;align-items:center;margin:2px 0 10px}
+.cmp td.y{font-weight:500}
+</style>
+</head>
+<body>
+<div class="doc">
+
+<p class="lede"><b>Which Backlog surfaces show specs and the items waiting on you.</b> Mockups A–F are on <code>prototype/agent-work-backlog</code>. Below are two alternative directions, G and H, to compare against them. They use the words settled in the spec ticket: <b>With</b>, <b>Needs you</b>, <b>Spec progress</b>, and the <b>Map</b> label.</p>
+
+<h2>The same example in every frame</h2>
+<p class="muted">Six specs across two connections. Six items are with you: three in Invoice export to PDF, one each in Customer self-service login, Payment retries, and the wayfinder map for this work.</p>
+<ol class="trace">
+<li>Claude Code works through <b>Invoice export to PDF</b> (Feature 4120) from a spec handoff. It labels each PBI it takes <code>agent</code> and moves it through MCP.</li>
+<li>It needs SMTP credentials, so it posts <i>Needs you: I need the staging SMTP host and an app password to finish 4124.</i> on the subitem and labels it <code>needs-human</code>. The subitem is now <b>With You</b>, and 4120 shows <b>3 need you</b>.</li>
+<li>Feature 4087 is still <i>New</i> in Azure DevOps while three of its eight items are done. Its row says “New in Azure DevOps · In progress 3/8” and offers <b>Set Active</b>.</li>
+<li>You answer the SMTP ask. Settle applies the profile’s hand-back (<code>needs-human</code> → <code>agent</code>), the subitem goes back to <b>Agent</b>, and it leaves Needs you.</li>
+</ol>
+
+<h2>G · Specs are a grouping</h2>
+<p class="muted">The fewest new parts. No Specs level and no new page: Display gets <b>Group: Spec</b>, a spec is a group header, and Needs you is a sidebar section and a filter. The spec page stays mockup B, the backlog item page you already have.</p>
+
+<!-- ============ G1 ============ -->
+<div class="mock">
+<div class="cap"><b>G1 · Backlog grouped by spec</b><span>overview and drill-down in one list</span></div>
+<p class="why">Each spec header shows its source state beside its Spec progress, its With, and how many of its items need you. Under it, the items follow their blocking order, with subitems below. Specs fold to their header, so a folded list is the overview mockup A gave. Items outside any spec group under <b>No spec</b> at the end, as “No project” does today. The sidebar gets a <b>Needs you</b> section after the work list, like Pull requests.</p>
+<div class="scroller"><div class="scaler">
+<div class="aj">
+  <div class="sb">
+    <div class="brand"><i></i>Ajour</div>
+    <div class="srch">Search  ⌘K</div>
+    <div class="nav"><span class="ic"></span>Time</div>
+    <div class="nav on"><span class="ic"></span>Backlog<span class="ct hl">6</span></div>
+    <div class="nav"><span class="ic"></span>Deck<span class="ct">2</span></div>
+    <div class="nav"><span class="ic"></span>Projects</div>
+    <div class="sbi"><span class="ring prog"></span><span class="tx">Review invoice templates</span></div>
+    <div class="sbi"><span class="ring todo"></span><span class="tx">Fix VAT rounding</span></div>
+    <div class="sbi"><span class="ring todo"></span><span class="tx">Client call notes</span></div>
+    <div class="sbh"><span>⌄ Needs you</span><span>6</span></div>
+    <div class="sbi"><span class="mk need"></span><span class="tx">Provide SMTP credentials</span><span class="t" style="margin-left:auto;font-size:11px">21m</span></div>
+    <div class="sbi"><span class="mk need"></span><span class="tx">Default paper size</span><span class="t" style="margin-left:auto;font-size:11px">9m</span></div>
+    <div class="sbi"><span class="mk need"></span><span class="tx">Review PR !211</span><span class="t" style="margin-left:auto;font-size:11px">1h</span></div>
+    <div class="sbi"><span class="mk need"></span><span class="tx">Review PR !212</span><span class="t" style="margin-left:auto;font-size:11px">3h</span></div>
+    <div class="sbi"><span class="mk need"></span><span class="tx">Approve consent screen</span><span class="t" style="margin-left:auto;font-size:11px">1d</span></div>
+    <div class="sbi"><span class="mk need"></span><span class="tx">Which Backlog surfaces…</span><span class="t" style="margin-left:auto;font-size:11px">2d</span></div>
+    <div class="sbh"><span>› Pull requests</span><span>2</span></div>
+    <div class="dock"><span class="rd"></span><span class="mono">1:42:10</span><span class="m" style="font-size:12px">Northwind</span></div>
+  </div>
+  <div class="main">
+    <div class="top"><span class="ttl">Backlog</span><span class="m" style="font-size:12px">Synced 2m ago</span><span class="sp"></span><span class="btn">⌕</span><span class="btn">Filter</span><span class="seg"><span class="on">☰</span><span>▦</span></span><span class="btn">Display · Spec</span></div>
+    <div class="col" style="padding-top:2px">
+      <div class="head" style="grid-template-columns:1fr 130px 110px 90px"><span>Item</span><span>With</span><span>Progress</span><span>Project</span></div>
+
+      <div class="sph" style="grid-template-columns:1fr 210px 130px 110px">
+        <span class="ti"><span class="chev">⌄</span><span class="ring prog"></span><span class="tx">Invoice export to PDF</span><span class="key">4120</span></span>
+        <span class="spst">Active in Azure DevOps · <b>In progress 1/6</b></span>
+        <span class="mk work">Agent · Working</span>
+        <span class="mk need">3 need you</span>
+      </div>
+      <div class="row" style="grid-template-columns:1fr 130px 110px 90px;padding-left:20px"><span class="ti"><span class="ring done"></span><span class="tx m">Export one invoice as PDF</span><span class="key">4121</span></span><span class="wth">Agent</span><span class="mono m">5/5 done</span><span class="m" style="font-size:12px">Northwind</span></div>
+      <div class="row" style="grid-template-columns:1fr 130px 110px 90px;padding-left:20px"><span class="ti"><span class="ring rev"></span><span class="tx">Choose a template per client</span><span class="key">4122</span></span><span class="mk need">You · Review</span><span class="mono m">3/3 done</span><span class="m" style="font-size:12px">Northwind</span></div>
+      <div class="row" style="grid-template-columns:1fr 130px 110px 90px;padding-left:20px"><span class="ti"><span class="ring prog"></span><span class="tx">Batch export from the invoice list</span><span class="key">4123</span></span><span class="mk work">Agent · Working</span><span class="mono m">2/4 done</span><span class="m" style="font-size:12px">Northwind</span></div>
+      <div class="row" style="grid-template-columns:1fr 130px 110px 90px;padding-left:20px"><span class="ti"><span class="ring todo"></span><span class="tx">Email the PDF to the client</span><span class="key">4124</span><span class="t" style="font-size:12px">1 needs you</span></span><span class="wth">Agent</span><span class="mono m">0/3 done</span><span class="m" style="font-size:12px">Northwind</span></div>
+      <div class="row" style="grid-template-columns:1fr 130px 110px 90px;padding-left:42px"><span class="ti"><span class="ring todo"></span><span class="tx">Provide SMTP credentials for staging</span><span class="t" style="font-size:12px">↳ 4124</span></span><span class="mk need">You</span><span></span><span class="m" style="font-size:12px">Northwind</span></div>
+      <div class="row" style="grid-template-columns:1fr 130px 110px 90px;padding-left:20px"><span class="ti"><span class="ring todo"></span><span class="tx">Settings page: default paper size</span><span class="key">4126</span></span><span class="mk need">You</span><span class="mono m">0/2 done</span><span class="m" style="font-size:12px">Northwind</span></div>
+      <div class="row" style="grid-template-columns:1fr 130px 110px 90px;padding-left:20px"><span class="ti"><span class="ring todo"></span><span class="tx m">Archive exports for 7 years</span><span class="key">4125</span><span class="mk blk">Blocked by 4123</span></span><span class="t">—</span><span class="mono m">0/2 done</span><span class="m" style="font-size:12px">Northwind</span></div>
+
+      <div class="sph" style="grid-template-columns:1fr 210px 130px 110px">
+        <span class="ti"><span class="chev">⌄</span><span class="ring prog"></span><span class="tx">Customer self-service login</span><span class="key">4087</span></span>
+        <span class="spst">New in Azure DevOps · <b>In progress 3/8</b> <span class="fix">· Set Active</span></span>
+        <span class="wth"><span class="av">JL</span>Julie L.</span>
+        <span class="mk need">1 needs you</span>
+      </div>
+      <div class="row" style="grid-template-columns:1fr 130px 110px 90px;padding-left:20px"><span class="ti"><span class="ring prog"></span><span class="tx">Sign in with Microsoft</span><span class="key">4090</span><span class="t" style="font-size:12px">1 needs you</span></span><span class="wth"><span class="av">JL</span>Julie L.</span><span class="mono m">2/3 done</span><span class="m" style="font-size:12px">Northwind</span></div>
+
+      <div class="sph closed" style="grid-template-columns:1fr 210px 130px 110px">
+        <span class="ti"><span class="chev">›</span><span class="ring rev"></span><span class="tx">Payment retries</span><span class="key">3990</span></span>
+        <span class="spst">Resolved in Azure DevOps · <b>In review 4/5</b></span>
+        <span class="wth">Agent</span>
+        <span class="mk need">1 needs you</span>
+      </div>
+      <div class="sph closed" style="grid-template-columns:1fr 210px 130px 110px">
+        <span class="ti"><span class="chev">›</span><span class="ring prog"></span><span class="tx">Agent work in Backlog</span><span class="key">#1051</span><span class="lbl">Map</span></span>
+        <span class="spst">Open on GitHub · <b>In progress 3/9</b></span>
+        <span class="wth"><span class="av me">AT</span>You</span>
+        <span class="mk need">1 needs you</span>
+      </div>
+      <div class="sph closed" style="grid-template-columns:1fr 210px 130px 110px">
+        <span class="ti"><span class="chev">›</span><span class="ring prog"></span><span class="tx">Scheduled tasks</span><span class="key">#1020</span></span>
+        <span class="spst">Open on GitHub · <b>In progress 5/7</b></span>
+        <span class="mk work">Agent · Working</span>
+        <span class="t">—</span>
+      </div>
+      <div class="sph closed" style="grid-template-columns:1fr 210px 130px 110px">
+        <span class="ti"><span class="chev">›</span><span class="ring todo"></span><span class="tx">Deck sections</span><span class="key">#1028</span></span>
+        <span class="spst">Open on GitHub · <b>Not started 0/7</b></span>
+        <span class="t">—</span><span class="t">—</span>
+      </div>
+      <div class="sph closed" style="grid-template-columns:1fr 210px 130px 110px;background:transparent">
+        <span class="ti"><span class="chev">›</span><span class="tx m">No spec</span><span class="t" style="font-size:12px">14 items</span></span><span></span><span></span><span></span>
+      </div>
+    </div>
+  </div>
+</div>
+</div></div>
+</div>
+
+<!-- ============ G2 ============ -->
+<div class="mock">
+<div class="cap"><b>G2 · Filter: With is You</b><span>Needs you is a filter, not a page</span></div>
+<p class="why">Clicking the sidebar’s Needs you heading applies the <b>With: You</b> filter to the same list. Each row gets a second line with the agent’s reason as written, and Review when the item sits in a review state. Settle (E) applies the profile’s hand-back. Comment opens the peek with the reason above the comment box.</p>
+<div class="scroller"><div class="scaler">
+<div class="aj">
+  <div class="sb">
+    <div class="brand"><i></i>Ajour</div>
+    <div class="srch">Search  ⌘K</div>
+    <div class="nav"><span class="ic"></span>Time</div>
+    <div class="nav on"><span class="ic"></span>Backlog<span class="ct hl">6</span></div>
+    <div class="nav"><span class="ic"></span>Deck<span class="ct">2</span></div>
+    <div class="nav"><span class="ic"></span>Projects</div>
+    <div class="sbi"><span class="ring prog"></span><span class="tx">Review invoice templates</span></div>
+    <div class="sbi"><span class="ring todo"></span><span class="tx">Fix VAT rounding</span></div>
+    <div class="sbh" style="color:var(--a-fg)"><span>⌄ Needs you</span><span>6</span></div>
+    <div class="sbi on"><span class="mk need"></span><span class="tx">Provide SMTP credentials</span><span class="t" style="margin-left:auto;font-size:11px">21m</span></div>
+    <div class="sbi"><span class="mk need"></span><span class="tx">Default paper size</span><span class="t" style="margin-left:auto;font-size:11px">9m</span></div>
+    <div class="sbi"><span class="mk need"></span><span class="tx">Review PR !211</span><span class="t" style="margin-left:auto;font-size:11px">1h</span></div>
+    <div class="sbi"><span class="mk need"></span><span class="tx">…3 more</span></div>
+    <div class="dock"><span class="rd"></span><span class="mono">1:42:10</span></div>
+  </div>
+  <div class="main">
+    <div class="top"><span class="ttl">Backlog</span><span class="m" style="font-size:12px">Synced 2m ago</span><span class="sp"></span><span class="btn">⌕</span><span class="btn">Filter</span><span class="seg"><span class="on">☰</span><span>▦</span></span><span class="btn">Display · Spec</span></div>
+    <div class="bar-row"><span class="fchip set">With: You ✕</span><span class="sp" style="flex:1"></span><span class="m" style="font-size:12px">Longest waiting first</span></div>
+    <div class="col">
+      <div class="gh"><b>Invoice export to PDF</b><span>3</span><span class="t">· In progress 1/6</span></div>
+      <div class="row2 sel" style="grid-template-columns:1fr 70px 190px">
+        <div style="min-width:0"><div class="ti"><span class="mk need"></span><span class="tx">Provide SMTP credentials for staging</span><span class="t" style="font-size:12px">↳ 4124</span></div><div class="l2">Claude Code: “I need the staging SMTP host and an app password to finish 4124.”</div></div>
+        <span class="m mono">21m</span><span style="display:flex;gap:6px;justify-content:flex-end"><span class="btn sm">Comment</span><span class="btn sm">Settle</span></span>
+      </div>
+      <div class="row2" style="grid-template-columns:1fr 70px 190px">
+        <div style="min-width:0"><div class="ti"><span class="mk need"></span><span class="tx">Settings page: default paper size</span><span class="key">4126</span></div><div class="l2">Claude Code: “A4 or Letter as the default? Clients are in Canada and France.”</div></div>
+        <span class="m mono">9m</span><span style="display:flex;gap:6px;justify-content:flex-end"><span class="btn sm">Comment</span><span class="btn sm">Settle</span></span>
+      </div>
+      <div class="row2" style="grid-template-columns:1fr 70px 190px">
+        <div style="min-width:0"><div class="ti"><span class="mk need"></span><span class="tx">Choose a template per client</span><span class="key">4122</span></div><div class="l2">Review · PR !211 is ready</div></div>
+        <span class="m mono">1h</span><span style="display:flex;gap:6px;justify-content:flex-end"><span class="btn sm">Open in Deck</span></span>
+      </div>
+      <div class="gh"><b>Payment retries</b><span>1</span><span class="t">· In review 4/5</span></div>
+      <div class="row2" style="grid-template-columns:1fr 70px 190px">
+        <div style="min-width:0"><div class="ti"><span class="mk need"></span><span class="tx">Retry schedule</span><span class="key">3994</span></div><div class="l2">Review · PR !212 is ready</div></div>
+        <span class="m mono">3h</span><span style="display:flex;gap:6px;justify-content:flex-end"><span class="btn sm">Open in Deck</span></span>
+      </div>
+      <div class="gh"><b>Customer self-service login</b><span>1</span><span class="t">· In progress 3/8</span></div>
+      <div class="row2" style="grid-template-columns:1fr 70px 190px">
+        <div style="min-width:0"><div class="ti"><span class="mk need"></span><span class="tx">Approve the OAuth consent screen in Entra</span><span class="t" style="font-size:12px">↳ 4090</span></div><div class="l2">Codex: “Only a tenant admin can grant consent. Approve it in Entra, then settle this.”</div></div>
+        <span class="m mono">1d</span><span style="display:flex;gap:6px;justify-content:flex-end"><span class="btn sm">Comment</span><span class="btn sm">Settle</span></span>
+      </div>
+    </div>
+  </div>
+</div>
+</div></div>
+</div>
+
+<h2>H · Needs you first, the spec as a plan</h2>
+<p class="muted">The inbox leads. Backlog opens a new <b>Agents</b> view, built like Deck’s list: sections in a fixed order, first match wins, longest waiting first. Specs sit in a pane beside it. A spec opens as a plan drawn from its blocking links.</p>
+
+<!-- ============ H1 ============ -->
+<div class="mock">
+<div class="cap"><b>H1 · Backlog, Agents view</b><span>triage, then answer in place</span></div>
+<p class="why">Three sections: <b>Needs you</b>, <b>Agents working</b> and <b>Ready for an agent</b>. A Needs you row opens in place to show the full reason and a reply box. <b>Reply and hand back</b> posts the comment in the tracker and applies the profile’s hand-back, so the item leaves the list without opening anything. The right pane lists the specs with their Spec progress. The lead figure is the Needs you count.</p>
+<div class="scroller"><div class="scaler">
+<div class="aj">
+  <div class="sb">
+    <div class="brand"><i></i>Ajour</div>
+    <div class="srch">Search  ⌘K</div>
+    <div class="nav"><span class="ic"></span>Time</div>
+    <div class="nav on"><span class="ic"></span>Backlog<span class="ct hl">6</span></div>
+    <div class="nav"><span class="ic"></span>Deck<span class="ct">2</span></div>
+    <div class="nav"><span class="ic"></span>Projects</div>
+    <div class="sbi"><span class="ring prog"></span><span class="tx">Review invoice templates</span></div>
+    <div class="sbi"><span class="ring todo"></span><span class="tx">Fix VAT rounding</span></div>
+    <div class="sbh"><span>› Needs you</span><span>6</span></div>
+    <div class="sbh"><span>› Pull requests</span><span>2</span></div>
+    <div class="dock"><span class="rd"></span><span class="mono">1:42:10</span></div>
+  </div>
+  <div class="main">
+    <div class="top"><span class="ttl">Backlog</span><span class="seg"><span>Items</span><span class="on">Agents</span></span><span class="sp"></span><span class="btn">⌕</span><span class="btn">Filter</span></div>
+    <div class="body">
+      <div class="col" style="padding-top:12px">
+        <div class="figs" style="margin-bottom:0">
+          <div class="fig"><div class="l">Needs you</div><div class="v big">6</div></div>
+          <div class="fig"><div class="l">Agents working</div><div class="v">2</div></div>
+          <div class="fig"><div class="l">Ready for an agent</div><div class="v">5</div></div>
+          <div class="fig"><div class="l">Oldest ask</div><div class="v">1d</div></div>
+        </div>
+        <div class="sec"><b>Needs you</b><span>6</span><span class="sp" style="flex:1"></span><span style="width:120px">Spec</span><span style="width:150px">Why</span><span style="width:40px;text-align:right">Waited</span></div>
+        <div class="row sel" style="grid-template-columns:1fr 120px 150px 40px">
+          <span class="ti"><span class="chev">⌄</span><span class="mk need"></span><span class="tx">Provide SMTP credentials for staging</span></span><span class="why2">Invoice export to PDF</span>
+          <span class="why2">I need the staging SMTP host…</span><span class="m mono" style="text-align:right">21m</span>
+        </div>
+        <div class="exp">
+          <div class="quote"><b>Claude Code</b> <span class="t">in Azure DevOps · on 4124 Email the PDF to the client</span><br>Needs you: I need the staging SMTP host and an app password to finish 4124. Add them in a comment and I’ll put them in the vault.</div>
+          <div class="composer"><div class="ph">Reply in Azure DevOps…</div><div class="acts"><span class="t" style="font-size:12px">Hand back sets <span class="tok">agent</span></span><span class="sp" style="flex:1"></span><span class="btn sm">Settle without reply</span><span class="btn sm pri">Reply and hand back</span></div></div>
+        </div>
+        <div class="row" style="grid-template-columns:1fr 120px 150px 40px">
+          <span class="ti"><span class="chev">›</span><span class="mk need"></span><span class="tx">Settings page: default paper size</span></span><span class="why2">Invoice export to PDF</span>
+          <span class="why2">A4 or Letter as the default?…</span><span class="m mono" style="text-align:right">9m</span>
+        </div>
+        <div class="row" style="grid-template-columns:1fr 120px 150px 40px">
+          <span class="ti"><span class="chev">›</span><span class="mk need"></span><span class="tx">Choose a template per client</span></span><span class="why2">Invoice export to PDF</span>
+          <span class="why2">Review · PR !211</span><span class="m mono" style="text-align:right">1h</span>
+        </div>
+        <div class="row" style="grid-template-columns:1fr 120px 150px 40px">
+          <span class="ti"><span class="chev">›</span><span class="mk need"></span><span class="tx">Approve the OAuth consent screen</span></span><span class="why2">Customer self-service login</span>
+          <span class="why2">Only a tenant admin can grant…</span><span class="m mono" style="text-align:right">1d</span>
+        </div>
+        <div class="row" style="grid-template-columns:1fr 120px 150px 40px"><span class="ti"><span class="chev">›</span><span class="t">2 more</span></span><span></span><span></span><span></span></div>
+        <div class="sec"><b>Agents working</b><span>2</span></div>
+        <div class="row" style="grid-template-columns:1fr 120px 150px 40px">
+          <span class="ti"><span class="mk work"></span><span class="tx">Batch export from the invoice list</span></span><span class="why2">Invoice export to PDF</span>
+          <span class="why2">Claude Code · T3 thread</span><span class="m mono" style="text-align:right">38m</span>
+        </div>
+      </div>
+      <div class="rpane">
+        <h6><span>Specs</span><span>6</span></h6>
+        <div class="srow"><div class="t1"><span class="ring prog"></span><span class="tx">Invoice export to PDF</span><span class="mk need">3</span></div><div class="t2"><span class="pb" style="flex:1"><i class="d" style="width:17%"></i><i class="r" style="width:17%"></i><i class="p" style="width:17%"></i></span><span>1/6</span><span class="mk work">Agent</span></div></div>
+        <div class="srow"><div class="t1"><span class="ring prog"></span><span class="tx">Customer self-service login</span><span class="mk need">1</span></div><div class="t2"><span class="pb" style="flex:1"><i class="d" style="width:37%"></i><i class="p" style="width:13%"></i></span><span>3/8</span><span>Julie L.</span></div><div class="t2"><span>New in Azure DevOps</span><span class="fix">Set Active</span></div></div>
+        <div class="srow"><div class="t1"><span class="ring rev"></span><span class="tx">Payment retries</span><span class="mk need">1</span></div><div class="t2"><span class="pb" style="flex:1"><i class="d" style="width:80%"></i><i class="r" style="width:20%"></i></span><span>4/5</span><span>Agent</span></div></div>
+        <div class="srow"><div class="t1"><span class="ring prog"></span><span class="tx">Agent work in Backlog</span><span class="lbl">Map</span><span class="mk need">1</span></div><div class="t2"><span class="pb" style="flex:1"><i class="d" style="width:33%"></i></span><span>3/9</span><span>You</span></div></div>
+        <div class="srow"><div class="t1"><span class="ring prog"></span><span class="tx">Scheduled tasks</span></div><div class="t2"><span class="pb" style="flex:1"><i class="d" style="width:72%"></i><i class="r" style="width:14%"></i></span><span>5/7</span><span class="mk work">Agent</span></div></div>
+        <div class="srow"><div class="t1"><span class="ring todo"></span><span class="tx">Deck sections</span></div><div class="t2"><span class="pb" style="flex:1"></span><span>0/7</span><span>—</span></div></div>
+      </div>
+    </div>
+  </div>
+</div>
+</div></div>
+</div>
+
+<!-- ============ H2 ============ -->
+<div class="mock">
+<div class="cap"><b>H2 · Spec page as a plan</b><span>the blocking links, drawn</span></div>
+<p class="why">The spec page draws its items as a plan, left to right: <b>Start</b> holds items with no open blocker, <b>Then</b> the items they unblock, <b>Last</b> the rest. Each node shows its With and its subitems. Amber marks the node that is with you. The hint under the title offers to move the spec’s own state when it disagrees with Spec progress. The list layout of mockup B stays one click away.</p>
+<div class="scroller"><div class="scaler">
+<div class="aj">
+  <div class="sb">
+    <div class="brand"><i></i>Ajour</div>
+    <div class="srch">Search  ⌘K</div>
+    <div class="nav"><span class="ic"></span>Time</div>
+    <div class="nav on"><span class="ic"></span>Backlog<span class="ct hl">6</span></div>
+    <div class="nav"><span class="ic"></span>Deck<span class="ct">2</span></div>
+    <div class="nav"><span class="ic"></span>Projects</div>
+    <div class="sbh"><span>› Needs you</span><span>6</span></div>
+    <div class="dock"><span class="rd"></span><span class="mono">1:42:10</span></div>
+  </div>
+  <div class="main">
+    <div class="top"><span class="crumb">Backlog / Agents / <b>Customer self-service login</b></span><span class="sp"></span><span class="seg"><span class="on">Plan</span><span>List</span></span><span class="btn">Open in Azure DevOps ↗</span><span class="btn">Hand off ▾</span></div>
+    <div class="dp" style="flex-direction:column;gap:0">
+      <div class="h1"><span class="ring prog"></span>Customer self-service login <span class="key">Feature 4087</span></div>
+      <div class="qline"><span>New in Azure DevOps · <b style="color:var(--a-fg);font-weight:500">In progress 3/8</b></span><span>·</span><span>Three items are done but the Feature is still New.</span><span class="fix">Set Active</span></div>
+      <div class="figs" style="margin-bottom:4px">
+        <div class="fig"><div class="l">Done</div><div class="v big">3 <small>of 8 items</small></div></div>
+        <div class="fig"><div class="l">Needs you</div><div class="v">1</div></div>
+        <div class="fig"><div class="l">Agent working</div><div class="v">1</div></div>
+        <div class="fig"><div class="l">Blocked</div><div class="v">2</div></div>
+      </div>
+      <div class="pb" style="height:4px;margin-bottom:2px"><i class="d" style="width:37%"></i><i class="p" style="width:13%"></i></div>
+      <div class="flow">
+        <div>
+          <h5>Start</h5>
+          <div class="nd dim"><div class="h"><span class="ring done"></span><span class="key">4088</span><span class="tx">Login page and session</span></div><div class="s"><span>Done</span><span>· PR !190</span></div></div>
+          <div class="nd dim"><div class="h"><span class="ring done"></span><span class="key">4089</span><span class="tx">Password reset by email</span></div><div class="s"><span>Done</span></div></div>
+          <div class="nd dim"><div class="h"><span class="ring done"></span><span class="key">4093</span><span class="tx">Rate limit login attempts</span></div><div class="s"><span>Done</span></div></div>
+        </div>
+        <div class="arrow">→</div>
+        <div>
+          <h5>Then</h5>
+          <div class="nd"><div class="h"><span class="ring prog"></span><span class="key">4090</span><span class="tx">Sign in with Microsoft</span></div><div class="s"><span class="av">JL</span><span>Julie L.</span><span>· 2/3</span><span class="mk need">1 needs you</span></div>
+            <div class="subs"><div><span class="ring done"></span>Register the Entra app</div><div><span class="ring done"></span>Callback route</div><div style="color:var(--a-fg)"><span class="mk need"></span>Approve the consent screen · You</div></div></div>
+          <div class="nd"><div class="h"><span class="ring prog"></span><span class="key">4091</span><span class="tx">Sign in with Google</span></div><div class="s"><span class="mk work">Agent · Working</span><span>· 1/3</span></div></div>
+          <div class="nd"><div class="h"><span class="ring todo"></span><span class="key">4092</span><span class="tx">Account settings page</span></div><div class="s"><span>—</span><span>· ready for an agent</span></div></div>
+        </div>
+        <div class="arrow">→</div>
+        <div>
+          <h5>Last</h5>
+          <div class="nd"><div class="h"><span class="ring todo"></span><span class="key">4094</span><span class="tx m">Link a social login to an account</span></div><div class="s"><span class="mk blk">Blocked by 4090, 4091</span></div></div>
+          <div class="nd"><div class="h"><span class="ring todo"></span><span class="key">4095</span><span class="tx m">Remove the old login page</span></div><div class="s"><span class="mk blk">Blocked by 4094</span></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</div></div>
+</div>
+
+<h2>How they compare</h2>
+<table class="tbl cmp">
+<tr><th>Need</th><th>A–F</th><th>G</th><th>H</th></tr>
+<tr><td>See all specs and their state</td><td>Specs level (A)</td><td>Folded spec groups</td><td>Specs pane</td></tr>
+<tr><td>Drill into one spec</td><td>Spec page with an Items list (B), board (D)</td><td>Item page (B)</td><td>Plan, with B as List</td></tr>
+<tr><td>See what needs you</td><td>Items filtered, grouped by kind (C)</td><td>Sidebar section + With: You filter</td><td>Needs you section, first in the view</td></tr>
+<tr><td>Answer an ask</td><td>Row buttons (C)</td><td>Peek with the reason</td><td>Reply and hand back, in place</td></tr>
+<tr><td>New places to learn</td><td>3: Specs level, spec page, Your move view</td><td>1: Group: Spec</td><td>2: Agents view, plan</td></tr>
+<tr><td>Familiar from</td><td>Azure DevOps levels, Linear projects</td><td>Jira epics and Azure DevOps parents in one backlog, Linear group by project</td><td>GitHub notifications, Deck’s list, Linear’s dependency view</td></tr>
+<tr><td>Risk</td><td>Two levels to keep in step</td><td>A spec’s header must carry a lot in one line; many specs need folding</td><td>A second home for items besides the list; the plan needs layout work and a performance check for big specs</td></tr>
+</table>
+</div>
+
+<script>
+(function(){
+  function fit(){
+    document.querySelectorAll('.scroller').forEach(function(s){
+      var sc=s.querySelector('.scaler');var w=s.clientWidth;var k=w/1040;
+      if(k>=0.62&&k<1){sc.style.zoom=k;}else{sc.style.zoom=1;}
+    });
+  }
+  fit();window.addEventListener('resize',fit);
+})();
+</script>
+</body>
+</html>
