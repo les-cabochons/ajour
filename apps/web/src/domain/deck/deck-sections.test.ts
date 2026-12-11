@@ -167,6 +167,41 @@ describe("Deck's default sections", () => {
     ).toEqual([1, 2]);
   });
 
+  it("settles the user's own merging pull requests, approved or waiting", () => {
+    const sections = byName([
+      mine(1, {}, { reviews: [review("approved", 10)], merging: true }),
+      mine(2, {}, { merging: true }),
+    ]);
+    expect(sections.Approved).toEqual([]);
+    expect(sections["Waiting for reviewers"]).toEqual([]);
+    expect(sections.Settled).toEqual([1, 2]);
+  });
+
+  it("keeps the user's merging pull request in Returned to you when it was sent back", () => {
+    expect(
+      byName([
+        mine(
+          1,
+          {},
+          {
+            reviews: [review("changes_requested", 50)],
+            lastPushedAt: 40,
+            merging: true,
+          },
+        ),
+      ])["Returned to you"],
+    ).toEqual([1]);
+  });
+
+  it("merges nothing without the fact, as from a plugin that doesn't send it", () => {
+    const sections = byName([
+      mine(1, {}, { reviews: [review("approved", 10)], merging: undefined }),
+      mine(2, {}, { merging: false }),
+    ]);
+    expect(sections.Approved).toEqual([1]);
+    expect(sections["Waiting for reviewers"]).toEqual([2]);
+  });
+
   it("settles what waits on someone else: others' settled or reviewed ones", () => {
     expect(
       byName([

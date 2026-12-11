@@ -24,10 +24,11 @@ import {
 export const DECK_CONDITION_VALUES: Partial<
   Record<DeckConditionField, Record<string, string>>
 > = {
-  // Merging joins these with #1035.
+  // A merging pull request is also open.
   "pr-status": {
     open: "Open",
     draft: "Draft",
+    merging: "Merging",
     merged: "Merged",
     closed: "Closed",
   },
@@ -49,6 +50,7 @@ export const DECK_CONDITION_VALUES: Partial<
   "merge-status": {
     "can-merge": "Can merge",
     conflicts: "Conflicts",
+    merging: "Merging",
     unknown: "Unknown",
   },
   triage: {

@@ -84,7 +84,7 @@ export function pushedSinceLastReview(item: LocalPullRequest) {
   return times.length > 0 && item.facts.lastPushedAt > Math.max(...times);
 }
 
-export type MergeStatus = "can-merge" | "conflicts" | "unknown";
+export type MergeStatus = "can-merge" | "conflicts" | "merging" | "unknown";
 
 const MERGE_STATUS = {
   mergeable: "can-merge",
@@ -92,8 +92,14 @@ const MERGE_STATUS = {
   unknown: "unknown",
 } as const satisfies Record<string, MergeStatus>;
 
+/**
+ * Merging when the pull request is set to merge on its own (the `merging`
+ * fact), unless it has conflicts, which stop the merge and need the author.
+ * No pull request is merging until its plugin sends the fact.
+ */
 export function mergeStatusOf(item: LocalPullRequest): MergeStatus {
-  return MERGE_STATUS[item.facts.mergeability];
+  const status = MERGE_STATUS[item.facts.mergeability];
+  return item.facts.merging && status !== "conflicts" ? "merging" : status;
 }
 
 /** Where the pull request is in the user's triage. */

@@ -164,6 +164,10 @@ _Avoid_: Group, bucket, view, shelf
 A name the code host puts on a pull request to sort it: a GitHub label, with its color, or an Azure DevOps tag. Deck lists, searches and filters pull requests by their labels. Ajour adds none of its own.
 _Avoid_: Tag (except for Azure DevOps' own), category
 
+**Merging**:
+An open pull request set to merge on its own once its requirements pass: GitHub's auto-merge or merge queue, Azure DevOps' auto-complete. Deck settles the user's own merging pull requests, as nothing there needs them. Not the merge Ajour makes from the review page.
+_Avoid_: Auto-merge, auto-complete (except for each code host's own)
+
 **Guide**:
 A pull request's changes split into concerns, in reading order, each with a title and a one-line rationale. Deck always builds one from the code; an agent can regroup it, and Deck keeps the built one to go back to.
 _Avoid_: AI review, walkthrough, guided view

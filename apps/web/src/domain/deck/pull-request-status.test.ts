@@ -150,6 +150,27 @@ describe("merge status", () => {
     );
     expect(mergeStatusOf(pr({ mergeability: "unknown" }))).toBe("unknown");
   });
+
+  it("is merging when it is set to merge on its own", () => {
+    expect(
+      mergeStatusOf(pr({ mergeability: "mergeable", merging: true })),
+    ).toBe("merging");
+    expect(mergeStatusOf(pr({ mergeability: "unknown", merging: true }))).toBe(
+      "merging",
+    );
+  });
+
+  it("shows conflicts over merging, as they stop it", () => {
+    expect(
+      mergeStatusOf(pr({ mergeability: "conflicting", merging: true })),
+    ).toBe("conflicts");
+  });
+
+  it("is never merging without the fact", () => {
+    expect(
+      mergeStatusOf(pr({ mergeability: "mergeable", merging: undefined })),
+    ).toBe("can-merge");
+  });
 });
 
 describe("triage", () => {

@@ -335,12 +335,13 @@ const reviewMarks: Record<RowReview, Mark> = {
 };
 
 /**
- * Merge status marks. Merging (#1035) joins as one more `MergeStatus`, and
- * this record then asks for its mark.
+ * Merge status marks. Merging is set to merge on its own, so like the other
+ * states that need no one it has no color.
  */
 const mergeMarks: Record<MergeStatus, Mark> = {
   "can-merge": { label: "Can merge", icon: "merge", tone: "success" },
   conflicts: { label: "Has conflicts", icon: "warning", tone: "failure" },
+  merging: { label: "Merging", icon: "merging" },
   unknown: { label: "Merge status unknown", icon: "question" },
 };
 
