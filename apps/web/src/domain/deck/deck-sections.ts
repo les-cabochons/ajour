@@ -49,7 +49,7 @@ export const DECK_CONDITION_FIELDS: Record<DeckConditionField, string> = {
 /**
  * "Author is: you", or with `negate`, "Review status is not: Fully
  * approved". It matches when any of `values` is one of the pull request's,
- * negated when none is. "you" is a value of Author and Reviewer;
+ * negated when none is; without values it matches every pull request. "you" is a value of Author and Reviewer;
  * repositories, labels and logins compare without case.
  */
 export interface DeckCondition {
@@ -276,6 +276,8 @@ function matches(
   if (!groups.length) return true;
   return groups.some((conditions) =>
     conditions.every((condition) => {
+      // One the editor just added, before the user picks a value.
+      if (!condition.values.length) return true;
       const values = read(condition.field);
       const any = condition.values.some((value) => values.has(key(value)));
       return condition.negate ? !any : any;

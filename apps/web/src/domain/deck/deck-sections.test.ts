@@ -304,6 +304,22 @@ describe("section filters", () => {
     ).toEqual({ "Not checks": [2], Rest: [1, 3] });
   });
 
+  it("skips a condition without values, as the editor adds one", () => {
+    const definitions = [
+      section("Api", [
+        [
+          { field: "repository", negate: false, values: ["acme/api"] },
+          { field: "label", negate: false, values: [] },
+          { field: "ci", negate: true, values: [] },
+        ],
+      ]),
+      rest,
+    ];
+    expect(
+      byName([pr(1), pr(2, {}, { repository: "acme/web" })], definitions),
+    ).toEqual({ Api: [1], Rest: [2] });
+  });
+
   it("leaves out a pull request that no section takes", () => {
     const definitions = [
       section("Open", [

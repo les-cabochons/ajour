@@ -1261,6 +1261,7 @@ channel to read the event each emits.
 | `deck.review_policy_update`          | command                                 | store command                                    |
 | `deck.review_submission_complete`    | command                                 | store command                                    |
 | `deck.review_submission_prepare`     | command                                 | store command                                    |
+| `deck.sections_update`               | command                                 | store command                                    |
 | `deck.since_review`                  | command, request                        | route, client call                               |
 | `deck.storage_clear`                 | request, command                        | route, client call                               |
 | `deck.storage_open_kept`             | request, command                        | route, client call                               |
