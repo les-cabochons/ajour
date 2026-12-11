@@ -432,15 +432,17 @@ function ListCells({
           </span>
         ) : null}
       </span>
-      {/* The dots are text, not elements: a list of 200 rows counts them. */}
+      {/* The dots are text, not elements: a list of 200 rows counts them.
+          Flex trims their spaces on screen; they keep the copied text and
+          textContent readable, "acme/api #1 · Stack 2/3". */}
       <span className="deck-list-meta">
         <span className="deck-list-author">{author}</span>
         <span className="deck-list-ref">
           {facts.repository} #{facts.number}
         </span>
-        {stack ? `· Stack ${stack.index}/${stack.size}` : null}
-        {showConnection ? `· ${item.connectionLabel}` : null}
-        {why ? "·" : null}
+        {stack ? ` · Stack ${stack.index}/${stack.size}` : null}
+        {showConnection ? ` · ${item.connectionLabel}` : null}
+        {why ? " · " : null}
         {why ? <span className="deck-list-why">{why}</span> : null}
       </span>
       <span className="deck-list-reviewers">
