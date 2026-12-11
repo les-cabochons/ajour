@@ -119,7 +119,12 @@ export function selectVisiblePullRequests(
   );
 }
 
-export function selectSidebarPullRequests(
+/**
+ * The open pull requests on the user's plate: active and not snoozed,
+ * longest waiting first. Deck's badge follows its sections instead
+ * (`deckBadgeItems`).
+ */
+export function selectPullRequestsOnPlate(
   items: readonly LocalPullRequest[],
   now: number,
 ) {
@@ -139,15 +144,17 @@ const PRELOADS_PER_SYNC = 20;
 
 /**
  * The pull requests of a connection Deck preloads after its sync (#781):
- * those on the user's plate, as the sidebar lists them, at the head the
- * sync saw, so the content cache can answer without the code host.
+ * those on the user's plate, at the head the sync saw, so the content cache
+ * can answer without the code host. It reads the plate, not Deck's
+ * sections: a sync runs outside the window, and what is new for the user
+ * is what they open next.
  */
 export function selectPullRequestsToPreload(
   items: readonly LocalPullRequest[],
   source: { pluginId: string; connectionId: string },
   now: number,
 ) {
-  return selectSidebarPullRequests(
+  return selectPullRequestsOnPlate(
     items.filter(
       (item) =>
         item.pluginId === source.pluginId &&

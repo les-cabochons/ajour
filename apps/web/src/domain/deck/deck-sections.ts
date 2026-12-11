@@ -345,3 +345,19 @@ export function evaluateDeckSections(
     };
   });
 }
+
+/**
+ * The pull requests that add to Deck's badge: those in the sections of
+ * `definitions` whose `badge` is on, section by section from the top, each
+ * in its section's order. The nav's count and the sidebar's Pull requests
+ * section list these.
+ */
+export function deckBadgeItems(
+  items: readonly LocalPullRequest[],
+  definitions: readonly DeckSectionDefinition[],
+  context: DeckSectionContext,
+): LocalPullRequest[] {
+  return evaluateDeckSections(items, definitions, context).flatMap((section) =>
+    section.badge ? section.items : [],
+  );
+}

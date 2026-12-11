@@ -4,6 +4,7 @@ import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifec
 import { pullRequestFacts } from "../../../tests/fixtures/pull-requests";
 import {
   DEFAULT_DECK_SECTIONS,
+  deckBadgeItems,
   evaluateDeckSections,
   type DeckSectionDefinition,
 } from "./deck-sections";
@@ -313,5 +314,53 @@ describe("section filters", () => {
     expect(
       byName([pr(1), pr(2, {}, { state: "closed" })], definitions),
     ).toEqual({ Open: [1] });
+  });
+});
+
+describe("Deck's badge", () => {
+  const badgeNumbers = (
+    items: readonly LocalPullRequest[],
+    definitions: readonly DeckSectionDefinition[] = DEFAULT_DECK_SECTIONS,
+  ) => numbers(deckBadgeItems(items, definitions, { now }));
+
+  it("adds nothing from a section that doesn't add to the badge", () => {
+    const definitions = DEFAULT_DECK_SECTIONS.map((definition) =>
+      definition.id === "review" ? { ...definition, badge: false } : definition,
+    );
+    expect(badgeNumbers([pr(1), mine(2)], definitions)).toEqual([]);
+  });
+
+  it("adds nothing from a snoozed pull request", () => {
+    expect(
+      badgeNumbers([
+        pr(1, { snoozedUntil: now + 1 }),
+        mine(
+          2,
+          { status: "active", reason: "new-review", snoozedUntil: now + 1 },
+          { reviews: [review("approved", 10)] },
+        ),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("counts the user's approved pull request, not someone else's settled one", () => {
+    expect(
+      badgeNumbers([
+        mine(1, {}, { reviews: [review("approved", 10)] }),
+        pr(2, { status: "settled" }),
+        mine(3),
+      ]),
+    ).toEqual([1]);
+  });
+
+  it("lists Needs your review, Returned to you, then Approved, each in its order", () => {
+    expect(
+      badgeNumbers([
+        mine(1, {}, { reviews: [review("approved", 10)] }),
+        mine(2, { status: "active", reason: "new-comment", activeAt: 9 }),
+        pr(3, { activeAt: 7 }),
+        pr(4, { activeAt: 5 }),
+      ]),
+    ).toEqual([4, 3, 2, 1]);
   });
 });
