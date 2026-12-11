@@ -230,6 +230,13 @@ export const codeHostPullRequestFactsSchema =
      */
     additions: z.number().int().nonnegative().optional(),
     deletions: z.number().int().nonnegative().optional(),
+    /**
+     * The pull request is set to merge on its own once its requirements
+     * pass: GitHub's auto-merge or merge queue, Azure DevOps' auto-complete.
+     * Optional, so pull requests stored before it was added, and plugins
+     * that don't send it, still read.
+     */
+    merging: z.boolean().optional(),
   });
 export type CodeHostPullRequestFacts = z.infer<
   typeof codeHostPullRequestFactsSchema
