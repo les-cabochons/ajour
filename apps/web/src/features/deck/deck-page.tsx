@@ -2,7 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { RiAddLine, RiRefreshLine as Refresh } from "@remixicon/react";
 import { MessagePanel } from "@/components/app-surface";
 import { ExpandingSearch } from "@/components/expanding-search";
-import { FilterMenu, type FilterMenuOption } from "@/components/filter-menu";
+import {
+  colorFilterOption,
+  FilterMenu,
+  type FilterMenuOption,
+} from "@/components/filter-menu";
 import { ListTooltip } from "@/components/list-tooltip";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
@@ -44,7 +48,6 @@ import {
   DeckPageMenu,
   DeckSectionActions,
   DeckSectionEditor,
-  filterOption,
 } from "./deck-section-editor";
 import { PullRequestListHeader, PullRequestRow } from "./pull-request-row";
 import { reviewKeyOf } from "./review-start";
@@ -106,7 +109,7 @@ export function DeckPage({ itemId }: { itemId?: string }) {
       Object.fromEntries(
         (Object.keys(DECK_FILTER_FIELDS) as DeckFilterField[]).map((field) => [
           field,
-          itemId ? [] : deckFilterOptions(items, field).map(filterOption),
+          itemId ? [] : deckFilterOptions(items, field).map(colorFilterOption),
         ]),
       ) as Record<DeckFilterField, FilterMenuOption[]>,
     [itemId, items],

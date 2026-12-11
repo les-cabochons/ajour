@@ -7,10 +7,7 @@ import {
   RiSettings3Line,
   RiSortDesc,
 } from "@remixicon/react";
-import {
-  FilterValueList,
-  type FilterMenuOption,
-} from "@/components/filter-menu";
+import { colorFilterOption, FilterValueList } from "@/components/filter-menu";
 import { SectionHeading } from "@/components/section-heading";
 import { TooltipButton } from "@/components/tooltip-button";
 import { Button } from "@/components/ui/button";
@@ -50,7 +47,6 @@ import {
   deckSortSentence,
   DECK_SORT_FIELDS,
   removeDeckCondition,
-  type DeckConditionOption,
 } from "@/domain/deck/deck-section-edits";
 import {
   DECK_CONDITION_FIELDS,
@@ -62,26 +58,6 @@ import {
   type DeckSortField,
 } from "@/domain/deck/deck-sections";
 import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
-
-/** A Filter menu option for a value, a label's color as its dot. */
-export function filterOption(option: DeckConditionOption): FilterMenuOption {
-  return {
-    value: option.value,
-    label: option.label,
-    ...(option.count !== undefined ? { count: option.count } : {}),
-    ...(option.color
-      ? {
-          icon: (
-            <span
-              aria-hidden="true"
-              className="size-1.5 shrink-0 rounded-full"
-              style={{ background: `#${option.color}` }}
-            />
-          ),
-        }
-      : {}),
-  };
-}
 
 const FIELD_OPTIONS = (
   Object.entries(DECK_CONDITION_FIELDS) as [DeckConditionField, string][]
@@ -393,7 +369,7 @@ function ConditionRow({
         >
           <FilterValueList
             name={fieldName}
-            options={options.map(filterOption)}
+            options={options.map(colorFilterOption)}
             isOn={(value) => condition.values.includes(value)}
             onToggle={(value, on) =>
               onChange({

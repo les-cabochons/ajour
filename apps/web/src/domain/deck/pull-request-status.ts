@@ -1,7 +1,14 @@
-import type { CodeHostApproval, CodeHostUser } from "@ajour/shared";
+import type {
+  CodeHostApproval,
+  CodeHostCommentFact,
+  CodeHostPullRequestFacts,
+  CodeHostReviewFact,
+  CodeHostUser,
+} from "@ajour/shared";
 import {
   isPullRequestSnoozed,
   type LocalPullRequest,
+  type PullRequestReason,
 } from "@/domain/pull-requests/pull-request-lifecycle";
 import { approvalsOf } from "./review-status";
 
@@ -144,6 +151,29 @@ export function whoAskedOf(item: LocalPullRequest): CodeHostUser | undefined {
   return latest?.author;
 }
 
+/**
+ * Everyone asked to review or who reviewed, but the author: each person or
+ * team a review request names, each voter and each reviewer, by login in
+ * lower case, with the name to show. The Reviewer condition and the values
+ * the section editor offers for it read these.
+ */
+export function reviewerNamesOf(
+  facts: CodeHostPullRequestFacts,
+): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const request of facts.reviewRequests)
+    names.set(request.name.toLowerCase(), request.name);
+  for (const { reviewer } of facts.approvals ?? [])
+    names.set(
+      reviewer.login.toLowerCase(),
+      reviewer.displayName || reviewer.login,
+    );
+  for (const { author } of facts.reviews)
+    if (!sameLogin(author.login, facts.author.login))
+      names.set(author.login.toLowerCase(), author.displayName || author.login);
+  return names;
+}
+
 /** A reviewer on a row: a person or a team asked to review, and their vote. */
 export interface Reviewer {
   reviewer: CodeHostUser;
@@ -200,6 +230,40 @@ function latestAuthor(
   return latest?.author;
 }
 
+/** What a reason's actor is read from: the others' comments and reviews. */
+interface PlateEvents {
+  item: LocalPullRequest;
+  /** Comments by others than the user, not bots. */
+  comments: readonly (CodeHostCommentFact & { at: number })[];
+  /** Reviews by others than the user. */
+  reviews: readonly (CodeHostReviewFact & { at: number })[];
+}
+
+/** Who put the pull request on the plate, for each reason. */
+const PLATE_ACTORS: Record<
+  PullRequestReason,
+  (events: PlateEvents) => CodeHostUser | undefined
+> = {
+  "review-requested": ({ item }) => whoAskedOf(item),
+  mentioned: ({ comments, reviews }) =>
+    latestAuthor([
+      ...comments.filter((comment) => comment.mentionsViewer),
+      ...reviews.filter(
+        (review) => review.mentionsViewer && !review.author.isBot,
+      ),
+    ]),
+  "new-reply": ({ item, comments }) =>
+    latestAuthor(
+      comments.filter((comment) =>
+        sameLogin(comment.author.login, item.facts.author.login),
+      ),
+    ),
+  "new-comment": ({ comments }) => latestAuthor(comments),
+  "new-review": ({ reviews }) => latestAuthor(reviews),
+  "changes-requested": ({ item }) => item.facts.lastPushActor,
+  manual: () => undefined,
+};
+
 /**
  * Who put the pull request on the user's plate, for its reason: who asked
  * for their review, mentioned them, replied, reviewed, commented or pushed
@@ -207,38 +271,17 @@ function latestAuthor(
  * latest such event. No one for a pull request the user unsettled.
  */
 export function plateActorOf(item: LocalPullRequest): CodeHostUser | undefined {
+  if (!item.reason) return undefined;
   const { facts } = item;
   const others = (user: CodeHostUser) =>
     !sameLogin(user.login, item.viewerLogin);
-  const comments = facts.comments
-    .filter((comment) => others(comment.author) && !comment.author.isBot)
-    .map((comment) => ({ ...comment, at: comment.createdAt }));
-  const reviews = facts.reviews
-    .filter((review) => others(review.author))
-    .map((review) => ({ ...review, at: review.submittedAt }));
-  switch (item.reason) {
-    case "review-requested":
-      return whoAskedOf(item);
-    case "mentioned":
-      return latestAuthor([
-        ...comments.filter((comment) => comment.mentionsViewer),
-        ...reviews.filter(
-          (review) => review.mentionsViewer && !review.author.isBot,
-        ),
-      ]);
-    case "new-reply":
-      return latestAuthor(
-        comments.filter((comment) =>
-          sameLogin(comment.author.login, facts.author.login),
-        ),
-      );
-    case "new-comment":
-      return latestAuthor(comments);
-    case "new-review":
-      return latestAuthor(reviews);
-    case "changes-requested":
-      return facts.lastPushActor;
-    default:
-      return undefined;
-  }
+  return PLATE_ACTORS[item.reason]({
+    item,
+    comments: facts.comments
+      .filter((comment) => others(comment.author) && !comment.author.isBot)
+      .map((comment) => ({ ...comment, at: comment.createdAt })),
+    reviews: facts.reviews
+      .filter((review) => others(review.author))
+      .map((review) => ({ ...review, at: review.submittedAt })),
+  });
 }

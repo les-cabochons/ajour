@@ -434,16 +434,19 @@
 }
 
 @layer components {
-  /* A person's picture (`components/avatar.tsx`): a circle of a fixed size
-     holding their initials, which the picture covers once it loads. */
+  /* A person's picture (`components/avatar.tsx`): a 20px circle holding
+     their initials, which the picture covers once it loads. */
   .avatar {
     position: relative;
     display: inline-grid;
+    width: 1.25rem;
+    height: 1.25rem;
     flex: none;
     place-items: center;
     border-radius: 50%;
     background: var(--hover-bg);
     color: var(--text-secondary);
+    font-size: var(--text-2xs);
     font-weight: 500;
     line-height: 1;
     user-select: none;

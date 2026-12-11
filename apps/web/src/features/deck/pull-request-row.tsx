@@ -30,9 +30,8 @@ import type { DeckStackRow } from "@/domain/deck/stacks";
 import {
   isPullRequestReturned,
   isPullRequestSnoozed,
-  PULL_REQUEST_REASON_LABELS,
+  PULL_REQUEST_REASONS,
   type LocalPullRequest,
-  type PullRequestReason,
 } from "@/domain/pull-requests/pull-request-lifecycle";
 import { requestPullRequestSnooze } from "@/features/backlog/snooze-picker";
 import { formatSnoozeTime } from "@/features/backlog/snooze-presets";
@@ -46,19 +45,6 @@ import {
 import { getShortcutPlatform } from "@/lib/shortcuts";
 import { useHoverOrFocusWithin } from "@/lib/use-hover-or-focus-within";
 import { cn } from "@/lib/utils";
-
-export const reasonLabels = PULL_REQUEST_REASON_LABELS;
-
-/** The sidebar's one-line reasons. "On your plate" needs no label there. */
-const shortReasonLabels: Record<PullRequestReason, string | undefined> = {
-  "review-requested": "Review",
-  "changes-requested": "New commits",
-  "new-reply": "Reply",
-  mentioned: "Mention",
-  "new-review": "New review",
-  "new-comment": "Comment",
-  manual: undefined,
-};
 
 type PullRequestAction =
   "open" | "open-in-source" | "settle" | "unsettle" | "snooze" | "unsnooze";
@@ -237,7 +223,7 @@ export const PullRequestRow = memo(function PullRequestRow({
               ? [
                   returned
                     ? "Returned"
-                    : shortReasonLabels[item.reason ?? "manual"],
+                    : PULL_REQUEST_REASONS[item.reason ?? "manual"].short,
                   waitingAge(item.activeAt, now),
                 ]
               : [waitingAge(item.facts.updatedAt, now)]
@@ -276,19 +262,6 @@ export const PullRequestRow = memo(function PullRequestRow({
   );
 });
 
-/** Why it's on the plate, with who put it there: "Review requested by bob". */
-const reasonWithActor: Record<PullRequestReason, (name?: string) => string> = {
-  "review-requested": (name) =>
-    name ? `Review requested by ${name}` : "Review requested",
-  "changes-requested": (name) =>
-    name ? `New commits by ${name}` : "New commits",
-  "new-reply": (name) => (name ? `Reply from ${name}` : "New reply"),
-  mentioned: (name) => (name ? `Mentioned by ${name}` : "You were mentioned"),
-  "new-review": (name) => (name ? `Review from ${name}` : "New review"),
-  "new-comment": (name) => (name ? `Comment from ${name}` : "New comment"),
-  manual: () => reasonLabels.manual,
-};
-
 /**
  * Why the pull request is listed: Merged or Closed, Snoozed until a time,
  * or why it's on the plate and who put it there. Nothing for one the user
@@ -301,7 +274,7 @@ function whyListed(item: LocalPullRequest, now: number) {
     return `Snoozed until ${formatSnoozeTime(item.snoozedUntil!, now)}`;
   if (item.status === "settled") return undefined;
   const actor = plateActorOf(item);
-  return reasonWithActor[item.reason ?? "manual"](
+  return PULL_REQUEST_REASONS[item.reason ?? "manual"].by(
     actor ? personName(actor) : undefined,
   );
 }
@@ -486,7 +459,6 @@ function ListCells({
             <Avatar
               key={`${index}:${entry.reviewer.login}`}
               person={entry.reviewer}
-              size={20}
               className="deck-list-reviewer"
               tooltip={`${reviewerName(entry)} · ${voteWords[entry.vote].tooltip}`}
               data-reviewer="person"

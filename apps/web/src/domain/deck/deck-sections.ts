@@ -6,6 +6,7 @@ import {
   activitySinceLastPush,
   mergeStatusOf,
   pushedSinceLastReview,
+  reviewerNamesOf,
   reviewStatusesOf,
   triageOf,
 } from "./pull-request-status";
@@ -309,17 +310,7 @@ function valuesOf(
         ? ["you", key(facts.author.login)]
         : [key(facts.author.login)];
     case "reviewer": {
-      const logins = new Set([
-        ...facts.reviewRequests.map((request) => key(request.name)),
-        ...(facts.approvals ?? []).map((approval) =>
-          key(approval.reviewer.login),
-        ),
-        ...facts.reviews
-          .filter(
-            (review) => key(review.author.login) !== key(facts.author.login),
-          )
-          .map((review) => key(review.author.login)),
-      ]);
+      const logins = new Set(reviewerNamesOf(facts).keys());
       if (
         logins.has(key(item.viewerLogin)) ||
         facts.reviewRequests.some((request) => request.includesViewer)
@@ -454,38 +445,56 @@ export function evaluateDeckSections(
   definitions: readonly DeckSectionDefinition[],
   context: DeckSectionContext,
 ): DeckSection[] {
+  const groups = assignToSections(items, definitions, context.now);
+  return definitions.map((definition, index) => ({
+    id: definition.id,
+    name: definition.name,
+    badge: definition.badge,
+    items: ordered(groups[index]!, definition, context),
+  }));
+}
+
+/** Each section's pull requests, unsorted: each goes to the first that matches. */
+function assignToSections(
+  items: readonly LocalPullRequest[],
+  definitions: readonly DeckSectionDefinition[],
+  now: number,
+) {
   const groups = definitions.map((): LocalPullRequest[] => []);
   const filters = definitions.map((definition) =>
     definition.groups.map((conditions) => conditions.map(compileCondition)),
   );
   for (const item of items) {
-    const read = fieldReader(item, context.now);
+    const read = fieldReader(item, now);
     const index = filters.findIndex((filter) => matches(read, filter));
     if (index >= 0) groups[index]!.push(item);
   }
-  return definitions.map((definition, index) => {
-    const sorted = groups[index]!.sort(sorter(definition.sort));
-    return {
-      id: definition.id,
-      name: definition.name,
-      badge: definition.badge,
-      items: context.stacks ? groupByStack(sorted, context.stacks) : sorted,
-    };
-  });
+  return groups;
+}
+
+/** A section's pull requests in its sort, a stack's layers together. */
+function ordered(
+  items: LocalPullRequest[],
+  definition: DeckSectionDefinition,
+  context: DeckSectionContext,
+) {
+  const sorted = items.sort(sorter(definition.sort));
+  return context.stacks ? groupByStack(sorted, context.stacks) : sorted;
 }
 
 /**
  * The pull requests that add to Deck's badge: those in the sections of
  * `definitions` whose `badge` is on, section by section from the top, each
  * in its section's order. The nav's count and the sidebar's Pull requests
- * section list these.
+ * section list these. Only those sections sort, as the clock ticks it.
  */
 export function deckBadgeItems(
   items: readonly LocalPullRequest[],
   definitions: readonly DeckSectionDefinition[],
   context: DeckSectionContext,
 ): LocalPullRequest[] {
-  return evaluateDeckSections(items, definitions, context).flatMap((section) =>
-    section.badge ? section.items : [],
+  const groups = assignToSections(items, definitions, context.now);
+  return definitions.flatMap((definition, index) =>
+    definition.badge ? ordered(groups[index]!, definition, context) : [],
   );
 }

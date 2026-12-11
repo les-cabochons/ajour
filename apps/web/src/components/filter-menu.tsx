@@ -29,6 +29,34 @@ export interface FilterMenuOption {
   icon?: ReactNode;
 }
 
+/**
+ * A Filter menu option from a value that may carry a color, a hex without
+ * "#" such as a label's, drawn as its dot.
+ */
+export function colorFilterOption(option: {
+  value: string;
+  label: string;
+  count?: number;
+  color?: string;
+}): FilterMenuOption {
+  return {
+    value: option.value,
+    label: option.label,
+    ...(option.count !== undefined ? { count: option.count } : {}),
+    ...(option.color
+      ? {
+          icon: (
+            <span
+              aria-hidden="true"
+              className="size-1.5 shrink-0 rounded-full"
+              style={{ background: `#${option.color}` }}
+            />
+          ),
+        }
+      : {}),
+  };
+}
+
 export interface FilterMenuFilter<F extends string> {
   field: F;
   value: string;

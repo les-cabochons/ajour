@@ -1,8 +1,5 @@
 import { useMemo } from "react";
-import {
-  deckBadgeItems,
-  type DeckSectionDefinition,
-} from "@/domain/deck/deck-sections";
+import { deckBadgeItems } from "@/domain/deck/deck-sections";
 import {
   isPullRequestReturned,
   selectVisiblePullRequests,
@@ -27,16 +24,13 @@ export interface SidebarPullRequestList {
 }
 
 /**
- * The pull requests that need the user: those in the Deck sections that add
- * to its badge, for the nav's count and the sidebar's list: the user's
- * sections (`useDeckSections`) unless `sections` are given. The sections
- * are evaluated once per change of the list or the clock, not per render.
+ * The pull requests that need the user: those in the user's Deck sections
+ * (`useDeckSections`) that add to its badge, for the nav's count and the
+ * sidebar's list. The sections are evaluated once per change of the list
+ * or the clock, not per render.
  */
-export function useSidebarPullRequests(
-  sections?: readonly DeckSectionDefinition[],
-): SidebarPullRequestList {
-  const stored = useDeckSections();
-  const definitions = sections ?? stored;
+export function useSidebarPullRequests(): SidebarPullRequestList {
+  const definitions = useDeckSections();
   const { pullRequests } = useLocalState();
   const { overview, groups, enabled } = useCodeHostConnections();
   const now = useNow();

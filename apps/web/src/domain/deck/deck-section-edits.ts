@@ -1,5 +1,6 @@
 import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
 import { deckFilterOptions } from "./deck-list";
+import { reviewerNamesOf } from "./pull-request-status";
 import {
   DECK_CONDITION_FIELDS,
   DECK_CONDITION_VALUES,
@@ -168,29 +169,12 @@ function reviewerOptions(
   items: readonly LocalPullRequest[],
 ): DeckConditionOption[] {
   const options = new Map<string, DeckConditionOption>();
-  for (const { facts } of items) {
-    const names = new Map<string, string>();
-    for (const request of facts.reviewRequests)
-      names.set(request.name.toLowerCase(), request.name);
-    for (const approval of facts.approvals ?? [])
-      names.set(
-        approval.reviewer.login.toLowerCase(),
-        approval.reviewer.displayName || approval.reviewer.login,
-      );
-    for (const review of facts.reviews)
-      if (
-        review.author.login.toLowerCase() !== facts.author.login.toLowerCase()
-      )
-        names.set(
-          review.author.login.toLowerCase(),
-          review.author.displayName || review.author.login,
-        );
-    for (const [value, label] of names) {
+  for (const { facts } of items)
+    for (const [value, label] of reviewerNamesOf(facts)) {
       const known = options.get(value);
       if (known) known.count = (known.count ?? 0) + 1;
       else options.set(value, { value, label, count: 1 });
     }
-  }
   return [...options.values()].sort(
     (a, b) => b.count! - a.count! || a.label.localeCompare(b.label),
   );
