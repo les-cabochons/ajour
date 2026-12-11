@@ -1,4 +1,4 @@
-import type { SyntheticEvent } from "react";
+import type { ComponentProps, SyntheticEvent } from "react";
 import { cn } from "@/lib/utils";
 
 export interface AvatarPerson {
@@ -27,14 +27,16 @@ function hide(event: SyntheticEvent<HTMLImageElement>) {
  * initials always draw, and the picture, loaded lazily, covers them once it
  * comes. Without a picture, or when it fails, the initials stay. Decorative:
  * the row names the person in text. It holds no state, so a list of them
- * costs a span and an image each.
+ * costs a span and an image each. Other props, such as a `data-` attribute
+ * a list styles it by, go on its span.
  */
 export function Avatar({
   person,
   size = 20,
   className,
   tooltip,
-}: {
+  ...props
+}: Omit<ComponentProps<"span">, "children" | "style"> & {
   person: AvatarPerson;
   /** Its width and height, in pixels. */
   size?: number;
@@ -44,6 +46,7 @@ export function Avatar({
 }) {
   return (
     <span
+      {...props}
       aria-hidden="true"
       data-slot="avatar"
       data-tooltip={tooltip}

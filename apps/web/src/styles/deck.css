@@ -2347,9 +2347,12 @@
   }
 
   /* A fixed height, so nothing in a row, an avatar loading included, moves
-     the rows under it. */
+     the rows under it. With it, the rows off screen skip their style,
+     layout and paint at the size they will have (#1031). */
   .deck-list-row {
     height: 48px;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 48px;
     row-gap: 0.125rem;
     align-content: center;
     border-bottom: 1px solid var(--border-row);
@@ -2436,7 +2439,7 @@
     display: flex;
     min-width: 0;
     align-self: start;
-    gap: 0.375rem;
+    gap: 0.25rem;
     overflow: hidden;
     color: var(--text-secondary);
     font-size: var(--text-xs);
@@ -2447,10 +2450,10 @@
     flex: none;
   }
 
-  .deck-list-meta > * + *::before {
-    content: "·";
-    margin-right: 0.375rem;
-    color: var(--text-tertiary);
+  /* The author's dot goes with the author, so the narrow view, which
+     hides the name, hides it too. */
+  .deck-list-author::after {
+    content: " ·";
   }
 
   .deck-list-author {
@@ -2487,17 +2490,25 @@
 
   .deck-list-reviewer {
     position: relative;
-    display: inline-flex;
-    flex: none;
   }
 
+  /* A team: a 20px circle holding Remix Icon's team icon. */
   .deck-list-team {
+    display: inline-block;
+    flex: none;
     width: 20px;
     height: 20px;
-    padding: 3px;
     border-radius: 50%;
     background: var(--hover-bg);
-    color: var(--text-secondary);
+  }
+
+  .deck-list-team::before {
+    content: "";
+    position: absolute;
+    inset: 3px;
+    background: var(--text-secondary);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 11C14.7614 11 17 13.2386 17 16V22H15V16C15 14.4023 13.7511 13.0963 12.1763 13.0051L12 13C10.4023 13 9.09634 14.2489 9.00509 15.8237L9 16V22H7V16C7 13.2386 9.23858 11 12 11ZM5.5 14C5.77885 14 6.05009 14.0326 6.3101 14.0942C6.14202 14.594 6.03873 15.122 6.00896 15.6693L6 16L6.0007 16.0856C5.88757 16.0456 5.76821 16.0187 5.64446 16.0069L5.5 16C4.7203 16 4.07955 16.5949 4.00687 17.3555L4 17.5V22H2V17.5C2 15.567 3.567 14 5.5 14ZM18.5 14C20.433 14 22 15.567 22 17.5V22H20V17.5C20 16.7203 19.4051 16.0796 18.6445 16.0069L18.5 16C18.3248 16 18.1566 16.03 18.0003 16.0852L18 16C18 15.3343 17.8916 14.694 17.6915 14.0956C17.9499 14.0326 18.2211 14 18.5 14ZM5.5 8C6.88071 8 8 9.11929 8 10.5C8 11.8807 6.88071 13 5.5 13C4.11929 13 3 11.8807 3 10.5C3 9.11929 4.11929 8 5.5 8ZM18.5 8C19.8807 8 21 9.11929 21 10.5C21 11.8807 19.8807 13 18.5 13C17.1193 13 16 11.8807 16 10.5C16 9.11929 17.1193 8 18.5 8ZM5.5 10C5.22386 10 5 10.2239 5 10.5C5 10.7761 5.22386 11 5.5 11C5.77614 11 6 10.7761 6 10.5C6 10.2239 5.77614 10 5.5 10ZM18.5 10C18.2239 10 18 10.2239 18 10.5C18 10.7761 18.2239 11 18.5 11C18.7761 11 19 10.7761 19 10.5C19 10.2239 18.7761 10 18.5 10ZM12 2C14.2091 2 16 3.79086 16 6C16 8.20914 14.2091 10 12 10C9.79086 10 8 8.20914 8 6C8 3.79086 9.79086 2 12 2ZM12 4C10.8954 4 10 4.89543 10 6C10 7.10457 10.8954 8 12 8C13.1046 8 14 7.10457 14 6C14 4.89543 13.1046 4 12 4Z'/%3E%3C/svg%3E")
+      center / contain no-repeat;
   }
 
   /* The vote reads by its shape as well as its color: a dot approved, a
@@ -2540,6 +2551,67 @@
     display: flex;
     justify-content: center;
     color: var(--text-tertiary);
+  }
+
+  /* A row's status icon is one element, Remix Icon's path as its mask in
+     the current color: a list of 200 rows can't afford an SVG tree per
+     icon. A pending check is the Status view's 8px warning ring. */
+  .deck-list-icon {
+    display: block;
+    justify-self: center;
+    width: 0.875rem;
+    height: 0.875rem;
+    background: currentColor;
+    mask: var(--icon) center / contain no-repeat;
+  }
+
+  .deck-list-icon[data-tone="success"] {
+    color: var(--success);
+  }
+
+  .deck-list-icon[data-tone="failure"] {
+    color: var(--destructive);
+  }
+
+  .deck-list-icon[data-icon="pending"] {
+    width: 0.5rem;
+    height: 0.5rem;
+    border: 1.5px solid var(--warning);
+    border-radius: 50%;
+    background: none;
+    mask: none;
+  }
+
+  .deck-list-icon[data-icon="approved"] {
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2C6.47715 2 2 6.47715 2 12C2 17.5228 6.47715 22 12 22ZM17.4571 9.45711L11 15.9142L6.79289 11.7071L8.20711 10.2929L11 13.0858L16.0429 8.04289L17.4571 9.45711Z'/%3E%3C/svg%3E");
+  }
+
+  .deck-list-icon[data-icon="changes"] {
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12C22 17.5228 17.5228 22 12 22ZM7 11V13H17V11H7Z'/%3E%3C/svg%3E");
+  }
+
+  .deck-list-icon[data-icon="time"] {
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12C22 17.5228 17.5228 22 12 22ZM12 20C16.4183 20 20 16.4183 20 12C20 7.58172 16.4183 4 12 4C7.58172 4 4 7.58172 4 12C4 16.4183 7.58172 20 12 20ZM13 12H17V14H11V7H13V12Z'/%3E%3C/svg%3E");
+  }
+
+  .deck-list-icon[data-icon="merge"] {
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7.10508 8.78991C7.45179 10.0635 8.61653 11 10 11H14C16.4703 11 18.5222 12.7915 18.9274 15.1461C20.1303 15.5367 21 16.6668 21 18C21 19.6569 19.6569 21 18 21C16.3431 21 15 19.6569 15 18C15 16.7334 15.7849 15.6501 16.8949 15.2101C16.5482 13.9365 15.3835 13 14 13H10C8.87439 13 7.83566 12.6281 7 12.0004V15.1707C8.16519 15.5825 9 16.6938 9 18C9 19.6569 7.65685 21 6 21C4.34315 21 3 19.6569 3 18C3 16.6938 3.83481 15.5825 5 15.1707V8.82929C3.83481 8.41746 3 7.30622 3 6C3 4.34315 4.34315 3 6 3C7.65685 3 9 4.34315 9 6C9 7.26661 8.21506 8.34988 7.10508 8.78991ZM6 7C6.55228 7 7 6.55228 7 6C7 5.44772 6.55228 5 6 5C5.44772 5 5 5.44772 5 6C5 6.55228 5.44772 7 6 7ZM6 19C6.55228 19 7 18.5523 7 18C7 17.4477 6.55228 17 6 17C5.44772 17 5 17.4477 5 18C5 18.5523 5.44772 19 6 19ZM18 19C18.5523 19 19 18.5523 19 18C19 17.4477 18.5523 17 18 17C17.4477 17 17 17.4477 17 18C17 18.5523 17.4477 19 18 19Z'/%3E%3C/svg%3E");
+  }
+
+  .deck-list-icon[data-icon="warning"] {
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12C22 17.5228 17.5228 22 12 22ZM12 20C16.4183 20 20 16.4183 20 12C20 7.58172 16.4183 4 12 4C7.58172 4 4 7.58172 4 12C4 16.4183 7.58172 20 12 20ZM11 15H13V17H11V15ZM11 7H13V13H11V7Z'/%3E%3C/svg%3E");
+  }
+
+  .deck-list-icon[data-icon="question"] {
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12C22 17.5228 17.5228 22 12 22ZM12 20C16.4183 20 20 16.4183 20 12C20 7.58172 16.4183 4 12 4C7.58172 4 4 7.58172 4 12C4 16.4183 7.58172 20 12 20ZM11 15H13V17H11V15ZM13 13.3551V14H11V12.5C11 11.9477 11.4477 11.5 12 11.5C12.8284 11.5 13.5 10.8284 13.5 10C13.5 9.17157 12.8284 8.5 12 8.5C11.2723 8.5 10.6656 9.01823 10.5288 9.70577L8.56731 9.31346C8.88637 7.70919 10.302 6.5 12 6.5C13.933 6.5 15.5 8.067 15.5 10C15.5 11.5855 14.4457 12.9248 13 13.3551Z'/%3E%3C/svg%3E");
+  }
+
+  .deck-list-icon[data-icon="check"] {
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9.9997 15.1709L19.1921 5.97852L20.6063 7.39273L9.9997 17.9993L3.63574 11.6354L5.04996 10.2212L9.9997 15.1709Z'/%3E%3C/svg%3E");
+  }
+
+  .deck-list-icon[data-icon="close"] {
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M11.9997 10.5865L16.9495 5.63672L18.3637 7.05093L13.4139 12.0007L18.3637 16.9504L16.9495 18.3646L11.9997 13.4149L7.04996 18.3646L5.63574 16.9504L10.5855 12.0007L5.63574 7.05093L7.04996 5.63672L11.9997 10.5865Z'/%3E%3C/svg%3E");
   }
 
   .deck-list-review {
@@ -2624,6 +2696,7 @@
       "avatar meta review checks merge age actions";
     column-gap: 0.5rem;
     height: 52px;
+    contain-intrinsic-size: auto 52px;
     padding: 0 0.25rem 0 0.75rem;
   }
 
@@ -2633,9 +2706,5 @@
   .deck-list-labels,
   .deck-list-author {
     display: none;
-  }
-
-  .deck-list-author + *::before {
-    content: none;
   }
 }

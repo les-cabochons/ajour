@@ -4,13 +4,7 @@ import {
   RiGitPullRequestLine as PullRequestIcon,
   RiCheckboxCircleLine as Check,
   RiArrowGoBackLine as Return,
-  RiCheckboxCircleFill as Approved,
-  RiIndeterminateCircleFill as ChangesRequested,
-  RiTimeLine as Waiting,
-  RiGitMergeLine as CanMerge,
-  RiErrorWarningLine as Conflicts,
-  RiQuestionLine as Unknown,
-  RiTeamLine as TeamIcon,
+  RiGitMergeLine as MergeIcon,
   RiUserLine as ReviewersIcon,
   RiEyeLine as ReviewIcon,
   RiPlayCircleLine as ChecksIcon,
@@ -51,7 +45,6 @@ import {
 } from "@/lib/source-navigation";
 import { getShortcutPlatform } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
-import { CheckMark } from "./status-view";
 
 export const reasonLabels = PULL_REQUEST_REASON_LABELS;
 
@@ -294,35 +287,43 @@ function whyListed(item: LocalPullRequest, now: number) {
   );
 }
 
-const checkLabels = {
-  pending: "Checks pending",
-  success: "Checks passed",
-  failure: "Checks failed",
-} as const;
+/**
+ * A row's status marks: each is one element, its icon (`data-icon`) drawn
+ * by `deck-list-icon` in `styles/deck.css`, as a list of 200 rows can't
+ * afford an SVG tree per icon. The icons are the Status view's and
+ * Remix Icon's: a tick, a cross and a ring for checks.
+ */
+interface Mark {
+  label: string;
+  icon: string;
+  tone?: "success" | "failure";
+}
 
-const reviewMarks = {
-  approved: { label: "Approved", Icon: Approved, tone: "success" },
+const checkMarks: Record<"pending" | "success" | "failure", Mark> = {
+  pending: { label: "Checks pending", icon: "pending" },
+  success: { label: "Checks passed", icon: "check", tone: "success" },
+  failure: { label: "Checks failed", icon: "close", tone: "failure" },
+};
+
+const reviewMarks: Record<RowReview, Mark> = {
+  approved: { label: "Approved", icon: "approved", tone: "success" },
   "changes-requested": {
     label: "Changes requested",
-    Icon: ChangesRequested,
+    icon: "changes",
     tone: "failure",
   },
-  "review-requested": {
-    label: "Waiting for review",
-    Icon: Waiting,
-    tone: undefined,
-  },
-} as const satisfies Record<RowReview, unknown>;
+  "review-requested": { label: "Waiting for review", icon: "time" },
+};
 
 /**
  * Merge status marks. Merging (#1035) joins as one more `MergeStatus`, and
  * this record then asks for its mark.
  */
-const mergeMarks = {
-  "can-merge": { label: "Can merge", Icon: CanMerge, tone: "success" },
-  conflicts: { label: "Has conflicts", Icon: Conflicts, tone: "failure" },
-  unknown: { label: "Merge status unknown", Icon: Unknown, tone: undefined },
-} as const satisfies Record<MergeStatus, unknown>;
+const mergeMarks: Record<MergeStatus, Mark> = {
+  "can-merge": { label: "Can merge", icon: "merge", tone: "success" },
+  conflicts: { label: "Has conflicts", icon: "warning", tone: "failure" },
+  unknown: { label: "Merge status unknown", icon: "question" },
+};
 
 const voteWords: Record<
   Reviewer["vote"],
@@ -345,25 +346,14 @@ const SHOWN_LABELS = 2;
 const SHOWN_REVIEWERS = 3;
 
 /** A status icon: its tooltip comes from the list's one `ListTooltip`. */
-function StatusMark({
-  mark,
-  className,
-}: {
-  mark: {
-    label: string;
-    Icon: typeof Approved;
-    tone: "success" | "failure" | undefined;
-  };
-  className: string;
-}) {
+function StatusMark({ mark, column }: { mark: Mark; column: string }) {
   return (
-    <span className={className} data-tooltip={mark.label}>
-      <mark.Icon
-        aria-hidden="true"
-        className="deck-check-mark"
-        data-tone={mark.tone}
-      />
-    </span>
+    <span
+      className={`deck-list-icon ${column}`}
+      data-icon={mark.icon}
+      data-tone={mark.tone}
+      data-tooltip={mark.label}
+    />
   );
 }
 
@@ -399,6 +389,8 @@ function ListCells({
   const open = facts.state === "open";
   const review = rowReviewOf(item);
   const reviewMark = review ? reviewMarks[review] : undefined;
+  const checkMark =
+    open && facts.checks !== "none" ? checkMarks[facts.checks] : undefined;
   const mergeMark = open ? mergeMarks[mergeStatusOf(item)] : undefined;
   const updated = waitingAge(
     open ? facts.updatedAt : (item.closedAt ?? facts.updatedAt),
@@ -447,37 +439,41 @@ function ListCells({
           </span>
         ) : null}
       </span>
+      {/* The dots are text, not elements: a list of 200 rows counts them. */}
       <span className="deck-list-meta">
         <span className="deck-list-author">{author}</span>
         <span className="deck-list-ref">
           {facts.repository} #{facts.number}
         </span>
-        {stack ? (
-          <span>
-            Stack {stack.index}/{stack.size}
-          </span>
-        ) : null}
-        {showConnection ? <span>{item.connectionLabel}</span> : null}
+        {stack ? `· Stack ${stack.index}/${stack.size}` : null}
+        {showConnection ? `· ${item.connectionLabel}` : null}
+        {why ? "·" : null}
         {why ? <span className="deck-list-why">{why}</span> : null}
       </span>
       <span className="deck-list-reviewers">
-        {reviewers.slice(0, SHOWN_REVIEWERS).map((entry, index) => (
-          <span
-            // A plugin's reviewers are unique by login; the index keeps a
-            // repeated one from breaking the list.
-            key={`${index}:${entry.reviewer.login}`}
-            className="deck-list-reviewer"
-            data-reviewer={entry.team ? "team" : "person"}
-            data-vote={entry.vote}
-            data-tooltip={`${reviewerName(entry)} · ${voteWords[entry.vote].tooltip}`}
-          >
-            {entry.team ? (
-              <TeamIcon aria-hidden="true" className="deck-list-team" />
-            ) : (
-              <Avatar person={entry.reviewer} size={20} />
-            )}
-          </span>
-        ))}
+        {reviewers.slice(0, SHOWN_REVIEWERS).map((entry, index) =>
+          // A plugin's reviewers are unique by login; the index keeps a
+          // repeated one from breaking the list.
+          entry.team ? (
+            <span
+              key={`${index}:${entry.reviewer.login}`}
+              className="deck-list-reviewer deck-list-team"
+              data-reviewer="team"
+              data-vote={entry.vote}
+              data-tooltip={`${reviewerName(entry)} · ${voteWords[entry.vote].tooltip}`}
+            />
+          ) : (
+            <Avatar
+              key={`${index}:${entry.reviewer.login}`}
+              person={entry.reviewer}
+              size={20}
+              className="deck-list-reviewer"
+              tooltip={`${reviewerName(entry)} · ${voteWords[entry.vote].tooltip}`}
+              data-reviewer="person"
+              data-vote={entry.vote}
+            />
+          ),
+        )}
         {reviewers.length > SHOWN_REVIEWERS ? (
           <span
             className="deck-list-more"
@@ -494,18 +490,13 @@ function ListCells({
         ) : null}
       </span>
       {reviewMark ? (
-        <StatusMark mark={reviewMark} className="deck-list-review" />
+        <StatusMark mark={reviewMark} column="deck-list-review" />
       ) : null}
-      {open && facts.checks !== "none" ? (
-        <span
-          className="deck-list-checks"
-          data-tooltip={checkLabels[facts.checks]}
-        >
-          <CheckMark state={facts.checks} />
-        </span>
+      {checkMark ? (
+        <StatusMark mark={checkMark} column="deck-list-checks" />
       ) : null}
       {mergeMark ? (
-        <StatusMark mark={mergeMark} className="deck-list-merge" />
+        <StatusMark mark={mergeMark} column="deck-list-merge" />
       ) : null}
       <span className="deck-list-size">
         {facts.additions !== undefined && facts.deletions !== undefined ? (
@@ -538,7 +529,7 @@ function ListCells({
                 .join(", ")}`
             : "",
           reviewMark?.label ?? "",
-          open && facts.checks !== "none" ? checkLabels[facts.checks] : "",
+          checkMark?.label ?? "",
           mergeMark?.label ?? "",
           facts.additions !== undefined && facts.deletions !== undefined
             ? `${facts.additions} lines added, ${facts.deletions} removed`
@@ -571,7 +562,7 @@ export function PullRequestListHeader() {
         <ChecksIcon className="deck-check-mark" />
       </span>
       <span className="deck-list-merge" data-tooltip="Merge status">
-        <CanMerge className="deck-check-mark" />
+        <MergeIcon className="deck-check-mark" />
       </span>
       <span className="deck-list-size">Changes</span>
       <span className="deck-list-age">Updated</span>
