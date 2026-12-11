@@ -30,7 +30,7 @@ import { DeckPage } from "./deck-page";
 
 /*
  * Deck's list: sections like GitHub's and Graphite's, a table
- * whose columns hold the labels, why, checks, size and wait, and Backlog's
+ * of two-line rows (#1031, `deck-rows.test.tsx`), and Backlog's
  * Search and Filter to narrow it. Two review requests and the user's own
  * pull request, synced from one GitHub connection.
  */
@@ -163,12 +163,13 @@ it("shows every section, empty ones with a count of 0, and a row per pull reques
     row.getAttribute("aria-describedby")!,
   )!.textContent;
   expect(description).toBe(
-    "acme/api #482. Labels: security, feature, api. Review requested. Checks failed. 214 lines added, 38 removed. Waited " +
-      within(row).getByText(/^(\d+[hd]|Just now)$/).textContent,
+    "acme/api #482. By Maya Chen. Labels: security, feature, api. Review requested. Waiting for review. Checks failed. Can merge. 214 lines added, 38 removed. Updated " +
+      within(row).getByText(/^\d+[hd]$/).textContent +
+      " ago",
   );
   expect(row.parentElement!.getAttribute("role")).toBe("listitem");
-  // The user's own pull request waits on its reviewers.
-  expect(within(yours).getByText("Settled")).toBeTruthy();
+  // The user's own pull request waits on its reviewers: its section says so.
+  expect(within(yours).queryByText("Settled")).toBeNull();
 });
 
 it("marks a pull request the review bot reviewed, and says so to a screen reader (#987)", async () => {

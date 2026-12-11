@@ -1231,9 +1231,20 @@ Decided in [Deck: review pull requests in Ajour](https://github.com/les-cabochon
 
 ### Pull request rows
 
-- In Deck's list a row is one 36px line of columns under a header row: **Pull request** (the state icon, the title, a Returned mark when it came back, a Draft chip, then the repository and number, the stack place and, with more than one connection, the connection), **Labels** (two, then "+n"), **Why** (Merged or Closed, Snoozed until a time, Settled, or the reason it is on the plate, "New commits" for new commits after the user's change request), **Checks** (a cross, a ring or a tick), **Size** (lines added and removed) and **Waited**, then its "…" button. Right-click opens the same actions. A column with nothing to show stays empty.
-- Labels are the code host's: GitHub's labels, with their colors, and Azure DevOps' tags, without. Size comes from GitHub only. A pull request synced by a plugin too old to send them shows none.
-- In the narrow view a row takes two lines, as Backlog's do: the pull request, then why, its labels, its checks and how long it waited. The header and the size don't show.
+- Deck's rows follow Graphite's pull request inbox. Decided in [#1031](https://github.com/les-cabochons/ajour/issues/1031). A row is 48px, two lines beside the author's avatar, then columns under a header row, then its "…" button. Right-click opens the same actions. A column with nothing to show stays empty.
+  - **Pull request**, the first line: the title, a Returned mark when it came back, a Draft chip, a Bot reviewed chip, then two labels and "+n". The labels give way before the title.
+  - The second line: the author, the repository and number, the stack place, the connection with more than one, and why it is listed: Merged or Closed, Snoozed until a time, or why it is on the plate with who put it there: "Review requested by bob", "Mentioned by ana", "Reply from maya", "Review from bob", "Comment from bob", "New commits by maya", or "On your plate" for one the user unsettled. A pull request the user settled, or their own waiting on its reviewers, says no why: its section does.
+  - **Reviewers**: up to three, then "+n". A person is their avatar, a team a group icon. A mark at the corner gives the vote: a dot approved, a dot with a bar changes requested or rejected, a ring waiting.
+  - **Review**: approved, changes requested, or waiting for review while anyone asked has yet to vote. Changes requested wins, and approved means fully approved (see List).
+  - **Checks**: a cross, a ring or a tick.
+  - **Merge**: can merge, has conflicts, or merge status unknown, for an open pull request.
+  - **Changes**: lines added and removed.
+  - **Updated**: how long since the pull request last changed, or since it closed.
+- The header names Pull request, Changes and Updated, and shows Reviewers, Review, Checks and Merge status as icons.
+- Every icon in a row and in the header shows a tooltip when the pointer rests on it: a reviewer's name and vote ("bob · Approved", "acme/web team · Waiting"), each status, the labels and reviewers past "+n", and the author on the avatar. The icons take no focus: each row's description reads every column, from its repository and author to when it was updated.
+- An avatar is the code host's picture of the person, drawn at a fixed size so nothing moves as it loads, over their initials, which show while it loads, when it fails and when there is none. Azure DevOps' pictures need its token, so its rows show initials unless the plugin sends a public address.
+- Labels are the code host's: GitHub's labels, with their colors, and Azure DevOps' tags, without. Changes come from GitHub only. A pull request synced by a plugin too old to send them shows none. A plugin too old to send votes shows no reviewers; the review still counts its reviews.
+- In the narrow view a row keeps its two lines, 52px: the title, then the repository and number and why, with the review, checks and merge icons and the update. The header, the labels, the author's name, the reviewers and the changes don't show; the description still reads them.
 - In the sidebar, rows are one line: the pull request icon, the title (bold when returned), and its short reason and age, such as "Review · 2h". Like the backlog rows, they have no "…" button; right-click opens their actions.
 - The actions are Open in the provider, then, for an open pull request, Settle or Unsettle and Snooze… or Unsnooze (see Right-click menus). E settles and B opens the shared snooze picker. Enter or a click opens the summary. Ctrl-click (Cmd-click on macOS) opens the pull request in its source without changing routes.
 

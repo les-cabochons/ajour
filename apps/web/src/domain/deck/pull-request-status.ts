@@ -1,4 +1,4 @@
-import type { CodeHostUser } from "@ajour/shared";
+import type { CodeHostApproval, CodeHostUser } from "@ajour/shared";
 import {
   isPullRequestSnoozed,
   type LocalPullRequest,
@@ -114,4 +114,103 @@ export function whoAskedOf(item: LocalPullRequest): CodeHostUser | undefined {
     if (event.includesViewer && (!latest || event.createdAt > latest.createdAt))
       latest = event;
   return latest?.author;
+}
+
+/** A reviewer on a row: a person or a team asked to review, and their vote. */
+export interface Reviewer {
+  reviewer: CodeHostUser;
+  vote: CodeHostApproval["vote"];
+  /** A team or group, which a team review request names. */
+  team: boolean;
+}
+
+/**
+ * Each reviewer and their vote, in the plugin's order. Only the votes the
+ * plugin sends count: from a plugin too old to send them there are none, as
+ * the reviews alone can't name the teams asked.
+ */
+export function reviewersOf(item: LocalPullRequest): Reviewer[] {
+  const teams = new Set(
+    item.facts.reviewRequests
+      .filter((request) => request.kind === "team")
+      .map((request) => request.name.toLowerCase()),
+  );
+  return (item.facts.approvals ?? []).map(({ reviewer, vote }) => ({
+    reviewer,
+    vote,
+    team: teams.has(reviewer.login.toLowerCase()),
+  }));
+}
+
+/** The one review status a row shows. */
+export type RowReview = "approved" | "changes-requested" | "review-requested";
+
+/**
+ * A row's review: changes requested before anything else, then fully
+ * approved, then waiting while anyone asked has yet to vote. Nothing when
+ * no one was asked.
+ */
+export function rowReviewOf(item: LocalPullRequest): RowReview | undefined {
+  const statuses = reviewStatusesOf(item);
+  if (statuses.has("changes-requested")) return "changes-requested";
+  if (statuses.has("fully-approved")) return "approved";
+  if (
+    item.facts.reviewRequests.length > 0 ||
+    approvalsOf(item.facts).some((approval) => approval.vote === "none")
+  )
+    return "review-requested";
+  return undefined;
+}
+
+/** The author of the latest of `events`, if any. */
+function latestAuthor(
+  events: readonly { author: CodeHostUser; at: number }[],
+): CodeHostUser | undefined {
+  let latest: { author: CodeHostUser; at: number } | undefined;
+  for (const event of events)
+    if (!latest || event.at > latest.at) latest = event;
+  return latest?.author;
+}
+
+/**
+ * Who put the pull request on the user's plate, for its reason: who asked
+ * for their review, mentioned them, replied, reviewed, commented or pushed
+ * after their change request. The latest such person, as the reason is the
+ * latest such event. No one for a pull request the user unsettled.
+ */
+export function plateActorOf(item: LocalPullRequest): CodeHostUser | undefined {
+  const { facts } = item;
+  const others = (user: CodeHostUser) =>
+    !sameLogin(user.login, item.viewerLogin);
+  const comments = facts.comments
+    .filter((comment) => others(comment.author) && !comment.author.isBot)
+    .map((comment) => ({ ...comment, at: comment.createdAt }));
+  const reviews = facts.reviews
+    .filter((review) => others(review.author))
+    .map((review) => ({ ...review, at: review.submittedAt }));
+  switch (item.reason) {
+    case "review-requested":
+      return whoAskedOf(item);
+    case "mentioned":
+      return latestAuthor([
+        ...comments.filter((comment) => comment.mentionsViewer),
+        ...reviews.filter(
+          (review) => review.mentionsViewer && !review.author.isBot,
+        ),
+      ]);
+    case "new-reply":
+      return latestAuthor(
+        comments.filter((comment) =>
+          sameLogin(comment.author.login, facts.author.login),
+        ),
+      );
+    case "new-comment":
+      return latestAuthor(comments);
+    case "new-review":
+      return latestAuthor(reviews);
+    case "changes-requested":
+      return facts.lastPushActor;
+    default:
+      return undefined;
+  }
 }

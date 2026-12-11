@@ -4,7 +4,10 @@ import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifec
 import { pullRequestFacts } from "../../../tests/fixtures/pull-requests";
 import {
   mergeStatusOf,
+  plateActorOf,
   pushedSinceLastReview,
+  reviewersOf,
+  rowReviewOf,
   reviewStatusesOf,
   triageOf,
   whoAskedOf,
@@ -179,5 +182,167 @@ describe("who asked", () => {
     });
     expect(whoAskedOf(item)?.login).toBe("ana");
     expect(whoAskedOf(pr({ reviewRequestEvents: undefined }))).toBeUndefined();
+  });
+});
+
+describe("reviewers", () => {
+  it("are the plugin's votes, a team marked by its review request", () => {
+    const item = pr({
+      reviewRequests: [
+        { kind: "team", name: "acme/Web", includesViewer: true },
+        { kind: "user", name: "ana", includesViewer: false },
+      ],
+      approvals: [
+        { reviewer: user("bob"), vote: "approved" },
+        { reviewer: user("ana"), vote: "none" },
+        { reviewer: user("acme/web"), vote: "none" },
+      ],
+    });
+    expect(
+      reviewersOf(item).map(({ reviewer, vote, team }) => [
+        reviewer.login,
+        vote,
+        team,
+      ]),
+    ).toEqual([
+      ["bob", "approved", false],
+      ["ana", "none", false],
+      ["acme/web", "none", true],
+    ]);
+  });
+
+  it("are none from a plugin too old to send votes", () => {
+    const item = pr({
+      approvals: undefined,
+      reviews: [
+        {
+          id: "r1",
+          author: user("bob"),
+          verdict: "approved",
+          submittedAt: 10,
+        },
+      ],
+    });
+    expect(reviewersOf(item)).toEqual([]);
+  });
+});
+
+describe("a row's review", () => {
+  it("is changes requested first, then approved, then waiting on a review", () => {
+    const vote = (
+      login: string,
+      v: "approved" | "changes_requested" | "none",
+    ) => ({
+      reviewer: user(login),
+      vote: v,
+    });
+    expect(
+      rowReviewOf(
+        pr({
+          reviewRequests: [],
+          approvals: [
+            vote("bob", "approved"),
+            vote("ana", "changes_requested"),
+          ],
+        }),
+      ),
+    ).toBe("changes-requested");
+    expect(
+      rowReviewOf(
+        pr({ reviewRequests: [], approvals: [vote("bob", "approved")] }),
+      ),
+    ).toBe("approved");
+    // An approval while someone required hasn't voted still waits.
+    expect(
+      rowReviewOf(
+        pr({
+          reviewRequests: [],
+          approvals: [
+            vote("bob", "approved"),
+            { ...vote("ana", "none"), required: true },
+          ],
+        }),
+      ),
+    ).toBe("review-requested");
+    expect(rowReviewOf(pr())).toBe("review-requested");
+    expect(
+      rowReviewOf(pr({ reviewRequests: [], approvals: [] })),
+    ).toBeUndefined();
+  });
+});
+
+describe("who put it on the plate", () => {
+  const comment = (
+    id: string,
+    login: string,
+    createdAt: number,
+    mentionsViewer = false,
+  ) => ({ id, author: user(login), createdAt, mentionsViewer });
+
+  it("is who asked, for a review request", () => {
+    const item = pr(
+      {
+        reviewRequestEvents: [
+          {
+            id: "e1",
+            author: user("bob"),
+            createdAt: 10,
+            includesViewer: true,
+          },
+        ],
+      },
+      { reason: "review-requested" },
+    );
+    expect(plateActorOf(item)?.login).toBe("bob");
+  });
+
+  it("is the latest person who mentioned the user, in a comment or a review", () => {
+    const item = pr(
+      {
+        comments: [comment("c1", "ana", 10, true), comment("c2", "leo", 30)],
+        reviews: [
+          {
+            id: "r1",
+            author: user("kim"),
+            verdict: "commented",
+            submittedAt: 20,
+            mentionsViewer: true,
+          },
+        ],
+      },
+      { reason: "mentioned" },
+    );
+    expect(plateActorOf(item)?.login).toBe("kim");
+  });
+
+  it("is the latest reviewer or commenter other than the user, on their own pull request", () => {
+    const own = {
+      viewerIsAuthor: true,
+      author: user("alex"),
+      comments: [comment("c1", "ana", 10), comment("c2", "alex", 40)],
+      reviews: [
+        {
+          id: "r1",
+          author: user("bob"),
+          verdict: "approved" as const,
+          submittedAt: 20,
+        },
+      ],
+    };
+    expect(plateActorOf(pr(own, { reason: "new-comment" }))?.login).toBe("ana");
+    expect(plateActorOf(pr(own, { reason: "new-review" }))?.login).toBe("bob");
+  });
+
+  it("is who pushed, for new commits after a change request", () => {
+    const item = pr(
+      { lastPushActor: user("maya") },
+      { reason: "changes-requested" },
+    );
+    expect(plateActorOf(item)?.login).toBe("maya");
+  });
+
+  it("is no one when the user put it there, or the reason is unknown", () => {
+    expect(plateActorOf(pr({}, { reason: "manual" }))).toBeUndefined();
+    expect(plateActorOf(pr({}, { reason: undefined }))).toBeUndefined();
   });
 });

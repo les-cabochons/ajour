@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { RiRefreshLine as Refresh } from "@remixicon/react";
 import { MessagePanel } from "@/components/app-surface";
 import { ExpandingSearch } from "@/components/expanding-search";
 import { FilterMenu, type FilterMenuOption } from "@/components/filter-menu";
+import { ListTooltip } from "@/components/list-tooltip";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import {
@@ -32,7 +33,7 @@ import { useLocalState } from "@/lib/local-hooks";
 import { syncCodeHostConnection } from "@/lib/app-api";
 import { localStore } from "@/lib/local-store";
 import { useNow } from "@/lib/use-now";
-import { PullRequestRow } from "./pull-request-row";
+import { PullRequestListHeader, PullRequestRow } from "./pull-request-row";
 import { reviewKeyOf } from "./review-start";
 import { useHandoffs } from "@/lib/handoffs";
 import { PullRequestReview } from "./pull-request-review";
@@ -71,6 +72,7 @@ export function DeckPage({ itemId }: { itemId?: string }) {
     () => (itemId ? undefined : deckStackIndex(items)),
     [itemId, items],
   );
+  const scrollRef = useRef<HTMLDivElement>(null);
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const narrow = useIsNarrowView();
@@ -234,19 +236,14 @@ export function DeckPage({ itemId }: { itemId?: string }) {
           </MessagePanel>
         ) : null}
         <div
+          ref={scrollRef}
           className="backlog-workspace-scroll deck-list-scroll"
           data-focus-scope
         >
+          <ListTooltip scope={scrollRef} />
           {/* Inside the scroller, so the scrollbar narrows it as it narrows
               the rows; each row describes itself to a screen reader. */}
-          <div className="deck-list-head" aria-hidden="true">
-            <span>Pull request</span>
-            <span>Labels</span>
-            <span>Why</span>
-            <span>Checks</span>
-            <span>Size</span>
-            <span>Waited</span>
-          </div>
+          <PullRequestListHeader />
           {narrowed && !shown.length ? (
             <div className="deck-list-empty">
               <p>No matching pull requests</p>

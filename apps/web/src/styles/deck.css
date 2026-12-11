@@ -2303,17 +2303,21 @@
 @layer components {
   /*
    * Deck's list (`/deck`): Backlog's page, with a table of pull requests
-   * under one header row, in sections like GitHub's and Graphite's. Each
-   * column keeps its place down the list, so a reader scans one fact at a
-   * time: labels, why it's listed, checks, size, how long it waited.
+   * under one header row, in sections like Graphite's inbox (#1031). A row
+   * is two lines beside the author's avatar, the title over who, where and
+   * why, then one column each for the reviewers, the review, the checks,
+   * the merge status, the changes and the update. Each column keeps its
+   * place down the list, so a reader scans one fact at a time.
    */
   .deck-list-head,
   .deck-list-row {
     display: grid;
     grid-template-columns:
-      minmax(0, 1fr) 11rem 8.5rem 1.75rem 5.5rem 3.75rem
+      1.5rem minmax(0, 1fr) 5.25rem 1rem 1rem 1rem 5.5rem 3rem
       var(--control-height);
-    grid-template-areas: "pr labels why checks size age actions";
+    grid-template-areas:
+      "avatar pr reviewers review checks merge size age actions"
+      "avatar meta reviewers review checks merge size age actions";
     align-items: center;
     column-gap: 0.75rem;
     padding: 0 0.5rem 0 1rem;
@@ -2325,6 +2329,7 @@
     position: sticky;
     top: 0;
     z-index: 2;
+    grid-template-areas: "pr pr reviewers review checks merge size age actions";
     height: 30px;
     border-bottom: 1px solid var(--border);
     background: var(--background);
@@ -2336,17 +2341,17 @@
     top: 30px;
   }
 
-  .deck-list-head > :nth-child(4) {
-    text-align: center;
-  }
-
-  .deck-list-head > :nth-child(5),
-  .deck-list-head > :nth-child(6) {
+  .deck-list-head > .deck-list-size,
+  .deck-list-head > .deck-list-age {
     text-align: right;
   }
 
+  /* A fixed height, so nothing in a row, an avatar loading included, moves
+     the rows under it. */
   .deck-list-row {
-    height: 36px;
+    height: 48px;
+    row-gap: 0.125rem;
+    align-content: center;
     border-bottom: 1px solid var(--border-row);
     font-size: var(--text-sm);
     cursor: pointer;
@@ -2361,6 +2366,16 @@
     box-shadow: inset 0 0 0 2px var(--focus-ring);
   }
 
+  .deck-list-avatar {
+    grid-area: avatar;
+  }
+
+  /* The title's line: the title, the Returned mark, the chips and two
+     labels. The labels give way before the title does. */
+  .deck-list-row > .deck-list-pr {
+    align-self: end;
+  }
+
   .deck-list-pr {
     grid-area: pr;
     display: flex;
@@ -2369,19 +2384,9 @@
     gap: 0.5rem;
   }
 
-  .deck-list-state {
-    width: 1rem;
-    height: 1rem;
-    flex: none;
-    color: var(--text-tertiary);
-  }
-
-  .deck-list-state[data-state="open"] {
-    color: var(--success);
-  }
-
   .deck-list-title {
-    min-width: 0;
+    flex: 0 1 auto;
+    min-width: 6ch;
     overflow: hidden;
     font-weight: 500;
     text-overflow: ellipsis;
@@ -2397,30 +2402,24 @@
     font-size: var(--text-xs);
   }
 
-  /* The repository and number give way before the title does. */
-  .deck-list-ref {
-    flex: 0 1000 auto;
-    min-width: 5ch;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    color: var(--text-tertiary);
-    font-family: var(--font-mono);
-    font-size: var(--text-xs);
-    white-space: nowrap;
-  }
-
+  /* The labels give way first, as a whole, and the title keeps its room. */
   .deck-list-labels {
-    grid-area: labels;
     display: flex;
+    flex: 0 1000 auto;
     min-width: 0;
     align-items: center;
     gap: 0.25rem;
     overflow: hidden;
   }
 
+  .deck-list-label {
+    min-width: 0;
+    max-width: 10rem;
+  }
+
   /* A label's color is the code host's: a hairline keeps a white or a
      black dot visible in either theme. */
-  .deck-list-labels [data-slot="chip"] > [aria-hidden="true"] {
+  .deck-list-label > [aria-hidden="true"] {
     box-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 18%, transparent);
   }
 
@@ -2430,19 +2429,129 @@
     font-size: var(--text-xs);
   }
 
-  .deck-list-why {
-    grid-area: why;
+  /* The second line: the author, `repository #number`, the stack place, the
+     connection and why, split by dots. The why gives way first. */
+  .deck-list-meta {
+    grid-area: meta;
+    display: flex;
+    min-width: 0;
+    align-self: start;
+    gap: 0.375rem;
     overflow: hidden;
     color: var(--text-secondary);
     font-size: var(--text-xs);
-    text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .deck-list-meta > * {
+    flex: none;
+  }
+
+  .deck-list-meta > * + *::before {
+    content: "·";
+    margin-right: 0.375rem;
+    color: var(--text-tertiary);
+  }
+
+  .deck-list-author {
+    flex: 0 1 auto;
+    min-width: 3ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .deck-list-ref {
+    font-family: var(--font-mono);
+  }
+
+  .deck-list-meta > .deck-list-why {
+    flex: 0 1000 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Up to three reviewers, each a 20px avatar or team mark with its vote
+     at the corner, then "+n". */
+  .deck-list-reviewers {
+    grid-area: reviewers;
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 0.125rem;
+  }
+
+  .deck-list-head > .deck-list-reviewers {
+    justify-content: flex-start;
+  }
+
+  .deck-list-reviewer {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+  }
+
+  .deck-list-team {
+    width: 20px;
+    height: 20px;
+    padding: 3px;
+    border-radius: 50%;
+    background: var(--hover-bg);
+    color: var(--text-secondary);
+  }
+
+  /* The vote reads by its shape as well as its color: a dot approved, a
+     dot with a bar for changes requested or rejected, a ring waiting. */
+  .deck-list-reviewer::after {
+    content: "";
+    position: absolute;
+    right: -2px;
+    bottom: -2px;
+    width: 9px;
+    height: 9px;
+    box-sizing: border-box;
+    border: 1.5px solid var(--background);
+    border-radius: 50%;
+  }
+
+  .deck-list-reviewer[data-vote="approved"]::after {
+    background: var(--success);
+  }
+
+  .deck-list-reviewer[data-vote="changes_requested"]::after,
+  .deck-list-reviewer[data-vote="rejected"]::after {
+    background:
+      linear-gradient(var(--background), var(--background)) center / 4px 1.5px
+        no-repeat,
+      var(--destructive);
+  }
+
+  .deck-list-reviewer[data-vote="none"]::after {
+    background: radial-gradient(
+      circle,
+      var(--background) 0 1.5px,
+      var(--text-tertiary) 1.5px
+    );
+  }
+
+  .deck-list-review,
+  .deck-list-checks,
+  .deck-list-merge {
+    display: flex;
+    justify-content: center;
+    color: var(--text-tertiary);
+  }
+
+  .deck-list-review {
+    grid-area: review;
   }
 
   .deck-list-checks {
     grid-area: checks;
-    display: flex;
-    justify-content: center;
+  }
+
+  .deck-list-merge {
+    grid-area: merge;
   }
 
   .deck-list-size {
@@ -2471,6 +2580,13 @@
     white-space: nowrap;
   }
 
+  .deck-list-head > .deck-list-size,
+  .deck-list-head > .deck-list-age {
+    display: block;
+    font-family: inherit;
+    font-size: inherit;
+  }
+
   .deck-list-actions {
     grid-area: actions;
   }
@@ -2486,9 +2602,10 @@
   }
 }
 
-/* The narrow view: DESKTOP_MIN_WIDTH in lib/breakpoints.ts. Rows take two
-   lines, the pull request over why, labels, checks and age, as Backlog's
-   rows do; the header and the size leave. */
+/* The narrow view: DESKTOP_MIN_WIDTH in lib/breakpoints.ts. Rows keep their
+   two lines: the title, then who, where and why with the review, checks and
+   merge marks and the update. The header, the reviewers and the changes
+   leave; each row's description still reads them. */
 @media (width < 768px) {
   .deck-list-head {
     display: none;
@@ -2499,19 +2616,26 @@
   }
 
   .deck-list-row {
-    grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto auto var(
-        --control-height
-      );
+    grid-template-columns:
+      1.5rem minmax(0, 1fr) auto auto auto auto
+      var(--control-height);
     grid-template-areas:
-      "pr pr pr pr actions"
-      "why labels checks age actions";
-    row-gap: 0.125rem;
-    height: auto;
-    min-height: 52px;
-    padding: 0.375rem 0.25rem 0.375rem 0.75rem;
+      "avatar pr pr pr pr pr actions"
+      "avatar meta review checks merge age actions";
+    column-gap: 0.5rem;
+    height: 52px;
+    padding: 0 0.25rem 0 0.75rem;
   }
 
-  .deck-list-size {
+  /* The avatar names the author, so the line keeps its room for why. */
+  .deck-list-reviewers,
+  .deck-list-size,
+  .deck-list-labels,
+  .deck-list-author {
     display: none;
+  }
+
+  .deck-list-author + *::before {
+    content: none;
   }
 }
