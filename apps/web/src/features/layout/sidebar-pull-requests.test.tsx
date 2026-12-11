@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 import type { CodeHostPullRequestFacts } from "@ajour/shared";
 import { createSidebarMatcher } from "@/domain/backlog/sidebar-filter";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { DEFAULT_DECK_SECTIONS } from "@/domain/deck/deck-sections";
 import { cachePluginsOverview } from "@/lib/app-api";
 import { localStore } from "@/lib/local-store";
 import { ShortcutProvider } from "@/lib/shortcut-handlers";
@@ -100,6 +101,7 @@ beforeEach(() => cachePluginsOverview(codeHostOverview));
 afterEach(() => {
   cleanup();
   localStore.removeConnectionPullRequests("github", "work");
+  localStore.setDeckSections(undefined);
 });
 
 it("counts and lists the pull requests of the sections that add to Deck's badge", async () => {
@@ -137,4 +139,25 @@ it("doesn't give a settled row the reason it once had", async () => {
     screen.getByRole("region", { name: "Pull requests that need you" }),
   ).getByRole("link", { name: "Open Change 2" });
   expect(row.textContent).not.toContain("New review");
+});
+
+it("follows the sections the user made add to the badge", async () => {
+  sync([facts(1, { author: user("maya") }), mine(3)]);
+  // Waiting for reviewers now adds to the badge; Needs your review doesn't.
+  localStore.setDeckSections(
+    DEFAULT_DECK_SECTIONS.map((section) =>
+      section.id === "waiting" || section.id === "review"
+        ? { ...section, badge: section.id === "waiting" }
+        : section,
+    ),
+  );
+
+  await renderRoutes({ shell: Shell, routes: { "/": NavAndSidebar } });
+
+  expect(
+    within(screen.getByRole("region", { name: "Pull requests that need you" }))
+      .getAllByRole("link")
+      .map((row) => row.getAttribute("aria-label")),
+  ).toEqual(["Open Change 3"]);
+  expect(screen.getByTestId("deck-count").textContent).toBe("1");
 });

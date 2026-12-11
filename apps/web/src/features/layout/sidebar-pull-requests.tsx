@@ -1,6 +1,5 @@
 import { useMemo } from "react";
 import {
-  DEFAULT_DECK_SECTIONS,
   deckBadgeItems,
   type DeckSectionDefinition,
 } from "@/domain/deck/deck-sections";
@@ -13,7 +12,7 @@ import type { SidebarMatcher } from "@/domain/backlog/sidebar-filter";
 import { SidebarSectionHeader } from "@/features/layout/sidebar-backlog-list";
 import { PullRequestRow } from "@/features/deck/pull-request-row";
 import { useCodeHostConnections } from "@/lib/code-host-connections";
-import { useLocalState } from "@/lib/local-hooks";
+import { useDeckSections, useLocalState } from "@/lib/local-hooks";
 import { updateSidebarLayout, useSidebarLayout } from "@/lib/sidebar-layout";
 import { useNow } from "@/lib/use-now";
 
@@ -29,12 +28,15 @@ export interface SidebarPullRequestList {
 
 /**
  * The pull requests that need the user: those in the Deck sections that add
- * to its badge, for the nav's count and the sidebar's list. The sections
+ * to its badge, for the nav's count and the sidebar's list: the user's
+ * sections (`useDeckSections`) unless `sections` are given. The sections
  * are evaluated once per change of the list or the clock, not per render.
  */
 export function useSidebarPullRequests(
-  definitions: readonly DeckSectionDefinition[] = DEFAULT_DECK_SECTIONS,
+  sections?: readonly DeckSectionDefinition[],
 ): SidebarPullRequestList {
+  const stored = useDeckSections();
+  const definitions = sections ?? stored;
   const { pullRequests } = useLocalState();
   const { overview, groups, enabled } = useCodeHostConnections();
   const now = useNow();
