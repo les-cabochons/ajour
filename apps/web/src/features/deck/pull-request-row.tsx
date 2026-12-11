@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { memo, useId } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   RiGitPullRequestLine as PullRequestIcon,
@@ -44,6 +44,7 @@ import {
   openSourceUrl,
 } from "@/lib/source-navigation";
 import { getShortcutPlatform } from "@/lib/shortcuts";
+import { useHoverOrFocusWithin } from "@/lib/use-hover-or-focus-within";
 import { cn } from "@/lib/utils";
 
 export const reasonLabels = PULL_REQUEST_REASON_LABELS;
@@ -127,9 +128,12 @@ function waitingAge(time: number, now: number) {
 /**
  * The list and sidebar share the action set, modified click, keys, and
  * Returned mark. The `compact` sidebar row has no "…" button: right-click and
- * the menu keys open the same menu.
+ * the menu keys open the same menu. A list row mounts its "…" menu and its
+ * tooltip only while it is hovered or focused, as Backlog's rows do, unless
+ * `alwaysLive`. Memoized: opening a section or a store write that leaves a
+ * row's pull request alone doesn't render it again.
  */
-export function PullRequestRow({
+export const PullRequestRow = memo(function PullRequestRow({
   item,
   now,
   compact = false,
@@ -137,6 +141,7 @@ export function PullRequestRow({
   selected = false,
   stack,
   botReviewed = false,
+  alwaysLive = false,
 }: {
   item: LocalPullRequest;
   now: number;
@@ -147,8 +152,14 @@ export function PullRequestRow({
   stack?: DeckStackRow;
   /** The review bot reviewed it (#987). */
   botReviewed?: boolean;
+  /**
+   * Mounts the "…" menu at once instead of while the row is hovered or
+   * focused. The narrow view passes it: a touch has no hover.
+   */
+  alwaysLive?: boolean;
 }) {
   const navigate = useNavigate();
+  const reveal = useHoverOrFocusWithin();
   // The list row's name is its title; its columns read as its description.
   const descriptionId = useId();
   const actions = pullRequestActions(item, now);
@@ -168,6 +179,7 @@ export function PullRequestRow({
       }
       render={
         <div
+          {...(compact ? undefined : reveal.props)}
           role="link"
           tabIndex={0}
           aria-label={`Open ${item.facts.title}`}
@@ -257,11 +269,12 @@ export function PullRequestRow({
           }
           label={`Actions for ${item.facts.title}`}
           className="deck-list-actions"
+          live={alwaysLive || reveal.active}
         />
       )}
     </ObjectContextMenu>
   );
-}
+});
 
 /** Why it's on the plate, with who put it there: "Review requested by bob". */
 const reasonWithActor: Record<PullRequestReason, (name?: string) => string> = {

@@ -337,6 +337,7 @@ export function DeckPage({ itemId }: { itemId?: string }) {
                     stack={stackRows?.get(entry._id)}
                     botReviewed={botReviewed.has(reviewKeyOf(entry))}
                     showConnection={connectionCount > 1}
+                    alwaysLive={narrow}
                   />
                 </div>
               ))}

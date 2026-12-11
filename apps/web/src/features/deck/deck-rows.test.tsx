@@ -246,3 +246,44 @@ it("shows no reviewers from a plugin too old to send votes, and still the review
     "acme/api #3310. By alex. Approved. Checks passed. Can merge. Updated 2h ago",
   );
 });
+
+it("mounts a row's … menu only while the row is hovered or focused", async () => {
+  await renderDeck();
+  const row = rowOf("Rotate refresh tokens");
+  const other = rowOf("Split the invoice export");
+  const menuButton = () =>
+    within(row).getByRole("button", {
+      name: "Actions for Rotate refresh tokens",
+    });
+  const live = (scope: HTMLElement) =>
+    scope.querySelector('[data-slot="tooltip-trigger"]') !== null;
+
+  // At rest every row keeps its button and label, but mounts no menu or
+  // tooltip: a list of 200 rows can't afford one each.
+  expect(menuButton().getAttribute("tabindex")).toBe("-1");
+  expect(live(row)).toBe(false);
+  expect(live(other)).toBe(false);
+
+  fireEvent.pointerEnter(row);
+  await waitFor(() => expect(live(row)).toBe(true));
+  expect(live(other)).toBe(false);
+  fireEvent.click(menuButton());
+  expect(await screen.findByRole("menuitem", { name: /Settle/ })).toBeTruthy();
+  fireEvent.keyDown(document.activeElement ?? document.body, {
+    key: "Escape",
+  });
+  fireEvent.pointerLeave(row);
+});
+
+it("opens a focused row's … menu with the . key", async () => {
+  await renderDeck();
+  const row = rowOf("Split the invoice export");
+
+  row.focus();
+  await waitFor(() =>
+    expect(row.querySelector('[data-slot="tooltip-trigger"]')).not.toBeNull(),
+  );
+  fireEvent.keyDown(row, { key: "." });
+
+  expect(await screen.findByRole("menuitem", { name: /Settle/ })).toBeTruthy();
+});
