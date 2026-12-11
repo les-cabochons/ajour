@@ -308,6 +308,73 @@ Then("Deck shows its eight sections at 1280px and 320px", async ({ page }) => {
   }
   await page.setViewportSize(viewport);
 });
+When("I open Deck at {int}px wide", async ({ page }, width: number) => {
+  await page.setViewportSize({ width, height: 900 });
+  await page.goto("/deck");
+  await expect(
+    page.getByRole("heading", { name: "Deck", exact: true }),
+  ).toBeVisible();
+});
+When(
+  "I edit Waiting for reviewers so its author is not me",
+  async ({ page }) => {
+    await page
+      .getByRole("button", { name: "Edit Waiting for reviewers" })
+      .click();
+    const editor = page.getByRole("dialog", {
+      name: "Edit Waiting for reviewers",
+    });
+    await editor
+      .getByRole("group", { name: "Author is: you" })
+      .getByRole("combobox", { name: "Author: is or is not" })
+      .click();
+    await page.getByRole("option", { name: "is not", exact: true }).click();
+    await expect(
+      editor.getByRole("group", { name: "Author is not: you" }),
+    ).toBeVisible();
+  },
+);
+Then("the section editor fits the viewport", async ({ page }) => {
+  const width = page.viewportSize()!.width;
+  const box = (await page
+    .getByRole("dialog", { name: "Edit Waiting for reviewers" })
+    .boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(width);
+});
+When("I close the section editor", async ({ page }) => {
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+const sectionToggle = (page: Page, name: string, count: number) =>
+  page
+    .getByRole("region", { name, exact: true })
+    .getByRole("button", { name: new RegExp(`^${name}\\s*${count}$`) });
+Then(
+  "the author's change moves from Waiting for reviewers to Settled",
+  async ({ page }) => {
+    await expect(sectionToggle(page, "Waiting for reviewers", 0)).toBeVisible();
+    await expect(sectionToggle(page, "Settled", 1)).toBeVisible();
+    const row = page
+      .getByRole("region", { name: "Settled", exact: true })
+      .getByRole("link", { name: "Open Author's change" });
+    await row.scrollIntoViewIfNeeded();
+    await expect(row).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(page.viewportSize()!.width);
+  },
+);
+When("I undo the last change with its key", async ({ page }) => {
+  await page.keyboard.press("ControlOrMeta+z");
+});
+Then(
+  "the author's change is back under Waiting for reviewers",
+  async ({ page }) => {
+    await expect(sectionToggle(page, "Waiting for reviewers", 1)).toBeVisible();
+    await expect(sectionToggle(page, "Settled", 0)).toBeVisible();
+  },
+);
 Then(
   "the pull request sidebar contains only active review requests",
   async ({ page }) => {

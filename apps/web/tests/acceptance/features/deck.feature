@@ -10,6 +10,20 @@ Feature: Deck lists the pull requests on your plate
     When I settle the requested pull request with its row key
     Then the requested pull request leaves the sidebar and stays Settled after reload
 
+  Scenario Outline: Editing a section moves a pull request at <width>px
+    When I open Deck at <width>px wide
+    And I edit Waiting for reviewers so its author is not me
+    Then the section editor fits the viewport
+    When I close the section editor
+    Then the author's change moves from Waiting for reviewers to Settled
+    When I undo the last change with its key
+    Then the author's change is back under Waiting for reviewers
+
+    Examples:
+      | width |
+      | 1280  |
+      | 320   |
+
   Scenario: Snooze a pull request and return it on a new mention when enabled
     When I enable Changes end a snooze early
     And I open Deck
