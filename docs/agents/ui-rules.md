@@ -5,7 +5,7 @@ Ajour is an operational desktop/web app. Build interfaces for scanning, repeated
 ## Product Feel
 
 - Quiet, utilitarian, and work-focused.
-- Dense but organized: 13px body, 28px controls, 28px to 40px rows. The sidebar's Comfortable backlog rows are the exception: 56px, two lines, ruled like a ledger. In the narrow view, Day rows and Backlog list rows are 52px with two lines.
+- Dense but organized: 13px body, 28px controls, 28px to 40px rows. The sidebar's Comfortable backlog rows are the exception: 56px, two lines, ruled like a ledger. In the narrow view, Day rows and Backlog list rows are 52px with two lines. Deck's list rows are the other exception: 48px with two lines, the title and its chips over the author, reference and why it's listed, as spec #1028 draws them after Graphite's inbox.
 - One accent color, used for actions and selection, never for decoration.
 - No decorative gradients, blobs, blur, or purely atmospheric visuals. The one blur is the settings window's backdrop, which blurs the page behind it.
 - Every page shares the same anatomy: the top bar carries the page title and actions, the content below is cardless. Pages that edit in place, the backlog item page, the project page and Deck's review page, keep their actions next to the content they act on instead.
@@ -75,7 +75,7 @@ Ajour is an operational desktop/web app. Build interfaces for scanning, repeated
 
 - No transitions on rows, hover states, nav items or chips. Transitions only on overlays opening and closing, at most 150ms, opacity and transform only. No shimmer.
 - No `backdrop-filter`, except the settings window's backdrop (`--overlay-blur`, off under `prefers-reduced-transparency`), which paints only while the window is open. No `box-shadow` inside a scrolling list.
-- Rows mount their pickers, tooltips and menus on hover or focus, and sidebar rows stay memoized. A redesign may not add a component that mounts per row. A row's status icons carry `data-tooltip` and share the list's one `ListTooltip` (`components/list-tooltip.tsx`).
+- Rows mount their pickers, tooltips and menus on hover or focus, and sidebar rows stay memoized. A redesign may not add a component that mounts per row. The one exception is `Avatar` (`components/avatar.tsx`): it holds no hooks or state and renders a span and an image, so Deck's rows mount it for the author and each reviewer. A row's status icons carry `data-tooltip` and share the list's one `ListTooltip` (`components/list-tooltip.tsx`).
 - Every shell, list or sidebar change is measured with `just ui-perf` before and after on the large workspace. The budgets are in the Performance section of `docs/agents/code-standards.md`; a regression over 10% blocks the change.
 
 ## Accessibility
