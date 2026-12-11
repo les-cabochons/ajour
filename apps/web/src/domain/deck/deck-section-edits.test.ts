@@ -174,6 +174,22 @@ describe("deckConditionOptions", () => {
       { value: "settled", label: "Settled" },
     ]);
   });
+
+  it("offers Merging in PR status and Merge status", () => {
+    expect(deckConditionOptions(items, "pr-status")).toEqual([
+      { value: "open", label: "Open" },
+      { value: "draft", label: "Draft" },
+      { value: "merging", label: "Merging" },
+      { value: "merged", label: "Merged" },
+      { value: "closed", label: "Closed" },
+    ]);
+    expect(deckConditionOptions(items, "merge-status")).toEqual([
+      { value: "can-merge", label: "Can merge" },
+      { value: "conflicts", label: "Conflicts" },
+      { value: "merging", label: "Merging" },
+      { value: "unknown", label: "Unknown" },
+    ]);
+  });
 });
 
 describe("section edits", () => {

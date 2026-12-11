@@ -104,6 +104,15 @@ const PULL_REQUESTS = [
       },
     ],
   }),
+  facts(3402, {
+    title: "Retry failed webhooks",
+    author: user("alex"),
+    viewerIsAuthor: true,
+    reviewRequests: [],
+    approvals: [{ reviewer: user("bob"), vote: "approved" }],
+    // Set to merge on its own once its checks pass.
+    merging: true,
+  }),
 ];
 
 const Shell = ({ children }: { children: ReactNode }) => (
@@ -244,5 +253,25 @@ it("shows no reviewers from a plugin too old to send votes, and still the review
   // The user's own pull request, not on their plate, says no why.
   expect(description).toBe(
     "acme/api #3310. By alex. Approved. Checks passed. Can merge. Updated 2h ago",
+  );
+});
+
+it("shows the Merge column's states, merging too, each with its tooltip", async () => {
+  await renderDeck();
+  const merging = rowOf("Retry failed webhooks");
+
+  // The user's own merging pull request waits on nothing they can do.
+  expect(
+    within(screen.getByRole("region", { name: "Settled" })).getByRole("link", {
+      name: "Open Retry failed webhooks",
+    }),
+  ).toBe(merging);
+  expect(await tooltipOf(merging, "Merging")).toBe("Merging");
+  expect(descriptionOf(merging)).toContain("Approved. Checks passed. Merging.");
+  expect(
+    await tooltipOf(rowOf("Calendar suggestions panel"), "Can merge"),
+  ).toBe("Can merge");
+  expect(await tooltipOf(rowOf("Rotate refresh tokens"), "Has conflicts")).toBe(
+    "Has conflicts",
   );
 });

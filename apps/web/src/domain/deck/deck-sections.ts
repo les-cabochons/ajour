@@ -97,6 +97,8 @@ const isNot = (
 
 const notClosed = isNot("pr-status", "merged", "closed");
 const notSnoozed = isNot("triage", "snoozed");
+/** Merging (GitHub's auto-merge or merge queue, Azure DevOps' auto-complete). */
+const notMerging = isNot("pr-status", "merging");
 const latestUpdate: DeckSectionSort = { field: "updated", direction: "desc" };
 const longestWait: DeckSectionSort = { field: "waited", direction: "desc" };
 
@@ -143,6 +145,7 @@ export const DEFAULT_DECK_SECTIONS: readonly DeckSectionDefinition[] = [
         is("author", "you"),
         is("pr-status", "open"),
         is("review-status", "fully-approved"),
+        notMerging,
         notSnoozed,
       ],
     ],
@@ -152,7 +155,9 @@ export const DEFAULT_DECK_SECTIONS: readonly DeckSectionDefinition[] = [
   {
     id: "waiting",
     name: "Waiting for reviewers",
-    groups: [[is("author", "you"), is("pr-status", "open"), notSnoozed]],
+    groups: [
+      [is("author", "you"), is("pr-status", "open"), notMerging, notSnoozed],
+    ],
     sort: latestUpdate,
     badge: false,
   },
@@ -233,8 +238,11 @@ function valuesOf(
       return [...logins];
     }
     case "pr-status":
-      // Merging, from the facts of #1030, joins these in #1035.
-      return [facts.state === "open" && facts.draft ? "draft" : facts.state];
+      // A merging pull request is still open, so Returned to you keeps one
+      // sent back, while Approved and Waiting for reviewers leave it out.
+      if (facts.state !== "open") return [facts.state];
+      if (facts.draft) return ["draft"];
+      return facts.merging ? ["open", "merging"] : ["open"];
     case "review-status":
       return [...reviewStatusesOf(item)];
     case "pushed-since-review":
