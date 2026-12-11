@@ -233,7 +233,7 @@ function valuesOf(
       return [...logins];
     }
     case "pr-status":
-      // Merging joins these once the plugins send it (#1030).
+      // Merging, from the facts of #1030, joins these in #1035.
       return [facts.state === "open" && facts.draft ? "draft" : facts.state];
     case "review-status":
       return [...reviewStatusesOf(item)];
