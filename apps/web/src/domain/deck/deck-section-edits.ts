@@ -5,9 +5,11 @@ import {
 import { deckFilterOptions } from "./deck-list";
 import {
   DECK_CONDITION_FIELDS,
+  DEFAULT_DECK_SECTIONS,
   type DeckCondition,
   type DeckConditionField,
   type DeckSectionDefinition,
+  type DeckSectionSort,
   type DeckSortField,
 } from "./deck-sections";
 
@@ -57,18 +59,94 @@ export const DECK_CONDITION_VALUES: Partial<
   reason: PULL_REQUEST_REASON_LABELS,
 };
 
-const SORT_FIELDS: readonly DeckSortField[] = [
-  "waited",
-  "updated",
-  "created",
-  "size",
-  "title",
-  "returns",
-  "closed",
-];
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * The sorts the header's sort menu and the editor offer, in their order,
+ * with each direction's name, as in "Waited, longest first" (a menu shows
+ * it with a capital), and the direction a field starts with when the user
+ * picks it.
+ */
+export const DECK_SORT_FIELDS: Record<
+  DeckSortField,
+  { label: string; asc: string; desc: string; first: "asc" | "desc" }
+> = {
+  waited: {
+    label: "Waited",
+    asc: "shortest first",
+    desc: "longest first",
+    first: "desc",
+  },
+  updated: {
+    label: "Updated",
+    asc: "oldest first",
+    desc: "newest first",
+    first: "desc",
+  },
+  created: {
+    label: "Created",
+    asc: "oldest first",
+    desc: "newest first",
+    first: "desc",
+  },
+  size: {
+    label: "Size",
+    asc: "smallest first",
+    desc: "largest first",
+    first: "asc",
+  },
+  title: { label: "Title", asc: "A to Z", desc: "Z to A", first: "asc" },
+  returns: {
+    label: "Snooze ends",
+    asc: "soonest first",
+    desc: "latest first",
+    first: "asc",
+  },
+  closed: {
+    label: "Closed",
+    asc: "oldest first",
+    desc: "newest first",
+    first: "desc",
+  },
+};
+
+/** Another sort field, in the direction it starts with. */
+export const deckSortBy = (field: DeckSortField): DeckSectionSort => ({
+  field,
+  direction: DECK_SORT_FIELDS[field].first,
+});
+
+/** "Waited, longest first". */
+export const deckSortSentence = ({ field, direction }: DeckSectionSort) =>
+  `${DECK_SORT_FIELDS[field].label}, ${DECK_SORT_FIELDS[field][direction]}`;
+
+/** A direction's name in a menu: "Longest first". */
+export const deckSortDirectionLabel = (
+  field: DeckSortField,
+  direction: DeckSectionSort["direction"],
+) => {
+  const name = DECK_SORT_FIELDS[field][direction];
+  return name[0]!.toUpperCase() + name.slice(1);
+};
+
+const LATEST_UPDATE: DeckSectionSort = { field: "updated", direction: "desc" };
+
+/**
+ * A stored sort read back. One Ajour doesn't know, from a newer version,
+ * becomes the default section's with that id, or the latest update first.
+ */
+function normalizeSort(value: unknown, id: string): DeckSectionSort {
+  if (
+    isRecord(value) &&
+    typeof value.field === "string" &&
+    Object.hasOwn(DECK_SORT_FIELDS, value.field) &&
+    (value.direction === "asc" || value.direction === "desc")
+  )
+    return { field: value.field as DeckSortField, direction: value.direction };
+  const fallback = DEFAULT_DECK_SECTIONS.find((section) => section.id === id);
+  return { ...(fallback?.sort ?? LATEST_UPDATE) };
+}
 
 function normalizeCondition(value: unknown): DeckCondition | undefined {
   if (!isRecord(value)) return undefined;
@@ -97,17 +175,11 @@ function normalizeSection(value: unknown): DeckSectionDefinition | undefined {
           : [],
       )
     : [];
-  const sort = isRecord(value.sort) ? value.sort : {};
   return {
     id: value.id,
     name: typeof value.name === "string" ? value.name : "",
     groups,
-    sort: {
-      field: SORT_FIELDS.includes(sort.field as DeckSortField)
-        ? (sort.field as DeckSortField)
-        : "updated",
-      direction: sort.direction === "asc" ? "asc" : "desc",
-    },
+    sort: normalizeSort(value.sort, value.id),
     badge: value.badge === true,
   };
 }
@@ -238,7 +310,7 @@ export function addDeckSection(
       id,
       name: "New section",
       groups: [],
-      sort: { field: "updated", direction: "desc" },
+      sort: { ...LATEST_UPDATE },
       badge: false,
     },
   ];

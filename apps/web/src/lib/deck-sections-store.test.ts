@@ -87,6 +87,31 @@ describe("Deck sections in the local data", { timeout: 20_000 }, () => {
     expect(reloaded.snapshot().deckSections).toEqual(renamed);
   });
 
+  it("keeps one section's new sort through a restart, and the others' own", async () => {
+    const { localStore } = await import("./local-store");
+    const { changeDeckSection } =
+      await import("@/domain/deck/deck-section-edits");
+    localStore.setDeckSections(
+      changeDeckSection(DEFAULT_DECK_SECTIONS, "approved", {
+        sort: { field: "title", direction: "asc" },
+      }),
+    );
+
+    vi.resetModules();
+    const reloaded = (await import("./local-store")).localStore;
+    const sorts = Object.fromEntries(
+      reloaded
+        .snapshot()
+        .deckSections!.map((section) => [section.id, section.sort]),
+    );
+    expect(sorts).toMatchObject({
+      review: { field: "waited", direction: "desc" },
+      approved: { field: "title", direction: "asc" },
+      snoozed: { field: "returns", direction: "asc" },
+      closed: { field: "closed", direction: "desc" },
+    });
+  });
+
   it("reads imported sections, dropping what it doesn't know", async () => {
     window.localStorage.setItem(
       STORAGE_KEY,

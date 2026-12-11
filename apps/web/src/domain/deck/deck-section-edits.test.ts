@@ -88,6 +88,23 @@ describe("normalizeDeckSections", () => {
     ]);
   });
 
+  it("gives a sort it doesn't know the section's default, or the latest update first", () => {
+    const sorts = normalizeDeckSections([
+      { id: "review", sort: { field: "priority", direction: "asc" } },
+      { id: "snoozed", sort: { field: "title", direction: "up" } },
+      { id: "mine", sort: { field: "reviewers", direction: "asc" } },
+      { id: "mine2", sort: "title" },
+      { id: "mine3", sort: { field: "title", direction: "asc" } },
+    ])!.map((section) => section.sort);
+    expect(sorts).toEqual([
+      { field: "waited", direction: "desc" },
+      { field: "returns", direction: "asc" },
+      { field: "updated", direction: "desc" },
+      { field: "updated", direction: "desc" },
+      { field: "title", direction: "asc" },
+    ]);
+  });
+
   it("keeps the defaults as they are", () => {
     expect(normalizeDeckSections(DEFAULT_DECK_SECTIONS)).toEqual(
       DEFAULT_DECK_SECTIONS,

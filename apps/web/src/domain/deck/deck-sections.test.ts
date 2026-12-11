@@ -233,6 +233,198 @@ describe("Deck's default sections", () => {
   });
 });
 
+describe("each section's sort", () => {
+  /** One section that takes everything, sorted by `sort`. */
+  const sorted = (
+    sort: DeckSectionDefinition["sort"],
+    items: readonly LocalPullRequest[],
+  ) =>
+    byName(items, [{ id: "all", name: "All", groups: [], sort, badge: false }])
+      .All;
+  /** Two pull requests that tie, in another order than the tie's. */
+  const tied = (item: Partial<LocalPullRequest>, facts = {}) => [
+    pr(7, { _id: "c", ...item }, { repository: "acme/web", ...facts }),
+    pr(12, { _id: "b", ...item }, facts),
+    pr(3, { _id: "a", ...item }, facts),
+  ];
+  const tie = [3, 12, 7];
+
+  it.each([
+    [
+      "waited",
+      "desc",
+      [pr(1, { activeAt: 30 }), pr(2, { activeAt: 10 })],
+      [2, 1],
+    ],
+    [
+      "waited",
+      "asc",
+      [pr(1, { activeAt: 10 }), pr(2, { activeAt: 30 })],
+      [2, 1],
+    ],
+    [
+      "updated",
+      "desc",
+      [pr(1, {}, { updatedAt: 10 }), pr(2, {}, { updatedAt: 30 })],
+      [2, 1],
+    ],
+    [
+      "updated",
+      "asc",
+      [pr(1, {}, { updatedAt: 30 }), pr(2, {}, { updatedAt: 10 })],
+      [2, 1],
+    ],
+    [
+      "created",
+      "desc",
+      [pr(1, {}, { createdAt: 10 }), pr(2, {}, { createdAt: 30 })],
+      [2, 1],
+    ],
+    [
+      "created",
+      "asc",
+      [pr(1, {}, { createdAt: 30 }), pr(2, {}, { createdAt: 10 })],
+      [2, 1],
+    ],
+    [
+      "size",
+      "desc",
+      [
+        pr(1, {}, { additions: 40, deletions: 0 }),
+        pr(2, {}, { additions: 20, deletions: 30 }),
+        pr(3, {}, { additions: undefined, deletions: undefined }),
+      ],
+      [2, 1, 3],
+    ],
+    [
+      "size",
+      "asc",
+      [
+        pr(1, {}, { additions: 20, deletions: 30 }),
+        pr(2, {}, { additions: 40, deletions: 0 }),
+      ],
+      [2, 1],
+    ],
+    [
+      "title",
+      "asc",
+      [
+        pr(1, {}, { title: "rotate tokens" }),
+        pr(2, {}, { title: "Add export" }),
+      ],
+      [2, 1],
+    ],
+    [
+      "title",
+      "desc",
+      [
+        pr(1, {}, { title: "Add export" }),
+        pr(2, {}, { title: "rotate tokens" }),
+      ],
+      [2, 1],
+    ],
+    [
+      "returns",
+      "asc",
+      [pr(1, { snoozedUntil: now + 20 }), pr(2, { snoozedUntil: now + 10 })],
+      [2, 1],
+    ],
+    [
+      "closed",
+      "desc",
+      [
+        pr(1, { closedAt: now - 20 }, { state: "closed" }),
+        pr(2, { closedAt: now - 10 }, { state: "merged" }),
+      ],
+      [2, 1],
+    ],
+  ] as const)("sorts by %s, %s", (field, direction, items, expected) => {
+    expect(sorted({ field, direction }, items)).toEqual(expected);
+  });
+
+  it.each([
+    ["waited", { activeAt: 5 }, {}],
+    ["updated", {}, { updatedAt: 5 }],
+    ["created", {}, { createdAt: 5 }],
+    ["size", {}, { additions: 5, deletions: 5 }],
+    ["title", {}, { title: "Same title" }],
+    ["returns", { snoozedUntil: now + 5 }, {}],
+    ["closed", { closedAt: now - 5 }, { state: "merged" }],
+  ] as const)(
+    "breaks a %s tie by repository and number, either way",
+    (field, item, facts) => {
+      for (const direction of ["asc", "desc"] as const)
+        expect(sorted({ field, direction }, tied(item, facts))).toEqual(tie);
+    },
+  );
+
+  it("keeps a stack together under any sort, where its first layer sorts", () => {
+    const layer = (number: number, head: string, base: string, title: string) =>
+      pr(
+        number,
+        {},
+        {
+          title,
+          headRef: head,
+          baseRef: base,
+          headSha: `head-${number}`,
+          repositoryIdentity: {
+            cloneUrls: ["https://github.com/acme/api.git"],
+          },
+        },
+      );
+    const items = [
+      layer(81, "b", "a", "Zip the export"),
+      pr(50, {}, { title: "Make the badge count" }),
+      layer(80, "a", "main", "Add the export"),
+    ];
+    const [all] = evaluateDeckSections(
+      items,
+      [
+        {
+          id: "all",
+          name: "All",
+          groups: [],
+          sort: { field: "title", direction: "asc" },
+          badge: false,
+        },
+      ],
+      { now, stacks: deckStackIndex(items) },
+    );
+    expect(numbers(all!.items)).toEqual([80, 81, 50]);
+  });
+
+  it("sorts each section on its own", () => {
+    const items = [
+      pr(1, { activeAt: 10 }, { updatedAt: 10 }),
+      pr(2, { activeAt: 30 }, { updatedAt: 30 }),
+      pr(3, {}, { repository: "acme/web", updatedAt: 10 }),
+      pr(4, {}, { repository: "acme/web", updatedAt: 30 }),
+    ];
+    const repository = (value: string) => [
+      [{ field: "repository" as const, negate: false, values: [value] }],
+    ];
+    expect(
+      byName(items, [
+        {
+          id: "api",
+          name: "Api",
+          groups: repository("acme/api"),
+          sort: { field: "updated", direction: "asc" },
+          badge: false,
+        },
+        {
+          id: "web",
+          name: "Web",
+          groups: repository("acme/web"),
+          sort: { field: "updated", direction: "desc" },
+          badge: false,
+        },
+      ]),
+    ).toEqual({ Api: [1, 2], Web: [4, 3] });
+  });
+});
+
 describe("section filters", () => {
   const section = (
     name: string,

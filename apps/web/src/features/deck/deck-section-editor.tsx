@@ -5,6 +5,7 @@ import {
   RiCloseLine,
   RiMoreLine,
   RiSettings3Line,
+  RiSortDesc,
 } from "@remixicon/react";
 import {
   FilterValueList,
@@ -17,7 +18,11 @@ import { Checkbox } from "@/components/ui/checkbox";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -40,6 +45,10 @@ import {
   changeDeckCondition,
   deckConditionOptions,
   deckConditionSentence,
+  deckSortBy,
+  deckSortDirectionLabel,
+  deckSortSentence,
+  DECK_SORT_FIELDS,
   removeDeckCondition,
   type DeckConditionOption,
 } from "@/domain/deck/deck-section-edits";
@@ -48,6 +57,8 @@ import {
   type DeckCondition,
   type DeckConditionField,
   type DeckSectionDefinition,
+  type DeckSectionSort,
+  type DeckSortField,
 } from "@/domain/deck/deck-sections";
 import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
 
@@ -79,6 +90,20 @@ const NEGATE_OPTIONS = [
   { value: "is" as const, label: "is" },
   { value: "is-not" as const, label: "is not" },
 ];
+
+const SORT_FIELD_OPTIONS = (
+  Object.entries(DECK_SORT_FIELDS) as [
+    DeckSortField,
+    (typeof DECK_SORT_FIELDS)[DeckSortField],
+  ][]
+).map(([value, { label }]) => ({ value, label }));
+
+/** A sort field's two directions, named for it: "Longest first". */
+const directionOptions = (field: DeckSortField) =>
+  (["asc", "desc"] as const).map((value) => ({
+    value,
+    label: deckSortDirectionLabel(field, value),
+  }));
 
 type Groups = DeckSectionDefinition["groups"];
 
@@ -240,7 +265,32 @@ function SectionForm({
             Add filter group
           </Button>
         </div>
-        {/* The section's sort goes here (#1034). */}
+        <div
+          role="group"
+          aria-label="Sort"
+          className="deck-section-editor-sort"
+        >
+          <SectionHeading>Sort</SectionHeading>
+          <div className="deck-section-editor-sort-fields">
+            <OptionSelect<DeckSortField>
+              label="Sort by"
+              value={section.sort.field}
+              options={SORT_FIELD_OPTIONS}
+              onChange={(field) => onChange({ sort: deckSortBy(field) })}
+            />
+            <OptionSelect<DeckSectionSort["direction"]>
+              label="Order"
+              value={section.sort.direction}
+              options={directionOptions(section.sort.field)}
+              onChange={(direction) =>
+                onChange({ sort: { ...section.sort, direction } })
+              }
+            />
+          </div>
+          <p className="deck-section-editor-hint">
+            A stack's pull requests stay together, where its first one sorts.
+          </p>
+        </div>
         <label className="deck-section-editor-check">
           <Checkbox
             checked={section.badge}
@@ -360,26 +410,31 @@ function ConditionRow({
 }
 
 /**
- * A section header's end: the gear that opens the editor, then its "…"
- * menu, Move up, Move down and Delete.
+ * A section header's end: its sort menu, the gear that opens the editor,
+ * then its "…" menu, Move up, Move down and Delete.
  */
 export function DeckSectionActions({
   name,
+  sort,
   first,
   last,
+  onSort,
   onEdit,
   onMove,
   onDelete,
 }: {
   name: string;
+  sort: DeckSectionSort;
   first: boolean;
   last: boolean;
+  onSort: (sort: DeckSectionSort) => void;
   onEdit: () => void;
   onMove: (by: -1 | 1) => void;
   onDelete: () => void;
 }) {
   return (
     <div className="deck-section-actions">
+      <DeckSectionSortMenu name={name} sort={sort} onSort={onSort} />
       <TooltipButton
         label="Edit section"
         aria-label={`Edit ${name}`}
@@ -413,6 +468,70 @@ export function DeckSectionActions({
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
+  );
+}
+
+/**
+ * A section header's sort button, like Graphite's: a menu of the sort
+ * fields, then the two directions, named for the field. It stays open
+ * while the user picks both.
+ */
+function DeckSectionSortMenu({
+  name,
+  sort,
+  onSort,
+}: {
+  name: string;
+  sort: DeckSectionSort;
+  onSort: (sort: DeckSectionSort) => void;
+}) {
+  return (
+    <DropdownMenu>
+      <TooltipButton
+        label={`Sort: ${deckSortSentence(sort)}`}
+        aria-label={`Sort ${name}: ${deckSortSentence(sort)}`}
+        render={
+          <DropdownMenuTrigger
+            render={<Button variant="ghost" size="icon-sm" />}
+          />
+        }
+      >
+        <RiSortDesc />
+      </TooltipButton>
+      <DropdownMenuContent align="end" className="min-w-40">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Sort by</DropdownMenuLabel>
+          <DropdownMenuRadioGroup
+            value={sort.field}
+            onValueChange={(field: DeckSortField) => {
+              if (field !== sort.field) onSort(deckSortBy(field));
+            }}
+          >
+            {SORT_FIELD_OPTIONS.map((option) => (
+              <DropdownMenuRadioItem key={option.value} value={option.value}>
+                {option.label}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Order</DropdownMenuLabel>
+          <DropdownMenuRadioGroup
+            value={sort.direction}
+            onValueChange={(direction: DeckSectionSort["direction"]) => {
+              if (direction !== sort.direction) onSort({ ...sort, direction });
+            }}
+          >
+            {directionOptions(sort.field).map((option) => (
+              <DropdownMenuRadioItem key={option.value} value={option.value}>
+                {option.label}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

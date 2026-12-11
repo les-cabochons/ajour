@@ -161,3 +161,29 @@ it("follows the sections the user made add to the badge", async () => {
   ).toEqual(["Open Change 3"]);
   expect(screen.getByTestId("deck-count").textContent).toBe("1");
 });
+
+it("lists a section's pull requests in the section's sort", async () => {
+  sync([
+    facts(1, { author: user("maya"), title: "Rotate tokens" }),
+    facts(2, { author: user("maya"), title: "Add export" }),
+  ]);
+  const rows = () =>
+    within(screen.getByRole("region", { name: "Pull requests that need you" }))
+      .getAllByRole("link")
+      .map((row) => row.getAttribute("aria-label"));
+
+  await renderRoutes({ shell: Shell, routes: { "/": NavAndSidebar } });
+  // The same wait, so the repository and number break the tie.
+  expect(rows()).toEqual(["Open Rotate tokens", "Open Add export"]);
+  cleanup();
+
+  localStore.setDeckSections(
+    DEFAULT_DECK_SECTIONS.map((section) =>
+      section.id === "review"
+        ? { ...section, sort: { field: "title", direction: "asc" } }
+        : section,
+    ),
+  );
+  await renderRoutes({ shell: Shell, routes: { "/": NavAndSidebar } });
+  expect(rows()).toEqual(["Open Add export", "Open Rotate tokens"]);
+});

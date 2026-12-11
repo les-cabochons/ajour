@@ -308,8 +308,14 @@ export function DeckPage({ itemId }: { itemId?: string }) {
               action={
                 <DeckSectionActions
                   name={section.name}
+                  sort={definitions[index]!.sort}
                   first={index === 0}
                   last={index === sections.length - 1}
+                  onSort={(sort) =>
+                    saveSections(
+                      changeDeckSection(definitions, section.id, { sort }),
+                    )
+                  }
                   onEdit={() => setEditingId(section.id)}
                   onMove={(by) =>
                     saveSections(moveDeckSection(definitions, section.id, by))

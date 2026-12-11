@@ -286,3 +286,73 @@ it("deletes the section from its editor", async () => {
   ).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+/** The titles of a section's rows, top to bottom. */
+const titles = (section: string) =>
+  within(screen.getByRole("region", { name: section, hidden: true }))
+    .getAllByRole("listitem", { hidden: true })
+    .map((row) =>
+      PULL_REQUESTS.map((pr) => pr.title).find((title) =>
+        row.textContent?.includes(title),
+      ),
+    );
+
+const sortOf = (id: string) =>
+  localStore.snapshot().deckSections?.find((section) => section.id === id)
+    ?.sort;
+
+it("sorts one section from its header's sort menu, leaves the others, and Undo puts it back", async () => {
+  await renderDeck();
+  expect(titles("Needs your review")).toEqual([
+    "Rotate refresh tokens",
+    "Split the invoice export",
+  ]);
+
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Sort Needs your review: Waited, longest first",
+    }),
+  );
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "Title" }));
+  await act(async () => {});
+  // The menu stays open to pick the direction too.
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Z to A" }));
+  await act(async () => {});
+
+  expect(titles("Needs your review")).toEqual([
+    "Split the invoice export",
+    "Rotate refresh tokens",
+  ]);
+  expect(sortOf("review")).toEqual({ field: "title", direction: "desc" });
+  expect(sortOf("returned")).toEqual({ field: "waited", direction: "desc" });
+  expect(
+    screen.getByRole("button", {
+      name: "Sort Needs your review: Title, Z to A",
+    }),
+  ).toBeTruthy();
+
+  act(() => void undoLatestKept());
+  expect(sortOf("review")).toEqual({ field: "title", direction: "asc" });
+  act(() => void undoLatestKept());
+  expect(localStore.snapshot().deckSections).toBeUndefined();
+});
+
+it("sorts a section from the editor's Sort field", async () => {
+  await renderDeck();
+  const editor = openEditor("Needs your review");
+
+  await choose(
+    within(editor).getByRole("combobox", { name: "Sort by" }),
+    "Title",
+  );
+  await choose(
+    within(editor).getByRole("combobox", { name: "Order" }),
+    "Z to A",
+  );
+
+  expect(sortOf("review")).toEqual({ field: "title", direction: "desc" });
+  expect(titles("Needs your review")).toEqual([
+    "Split the invoice export",
+    "Rotate refresh tokens",
+  ]);
+});
