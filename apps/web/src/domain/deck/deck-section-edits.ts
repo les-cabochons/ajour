@@ -41,6 +41,7 @@ export const DECK_CONDITION_VALUES: Partial<
     "no-reviews": "No reviews",
   },
   "pushed-since-review": { yes: "Yes", no: "No" },
+  "activity-since-push": { yes: "Yes", no: "No" },
   ci: {
     success: "Passed",
     failure: "Failed",

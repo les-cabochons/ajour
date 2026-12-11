@@ -1,5 +1,6 @@
 import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
 import {
+  activitySinceLastPush,
   mergeStatusOf,
   pushedSinceLastReview,
   reviewStatusesOf,
@@ -22,6 +23,7 @@ export type DeckConditionField =
   | "pr-status"
   | "review-status"
   | "pushed-since-review"
+  | "activity-since-push"
   | "ci"
   | "merge-status"
   | "triage"
@@ -37,6 +39,7 @@ export const DECK_CONDITION_FIELDS: Record<DeckConditionField, string> = {
   "pr-status": "PR status",
   "review-status": "Review status",
   "pushed-since-review": "Pushed since the last review",
+  "activity-since-push": "Activity since the last push",
   ci: "CI",
   "merge-status": "Merge status",
   triage: "Triage",
@@ -118,7 +121,8 @@ export const DEFAULT_DECK_SECTIONS: readonly DeckSectionDefinition[] = [
     name: "Returned to you",
     // On the plate for a review, reply, comment or mention, or sent back
     // with changes requested and no push since. A push answers a change
-    // request even while the review keeps it on the plate.
+    // request even while the review keeps it on the plate; a review,
+    // comment or mention after the push returns it.
     groups: [
       [
         is("author", "you"),
@@ -132,6 +136,13 @@ export const DEFAULT_DECK_SECTIONS: readonly DeckSectionDefinition[] = [
         is("review-status", "changes-requested"),
         isNot("pushed-since-review", "yes"),
         notSnoozed,
+      ],
+      [
+        is("author", "you"),
+        is("pr-status", "open"),
+        is("review-status", "changes-requested"),
+        is("activity-since-push", "yes"),
+        is("triage", "on-your-plate"),
       ],
     ],
     sort: longestWait,
@@ -240,13 +251,16 @@ function valuesOf(
     case "pr-status":
       // A merging pull request is still open, so Returned to you keeps one
       // sent back, while Approved and Waiting for reviewers leave it out.
+      // Conflicts stop the merge, as in its merge status.
       if (facts.state !== "open") return [facts.state];
       if (facts.draft) return ["draft"];
-      return facts.merging ? ["open", "merging"] : ["open"];
+      return mergeStatusOf(item) === "merging" ? ["open", "merging"] : ["open"];
     case "review-status":
       return [...reviewStatusesOf(item)];
     case "pushed-since-review":
       return [pushedSinceLastReview(item) ? "yes" : "no"];
+    case "activity-since-push":
+      return [activitySinceLastPush(item) ? "yes" : "no"];
     case "ci":
       return [facts.checks];
     case "merge-status":

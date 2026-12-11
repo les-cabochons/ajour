@@ -74,14 +74,36 @@ export function reviewStatusesOf(item: LocalPullRequest): Set<ReviewStatus> {
 }
 
 /**
- * The author pushed after the latest review someone else gave, so a change
- * request may be answered. False before any review.
+ * The author pushed after the latest review someone else gave, a bot's
+ * aside, so a change request may be answered. False before any review.
  */
 export function pushedSinceLastReview(item: LocalPullRequest) {
   const times = othersReviews(item)
-    .filter((review) => review.verdict !== "dismissed")
+    .filter((review) => review.verdict !== "dismissed" && !review.author.isBot)
     .map((review) => review.submittedAt);
   return times.length > 0 && item.facts.lastPushedAt > Math.max(...times);
+}
+
+/**
+ * Someone other than the author, and not a bot, reviewed or commented after
+ * the author's last push: activity the push can't have answered.
+ */
+export function activitySinceLastPush(item: LocalPullRequest) {
+  const { facts } = item;
+  const others = (user: CodeHostUser) =>
+    !user.isBot && !sameLogin(user.login, facts.author.login);
+  return (
+    facts.comments.some(
+      (comment) =>
+        others(comment.author) && comment.createdAt > facts.lastPushedAt,
+    ) ||
+    facts.reviews.some(
+      (review) =>
+        others(review.author) &&
+        review.verdict !== "dismissed" &&
+        review.submittedAt > facts.lastPushedAt,
+    )
+  );
 }
 
 export type MergeStatus = "can-merge" | "conflicts" | "merging" | "unknown";

@@ -140,6 +140,20 @@ describe("pushed since the last review", () => {
       false,
     );
   });
+
+  it("ignores a bot's review after the push", () => {
+    const botReview = {
+      id: "r2",
+      author: { login: "copilot", isBot: true },
+      verdict: "commented" as const,
+      submittedAt: 70,
+    };
+    expect(
+      pushedSinceLastReview(
+        pr({ reviews: [changesRequested, botReview], lastPushedAt: 60 }),
+      ),
+    ).toBe(true);
+  });
 });
 
 describe("merge status", () => {

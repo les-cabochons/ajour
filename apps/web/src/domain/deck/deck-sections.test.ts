@@ -150,6 +150,70 @@ describe("Deck's default sections", () => {
     expect(pushed["Waiting for reviewers"]).toEqual([1]);
   });
 
+  it("returns the user's own pull request to them for a comment or mention after their push", () => {
+    const sentBack = {
+      reviews: [review("changes_requested", 50)],
+      lastPushedAt: 60,
+    };
+    const comment = (mentionsViewer: boolean) => ({
+      id: `c${Number(mentionsViewer)}`,
+      author: user("bob"),
+      createdAt: 70,
+      mentionsViewer,
+    });
+    expect(
+      byName([
+        mine(
+          1,
+          { status: "active", reason: "new-comment" },
+          { ...sentBack, comments: [comment(false)] },
+        ),
+        mine(
+          2,
+          { status: "active", reason: "mentioned" },
+          { ...sentBack, comments: [comment(true)] },
+        ),
+        mine(
+          3,
+          { status: "active", reason: "new-review" },
+          {
+            ...sentBack,
+            reviews: [...sentBack.reviews, review("commented", 70)],
+          },
+        ),
+      ])["Returned to you"],
+    ).toEqual([1, 2, 3]);
+  });
+
+  it("leaves activity from before the push, or from a bot, answered by the push", () => {
+    expect(
+      byName([
+        mine(
+          1,
+          { status: "active", reason: "new-comment" },
+          {
+            reviews: [review("changes_requested", 50)],
+            comments: [
+              {
+                id: "c1",
+                author: user("bob"),
+                createdAt: 55,
+                mentionsViewer: false,
+              },
+              {
+                id: "c2",
+                author: { login: "ci-bot", isBot: true },
+                createdAt: 70,
+                mentionsViewer: false,
+              },
+            ],
+            lastPushedAt: 60,
+          },
+        ),
+      ])["Waiting for reviewers"],
+    ).toEqual([1]);
+  });
+
   it("keeps the user's own snoozed pull request in Snoozed", () => {
     expect(
       byName([
@@ -175,6 +239,24 @@ describe("Deck's default sections", () => {
     expect(sections.Approved).toEqual([]);
     expect(sections["Waiting for reviewers"]).toEqual([]);
     expect(sections.Settled).toEqual([1, 2]);
+  });
+
+  it("keeps a merging pull request with conflicts out of Settled, as the conflicts stop the merge", () => {
+    const sections = byName([
+      mine(
+        1,
+        {},
+        {
+          reviews: [review("approved", 10)],
+          merging: true,
+          mergeability: "conflicting",
+        },
+      ),
+      mine(2, {}, { merging: true, mergeability: "conflicting" }),
+    ]);
+    expect(sections.Approved).toEqual([1]);
+    expect(sections["Waiting for reviewers"]).toEqual([2]);
+    expect(sections.Settled).toEqual([]);
   });
 
   it("keeps the user's merging pull request in Returned to you when it was sent back", () => {
