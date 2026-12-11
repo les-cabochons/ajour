@@ -354,6 +354,43 @@ describe("code host contract", () => {
     ).toThrow();
   });
 
+  it("keeps whether a pull request is set to merge on its own, optional so stored pull requests still read", () => {
+    const stored = {
+      id: "PR_4",
+      repository: "acme/api",
+      number: 45,
+      url: "https://github.com/acme/api/pull/45",
+      title: "Cache tokens",
+      author: user,
+      state: "open",
+      draft: false,
+      createdAt: 1,
+      updatedAt: 1,
+      viewerIsAuthor: true,
+      headSha: "abc",
+      lastPushedAt: 1,
+      reviewRequests: [],
+      reviews: [],
+      comments: [],
+      checks: "pending",
+      mergeability: "mergeable",
+    };
+    expect(
+      codeHostPullRequestFactsSchema.parse(stored).merging,
+    ).toBeUndefined();
+    expect(
+      codeHostPullRequestFactsSchema.parse({ ...stored, merging: true })
+        .merging,
+    ).toBe(true);
+    expect(
+      codeHostPullRequestFactsSchema.parse({ ...stored, merging: false })
+        .merging,
+    ).toBe(false);
+    expect(() =>
+      codeHostPullRequestFactsSchema.parse({ ...stored, merging: "yes" }),
+    ).toThrow();
+  });
+
   it("names every operation in the operation schema", () => {
     expect(codeHostOperationSchema.options).toEqual(
       Object.keys(codeHostOperations),

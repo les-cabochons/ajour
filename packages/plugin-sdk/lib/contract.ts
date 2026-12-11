@@ -903,6 +903,7 @@ export type CodeHostOperations = {
         labels?: { name: string; color?: string | undefined }[] | undefined;
         additions?: number | undefined;
         deletions?: number | undefined;
+        merging?: boolean | undefined;
       }[];
       viewer: {
         login: string;
