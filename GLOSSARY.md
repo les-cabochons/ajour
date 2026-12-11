@@ -107,8 +107,12 @@ A backlog item in a spec that is with the user, usually with the agent's reason 
 _Avoid_: Your move, action required, assigned to me
 
 **Process profile**:
-How Ajour reads one way of working out of synced backlog items: which items are specs, backlog items and subitems, and who each item is with.
+How Ajour reads one way of working out of synced backlog items: which items are specs, backlog items and subitems, who each item is with, and what change puts an item with the user, an agent or no one. A backlog plugin supplies it, and the user turns it on for a connection, or copies and edits it.
 _Avoid_: Methodology, template, process (alone)
+
+**Agent account**:
+A person in a tracker that the user marks as an agent for one connection, such as a bot user agents sign in as. An item assigned to an agent account is with an agent.
+_Avoid_: Bot, service account, agent identity
 
 **Workflow**:
 The ordered set of workflow states the user defines for their backlog.
