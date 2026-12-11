@@ -1,4 +1,7 @@
-import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
+import {
+  PULL_REQUEST_REASON_LABELS,
+  type LocalPullRequest,
+} from "@/domain/pull-requests/pull-request-lifecycle";
 import {
   activitySinceLastPush,
   mergeStatusOf,
@@ -52,7 +55,8 @@ export const DECK_CONDITION_FIELDS: Record<DeckConditionField, string> = {
 /**
  * "Author is: you", or with `negate`, "Review status is not: Fully
  * approved". It matches when any of `values` is one of the pull request's,
- * negated when none is; without values it matches every pull request. "you" is a value of Author and Reviewer;
+ * negated when none is; without values it matches every pull request, as
+ * the editor adds one. "you" is a value of Author and Reviewer;
  * repositories, labels and logins compare without case.
  */
 export interface DeckCondition {
@@ -60,6 +64,81 @@ export interface DeckCondition {
   negate: boolean;
   values: string[];
 }
+
+/**
+ * A condition as stored. One this Ajour can't read, such as a newer
+ * Ajour's field or shape, stays as it was stored, so the newer Ajour gets it
+ * back, and it never matches: a filter it can't read must not widen a
+ * section into a catch-all.
+ */
+export type DeckSectionCondition = DeckCondition | UnreadableDeckCondition;
+
+/** A stored condition this Ajour can't read: anything JSON holds. */
+export type UnreadableDeckCondition =
+  | { readonly [key: string]: unknown }
+  | readonly unknown[]
+  | string
+  | number
+  | boolean
+  | null;
+
+/** The condition, when this Ajour can read it. */
+export function isReadableDeckCondition(
+  condition: DeckSectionCondition,
+): condition is DeckCondition {
+  if (typeof condition !== "object" || !condition || Array.isArray(condition))
+    return false;
+  const { field, negate, values } = condition as Record<string, unknown>;
+  return (
+    typeof field === "string" &&
+    Object.hasOwn(DECK_CONDITION_FIELDS, field) &&
+    typeof negate === "boolean" &&
+    Array.isArray(values) &&
+    values.every((value) => typeof value === "string")
+  );
+}
+
+/** The values of the fields whose values are known, as the editor says them. */
+export const DECK_CONDITION_VALUES: Partial<
+  Record<DeckConditionField, Record<string, string>>
+> = {
+  // A merging pull request is also open.
+  "pr-status": {
+    open: "Open",
+    draft: "Draft",
+    merging: "Merging",
+    merged: "Merged",
+    closed: "Closed",
+  },
+  "review-status": {
+    "review-requested": "Review requested from you",
+    "you-reviewed": "You reviewed",
+    "changes-requested": "Changes requested",
+    "has-approvals": "Has approvals",
+    "fully-approved": "Fully approved",
+    "no-reviews": "No reviews",
+  },
+  "pushed-since-review": { yes: "Yes", no: "No" },
+  "activity-since-push": { yes: "Yes", no: "No" },
+  ci: {
+    success: "Passed",
+    failure: "Failed",
+    pending: "Pending",
+    none: "None",
+  },
+  "merge-status": {
+    "can-merge": "Can merge",
+    conflicts: "Conflicts",
+    merging: "Merging",
+    unknown: "Unknown",
+  },
+  triage: {
+    "on-your-plate": "On your plate",
+    snoozed: "Snoozed",
+    settled: "Settled",
+  },
+  reason: PULL_REQUEST_REASON_LABELS,
+};
 
 export type DeckSortField =
   /** How long it has been on the user's plate. */
@@ -82,7 +161,7 @@ export interface DeckSectionDefinition {
   id: string;
   name: string;
   /** Joined by Or; each group's conditions are joined by And. No group matches everything. */
-  groups: DeckCondition[][];
+  groups: DeckSectionCondition[][];
   sort: DeckSectionSort;
   /** Its pull requests add to Deck's badge. */
   badge: boolean;
@@ -291,17 +370,41 @@ function fieldReader(item: LocalPullRequest, now: number) {
   };
 }
 
+/** A condition ready to test: always or never matching, or its values in lower case. */
+type CompiledCondition =
+  boolean | { field: DeckConditionField; negate: boolean; values: string[] };
+
+/**
+ * One condition, compiled once per evaluation. Of a field with known
+ * values, only those count: a condition left with none of them, such as a
+ * newer Ajour's "CI is not: Skipped", never matches, nor does one this
+ * Ajour can't read. One without values, as the editor adds it, always does.
+ */
+function compileCondition(condition: DeckSectionCondition): CompiledCondition {
+  if (!isReadableDeckCondition(condition)) return false;
+  if (!condition.values.length) return true;
+  const known = DECK_CONDITION_VALUES[condition.field];
+  const values = known
+    ? condition.values.filter((value) => Object.hasOwn(known, value))
+    : condition.values;
+  if (!values.length) return false;
+  return {
+    field: condition.field,
+    negate: condition.negate,
+    values: values.map(key),
+  };
+}
+
 function matches(
   read: (field: DeckConditionField) => ReadonlySet<string>,
-  groups: readonly (readonly DeckCondition[])[],
+  groups: readonly (readonly CompiledCondition[])[],
 ) {
   if (!groups.length) return true;
   return groups.some((conditions) =>
     conditions.every((condition) => {
-      // One the editor just added, before the user picks a value.
-      if (!condition.values.length) return true;
+      if (typeof condition === "boolean") return condition;
       const values = read(condition.field);
-      const any = condition.values.some((value) => values.has(key(value)));
+      const any = condition.values.some((value) => values.has(value));
       return condition.negate ? !any : any;
     }),
   );
@@ -352,11 +455,12 @@ export function evaluateDeckSections(
   context: DeckSectionContext,
 ): DeckSection[] {
   const groups = definitions.map((): LocalPullRequest[] => []);
+  const filters = definitions.map((definition) =>
+    definition.groups.map((conditions) => conditions.map(compileCondition)),
+  );
   for (const item of items) {
     const read = fieldReader(item, context.now);
-    const index = definitions.findIndex((definition) =>
-      matches(read, definition.groups),
-    );
+    const index = filters.findIndex((filter) => matches(read, filter));
     if (index >= 0) groups[index]!.push(item);
   }
   return definitions.map((definition, index) => {

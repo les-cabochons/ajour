@@ -2785,6 +2785,19 @@
     grid-area: remove;
   }
 
+  /* A newer Ajour's condition this one can't read, in place of its pickers. */
+  .deck-condition-unreadable {
+    grid-column: field / values;
+    color: var(--text-secondary);
+    font-size: var(--text-xs);
+  }
+
+  @variant narrow {
+    .deck-condition-unreadable {
+      grid-column: field / remove;
+    }
+  }
+
   /* The sort: its field and its direction side by side (#1034). */
   .deck-section-editor-sort-fields {
     display: grid;

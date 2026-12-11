@@ -112,31 +112,34 @@ describe("Deck sections in the local data", { timeout: 20_000 }, () => {
     });
   });
 
-  it("reads imported sections, dropping what it doesn't know", async () => {
+  it("keeps a newer Ajour's sections as stored, through an edit and a restart", async () => {
+    const newer = {
+      id: "mine",
+      name: "Mine",
+      groups: [
+        [
+          { field: "author", negate: false, values: ["you"] },
+          { field: "owner", negate: true, values: ["you"] },
+          { field: "ci", negate: true, values: ["skipped"] },
+        ],
+      ],
+      sort: { field: "updated", direction: "desc" },
+      badge: true,
+      pinned: true,
+    };
     window.localStorage.setItem(
       STORAGE_KEY,
-      JSON.stringify({
-        deckSections: [
-          {
-            id: "mine",
-            name: "Mine",
-            groups: [[{ field: "author", negate: false, values: ["you"] }]],
-            sort: { field: "updated", direction: "desc" },
-            badge: true,
-            pinned: true,
-          },
-        ],
-      }),
+      JSON.stringify({ deckSections: [newer] }),
     );
     const { localStore } = await import("./local-store");
-    expect(localStore.snapshot().deckSections).toEqual([
-      {
-        id: "mine",
-        name: "Mine",
-        groups: [[{ field: "author", negate: false, values: ["you"] }]],
-        sort: { field: "updated", direction: "desc" },
-        badge: true,
-      },
-    ]);
+    expect(localStore.snapshot().deckSections).toEqual([newer]);
+
+    const { addDeckSection } = await import("@/domain/deck/deck-section-edits");
+    localStore.setDeckSections(
+      addDeckSection(localStore.snapshot().deckSections!, "later"),
+    );
+    vi.resetModules();
+    const reloaded = (await import("./local-store")).localStore;
+    expect(reloaded.snapshot().deckSections![0]).toEqual(newer);
   });
 });

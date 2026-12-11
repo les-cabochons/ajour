@@ -38,7 +38,7 @@ describe("normalizeDeckSections", () => {
     expect(normalizeDeckSections("sections")).toBeUndefined();
   });
 
-  it("drops unknown fields and values, so an older Ajour keeps the rest", () => {
+  it("keeps what it can't read as stored, so a newer Ajour gets it back", () => {
     const stored = [
       {
         id: "mine",
@@ -69,11 +69,14 @@ describe("normalizeDeckSections", () => {
       {
         id: "mine",
         name: "Mine",
+        color: "red",
         groups: [
           [
-            { field: "author", negate: false, values: ["you"] },
-            { field: "triage", negate: false, values: ["snoozed"] },
+            { field: "author", negate: false, values: ["you"], extra: 1 },
+            { field: "owner", negate: false, values: ["you"] },
+            { field: "triage", negate: "yes", values: ["snoozed", 4] },
           ],
+          ["not a group"],
         ],
         sort: { field: "waited", direction: "desc" },
         badge: true,

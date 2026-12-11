@@ -10,6 +10,7 @@ import {
 import { afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 import type { CodeHostPullRequestFacts } from "@ajour/shared";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { DEFAULT_DECK_SECTIONS } from "@/domain/deck/deck-sections";
 import { undoLatestKept } from "@/features/feedback/undo-toast";
 import { cachePluginsOverview } from "@/lib/app-api";
 import {
@@ -219,6 +220,51 @@ it("renames a section and makes it add to Deck's badge", async () => {
   expect(
     localStore.snapshot().deckSections?.find((s) => s.id === "drafts"),
   ).toMatchObject({ name: "Not ready", badge: true });
+});
+
+it("puts the section's name back in its field on Undo", async () => {
+  await renderDeck();
+  const editor = openEditor("Drafts");
+  const name = within(editor).getByRole("textbox", { name: "Section name" });
+  fireEvent.change(name, { target: { value: "Not ready" } });
+  fireEvent.blur(name);
+
+  act(() => void undoLatestKept());
+  expect(screen.getByRole("dialog", { name: "Edit Drafts" })).toBeTruthy();
+  expect((name as HTMLInputElement).value).toBe("Drafts");
+});
+
+it("shows a newer Ajour's condition as one it can't read, which can only go", async () => {
+  localStore.setDeckSections(
+    DEFAULT_DECK_SECTIONS.map((section) =>
+      section.id === "drafts"
+        ? {
+            ...section,
+            groups: [
+              [
+                ...section.groups[0]!,
+                { field: "owner", negate: true, values: ["you"] },
+              ],
+            ],
+          }
+        : section,
+    ),
+  );
+  await renderDeck();
+  const editor = openEditor("Drafts");
+  const newer = within(editor).getByRole("group", {
+    name: "A filter this version of Ajour can't read",
+  });
+  expect(within(newer).queryByRole("combobox")).toBeNull();
+
+  fireEvent.click(
+    within(newer).getByRole("button", {
+      name: "Remove condition: A filter this version of Ajour can't read",
+    }),
+  );
+  expect(
+    localStore.snapshot().deckSections?.find((s) => s.id === "drafts")?.groups,
+  ).toEqual(DEFAULT_DECK_SECTIONS.find((s) => s.id === "drafts")!.groups);
 });
 
 it("moves and deletes sections from their menu, adds one after the last, and resets them", async () => {

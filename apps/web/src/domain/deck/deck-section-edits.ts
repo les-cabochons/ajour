@@ -1,13 +1,13 @@
-import {
-  PULL_REQUEST_REASON_LABELS,
-  type LocalPullRequest,
-} from "@/domain/pull-requests/pull-request-lifecycle";
+import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
 import { deckFilterOptions } from "./deck-list";
 import {
   DECK_CONDITION_FIELDS,
+  DECK_CONDITION_VALUES,
   DEFAULT_DECK_SECTIONS,
+  isReadableDeckCondition,
   type DeckCondition,
   type DeckConditionField,
+  type DeckSectionCondition,
   type DeckSectionDefinition,
   type DeckSectionSort,
   type DeckSortField,
@@ -19,48 +19,6 @@ import {
  * edits the section editor and a section's "…" menu make. The sections are
  * local data (`LocalAppState.deckSections`, absent meaning the defaults).
  */
-
-/** The values of the fields whose values are known, as the editor says them. */
-export const DECK_CONDITION_VALUES: Partial<
-  Record<DeckConditionField, Record<string, string>>
-> = {
-  // A merging pull request is also open.
-  "pr-status": {
-    open: "Open",
-    draft: "Draft",
-    merging: "Merging",
-    merged: "Merged",
-    closed: "Closed",
-  },
-  "review-status": {
-    "review-requested": "Review requested from you",
-    "you-reviewed": "You reviewed",
-    "changes-requested": "Changes requested",
-    "has-approvals": "Has approvals",
-    "fully-approved": "Fully approved",
-    "no-reviews": "No reviews",
-  },
-  "pushed-since-review": { yes: "Yes", no: "No" },
-  "activity-since-push": { yes: "Yes", no: "No" },
-  ci: {
-    success: "Passed",
-    failure: "Failed",
-    pending: "Pending",
-    none: "None",
-  },
-  "merge-status": {
-    "can-merge": "Can merge",
-    conflicts: "Conflicts",
-    merging: "Merging",
-    unknown: "Unknown",
-  },
-  triage: {
-    "on-your-plate": "On your plate",
-    snoozed: "Snoozed",
-    settled: "Settled",
-  },
-  reason: PULL_REQUEST_REASON_LABELS,
-};
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -151,47 +109,13 @@ function normalizeSort(value: unknown, id: string): DeckSectionSort {
   return { ...(fallback?.sort ?? LATEST_UPDATE) };
 }
 
-function normalizeCondition(value: unknown): DeckCondition | undefined {
-  if (!isRecord(value)) return undefined;
-  const field = value.field as DeckConditionField;
-  if (typeof field !== "string" || !Object.hasOwn(DECK_CONDITION_FIELDS, field))
-    return undefined;
-  const known = DECK_CONDITION_VALUES[field];
-  const values = Array.isArray(value.values)
-    ? value.values.filter(
-        (entry): entry is string =>
-          typeof entry === "string" &&
-          entry !== "" &&
-          (!known || Object.hasOwn(known, entry)),
-      )
-    : [];
-  return { field, negate: value.negate === true, values: [...new Set(values)] };
-}
-
-function normalizeSection(value: unknown): DeckSectionDefinition | undefined {
-  if (!isRecord(value) || typeof value.id !== "string" || !value.id)
-    return undefined;
-  const groups = Array.isArray(value.groups)
-    ? value.groups.flatMap((group) =>
-        Array.isArray(group)
-          ? [group.flatMap((entry) => normalizeCondition(entry) ?? [])]
-          : [],
-      )
-    : [];
-  return {
-    id: value.id,
-    name: typeof value.name === "string" ? value.name : "",
-    groups,
-    sort: normalizeSort(value.sort, value.id),
-    badge: value.badge === true,
-  };
-}
-
 /**
- * Stored sections read back: unknown fields and values drop, so an older
- * Ajour reading a newer Ajour's sections keeps the rest; a section without
- * an id, or with one already taken, drops. Undefined, meaning the defaults,
- * when there is no list.
+ * Stored sections read back. A section without an id, or with one already
+ * taken, drops. The rest stays as stored, what this Ajour can't read included, such as a
+ * newer Ajour's condition field or value: it never matches here
+ * (`isReadableDeckCondition`), and the newer Ajour gets it back. Only a
+ * sort this Ajour doesn't know falls back. Undefined, meaning the
+ * defaults, when there is no list.
  */
 export function normalizeDeckSections(
   value: unknown,
@@ -204,6 +128,27 @@ export function normalizeDeckSections(
     seen.add(section.id);
     return [section];
   });
+}
+
+function normalizeSection(value: unknown): DeckSectionDefinition | undefined {
+  if (!isRecord(value) || typeof value.id !== "string" || !value.id)
+    return undefined;
+  // Something that isn't a group reads as a group of one condition this
+  // Ajour can't read, which never matches.
+  const groups = Array.isArray(value.groups)
+    ? value.groups.map(
+        (group: unknown) =>
+          (Array.isArray(group) ? group : [group]) as DeckSectionCondition[],
+      )
+    : [];
+  return {
+    ...value,
+    id: value.id,
+    name: typeof value.name === "string" ? value.name : "",
+    groups,
+    sort: normalizeSort(value.sort, value.id),
+    badge: value.badge === true,
+  };
 }
 
 /** One value the editor offers for a condition field. */
@@ -383,7 +328,10 @@ export function removeDeckCondition(
     .filter((conditions) => conditions.length > 0);
 }
 
-/** Changes a condition. Another field starts without values. */
+/**
+ * Changes a condition. Another field starts without values. One this Ajour
+ * can't read stays as it is: it can only go.
+ */
 export function changeDeckCondition(
   groups: Groups,
   group: number,
@@ -393,7 +341,7 @@ export function changeDeckCondition(
   return groups.map((conditions, index) =>
     index === group
       ? conditions.map((current, at) =>
-          at !== condition
+          at !== condition || !isReadableDeckCondition(current)
             ? current
             : patch.field && patch.field !== current.field
               ? { ...current, ...patch, values: patch.values ?? [] }

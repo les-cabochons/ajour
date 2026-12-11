@@ -630,6 +630,40 @@ describe("section filters", () => {
     ).toEqual({ Api: [1], Rest: [2] });
   });
 
+  it("never matches a condition it can't read, so a newer Ajour's filters don't widen", () => {
+    const definitions = [
+      section("Newer field", [
+        [{ field: "owner", negate: true, values: ["you"] }],
+      ]),
+      section("Newer value", [
+        [{ field: "ci", negate: true, values: ["skipped"] }],
+      ]),
+      section("Newer shape", [[{ field: "label", op: "any" }]]),
+      rest,
+    ];
+    expect(byName([pr(1)], definitions)).toEqual({
+      "Newer field": [],
+      "Newer value": [],
+      "Newer shape": [],
+      Rest: [1],
+    });
+  });
+
+  it("matches on the values it knows, beside one it doesn't", () => {
+    const definitions = [
+      section("Failed", [
+        [{ field: "ci", negate: false, values: ["failure", "skipped"] }],
+      ]),
+      rest,
+    ];
+    expect(
+      byName(
+        [pr(1, {}, { checks: "failure" }), pr(2, {}, { checks: "success" })],
+        definitions,
+      ),
+    ).toEqual({ Failed: [1], Rest: [2] });
+  });
+
   it("leaves out a pull request that no section takes", () => {
     const definitions = [
       section("Open", [

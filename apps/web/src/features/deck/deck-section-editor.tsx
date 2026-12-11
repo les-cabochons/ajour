@@ -54,6 +54,7 @@ import {
 } from "@/domain/deck/deck-section-edits";
 import {
   DECK_CONDITION_FIELDS,
+  isReadableDeckCondition,
   type DeckCondition,
   type DeckConditionField,
   type DeckSectionDefinition,
@@ -161,11 +162,14 @@ function SectionForm({
   onChange: (patch: Partial<Omit<DeckSectionDefinition, "id">>) => void;
   onDelete: () => void;
 }) {
-  const [name, setName] = useState(section.name);
+  // What the user types, until it saves; otherwise the section's name, so
+  // an Undo shows in the field.
+  const [draft, setDraft] = useState<string>();
+  const name = draft ?? section.name;
   const saveName = () => {
     const next = name.trim();
-    if (!next) setName(section.name);
-    else if (next !== section.name) onChange({ name: next });
+    setDraft(undefined);
+    if (next && next !== section.name) onChange({ name: next });
   };
   const changeGroups = (groups: Groups) => onChange({ groups });
   return (
@@ -178,7 +182,7 @@ function SectionForm({
           <span>Section name</span>
           <Input
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => setDraft(event.target.value)}
             onBlur={saveName}
             onKeyDown={(event) => {
               if (event.key === "Enter") saveName();
@@ -210,25 +214,35 @@ function SectionForm({
                         And
                       </p>
                     ) : null}
-                    <ConditionRow
-                      condition={condition}
-                      items={items}
-                      onChange={(patch) =>
-                        changeGroups(
-                          changeDeckCondition(
-                            section.groups,
-                            group,
-                            index,
-                            patch,
-                          ),
-                        )
-                      }
-                      onRemove={() =>
-                        changeGroups(
-                          removeDeckCondition(section.groups, group, index),
-                        )
-                      }
-                    />
+                    {!isReadableDeckCondition(condition) ? (
+                      <UnreadableConditionRow
+                        onRemove={() =>
+                          changeGroups(
+                            removeDeckCondition(section.groups, group, index),
+                          )
+                        }
+                      />
+                    ) : (
+                      <ConditionRow
+                        condition={condition}
+                        items={items}
+                        onChange={(patch) =>
+                          changeGroups(
+                            changeDeckCondition(
+                              section.groups,
+                              group,
+                              index,
+                              patch,
+                            ),
+                          )
+                        }
+                        onRemove={() =>
+                          changeGroups(
+                            removeDeckCondition(section.groups, group, index),
+                          )
+                        }
+                      />
+                    )}
                   </div>
                 ))}
                 <Button
@@ -394,6 +408,36 @@ function ConditionRow({
       <TooltipButton
         label="Remove condition"
         aria-label={`Remove condition: ${sentence}`}
+        render={
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="deck-condition-remove"
+            onClick={onRemove}
+          />
+        }
+      >
+        <RiCloseLine />
+      </TooltipButton>
+    </div>
+  );
+}
+
+const UNREADABLE = "A filter this version of Ajour can't read";
+
+/**
+ * A condition a newer Ajour wrote, which this one can't read: it matches
+ * nothing here, and it can only go.
+ */
+function UnreadableConditionRow({ onRemove }: { onRemove: () => void }) {
+  return (
+    <div role="group" aria-label={UNREADABLE} className="deck-condition">
+      <p className="deck-condition-unreadable">
+        {UNREADABLE}. It matches nothing here.
+      </p>
+      <TooltipButton
+        label="Remove condition"
+        aria-label={`Remove condition: ${UNREADABLE}`}
         render={
           <Button
             variant="ghost"
