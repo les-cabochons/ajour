@@ -47,7 +47,7 @@ const UNDO_COUNTERS = {
   calendarDecisions: "changed_calendar_decision_count",
   calendarEventRules: "changed_event_rule_count",
 } as const satisfies Record<
-  Exclude<keyof LocalStateUndo, "workItemOrder">,
+  Exclude<keyof LocalStateUndo, "workItemOrder" | "deckSections">,
   CounterName<AjourCatalog>
 >;
 
@@ -60,6 +60,7 @@ export function countUndoChanges(undo: LocalStateUndo) {
     countOnStoreCommand(counter, undo[collection].length);
   }
   if (undo.workItemOrder) countOnStoreCommand("changed_backlog_order_count");
+  if (undo.deckSections) countOnStoreCommand("changed_deck_sections_count");
 }
 
 /** Which fields of a time entry an edit changed, by key, never by value. */

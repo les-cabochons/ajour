@@ -15,7 +15,7 @@ import {
   reattachPullRequests,
   reconcilePullRequests,
   selectPullRequestsToPreload,
-  selectSidebarPullRequests,
+  selectPullRequestsOnPlate,
   type LocalPullRequest,
 } from "./pull-request-lifecycle";
 
@@ -410,7 +410,7 @@ describe("pull request lifecycle", () => {
         sync(changed({ comments: [comment(other, { mentionsViewer: true })] })),
         { ...options, now: 600, changesEndSnoozeEarly: early },
       )[0]!;
-      expect(selectSidebarPullRequests([next], 600)).toHaveLength(
+      expect(selectPullRequestsOnPlate([next], 600)).toHaveLength(
         early ? 1 : 0,
       );
       expect(isPullRequestReturned(next, 1000)).toBe(true);
@@ -430,7 +430,7 @@ describe("pull request lifecycle", () => {
       ...options,
       now: 700,
     });
-    expect(selectSidebarPullRequests(result, 700)).toHaveLength(0);
+    expect(selectPullRequestsOnPlate(result, 700)).toHaveLength(0);
     expect(
       reconcilePullRequests(result, source, sync(closed), {
         ...options,
@@ -490,7 +490,7 @@ describe("pull request lifecycle", () => {
     const first = changePullRequest(item, { type: "unsettle" }, 600);
     const second = { ...first, _id: "second", activeAt: 500 };
     expect(
-      selectSidebarPullRequests([first, second], 700).map((entry) => entry._id),
+      selectPullRequestsOnPlate([first, second], 700).map((entry) => entry._id),
     ).toEqual(["second", "local1"]);
     expect(changePullRequest(first, { type: "snooze", until: NaN }, 600)).toBe(
       first,

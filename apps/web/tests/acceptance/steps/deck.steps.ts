@@ -13,7 +13,7 @@ Then(
   "the sidebar shows backlog controls and pull requests together",
   async ({ page }) => {
     const section = page.getByRole("region", {
-      name: "Pull requests on your plate",
+      name: "Pull requests that need you",
     });
     await expect(section).toBeVisible();
     // Sidebar rows open their actions with right-click, not a "…" button.
@@ -47,19 +47,19 @@ Then("Deck stays open", async ({ page }) => {
 Then("the sidebar has no Pull requests section", async ({ page }) => {
   // The nav still lists Deck.
   await expect(
-    page.getByRole("region", { name: "Pull requests on your plate" }),
+    page.getByRole("region", { name: "Pull requests that need you" }),
   ).toHaveCount(0);
   expect(await viewOptions(page)).toContain("Deck");
 });
 When("I collapse the sidebar Pull requests section", async ({ page }) => {
   await page
-    .getByRole("region", { name: "Pull requests on your plate" })
+    .getByRole("region", { name: "Pull requests that need you" })
     .getByRole("button", { name: /^Pull requests \d+$/ })
     .click();
 });
 Then("the sidebar pull requests are collapsed", async ({ page }) => {
   const section = page.getByRole("region", {
-    name: "Pull requests on your plate",
+    name: "Pull requests that need you",
   });
   await expect(
     section.getByRole("button", { name: /^Pull requests \d+$/ }),
@@ -100,7 +100,7 @@ Then(
   "the sidebar has no Pull requests section and backlog controls are visible",
   async ({ page }) => {
     await expect(
-      page.getByRole("region", { name: "Pull requests on your plate" }),
+      page.getByRole("region", { name: "Pull requests that need you" }),
     ).toHaveCount(0);
     await expect(page.locator('[aria-label="Backlog items"]')).toBeVisible();
   },
@@ -312,7 +312,7 @@ Then(
   "the pull request sidebar contains only active review requests",
   async ({ page }) => {
     const sidebar = page.getByRole("region", {
-      name: "Pull requests on your plate",
+      name: "Pull requests that need you",
     });
     await expect(
       sidebar.getByRole("link", { name: "Open Fix request handling" }),
@@ -338,7 +338,7 @@ Then(
   async ({ page }) => {
     await expect(
       page
-        .getByRole("region", { name: "Pull requests on your plate" })
+        .getByRole("region", { name: "Pull requests that need you" })
         .getByRole("link", { name: "Open Fix request handling" }),
     ).toHaveCount(0);
     await page.reload();
@@ -371,7 +371,7 @@ Then(
   async ({ page }) => {
     await expect(
       page
-        .getByRole("region", { name: "Pull requests on your plate" })
+        .getByRole("region", { name: "Pull requests that need you" })
         .getByRole("link", { name: "Open Fix request handling" }),
     ).toHaveCount(0);
   },
@@ -410,7 +410,7 @@ Then(
   async ({ page }) => {
     await expect(
       page
-        .getByRole("region", { name: "Pull requests on your plate" })
+        .getByRole("region", { name: "Pull requests that need you" })
         .getByRole("link", { name: "Open Fix request handling" }),
     ).toContainText("Returned");
   },
@@ -427,7 +427,7 @@ Then("the Returned mark is acknowledged", async ({ page }) => {
     page.getByRole("heading", { name: "Fix request handling" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("region", { name: "Pull requests on your plate" }),
+    page.getByRole("region", { name: "Pull requests that need you" }),
   ).not.toContainText("Returned");
   await page.screenshot({ path: "test-results/pull-request-summary.png" });
 });

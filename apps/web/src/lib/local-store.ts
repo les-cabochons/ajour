@@ -99,6 +99,8 @@ import {
   setHunksViewed,
   type DeckViewedMarks,
 } from "@/domain/deck/viewed-marks";
+import type { DeckSectionDefinition } from "@/domain/deck/deck-sections";
+import { normalizeDeckSections } from "@/domain/deck/deck-section-edits";
 import type { DeckPullRequestDiff } from "@ajour/shared/deck";
 import {
   changePullRequest,
@@ -670,6 +672,7 @@ function normalizeState(state: Partial<LocalAppState>): LocalAppState {
       deckReviewPolicy: normalizeReviewPolicy(persistedState.deckReviewPolicy),
       deckReviewBots: normalizeReviewBots(persistedState.deckReviewBots),
       deckViewedMarks: normalizeViewedMarks(persistedState.deckViewedMarks),
+      deckSections: normalizeDeckSections(persistedState.deckSections),
       calendarDecisions: pruneCalendarDecisions(
         arrayOrDefault(
           persistedState.calendarDecisions,
@@ -2004,6 +2007,18 @@ const store = {
       ...state,
       deckReviewPolicy: normalizeReviewPolicy(rules),
     }));
+  },
+  /**
+   * Replaces Deck's sections, in order (#1033); undefined resets them to
+   * the defaults. Undoable. The same sections change nothing.
+   */
+  setDeckSections(sections: readonly DeckSectionDefinition[] | undefined) {
+    return updateStateWithUndo((state) => {
+      const next = sections && normalizeDeckSections(sections);
+      return recordsEqual(state.deckSections, next)
+        ? state
+        : { ...state, deckSections: next };
+    });
   },
   /** Replaces the repositories the review bot runs in (#987). */
   setReviewBots(bots: readonly ReviewBotRepository[]) {
@@ -4185,6 +4200,7 @@ export const STORE_COMMANDS = {
   addClientDraftComment: "deck.draft_comment_add",
   setReviewPolicy: "deck.review_policy_update",
   setReviewBots: "deck.review_bots_update",
+  setDeckSections: "deck.sections_update",
   editDraftComment: "deck.draft_comment_edit",
   removeDraftComment: "deck.draft_comment_remove",
   refreshDraftReview: {

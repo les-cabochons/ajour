@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { RiRefreshLine as Refresh } from "@remixicon/react";
+import { RiAddLine, RiRefreshLine as Refresh } from "@remixicon/react";
 import { MessagePanel } from "@/components/app-surface";
 import { ExpandingSearch } from "@/components/expanding-search";
 import { FilterMenu, type FilterMenuOption } from "@/components/filter-menu";
@@ -12,15 +12,22 @@ import {
   deckFilterOptions,
   matchesDeckFilters,
   type DeckFilterField,
-  type DeckFilterOption,
 } from "@/domain/deck/deck-list";
+import {
+  addDeckSection,
+  changeDeckSection,
+  deleteDeckSection,
+  moveDeckSection,
+} from "@/domain/deck/deck-section-edits";
 import {
   DEFAULT_DECK_SECTIONS,
   evaluateDeckSections,
+  type DeckSectionDefinition,
 } from "@/domain/deck/deck-sections";
 import { deckStackIndex, deckStackOf } from "@/domain/deck/stacks";
 import { selectVisiblePullRequests } from "@/domain/pull-requests/pull-request-lifecycle";
 import { BacklogShelf } from "@/features/backlog/backlog-shelf";
+import { keepUndo, offerUndo } from "@/features/feedback/undo-toast";
 import { useCodeHostConnections } from "@/lib/code-host-connections";
 import {
   updateDeckSearch,
@@ -29,10 +36,16 @@ import {
   useDeckView,
 } from "@/lib/deck-view";
 import { useIsNarrowView } from "@/lib/use-narrow-view";
-import { useLocalState } from "@/lib/local-hooks";
+import { useDeckSections, useLocalState } from "@/lib/local-hooks";
 import { syncCodeHostConnection } from "@/lib/app-api";
 import { localStore } from "@/lib/local-store";
 import { useNow } from "@/lib/use-now";
+import {
+  DeckPageMenu,
+  DeckSectionActions,
+  DeckSectionEditor,
+  filterOption,
+} from "./deck-section-editor";
 import { PullRequestListHeader, PullRequestRow } from "./pull-request-row";
 import { reviewKeyOf } from "./review-start";
 import { useHandoffs } from "@/lib/handoffs";
@@ -100,16 +113,40 @@ export function DeckPage({ itemId }: { itemId?: string }) {
   );
   // Every section shows, an empty one with its count of 0; a stack's
   // layers in one section follow each other.
+  const definitions = useDeckSections();
   const sections = useMemo(
     () =>
       itemId
         ? []
-        : evaluateDeckSections(shown, DEFAULT_DECK_SECTIONS, {
+        : evaluateDeckSections(shown, definitions, {
             now,
             stacks: stackRows,
           }),
-    [itemId, shown, now, stackRows],
+    [itemId, shown, definitions, now, stackRows],
   );
+  const [editingId, setEditingId] = useState<string>();
+  const editing = definitions.find((section) => section.id === editingId);
+  /**
+   * Saves the sections. A change in the editor is undone with Cmd+Z; a
+   * delete or a reset offers its Undo toast. A section gone takes its fold
+   * on this device with it.
+   */
+  function saveSections(
+    next: readonly DeckSectionDefinition[] | undefined,
+    toast?: string,
+  ) {
+    const token = localStore.setDeckSections(next);
+    const label = { title: toast ?? "Edited a section", subject: "sections" };
+    if (toast) offerUndo(token, label);
+    else keepUndo(token, label);
+    const kept = new Set((next ?? DEFAULT_DECK_SECTIONS).map((s) => s.id));
+    if (view.folded.some((id) => !kept.has(id)))
+      updateDeckView({ folded: view.folded.filter((id) => kept.has(id)) });
+  }
+  function deleteSection(id: string) {
+    if (editingId === id) setEditingId(undefined);
+    saveSections(deleteDeckSection(definitions, id), "Deleted section");
+  }
   const visibleItemId = item?._id;
   useEffect(() => {
     if (visibleItemId)
@@ -163,6 +200,9 @@ export function DeckPage({ itemId }: { itemId?: string }) {
       {syncing ? "Syncing…" : "Sync"}
     </Button>
   );
+  const pageMenu = (
+    <DeckPageMenu onReset={() => saveSections(undefined, "Reset sections")} />
+  );
   const filters = (part: "all" | "button" | "chips") => (
     <FilterMenu
       fields={DECK_FILTER_FIELDS}
@@ -215,6 +255,7 @@ export function DeckPage({ itemId }: { itemId?: string }) {
                 <DeckSearch />
                 {filters("button")}
                 {syncButton}
+                {pageMenu}
               </>
             )
           }
@@ -224,6 +265,7 @@ export function DeckPage({ itemId }: { itemId?: string }) {
             <DeckSearch />
             {filters("all")}
             {syncButton}
+            {pageMenu}
           </div>
         ) : view.filters.length > 0 ? (
           <div className="backlog-workspace-filterbar">{filters("chips")}</div>
@@ -254,12 +296,30 @@ export function DeckPage({ itemId }: { itemId?: string }) {
               No pull requests need your attention.
             </p>
           ) : null}
-          {sections.map((section) => (
+          {sections.map((section, index) => (
             <BacklogShelf
               key={section.id}
               label={section.name}
               count={section.items.length}
               empty="No pull requests"
+              action={
+                <DeckSectionActions
+                  name={section.name}
+                  sort={definitions[index]!.sort}
+                  first={index === 0}
+                  last={index === sections.length - 1}
+                  onSort={(sort) =>
+                    saveSections(
+                      changeDeckSection(definitions, section.id, { sort }),
+                    )
+                  }
+                  onEdit={() => setEditingId(section.id)}
+                  onMove={(by) =>
+                    saveSections(moveDeckSection(definitions, section.id, by))
+                  }
+                  onDelete={() => deleteSection(section.id)}
+                />
+              }
               open={!view.folded.includes(section.id)}
               onToggle={() =>
                 updateDeckView({
@@ -282,8 +342,33 @@ export function DeckPage({ itemId }: { itemId?: string }) {
               ))}
             </BacklogShelf>
           ))}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="deck-add-section"
+            onClick={() => {
+              const id = `section_${crypto.randomUUID()}`;
+              saveSections(addDeckSection(definitions, id));
+              setEditingId(id);
+            }}
+          >
+            <RiAddLine data-icon="inline-start" />
+            Add section
+          </Button>
         </div>
       </div>
+      <DeckSectionEditor
+        section={editing}
+        items={items}
+        onOpenChange={(open) => {
+          if (!open) setEditingId(undefined);
+        }}
+        onChange={(patch) =>
+          editing &&
+          saveSections(changeDeckSection(definitions, editing.id, patch))
+        }
+        onDelete={() => editing && deleteSection(editing.id)}
+      />
     </div>
   );
 }
@@ -299,23 +384,4 @@ function DeckSearch() {
       className="w-44 narrow:w-auto narrow:flex-1"
     />
   );
-}
-
-function filterOption(option: DeckFilterOption): FilterMenuOption {
-  return {
-    value: option.value,
-    label: option.label,
-    count: option.count,
-    ...(option.color
-      ? {
-          icon: (
-            <span
-              aria-hidden="true"
-              className="size-1.5 shrink-0 rounded-full"
-              style={{ background: `#${option.color}` }}
-            />
-          ),
-        }
-      : {}),
-  };
 }

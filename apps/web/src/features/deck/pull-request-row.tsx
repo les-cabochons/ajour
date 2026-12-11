@@ -218,12 +218,18 @@ export function PullRequestRow({
             {item.facts.title}
           </span>
           <span className="shrink-0 text-xs text-muted-foreground">
-            {[
-              returned
-                ? "Returned"
-                : shortReasonLabels[item.reason ?? "manual"],
-              waitingAge(item.activeAt, now),
-            ]
+            {/* A settled one, such as an approved pull request of the
+                user's, keeps the reason it once had: it shows its age
+                since its last update instead. */}
+            {(item.status === "active"
+              ? [
+                  returned
+                    ? "Returned"
+                    : shortReasonLabels[item.reason ?? "manual"],
+                  waitingAge(item.activeAt, now),
+                ]
+              : [waitingAge(item.facts.updatedAt, now)]
+            )
               .filter(Boolean)
               .join(" · ")}
           </span>

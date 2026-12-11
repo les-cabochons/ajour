@@ -222,8 +222,11 @@ export function FilterMenu<F extends string>({
   );
 }
 
-/** Checkable values of one field. Picking one toggles its filter. */
-function FilterValueList({
+/**
+ * Checkable values of one field. Picking one toggles its filter. Deck's
+ * section editor picks a condition's values with it too.
+ */
+export function FilterValueList({
   name,
   options,
   isOn,

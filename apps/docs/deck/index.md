@@ -22,7 +22,11 @@ A pull request is active when it needs you. A new one starts active when your re
 
 A pull request that came back shows **Returned** until you open it.
 
-Deck sorts your pull requests the way GitHub's and Graphite's dashboards do. Each one sits in the first section that fits: **Needs your review** (mentions and replies included), **Returned to you**, **Approved**, **Waiting for reviewers**, **Drafts**, **Snoozed**, **Settled**, and **Recently closed** for the last seven days. Every section shows, with its count, even when it is empty. Click a section's name to fold it. Each row shows its labels, why it's listed, its checks, how many lines it adds and removes, and how long it has waited, each in its own column.
+Deck sorts your pull requests the way GitHub's and Graphite's dashboards do. Each one sits in the first section that fits: **Needs your review** (mentions and replies included), **Returned to you**, **Approved**, **Waiting for reviewers**, **Drafts**, **Snoozed**, **Settled**, and **Recently closed** for the last seven days. Every section shows, with its count, even when it is empty. Click a section's name to fold it.
+
+You can change the sections. The gear on a section opens its editor: its name, its filters, read as sentences such as "Author is: you", and whether its pull requests count in Deck's badge. Conditions in a group must all match, and a pull request matches when any group does, so **Add condition** narrows a group and **Add filter group** adds another way in. The "…" on a section moves it up or down, or deletes it, and **Add section** under the last one adds a new one. Since each pull request shows in the first section that fits, a section's place decides what it gets. **Reset sections**, in the "…" at the top of Deck, puts the defaults back. Each section sorts on its own: the arrows on its header pick the order, such as longest waiting, latest update, size or title, and the editor has the same **Sort**. Your sections are kept with Ajour's data; which ones are folded is kept on each computer.
+
+Each row shows its labels, why it's listed, its checks, how many lines it adds and removes, and how long it has waited, each in its own column.
 
 **Search** finds pull requests by title, repository, label, author or number. **Filter** narrows the list by label, repository, provider or author, and shows how many pull requests have each value. The labels are your code host's: GitHub's labels, or Azure DevOps' tags.
 
