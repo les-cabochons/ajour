@@ -1206,21 +1206,26 @@ Decided in [Deck: review pull requests in Ajour](https://github.com/les-cabochon
 ### List
 
 - Deck's list follows GitHub's and Graphite's pull request dashboards: Backlog's page, with a table of pull requests in sections. Chosen from four mockups on 2026-11-29 (mockup C).
-- Each pull request shows in one section, the first that fits, and a section with nothing in it isn't shown:
-  1. **Needs your review**: someone else's pull request on the user's plate because their review was requested, new commits came after their change request, or they unsettled it.
-  2. **Mentions and replies**: someone else's pull request on the plate for anything else: a mention, a reply, a review or a comment.
-  3. **Your pull requests**: the user's own open ones that aren't snoozed, those on the plate first, then the settled ones, which wait on their reviewers.
-  4. **Snoozed**: any snoozed pull request, the one that returns first at the top.
-  5. **Settled**: someone else's settled pull requests, latest update first.
-  6. **Recently closed**: the merged and closed ones of the last seven days, newest first. After that they leave the local list, unless a draft review keeps one (see Draft review and Finish review).
-- The first three list longest waiting first, by the event that put each on the plate.
-- A section's header names it, counts its rows, and folds or opens it. This device remembers the sections folded.
-- When no pull request is on the plate, the list starts with "No pull requests need your attention."
+- The sections are Deck sections: each has a name, filters, a sort and whether it adds to Deck's badge. Decided in [#1028](https://github.com/les-cabochons/ajour/issues/1028), after Graphite's pull request inbox. A section's filters are groups of conditions: a pull request matches when every condition of any one group matches.
+- Each pull request shows in one section, the first from the top whose filters match. A section's place is its priority. The default sections are:
+  1. **Needs your review**: someone else's open pull request on the user's plate: their review was requested, new commits came after their change request, they were mentioned or replied to, or they unsettled it.
+  2. **Returned to you**: the user's own open pull request, not a draft, that is on their plate for a new review, reply, comment or mention and is neither fully approved nor sent back; or that has changes requested and no push since, unless snoozed. A push answers a change request, so the pull request leaves even while the review keeps it on the plate.
+  3. **Approved**: the user's own open pull request, not a draft, fully approved and not snoozed.
+  4. **Waiting for reviewers**: the user's own open pull request, not a draft, not snoozed.
+  5. **Drafts**: the user's own drafts, not snoozed.
+  6. **Snoozed**: any snoozed open pull request, the one that returns first at the top.
+  7. **Settled**: every other open pull request: someone else's that the user settled or reviewed and that waits on its author. Settled means nothing there needs the user now.
+  8. **Recently closed**: the merged and closed ones of the last seven days, newest first. After that they leave the local list, unless a draft review keeps one (see Draft review and Finish review).
+- Fully approved means at least one approval, no change request or Azure DevOps rejection, and every reviewer the code host requires approved. From a plugin too old to send votes, each reviewer's latest approval or change request counts, and a dismissal takes it back.
+- Needs your review and Returned to you list longest waiting first, by the event that put each on the plate. Approved, Waiting for reviewers, Drafts and Settled list the latest update first.
+- The first three add to Deck's badge.
+- Every section shows, even with nothing in it: its header names it, counts its rows, 0 included, and folds or opens it. An open empty section says "No pull requests". This device remembers the sections folded, by section; the fold of Mentions and replies moved to Needs your review, and the fold of Your pull requests was dropped.
+- When none of the sections that add to the badge holds a pull request, the list starts with "No pull requests need your attention."
 - **Search**, Backlog's expanding box, narrows the list as the user types: every word must appear in the title, the repository, a label, the author's name or login, the provider or the connection, ignoring case and accents, or start the number ("48" and "#48" find #482). The search is never saved.
 - **Filter** works as Backlog's does, with four fields: Label, Repository, Provider and Author. Each value shows how many listed pull requests have it, and a label its color. Values of one field match any; fields match together. Labels and repositories compare without case. Text typed in Filter by… that names no field searches instead. This device remembers the filters.
 - While the search or a filter leaves nothing, the list says "No matching pull requests" and "Change the search or the filters to see more pull requests."
 - Without an enabled code host, the page says "Activate a code host plugin in Settings to use Deck." Without a connection, it says to add one in Plugins settings, and Sync is disabled.
-- **Sync** syncs every connection now. Each connection also syncs on its interval while its automatic sync is on. A failed sync shows its reason above the groups.
+- **Sync** syncs every connection now. Each connection also syncs on its interval while its automatic sync is on. A failed sync shows its reason above the sections.
 - With more than one connection, rows name their connection.
 - A stack's layers in one section stay together, bottom first, where the first of them would show (see Stacks). Each says its place after its number: `acme/api #482 · Stack 2/3`.
 

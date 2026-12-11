@@ -20,14 +20,19 @@ Then(
     await expect(
       section.getByRole("button", { name: /^Actions for/ }),
     ).toHaveCount(0);
-    // Nothing is snoozed or settled, so those sections are not shown.
-    await expect(page.getByRole("button", { name: /^Snoozed/ })).toHaveCount(0);
+    // Nothing is snoozed or settled, so the sidebar shows no such section;
+    // Deck's list shows each of its sections.
+    const sidebar = page.getByRole("navigation", {
+      name: "Primary navigation",
+    });
+    await expect(sidebar.getByRole("button", { name: /^Snoozed/ })).toHaveCount(
+      0,
+    );
     await expect(
-      page.getByRole("button", { name: "Settled", exact: true }),
+      sidebar.getByRole("button", { name: "Settled", exact: true }),
     ).toHaveCount(0);
     await expect(
-      page
-        .getByRole("navigation", { name: "Primary navigation" })
+      sidebar
         .locator("[data-backlog-item-id]")
         .filter({ hasText: "Plan next release" }),
     ).toBeVisible();
@@ -261,7 +266,7 @@ When("I open Deck", async ({ page }) => {
   ).toBeVisible();
 });
 Then(
-  "review requests appear under Needs your review and authored changes under Your pull requests",
+  "review requests appear under Needs your review and authored changes under Waiting for reviewers",
   async ({ page }) => {
     await expect(
       page
@@ -270,11 +275,39 @@ Then(
     ).toBeVisible();
     await expect(
       page
-        .getByRole("region", { name: "Your pull requests", exact: true })
+        .getByRole("region", { name: "Waiting for reviewers", exact: true })
         .getByRole("link", { name: "Open Author's change" }),
     ).toBeVisible();
   },
 );
+Then("Deck shows its eight sections at 1280px and 320px", async ({ page }) => {
+  const viewport = page.viewportSize()!;
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const [name, count] of [
+      ["Needs your review", 1],
+      ["Returned to you", 0],
+      ["Approved", 0],
+      ["Waiting for reviewers", 1],
+      ["Drafts", 0],
+      ["Snoozed", 0],
+      ["Settled", 0],
+      ["Recently closed", 0],
+    ] as const) {
+      const toggle = page
+        .getByRole("region", { name, exact: true })
+        .getByRole("button", { name: new RegExp(`^${name}\\s*${count}$`) });
+      await toggle.scrollIntoViewIfNeeded();
+      await expect(toggle).toBeVisible();
+      const box = (await toggle.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    }
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width);
+  }
+  await page.setViewportSize(viewport);
+});
 Then(
   "the pull request sidebar contains only active review requests",
   async ({ page }) => {
@@ -384,7 +417,7 @@ Then(
 );
 When("I open the requested pull request summary", async ({ page }) => {
   await page
-    // A mention moves it to Mentions and replies; the sidebar has one too.
+    // A mention keeps it in Needs your review; the sidebar has one too.
     .getByRole("main")
     .getByRole("link", { name: "Open Fix request handling" })
     .click();

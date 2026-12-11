@@ -4,7 +4,8 @@ Feature: Deck lists the pull requests on your plate
 
   Scenario: Group pull requests and keep the sidebar separate from backlog items
     When I open Deck
-    Then review requests appear under Needs your review and authored changes under Your pull requests
+    Then review requests appear under Needs your review and authored changes under Waiting for reviewers
+    And Deck shows its eight sections at 1280px and 320px
     And the pull request sidebar contains only active review requests
     When I settle the requested pull request with its row key
     Then the requested pull request leaves the sidebar and stays Settled after reload

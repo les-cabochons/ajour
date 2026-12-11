@@ -9,16 +9,15 @@ import {
   createDeckSearch,
   DECK_FILTER_FIELDS,
   deckFilterOptions,
-  deckSections,
   matchesDeckFilters,
   type DeckFilterField,
   type DeckFilterOption,
 } from "@/domain/deck/deck-list";
 import {
-  deckStackIndex,
-  deckStackOf,
-  groupByStack,
-} from "@/domain/deck/stacks";
+  DEFAULT_DECK_SECTIONS,
+  evaluateDeckSections,
+} from "@/domain/deck/deck-sections";
+import { deckStackIndex, deckStackOf } from "@/domain/deck/stacks";
 import { selectVisiblePullRequests } from "@/domain/pull-requests/pull-request-lifecycle";
 import { BacklogShelf } from "@/features/backlog/backlog-shelf";
 import { useCodeHostConnections } from "@/lib/code-host-connections";
@@ -97,7 +96,18 @@ export function DeckPage({ itemId }: { itemId?: string }) {
       ) as Record<DeckFilterField, FilterMenuOption[]>,
     [itemId, items],
   );
-  const sections = useMemo(() => deckSections(shown, now), [shown, now]);
+  // Every section shows, an empty one with its count of 0; a stack's
+  // layers in one section follow each other.
+  const sections = useMemo(
+    () =>
+      itemId
+        ? []
+        : evaluateDeckSections(shown, DEFAULT_DECK_SECTIONS, {
+            now,
+            stacks: stackRows,
+          }),
+    [itemId, shown, now, stackRows],
+  );
   const visibleItemId = item?._id;
   useEffect(() => {
     if (visibleItemId)
@@ -136,11 +146,7 @@ export function DeckPage({ itemId }: { itemId?: string }) {
   const hasConnection = connectionCount > 0;
   const narrowed = view.filters.length > 0 || search.active;
   const onPlate = sections.some(
-    (section) =>
-      section.id === "review" ||
-      section.id === "mentions" ||
-      (section.id === "yours" &&
-        section.items.some((entry) => entry.status === "active")),
+    (section) => section.badge && section.items.length > 0,
   );
   const syncButton = (
     <Button
@@ -233,16 +239,14 @@ export function DeckPage({ itemId }: { itemId?: string }) {
         >
           {/* Inside the scroller, so the scrollbar narrows it as it narrows
               the rows; each row describes itself to a screen reader. */}
-          {sections.length ? (
-            <div className="deck-list-head" aria-hidden="true">
-              <span>Pull request</span>
-              <span>Labels</span>
-              <span>Why</span>
-              <span>Checks</span>
-              <span>Size</span>
-              <span>Waited</span>
-            </div>
-          ) : null}
+          <div className="deck-list-head" aria-hidden="true">
+            <span>Pull request</span>
+            <span>Labels</span>
+            <span>Why</span>
+            <span>Checks</span>
+            <span>Size</span>
+            <span>Waited</span>
+          </div>
           {narrowed && !shown.length ? (
             <div className="deck-list-empty">
               <p>No matching pull requests</p>
@@ -256,8 +260,9 @@ export function DeckPage({ itemId }: { itemId?: string }) {
           {sections.map((section) => (
             <BacklogShelf
               key={section.id}
-              label={section.title}
+              label={section.name}
               count={section.items.length}
+              empty="No pull requests"
               open={!view.folded.includes(section.id)}
               onToggle={() =>
                 updateDeckView({
@@ -267,19 +272,17 @@ export function DeckPage({ itemId }: { itemId?: string }) {
                 })
               }
             >
-              {groupByStack(section.items, stackRows ?? new Map()).map(
-                (entry) => (
-                  <div key={entry._id} role="listitem">
-                    <PullRequestRow
-                      item={entry}
-                      now={now}
-                      stack={stackRows?.get(entry._id)}
-                      botReviewed={botReviewed.has(reviewKeyOf(entry))}
-                      showConnection={connectionCount > 1}
-                    />
-                  </div>
-                ),
-              )}
+              {section.items.map((entry) => (
+                <div key={entry._id} role="listitem">
+                  <PullRequestRow
+                    item={entry}
+                    now={now}
+                    stack={stackRows?.get(entry._id)}
+                    botReviewed={botReviewed.has(reviewKeyOf(entry))}
+                    showConnection={connectionCount > 1}
+                  />
+                </div>
+              ))}
             </BacklogShelf>
           ))}
         </div>

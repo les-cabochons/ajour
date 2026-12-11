@@ -1,0 +1,317 @@
+import { describe, expect, it } from "vitest";
+import type { CodeHostPullRequestFacts } from "@ajour/shared";
+import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
+import { pullRequestFacts } from "../../../tests/fixtures/pull-requests";
+import {
+  DEFAULT_DECK_SECTIONS,
+  evaluateDeckSections,
+  type DeckSectionDefinition,
+} from "./deck-sections";
+import { deckStackIndex } from "./stacks";
+
+const now = 1_000_000;
+const user = (login: string) => ({ login, isBot: false });
+
+/** Someone else's pull request asking the user for a review, by default. */
+const pr = (
+  number: number,
+  item: Partial<LocalPullRequest> = {},
+  facts: Partial<CodeHostPullRequestFacts> = {},
+): LocalPullRequest => ({
+  _id: `work:acme/api:${number}`,
+  pluginId: "github",
+  pluginName: "GitHub",
+  connectionId: "work",
+  connectionLabel: "Work",
+  viewerLogin: "alex",
+  status: "active",
+  activeAt: number,
+  reason: "review-requested",
+  missingFromSync: false,
+  ...item,
+  facts: {
+    ...pullRequestFacts,
+    id: `pr${number}`,
+    number,
+    title: `Change ${number}`,
+    author: user("maya"),
+    viewerIsAuthor: false,
+    state: "open",
+    ...facts,
+  },
+});
+
+/** The user's own pull request, waiting on its reviewers. */
+const mine = (
+  number: number,
+  item: Partial<LocalPullRequest> = {},
+  facts: Partial<CodeHostPullRequestFacts> = {},
+) =>
+  pr(
+    number,
+    { status: "settled", reason: undefined, ...item },
+    {
+      author: user("alex"),
+      viewerIsAuthor: true,
+      reviewRequests: [{ kind: "user", name: "bob", includesViewer: false }],
+      ...facts,
+    },
+  );
+
+const review = (
+  verdict: "approved" | "changes_requested" | "commented",
+  submittedAt: number,
+  login = "bob",
+) => ({
+  id: `${login}-${submittedAt}`,
+  author: user(login),
+  verdict,
+  submittedAt,
+});
+
+const numbers = (items: readonly LocalPullRequest[]) =>
+  items.map((item) => item.facts.number);
+
+/** Each section's name with its pull requests' numbers. */
+const byName = (
+  items: readonly LocalPullRequest[],
+  definitions: readonly DeckSectionDefinition[] = DEFAULT_DECK_SECTIONS,
+) =>
+  Object.fromEntries(
+    evaluateDeckSections(items, definitions, { now }).map((section) => [
+      section.name,
+      numbers(section.items),
+    ]),
+  );
+
+describe("Deck's default sections", () => {
+  it("puts each pull request in the first section that fits, and lists every section", () => {
+    expect(
+      byName([
+        pr(1),
+        mine(2, { status: "active", reason: "new-comment" }),
+        mine(3, {}, { reviews: [review("approved", 10)] }),
+        mine(4),
+        mine(5, {}, { draft: true }),
+        pr(6, { snoozedUntil: now + 1 }),
+        pr(7, { status: "settled" }),
+        pr(8, { closedAt: now - 1 }, { state: "merged" }),
+      ]),
+    ).toEqual({
+      "Needs your review": [1],
+      "Returned to you": [2],
+      Approved: [3],
+      "Waiting for reviewers": [4],
+      Drafts: [5],
+      Snoozed: [6],
+      Settled: [7],
+      "Recently closed": [8],
+    });
+  });
+
+  it("lists every section even when it is empty", () => {
+    expect(byName([])).toEqual({
+      "Needs your review": [],
+      "Returned to you": [],
+      Approved: [],
+      "Waiting for reviewers": [],
+      Drafts: [],
+      Snoozed: [],
+      Settled: [],
+      "Recently closed": [],
+    });
+  });
+
+  it("puts a mention on someone else's pull request in Needs your review", () => {
+    expect(
+      byName([pr(1, { reason: "mentioned" }, { reviewRequests: [] })])[
+        "Needs your review"
+      ],
+    ).toEqual([1]);
+  });
+
+  it("takes the user's own pull request out of Returned to you once they push after a change request", () => {
+    const sentBack = { reviews: [review("changes_requested", 50)] };
+    expect(
+      byName([mine(1, {}, { ...sentBack, lastPushedAt: 40 })])[
+        "Returned to you"
+      ],
+    ).toEqual([1]);
+    // On the plate for the review itself, and still leaving after the push.
+    const pushed = byName([
+      mine(
+        1,
+        { status: "active", reason: "new-review" },
+        { ...sentBack, lastPushedAt: 60 },
+      ),
+    ]);
+    expect(pushed["Returned to you"]).toEqual([]);
+    expect(pushed["Waiting for reviewers"]).toEqual([1]);
+  });
+
+  it("keeps the user's own snoozed pull request in Snoozed", () => {
+    expect(
+      byName([
+        mine(
+          1,
+          { status: "active", snoozedUntil: now + 1 },
+          { reviews: [review("approved", 10)] },
+        ),
+        mine(
+          2,
+          { status: "active", snoozedUntil: now + 1 },
+          { reviews: [review("changes_requested", 10)], lastPushedAt: 5 },
+        ),
+      ]).Snoozed,
+    ).toEqual([1, 2]);
+  });
+
+  it("settles what waits on someone else: others' settled or reviewed ones", () => {
+    expect(
+      byName([
+        pr(
+          1,
+          { status: "settled" },
+          { reviews: [review("approved", 10, "alex")] },
+        ),
+        pr(2, { status: "settled" }, { reviewRequests: [] }),
+      ]).Settled,
+    ).toEqual([1, 2]);
+  });
+
+  it("orders the plate longest waiting first, a tie by repository and number", () => {
+    const sections = byName([
+      pr(9, { _id: "a", activeAt: 5 }, { repository: "acme/web" }),
+      pr(12, { _id: "b", activeAt: 5 }),
+      pr(3, { _id: "c", activeAt: 5 }),
+      pr(1, { activeAt: 1 }),
+    ]);
+    expect(sections["Needs your review"]).toEqual([1, 3, 12, 9]);
+  });
+
+  it("orders snoozed by when they return and closed newest first", () => {
+    const sections = byName([
+      pr(1, { snoozedUntil: now + 20 }),
+      pr(2, { snoozedUntil: now + 10 }),
+      pr(3, { closedAt: now - 20 }, { state: "closed" }),
+      pr(4, { closedAt: now - 10 }, { state: "merged" }),
+    ]);
+    expect(sections.Snoozed).toEqual([2, 1]);
+    expect(sections["Recently closed"]).toEqual([4, 3]);
+  });
+
+  it("keeps a stack's layers together, bottom first", () => {
+    const layer = (
+      number: number,
+      head: string,
+      base: string,
+      activeAt: number,
+    ) =>
+      pr(
+        number,
+        { activeAt },
+        {
+          headRef: head,
+          baseRef: base,
+          headSha: `head-${number}`,
+          repositoryIdentity: {
+            cloneUrls: ["https://github.com/acme/api.git"],
+          },
+        },
+      );
+    const items = [
+      layer(81, "b", "a", 1),
+      pr(50, { activeAt: 2 }),
+      layer(80, "a", "main", 3),
+    ];
+    const [review] = evaluateDeckSections(items, DEFAULT_DECK_SECTIONS, {
+      now,
+      stacks: deckStackIndex(items),
+    });
+    expect(numbers(review!.items)).toEqual([80, 81, 50]);
+  });
+});
+
+describe("section filters", () => {
+  const section = (
+    name: string,
+    groups: DeckSectionDefinition["groups"],
+  ): DeckSectionDefinition => ({
+    id: name,
+    name,
+    groups,
+    sort: { field: "updated", direction: "desc" },
+    badge: false,
+  });
+  const rest = section("Rest", []);
+
+  it("gives a pull request to the first section whose filters match", () => {
+    const repository = (value: string) => [
+      [{ field: "repository" as const, negate: false, values: [value] }],
+    ];
+    expect(
+      byName(
+        [pr(1), pr(2, {}, { repository: "acme/web" })],
+        [
+          section("Api", repository("acme/api")),
+          section("Api again", repository("acme/api")),
+          rest,
+        ],
+      ),
+    ).toEqual({ Api: [1], "Api again": [], Rest: [2] });
+  });
+
+  it("matches any group, and every condition of a group", () => {
+    const definitions = [
+      section("Picked", [
+        [
+          { field: "label", negate: false, values: ["bug"] },
+          { field: "repository", negate: false, values: ["acme/api"] },
+        ],
+        [{ field: "author", negate: false, values: ["you"] }],
+      ]),
+      rest,
+    ];
+    expect(
+      byName(
+        [
+          pr(1, {}, { labels: [{ name: "Bug" }] }),
+          pr(2, {}, { labels: [{ name: "bug" }], repository: "acme/web" }),
+          mine(3),
+          pr(4),
+        ],
+        definitions,
+      ),
+    ).toEqual({ Picked: [1, 3], Rest: [4, 2] });
+  });
+
+  it("negates a condition: none of its values match", () => {
+    const definitions = [
+      section("Not checks", [
+        [{ field: "ci", negate: true, values: ["failure", "pending"] }],
+      ]),
+      rest,
+    ];
+    expect(
+      byName(
+        [
+          pr(1, {}, { checks: "failure" }),
+          pr(2, {}, { checks: "success" }),
+          pr(3, {}, { checks: "pending" }),
+        ],
+        definitions,
+      ),
+    ).toEqual({ "Not checks": [2], Rest: [1, 3] });
+  });
+
+  it("leaves out a pull request that no section takes", () => {
+    const definitions = [
+      section("Open", [
+        [{ field: "pr-status", negate: false, values: ["open"] }],
+      ]),
+    ];
+    expect(
+      byName([pr(1), pr(2, {}, { state: "closed" })], definitions),
+    ).toEqual({ Open: [1] });
+  });
+});

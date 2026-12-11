@@ -1,0 +1,347 @@
+import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
+import {
+  mergeStatusOf,
+  pushedSinceLastReview,
+  reviewStatusesOf,
+  triageOf,
+} from "./pull-request-status";
+import { groupByStack, type DeckStackRow } from "./stacks";
+
+/*
+ * Deck's sections, like Graphite's: each is a name, filters, a sort and
+ * whether it adds to Deck's badge. A section's filters are groups of
+ * conditions: a pull request matches when every condition of any one group
+ * matches. A pull request shows once, in the first section from the top
+ * whose filters match, so a section's place is its priority and a last
+ * section can take what is left. "Deck section" in GLOSSARY.md.
+ */
+
+export type DeckConditionField =
+  | "author"
+  | "reviewer"
+  | "pr-status"
+  | "review-status"
+  | "pushed-since-review"
+  | "ci"
+  | "merge-status"
+  | "triage"
+  | "reason"
+  | "repository"
+  | "label"
+  | "provider";
+
+/** Each condition field's name, as the section editor says it. */
+export const DECK_CONDITION_FIELDS: Record<DeckConditionField, string> = {
+  author: "Author",
+  reviewer: "Reviewer",
+  "pr-status": "PR status",
+  "review-status": "Review status",
+  "pushed-since-review": "Pushed since the last review",
+  ci: "CI",
+  "merge-status": "Merge status",
+  triage: "Triage",
+  reason: "Why on your plate",
+  repository: "Repository",
+  label: "Label",
+  provider: "Provider",
+};
+
+/**
+ * "Author is: you", or with `negate`, "Review status is not: Fully
+ * approved". It matches when any of `values` is one of the pull request's,
+ * negated when none is. "you" is a value of Author and Reviewer;
+ * repositories, labels and logins compare without case.
+ */
+export interface DeckCondition {
+  field: DeckConditionField;
+  negate: boolean;
+  values: string[];
+}
+
+export type DeckSortField =
+  /** How long it has been on the user's plate. */
+  | "waited"
+  | "updated"
+  | "created"
+  /** Lines added and removed. */
+  | "size"
+  | "title"
+  /** When its snooze ends. */
+  | "returns"
+  | "closed";
+
+export interface DeckSectionSort {
+  field: DeckSortField;
+  direction: "asc" | "desc";
+}
+
+export interface DeckSectionDefinition {
+  id: string;
+  name: string;
+  /** Joined by Or; each group's conditions are joined by And. No group matches everything. */
+  groups: DeckCondition[][];
+  sort: DeckSectionSort;
+  /** Its pull requests add to Deck's badge. */
+  badge: boolean;
+}
+
+const is = (field: DeckConditionField, ...values: string[]): DeckCondition => ({
+  field,
+  negate: false,
+  values,
+});
+const isNot = (
+  field: DeckConditionField,
+  ...values: string[]
+): DeckCondition => ({ field, negate: true, values });
+
+const notClosed = isNot("pr-status", "merged", "closed");
+const notSnoozed = isNot("triage", "snoozed");
+const latestUpdate: DeckSectionSort = { field: "updated", direction: "desc" };
+const longestWait: DeckSectionSort = { field: "waited", direction: "desc" };
+
+/** Spec #1028's defaults, top to bottom. */
+export const DEFAULT_DECK_SECTIONS: readonly DeckSectionDefinition[] = [
+  {
+    id: "review",
+    name: "Needs your review",
+    groups: [
+      [isNot("author", "you"), notClosed, is("triage", "on-your-plate")],
+    ],
+    sort: longestWait,
+    badge: true,
+  },
+  {
+    id: "returned",
+    name: "Returned to you",
+    // On the plate for a review, reply, comment or mention, or sent back
+    // with changes requested and no push since. A push answers a change
+    // request even while the review keeps it on the plate.
+    groups: [
+      [
+        is("author", "you"),
+        is("pr-status", "open"),
+        isNot("review-status", "fully-approved", "changes-requested"),
+        is("triage", "on-your-plate"),
+      ],
+      [
+        is("author", "you"),
+        is("pr-status", "open"),
+        is("review-status", "changes-requested"),
+        isNot("pushed-since-review", "yes"),
+        notSnoozed,
+      ],
+    ],
+    sort: longestWait,
+    badge: true,
+  },
+  {
+    id: "approved",
+    name: "Approved",
+    groups: [
+      [
+        is("author", "you"),
+        is("pr-status", "open"),
+        is("review-status", "fully-approved"),
+        notSnoozed,
+      ],
+    ],
+    sort: latestUpdate,
+    badge: true,
+  },
+  {
+    id: "waiting",
+    name: "Waiting for reviewers",
+    groups: [[is("author", "you"), is("pr-status", "open"), notSnoozed]],
+    sort: latestUpdate,
+    badge: false,
+  },
+  {
+    id: "drafts",
+    name: "Drafts",
+    groups: [[is("author", "you"), is("pr-status", "draft"), notSnoozed]],
+    sort: latestUpdate,
+    badge: false,
+  },
+  {
+    id: "snoozed",
+    name: "Snoozed",
+    groups: [[is("triage", "snoozed"), notClosed]],
+    sort: { field: "returns", direction: "asc" },
+    badge: false,
+  },
+  {
+    id: "settled",
+    name: "Settled",
+    groups: [[notClosed]],
+    sort: latestUpdate,
+    badge: false,
+  },
+  {
+    id: "closed",
+    name: "Recently closed",
+    groups: [[is("pr-status", "merged", "closed")]],
+    sort: { field: "closed", direction: "desc" },
+    badge: false,
+  },
+];
+
+export interface DeckSectionContext {
+  now: number;
+  /** Deck's stacks, so a stack's layers in one section follow each other. */
+  stacks?: ReadonlyMap<string, DeckStackRow>;
+}
+
+export interface DeckSection {
+  id: string;
+  name: string;
+  badge: boolean;
+  items: LocalPullRequest[];
+}
+
+const key = (value: string) => value.toLowerCase();
+
+/** The pull request's values of one condition field, lower case. */
+function valuesOf(
+  item: LocalPullRequest,
+  field: DeckConditionField,
+  now: number,
+): string[] {
+  const { facts } = item;
+  switch (field) {
+    case "author":
+      return facts.viewerIsAuthor
+        ? ["you", key(facts.author.login)]
+        : [key(facts.author.login)];
+    case "reviewer": {
+      const logins = new Set([
+        ...facts.reviewRequests.map((request) => key(request.name)),
+        ...(facts.approvals ?? []).map((approval) =>
+          key(approval.reviewer.login),
+        ),
+        ...facts.reviews
+          .filter(
+            (review) => key(review.author.login) !== key(facts.author.login),
+          )
+          .map((review) => key(review.author.login)),
+      ]);
+      if (
+        logins.has(key(item.viewerLogin)) ||
+        facts.reviewRequests.some((request) => request.includesViewer)
+      )
+        logins.add("you");
+      return [...logins];
+    }
+    case "pr-status":
+      // Merging joins these once the plugins send it (#1030).
+      return [facts.state === "open" && facts.draft ? "draft" : facts.state];
+    case "review-status":
+      return [...reviewStatusesOf(item)];
+    case "pushed-since-review":
+      return [pushedSinceLastReview(item) ? "yes" : "no"];
+    case "ci":
+      return [facts.checks];
+    case "merge-status":
+      return [mergeStatusOf(item)];
+    case "triage":
+      return [triageOf(item, now)];
+    case "reason":
+      return item.status === "active" && item.reason ? [item.reason] : [];
+    case "repository":
+      return [key(facts.repository)];
+    case "label":
+      return (facts.labels ?? []).map((label) => key(label.name));
+    case "provider":
+      return [item.pluginId];
+  }
+}
+
+/** Reads each field of one pull request once, however many sections ask. */
+function fieldReader(item: LocalPullRequest, now: number) {
+  const known = new Map<DeckConditionField, ReadonlySet<string>>();
+  return (field: DeckConditionField) => {
+    let values = known.get(field);
+    if (!values) {
+      values = new Set(valuesOf(item, field, now));
+      known.set(field, values);
+    }
+    return values;
+  };
+}
+
+function matches(
+  read: (field: DeckConditionField) => ReadonlySet<string>,
+  groups: readonly (readonly DeckCondition[])[],
+) {
+  if (!groups.length) return true;
+  return groups.some((conditions) =>
+    conditions.every((condition) => {
+      const values = read(condition.field);
+      const any = condition.values.some((value) => values.has(key(value)));
+      return condition.negate ? !any : any;
+    }),
+  );
+}
+
+/**
+ * Ties break on the repository and number, which every sync names the same
+ * way, then the local id: pull requests from one sync share their times.
+ */
+const byId = (a: LocalPullRequest, b: LocalPullRequest) =>
+  a.facts.repository.localeCompare(b.facts.repository) ||
+  a.facts.number - b.facts.number ||
+  a._id.localeCompare(b._id);
+
+const size = (item: LocalPullRequest) =>
+  (item.facts.additions ?? 0) + (item.facts.deletions ?? 0);
+
+/** Ascending order of each sort field. */
+const ASCENDING: Record<
+  DeckSortField,
+  (a: LocalPullRequest, b: LocalPullRequest) => number
+> = {
+  // A longer wait is an earlier start.
+  waited: (a, b) => b.activeAt - a.activeAt,
+  updated: (a, b) => a.facts.updatedAt - b.facts.updatedAt,
+  created: (a, b) => a.facts.createdAt - b.facts.createdAt,
+  size: (a, b) => size(a) - size(b),
+  title: (a, b) => a.facts.title.localeCompare(b.facts.title),
+  returns: (a, b) => (a.snoozedUntil ?? 0) - (b.snoozedUntil ?? 0),
+  closed: (a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0),
+};
+
+function sorter({ field, direction }: DeckSectionSort) {
+  const ascending = ASCENDING[field];
+  const sign = direction === "desc" ? -1 : 1;
+  return (a: LocalPullRequest, b: LocalPullRequest) =>
+    sign * ascending(a, b) || byId(a, b);
+}
+
+/**
+ * Every section of `definitions`, in their order, with its sorted pull
+ * requests, an empty one included. Each pull request goes to the first
+ * section whose filters match, and none when no section does.
+ */
+export function evaluateDeckSections(
+  items: readonly LocalPullRequest[],
+  definitions: readonly DeckSectionDefinition[],
+  context: DeckSectionContext,
+): DeckSection[] {
+  const groups = definitions.map((): LocalPullRequest[] => []);
+  for (const item of items) {
+    const read = fieldReader(item, context.now);
+    const index = definitions.findIndex((definition) =>
+      matches(read, definition.groups),
+    );
+    if (index >= 0) groups[index]!.push(item);
+  }
+  return definitions.map((definition, index) => {
+    const sorted = groups[index]!.sort(sorter(definition.sort));
+    return {
+      id: definition.id,
+      name: definition.name,
+      badge: definition.badge,
+      items: context.stacks ? groupByStack(sorted, context.stacks) : sorted,
+    };
+  });
+}

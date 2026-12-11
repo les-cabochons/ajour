@@ -22,7 +22,7 @@ A pull request is active when it needs you. A new one starts active when your re
 
 A pull request that came back shows **Returned** until you open it.
 
-Deck sorts your pull requests the way GitHub's and Graphite's dashboards do. Each one sits in one section: **Needs your review**, **Mentions and replies**, **Your pull requests**, **Snoozed**, **Settled**, and **Recently closed** for the last seven days. Click a section's name to fold it. Each row shows its labels, why it's listed, its checks, how many lines it adds and removes, and how long it has waited, each in its own column.
+Deck sorts your pull requests the way GitHub's and Graphite's dashboards do. Each one sits in the first section that fits: **Needs your review** (mentions and replies included), **Returned to you**, **Approved**, **Waiting for reviewers**, **Drafts**, **Snoozed**, **Settled**, and **Recently closed** for the last seven days. Every section shows, with its count, even when it is empty. Click a section's name to fold it. Each row shows its labels, why it's listed, its checks, how many lines it adds and removes, and how long it has waited, each in its own column.
 
 **Search** finds pull requests by title, repository, label, author or number. **Filter** narrows the list by label, repository, provider or author, and shows how many pull requests have each value. The labels are your code host's: GitHub's labels, or Azure DevOps' tags.
 

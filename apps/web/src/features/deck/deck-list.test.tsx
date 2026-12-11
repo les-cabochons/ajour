@@ -113,18 +113,38 @@ const rowTitles = () =>
     .queryAllByRole("link", { name: /^Open / })
     .map((row) => row.getAttribute("aria-label"));
 
-it("sorts review requests and the user's own into their sections, a row per pull request", async () => {
+it("shows every section, empty ones with a count of 0, and a row per pull request", async () => {
   await renderDeck();
 
+  const sections = screen.getAllByRole("region");
+  expect(
+    sections.map((section) => [
+      section.getAttribute("aria-label"),
+      within(section).getAllByRole("button")[0]!.textContent,
+    ]),
+  ).toEqual([
+    ["Needs your review", "Needs your review2"],
+    ["Returned to you", "Returned to you0"],
+    ["Approved", "Approved0"],
+    ["Waiting for reviewers", "Waiting for reviewers1"],
+    ["Drafts", "Drafts0"],
+    ["Snoozed", "Snoozed0"],
+    ["Settled", "Settled0"],
+    ["Recently closed", "Recently closed0"],
+  ]);
   const review = screen.getByRole("region", { name: "Needs your review" });
   expect(
     within(review)
       .getAllByRole("link")
       .map((row) => row.getAttribute("aria-label")),
   ).toEqual(["Open Rotate refresh tokens", "Open Split the invoice export"]);
-  const yours = screen.getByRole("region", { name: "Your pull requests" });
+  const yours = screen.getByRole("region", { name: "Waiting for reviewers" });
   expect(within(yours).getByText("Calendar suggestions panel")).toBeTruthy();
-  expect(screen.queryByRole("region", { name: "Settled" })).toBeNull();
+  expect(
+    within(screen.getByRole("region", { name: "Drafts" })).getByText(
+      "No pull requests",
+    ),
+  ).toBeTruthy();
 
   const row = within(review).getByRole("link", {
     name: "Open Rotate refresh tokens",
@@ -235,11 +255,13 @@ it("searches titles, labels and numbers, and says when nothing matches", async (
 it("folds a section and keeps it folded on this device", async () => {
   await renderDeck();
 
-  fireEvent.click(screen.getByRole("button", { name: /^Your pull requests/ }));
+  fireEvent.click(
+    screen.getByRole("button", { name: /^Waiting for reviewers/ }),
+  );
   expect(screen.queryByText("Calendar suggestions panel")).toBeNull();
   expect(
     screen
-      .getByRole("button", { name: /^Your pull requests/ })
+      .getByRole("button", { name: /^Waiting for reviewers/ })
       .getAttribute("aria-expanded"),
   ).toBe("false");
 

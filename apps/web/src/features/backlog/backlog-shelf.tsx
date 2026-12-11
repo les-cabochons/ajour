@@ -14,6 +14,7 @@ export function BacklogShelf({
   open,
   onToggle,
   action,
+  empty = "No items",
   children,
 }: {
   /** The shelf's title, also the name of its region. */
@@ -23,6 +24,8 @@ export function BacklogShelf({
   onToggle: () => void;
   /** A control at the header's right, such as View archive. */
   action?: ReactNode;
+  /** What the shelf says while open and empty. */
+  empty?: string;
   /** The shelf's rows, rendered only while it is open. */
   children: ReactNode;
 }) {
@@ -51,7 +54,7 @@ export function BacklogShelf({
         (count > 0 ? (
           <div role="list">{children}</div>
         ) : (
-          <p className="backlog-shelf-empty">No items</p>
+          <p className="backlog-shelf-empty">{empty}</p>
         ))}
     </section>
   );
