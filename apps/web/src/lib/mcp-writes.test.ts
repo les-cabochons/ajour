@@ -49,6 +49,30 @@ describe("Ajour's record of its MCP writes", () => {
     ]);
   });
 
+  it("keeps what a write set and the tracker's revision for it, and drops a stored write whose values are malformed", () => {
+    const set: McpWrite = {
+      ...write("a", 1_000),
+      changes: ["state", "assignee"],
+      values: {
+        state: { from: "Active", to: "Resolved" },
+        assignee: { from: null, to: "Ana" },
+      },
+      revision: "7",
+    };
+    recordMcpWrite(set);
+
+    expect(mcpWritesOf("a")).toEqual([set]);
+
+    window.localStorage.setItem(
+      MCP_WRITES_STORAGE_KEY,
+      JSON.stringify([
+        { ...set, values: { state: { to: 3 } } },
+        { ...set, revision: 7 },
+      ]),
+    );
+    expect(mcpWritesOf("a")).toEqual([]);
+  });
+
   it("keeps the newest writes of each item, up to its limit", () => {
     for (let at = 1; at <= MCP_WRITES_PER_ITEM + 5; at += 1) {
       recordMcpWrite(write("a", at));

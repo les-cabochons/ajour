@@ -1,4 +1,8 @@
-import { agentAccessAllows, connectionAgentAccess } from "@ajour/shared";
+import {
+  agentAccessAllows,
+  connectionAgentAccess,
+  type BacklogSettleWriteResult,
+} from "@ajour/shared";
 import type { TrackerWrite } from "@ajour/shared/agent-tools";
 import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
 import { hasSourceWriteInUndoWindow } from "@/domain/backlog/backlog-item-lifecycle";
@@ -16,7 +20,11 @@ import {
 } from "@/lib/app-api";
 import { holdCommentEdit, holdRefusedComment } from "@/lib/held-edits";
 import { localStore } from "@/lib/local-store";
-import { recordMcpWrite, type McpWriteChange } from "@/lib/mcp-writes";
+import {
+  recordMcpWrite,
+  type McpWrite,
+  type McpWriteChange,
+} from "@/lib/mcp-writes";
 
 /**
  * An agent's tracker writes go at once, with no Undo window and no undo
@@ -159,11 +167,50 @@ function changesOf(item: LocalWorkItem): McpWriteChange[] {
   ];
 }
 
+/**
+ * What a pending write set the fields Activity shows to, as the tracker
+ * names them: the state by the tracker's answer when it gave one, and the
+ * assignee by display name. Activity matches a change by these, at the
+ * revision the tracker answered for the write.
+ */
+function valuesOf(
+  item: LocalWorkItem,
+  written: BacklogSettleWriteResult | undefined,
+): McpWrite["values"] {
+  const write = item.pendingSourceWrite;
+  if (!write) return undefined;
+  const { previous } = write;
+  const state = written?.state || write.state;
+  return {
+    ...(write.state !== undefined && state
+      ? {
+          state: {
+            to: state,
+            ...(previous.sourceStatusLabel
+              ? { from: previous.sourceStatusLabel }
+              : {}),
+          },
+        }
+      : {}),
+    ...(write.assignee !== undefined
+      ? {
+          assignee: {
+            to: write.assignee?.displayName ?? null,
+            ...(previous.assignee !== undefined
+              ? { from: previous.assignee?.displayName ?? null }
+              : {}),
+          },
+        }
+      : {}),
+  };
+}
+
 /** Keeps a write the tracker took in the record of MCP writes. */
 export function recordTrackerWrite(
   item: Pick<LocalWorkItem, "_id"> & TrackerItem,
   changes: McpWriteChange[],
   client: string,
+  { values, revision }: Pick<McpWrite, "values" | "revision"> = {},
 ) {
   if (!item.sourceConnectionId || !item.sourceId || changes.length === 0) {
     return;
@@ -174,6 +221,8 @@ export function recordTrackerWrite(
     connectionId: item.sourceConnectionId,
     sourceId: item.sourceId,
     changes,
+    ...(values && Object.keys(values).length > 0 ? { values } : {}),
+    ...(revision ? { revision } : {}),
     client,
     at: Date.now(),
   });
@@ -205,7 +254,15 @@ export async function writeToTrackerAtOnce(
   });
   for (const { item, result } of all) {
     if (result.kind === "sent") {
-      recordTrackerWrite(item, changesOf(item), client);
+      // An answer without a revision doesn't say the tracker changed
+      // anything: GitHub answers Closed for an issue already closed, maybe
+      // by the user while Ajour still showed it Open. Its values would give
+      // the agent the user's change, so the write keeps none and marks none.
+      const revision = result.written?.revision;
+      recordTrackerWrite(item, changesOf(item), client, {
+        values: revision ? valuesOf(item, result.written) : undefined,
+        revision,
+      });
     }
   }
   if (all.length === 0) return undefined;

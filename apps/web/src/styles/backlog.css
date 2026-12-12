@@ -1382,6 +1382,21 @@
     flex-direction: column;
   }
 
+  /* The peek's Activity (#1086): a change over who made it and when. */
+  .backlog-item-activity {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  .backlog-item-activity > li {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: 0 0.25rem;
+    overflow-wrap: anywhere;
+  }
+
   .backlog-item-row {
     display: flex;
     align-items: center;
