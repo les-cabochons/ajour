@@ -11,7 +11,6 @@ import {
   getWorkItemHierarchy,
   type WorkItemHierarchy,
 } from "@/domain/backlog/work-item-hierarchy";
-import type { HandoffMark } from "@/domain/handoffs/handoffs";
 import type { LocalWorkItem } from "@/domain/local-state";
 
 /**
@@ -268,7 +267,12 @@ export function readProcess(input: {
   /** The stored backlog items specs and levels are read from. */
   items?: readonly LocalWorkItem[];
   /** Each item's live handoff mark, by work item id. */
-  handoffs?: ReadonlyMap<string, HandoffMark>;
+  /**
+   * Each item's live handoff mark, as `getHandoffMarks` reads them.
+   * The type is spelled out: handoffs.ts reaches local-state, which reads
+   * this module.
+   */
+  handoffs?: ReadonlyMap<string, "working" | "needs-you">;
 }): ProcessReading {
   const connections = new Map(
     input.connections.map((connection) => [
