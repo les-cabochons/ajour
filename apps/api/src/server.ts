@@ -148,6 +148,7 @@ import {
   AGENT_ACCESS_FIELD_ID,
   ALLOW_LOSSY_FIELD_ID,
   ON_PREMISES_FIELD_ID,
+  SEND_NOTES_FIELD_ID,
   agentAccessAllows,
   agentAccessSchema,
   connectionAgentAccess,
@@ -1249,6 +1250,14 @@ function parseConnectionValues(values: PluginFieldValues) {
           parsedValues[ALLOW_LOSSY_FIELD_ID],
           ALLOW_LOSSY_FIELD_ID,
         );
+  // Undefined keeps the saved value.
+  const sendNotes =
+    parsedValues[SEND_NOTES_FIELD_ID] === undefined
+      ? undefined
+      : parseBooleanValue(
+          parsedValues[SEND_NOTES_FIELD_ID],
+          SEND_NOTES_FIELD_ID,
+        );
 
   // Undefined keeps the saved value.
   const onPremises =
@@ -1273,6 +1282,7 @@ function parseConnectionValues(values: PluginFieldValues) {
     pullRequestAutoSync,
     agentAccess,
     allowLossyConversion,
+    sendNotes,
     onPremises,
     config,
   };
@@ -5260,6 +5270,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           pullRequestAutoSync: parsedValues.pullRequestAutoSync,
           agentAccess: parsedValues.agentAccess,
           allowLossyConversion: parsedValues.allowLossyConversion,
+          sendNotes: parsedValues.sendNotes,
           onPremises,
           ...(payload.access !== undefined ? { access } : {}),
           // The plugin's answer can't set a field Ajour owns. Its secrets

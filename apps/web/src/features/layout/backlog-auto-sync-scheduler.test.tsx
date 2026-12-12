@@ -195,7 +195,7 @@ describe("the scheduler and a project source", () => {
   const MINUTE = 60_000;
 
   beforeEach(() => {
-    localStore.removeConnectionProjectSource("work");
+    localStore.removeConnectionProjectSource("planner", "work");
     sink.events.length = 0;
   });
 

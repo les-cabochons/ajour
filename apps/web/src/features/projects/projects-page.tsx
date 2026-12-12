@@ -126,6 +126,8 @@ import {
   type ProjectTaskValues,
 } from "@/features/projects/project-task-editor";
 import { ProjectTaskEditorForm } from "@/features/projects/project-task-editor-form";
+import { describeTaskTimeSyncOverrides } from "@/features/projects/time-sync-target-row";
+import { useActiveTimeSyncConnections } from "@/lib/use-active-time-sync-connections";
 import { useTaskPropertyPlugins } from "@/features/projects/commits-as";
 import { TaskMappingHints } from "@/features/projects/task-property-fields";
 import type { TaskPropertyPlugin } from "@/domain/projects/plugin-properties";
@@ -1855,6 +1857,7 @@ export function ProjectsPage() {
   const teamState = useCurrentTeam();
   const state = useLocalState();
   const taskPropertyPlugins = useTaskPropertyPlugins();
+  const timeSyncConnections = useActiveTimeSyncConnections();
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const projectRowRefs = useRef(new Map<string, HTMLTableRowElement>());
@@ -2701,12 +2704,25 @@ export function ProjectsPage() {
               }
             : undefined;
         })()}
+        timeSync={{
+          project: taskEditorProject,
+          projects: allProjects,
+          connections: timeSyncConnections,
+        }}
         conflicts={
           taskCurrentFields
             ? describeTaskConflicts(
                 taskConflictGroups,
                 visibleTaskEditor.fields,
                 taskCurrentFields,
+                {
+                  describeTimeSyncTargets: (overrides) =>
+                    describeTaskTimeSyncOverrides(
+                      overrides,
+                      allProjects,
+                      timeSyncConnections,
+                    ),
+                },
               )
             : []
         }

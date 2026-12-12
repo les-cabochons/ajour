@@ -17,19 +17,41 @@ From then on, Ajour sends your entries from the week you turned it on. Older wee
 
 Ajour sends a saved or running entry when all of these hold:
 
-- Its project is managed by the same connection.
+- Its project is managed by the same connection, or sends its time there, as [Time from other projects](#time-from-other-projects) says.
 - It has a task, and neither the task nor the project is **Local only**.
 - Its day is in the week you turned **Time entries** on or later, and not after today. An entry for tomorrow waits for its day.
 - It lasts at least 30 seconds, so a mis-click stays in Ajour.
 
-For each entry, the other system gets its day, its time rounded to the nearest minute, its project and its task under the name your [commit](/time/commit) would use. A **Not known yet** task goes under its own name. Your notes never leave Ajour.
+For each entry, the other system gets its day, its time rounded to the nearest minute, its project and its task under the name your [commit](/time/commit) would use. A **Not known yet** task goes under its own name. Your notes stay in Ajour, unless you turn on [Send notes](#notes).
 
-| Sent                                       | Stays in Ajour                        |
-| ------------------------------------------ | ------------------------------------- |
-| Day                                        | Notes                                 |
-| Time, in whole minutes                     | Entries under 30 seconds              |
-| Project                                    | Entries on Local only tasks           |
-| Task, under the name your commit would use | Entries on projects it doesn't manage |
+| Sent                                       | Stays in Ajour                                                       |
+| ------------------------------------------ | -------------------------------------------------------------------- |
+| Day                                        | Notes, unless Send notes is on                                       |
+| Time, in whole minutes                     | Entries under 30 seconds                                             |
+| Project                                    | Entries on Local only tasks                                          |
+| Task, under the name your commit would use | Entries on projects it doesn't manage, unless you pick where they go |
+
+## Time from other projects
+
+A local project, or one another plugin manages, sends nothing by default. To send its time too, open the project and, on its **Properties** card, pick one of the connection's projects and tasks in **Time entries to** _the plugin's name_. The list holds the projects the connection manages and the tasks it can send: not **Local only**, not **Not known yet**. Each change shows an **Undo** toast.
+
+From then on, each entry on the project goes there exactly as an entry on the task you picked would: under that project, and under the name your commit would use for that task. In Ajour, the entry stays on its own project and task, so your project page, budgets and commits don't change.
+
+- An edit there to its hours or day comes back to the entry where it is. A move there to another project or task moves the entry in Ajour to where an entry logged there would land.
+- Pick another task, and Ajour moves the entries there. Pick **Don't send**, and Ajour deletes them there.
+- A **Local only** project or task sends nothing, whatever you picked. If the task you picked is gone, or becomes **Local only** or **Not known yet**, the row says so under its value, nothing is sent, and the entries already sent are deleted there. Pick another task to send them again.
+- An entry logged in another tool still lands on the connection's own project, never on a project that sends its time there.
+- Turning off **Time entries** or the plugin keeps your choice. Removing the connection forgets it.
+
+### One task elsewhere
+
+A task can send its time somewhere other than its project. Edit the task, and under **Time entries to** _the plugin's name_ pick:
+
+- **Same as project**, the default. It names where the project's time goes, such as **Same as project (Acme - Support · Ticket #101 - Login)**.
+- **Don't send**, to keep this task's time out while the project's other tasks send. Entries already sent are deleted there.
+- Another of the connection's projects and tasks, to send this task's time there.
+
+The choice saves with the task. A task's choice works even when its project is set to **Don't send**, so you can send one task's time and nothing else.
 
 ## Your running entry
 
@@ -83,6 +105,19 @@ If the other system refuses to take Ajour's values back, the connection shows it
 ### Held entries
 
 Ajour doesn't take an entry logged there on a project the connection doesn't manage, on a **Local only** project or task, or in a week you submitted. It doesn't take a timer there that started before today either, since your running entry in Ajour is always on today: once it stops, Ajour takes it as a saved entry. Ajour holds these entries instead, and **Settings › Sync review** lists each one with its day, the project's code, its task, its duration and why. Nothing there changes it: the list follows the other system, so an entry leaves it once Ajour can take it.
+
+## Notes
+
+A plugin that syncs notes gives its connections a **Send notes** switch. It is off until you turn it on, and it shows only while **Time entries** is on. To turn it on, open the connection with **Edit** in **Settings › Plugins**, turn on **Send notes**, and save.
+
+While it is on:
+
+- Each entry's note goes to the other system as its description, and a description written there comes back as the note. That holds for your running entry too.
+- A note you edit is sent like any other change, about 2 seconds later. If the note changed on both sides, the later change wins.
+- An entry logged there, or a timer started there, arrives with its description as the note.
+- A note longer than the other system takes is refused, and the connection shows its reason.
+
+Turning it on never clears a description there: an entry with a note in Ajour sends it, and an entry without one takes the description there. Turning it off sends nothing, and every description there stays as it is.
 
 ## On the connection
 

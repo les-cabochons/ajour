@@ -45,6 +45,8 @@ import type {
   ProjectTaskEditorState,
 } from "@/features/projects/project-task-editor";
 import { TaskPropertyFields } from "@/features/projects/task-property-fields";
+import { TaskTimeSyncTargetFields } from "@/features/projects/time-sync-target-row";
+import type { ActiveTimeSyncConnection } from "@/lib/time-sync";
 import { cn } from "@/lib/utils";
 
 /** Typed hours as figures show them ("120h", "-1h30"), or null if they aren't. */
@@ -81,6 +83,7 @@ export function ProjectTaskEditorForm({
   sourceLock,
   sourceBudget,
   sourceHours,
+  timeSync,
   onFieldsChange,
   onSave,
   onClose,
@@ -131,6 +134,16 @@ export function ProjectTaskEditorForm({
     label: string | undefined;
     sourceMs: number;
     notCountedMs: number;
+  };
+  /**
+   * The active time sync connections, with the task's project and every
+   * project: a field set per connection that doesn't manage the project
+   * says where the task's time goes (#1100).
+   */
+  timeSync?: {
+    project: LocalProject;
+    projects: readonly LocalProject[];
+    connections: readonly ActiveTimeSyncConnection[];
   };
   onFieldsChange: (patch: Partial<ProjectTaskEditorFields>) => void;
   onSave: () => void;
@@ -378,6 +391,15 @@ export function ProjectTaskEditorForm({
           editorSession={taskId ?? "new"}
           onChange={onFieldsChange}
         />
+        {timeSync ? (
+          <TaskTimeSyncTargetFields
+            project={timeSync.project}
+            projects={timeSync.projects}
+            connections={timeSync.connections}
+            overrides={fields.timeSyncTargets}
+            onChange={(timeSyncTargets) => onFieldsChange({ timeSyncTargets })}
+          />
+        ) : null}
         {trackedMs !== undefined ? (
           <p className="text-xs text-muted-foreground">
             Tracked{" "}

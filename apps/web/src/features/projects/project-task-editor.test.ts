@@ -5,6 +5,12 @@ import {
   evaluateProjectTaskEditor,
   isBudgetChangedFromSource,
 } from "./project-task-editor";
+import {
+  describeTaskConflicts,
+  getTaskDraftConflicts,
+  reconcileTaskDraft,
+} from "./project-task-draft";
+import { withTaskTimeSyncOverride } from "@/domain/projects/project-transitions";
 
 const HOUR = 3_600_000;
 
@@ -84,6 +90,7 @@ describe("project task editor", () => {
       pinnedSlot: undefined,
       pluginProperties: undefined,
       commitAs: undefined,
+      timeSyncTargets: undefined,
     });
 
     expect(editor).toMatchObject({
@@ -287,6 +294,131 @@ describe("project task editor", () => {
         error: "Enter hours, such as 1:30, 1.5 or 1h30",
       });
     });
+  });
+});
+
+describe("a task's time sync overrides (#1100)", () => {
+  const chronops = { pluginId: "chronops", connectionId: "c1" };
+  const review = { projectRemoteId: "ACME-SUP", taskRemoteId: "1004" };
+  /** An override of a connection the editor doesn't show, kept as it is. */
+  const inactive = { planner: { p1: "dontSend" as const } };
+
+  it("seeds the task's overrides and saves one changed, keeping the others", () => {
+    const original = { name: "Writing", timeSyncTargets: inactive };
+    const fields = createProjectTaskEditorFields(original);
+    expect(fields.timeSyncTargets).toEqual(inactive);
+
+    const editor = evaluateProjectTaskEditor(
+      {
+        ...fields,
+        timeSyncTargets: withTaskTimeSyncOverride(
+          fields.timeSyncTargets,
+          chronops,
+          review,
+        ),
+      },
+      original,
+    );
+
+    expect(editor.hasChanges).toBe(true);
+    expect(editor.values?.timeSyncTargets).toEqual({
+      ...inactive,
+      chronops: { c1: review },
+    });
+  });
+
+  it("counts an override put back as no change, and Same as project drops it", () => {
+    const original = {
+      name: "Writing",
+      timeSyncTargets: { chronops: { c1: review } },
+    };
+    const fields = createProjectTaskEditorFields(original);
+    const putBack = withTaskTimeSyncOverride(
+      withTaskTimeSyncOverride(fields.timeSyncTargets, chronops, "dontSend"),
+      chronops,
+      { taskRemoteId: "1004", projectRemoteId: "ACME-SUP" },
+    );
+    expect(
+      evaluateProjectTaskEditor(
+        { ...fields, timeSyncTargets: putBack },
+        original,
+      ).hasChanges,
+    ).toBe(false);
+
+    const same = evaluateProjectTaskEditor(
+      {
+        ...fields,
+        timeSyncTargets: withTaskTimeSyncOverride(
+          fields.timeSyncTargets,
+          chronops,
+          undefined,
+        ),
+      },
+      original,
+    );
+    expect(same.hasChanges).toBe(true);
+    expect(same.values?.timeSyncTargets).toBeUndefined();
+  });
+
+  it("creates a new task with its override", () => {
+    const fields = createProjectTaskEditorFields();
+    const editor = evaluateProjectTaskEditor({
+      ...fields,
+      name: "Writing",
+      timeSyncTargets: withTaskTimeSyncOverride(
+        undefined,
+        chronops,
+        "dontSend",
+      ),
+    });
+
+    expect(commitProjectTaskDraft(editor, "save")).toMatchObject({
+      kind: "save",
+      values: { timeSyncTargets: { chronops: { c1: "dontSend" } } },
+    });
+  });
+
+  it("takes an override changed elsewhere into a kept draft, and asks when both changed it", () => {
+    const original = { name: "Writing" };
+    const base = createProjectTaskEditorFields(original);
+    const now = createProjectTaskEditorFields({
+      ...original,
+      timeSyncTargets: { chronops: { c1: review } },
+    });
+
+    // The draft changed only the name: it takes the override.
+    const renamed = reconcileTaskDraft(
+      { fields: { ...base, name: "Essays" }, base },
+      now,
+    );
+    expect(renamed.fields).toMatchObject({
+      name: "Essays",
+      timeSyncTargets: { chronops: { c1: review } },
+    });
+
+    // Both changed it: the draft keeps its own, in conflict.
+    const draft = {
+      fields: {
+        ...base,
+        timeSyncTargets: { chronops: { c1: "dontSend" as const } },
+      },
+      base,
+    };
+    const conflicts = getTaskDraftConflicts(draft, now);
+    expect(conflicts).toEqual([["timeSyncTargets"]]);
+    expect(
+      describeTaskConflicts(conflicts, draft.fields, now, {
+        describeTimeSyncTargets: (overrides) =>
+          overrides?.chronops?.c1 === "dontSend" ? "Don't send" : "Code review",
+      }),
+    ).toEqual([
+      {
+        id: "timeSyncTargets",
+        label: "Time entries sent to",
+        theirs: "Code review",
+        mine: "Don't send",
+      },
+    ]);
   });
 });
 

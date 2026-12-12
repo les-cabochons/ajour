@@ -25,7 +25,7 @@ import {
   heldEditBlocker,
   sendHeldEdit,
 } from "@/features/backlog/held-edit-review";
-import { usePluginsOverview } from "@/features/backlog/plugins-overview";
+import { usePluginsOverview } from "@/lib/use-plugins-overview";
 import { useHeldEdits, type HeldEdit } from "@/lib/held-edits";
 import { useLocalWorkItems } from "@/lib/local-hooks";
 import { cn } from "@/lib/utils";

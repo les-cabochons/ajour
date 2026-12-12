@@ -146,8 +146,39 @@ describe("a time sync round's request", () => {
       { ...round(), timeZone: "America/Atlantis" },
       "timeZone",
     ],
+    [
+      "a note over 4,000 characters",
+      round([
+        {
+          ...savedEdit,
+          values: { ...savedEdit.values!, note: "x".repeat(4_001) },
+        },
+      ]),
+      "changes.0.values.note",
+    ],
   ])("refuses %s, naming its path", (_name, request, path) => {
     expect(requestIssues(request).map(([at]) => at)).toEqual([path]);
+  });
+
+  it("carries the entry's note when Ajour sends one, trimmed, and an empty one to clear it", () => {
+    const parsed = timeSyncRequestSchema.parse(
+      round([
+        {
+          ...savedEdit,
+          values: { ...savedEdit.values!, note: "  Fixed the login  " },
+        },
+        {
+          ...runningEntry,
+          values: { ...runningEntry.values!, note: "" },
+        },
+      ]),
+    );
+
+    expect(
+      parsed.changes.map((change) =>
+        change.kind === "upsert" ? change.values.note : undefined,
+      ),
+    ).toEqual(["Fixed the login", ""]);
   });
 });
 
@@ -181,6 +212,42 @@ describe("a time sync round's result", () => {
     };
 
     expect(parseTimeSyncAnswer(result, request)).toEqual(result);
+  });
+
+  it("keeps the note a remote entry carries", () => {
+    const withNote = { ...remoteEntry("te-41", "entry-1"), note: "Login fix" };
+    const result = {
+      results: [
+        { syncKey: "entry-1", status: "synced", entry: withNote },
+        { syncKey: "running-7", status: "failed", message: "No answer." },
+        { syncKey: "entry-2", status: "synced" },
+      ],
+      entries: [withNote],
+    };
+
+    expect(parseTimeSyncAnswer(result, request)).toEqual(result);
+  });
+
+  it("refuses a remote entry whose note is over 4,000 characters", () => {
+    expect(() =>
+      parseTimeSyncAnswer(
+        {
+          results: [
+            {
+              syncKey: "entry-1",
+              status: "synced",
+              entry: remoteEntry("te-41", "entry-1"),
+            },
+            { syncKey: "running-7", status: "failed", message: "No answer." },
+            { syncKey: "entry-2", status: "synced" },
+          ],
+          entries: [{ ...remoteEntry("te-41"), note: "x".repeat(4_001) }],
+        },
+        request,
+      ),
+    ).toThrow(
+      "The plugin's result is not valid: entries[0].note: String must contain at most 4000 character(s).",
+    );
   });
 
   it("refuses a result that leaves a change unanswered or answers one twice", () => {
@@ -295,17 +362,33 @@ describe("a check round's cursor", () => {
 });
 
 describe("the timeSync capability", () => {
-  it("is accepted on plugin API 4 beside a project source, with no options", () => {
+  it("is accepted on plugin API 4 beside a project source, with or without notes", () => {
     const manifest = timeSyncManifest();
-
-    expect(pluginApi4ManifestSchema.safeParse(manifest).success).toBe(true);
-    expect(
+    const withTimeSync = (timeSync: unknown) =>
       pluginApi4ManifestSchema.safeParse({
         ...manifest,
-        capabilities: { projectSource: {}, timeSync: { notes: true } },
-      }).success,
-    ).toBe(false);
+        capabilities: { projectSource: {}, timeSync },
+      }).success;
+
+    expect(pluginApi4ManifestSchema.safeParse(manifest).success).toBe(true);
+    expect(withTimeSync({})).toBe(true);
+    expect(withTimeSync({ notes: true })).toBe(true);
   });
+
+  it.each([
+    ["an unknown option", { notes: true, comments: true }],
+    ["notes set to false", { notes: false }],
+  ])(
+    "refuses %s, so a later option is never silently ignored",
+    (_name, timeSync) => {
+      expect(
+        pluginApi4ManifestSchema.safeParse({
+          ...timeSyncManifest(),
+          capabilities: { projectSource: {}, timeSync },
+        }).success,
+      ).toBe(false);
+    },
+  );
 
   it("is refused on plugin API 3", () => {
     const manifest = {

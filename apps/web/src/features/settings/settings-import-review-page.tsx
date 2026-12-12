@@ -55,7 +55,7 @@ import {
   descriptionCapabilityOf,
   lossyConversionAllowedFor,
 } from "@/domain/backlog/description-sync";
-import { usePluginsOverview } from "@/features/backlog/plugins-overview";
+import { usePluginsOverview } from "@/lib/use-plugins-overview";
 import {
   confirmDescriptionLoss,
   useDescriptionSaving,
