@@ -119,6 +119,7 @@ const OPERATION_LABELS: Record<string, string> = {
   writeSettle: "settle backlog items in the source",
   readDescription: "read descriptions",
   writeDescription: "edit descriptions",
+  listItemActivity: "read item activity",
   listItemComments: "read comments",
   postItemComment: "post comments",
   editItemComment: "edit comments",

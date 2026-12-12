@@ -1465,6 +1465,20 @@ export const catalog = defineCatalog({
       reasons: pluginRequestReasons,
       fields: { ...requestFields, ...pluginOperationFields },
     },
+    /**
+     * A synced item's activity for the backlog peek (#1086): its count,
+     * never its states or people. The renderer's hop adds Ajour's item ID.
+     */
+    "activity.list": {
+      kinds: ["command", "request", "plugin_operation"],
+      reasons: pluginRequestReasons,
+      fields: {
+        ...requestFields,
+        ...pluginOperationFields,
+        backlog_item: { id: operational() },
+        activity: { change_count: operational<number>() },
+      },
+    },
     /** A synced item's description written to its source. Its length, never its text. */
     "description.write": {
       kinds: ["command", "request", "plugin_operation"],

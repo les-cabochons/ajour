@@ -3216,6 +3216,148 @@ describe("backlog description routes", () => {
   });
 });
 
+describe("backlog item activity route", () => {
+  const tempDirs: string[] = [];
+  const servers: Server[] = [];
+
+  afterEach(async () => {
+    for (const server of servers.splice(0)) {
+      server.emit("close");
+    }
+    await Promise.all(
+      tempDirs
+        .splice(0)
+        .map((directory) => rm(directory, { recursive: true, force: true })),
+    );
+  });
+
+  const activityPluginSource = [
+    "export async function validateConnection({ config }) {",
+    "  return { normalizedConfig: config, connectionSummary: {} };",
+    "}",
+    "export async function syncConnection() {",
+    "  return { items: [], workItemUpdates: [] };",
+    "}",
+    "export async function listItemActivity(connection, request) {",
+    "  if (request.sourceId === 'FAIL-1') throw new Error('Item not found.');",
+    "  if (request.sourceId === 'BAD-1') {",
+    "    return { changes: [{ id: '1', kind: 'title', at: 'x' }] };",
+    "  }",
+    "  return {",
+    "    viewer: { id: 'me', displayName: 'Me' },",
+    "    changes: [",
+    "      { id: '2', kind: 'state', at: '2026-12-11T10:00:00Z', actor: { id: 'me', displayName: 'Me' }, from: 'To Do', to: 'Done' },",
+    "      { id: '1', kind: 'created', at: '2026-12-10T10:00:00Z', actor: { id: 'ana', displayName: 'Ana' } },",
+    "    ].slice(0, request.limit),",
+    "  };",
+    "}",
+  ].join("\n");
+
+  async function createServer(activity: boolean) {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ajour-activity-api-"));
+    tempDirs.push(root);
+    const pluginDirectory = await createPlugin(
+      path.join(root, "source"),
+      activityPluginSource,
+      "plugin.mjs",
+      {
+        ...(activity ? { capabilities: { connector: { activity: {} } } } : {}),
+        connectionFields: [
+          { id: "label", label: "Label", type: "text", required: true },
+          {
+            id: "tenantLabel",
+            label: "Workspace",
+            type: "text",
+            required: true,
+          },
+          { id: "baseUrl", label: "Site URL", type: "url", required: true },
+          {
+            id: "apiToken",
+            label: "API token",
+            type: "password",
+            required: true,
+            secret: true,
+          },
+        ],
+      },
+    );
+    const server = createAppApiServer({
+      pluginRuntime: new InProcessPluginRuntime(),
+      ...windowServerOptions,
+      vault: new MemorySecretVault(),
+      statePath: path.join(root, "state.json"),
+      installedPluginDirectory: path.join(root, "installed"),
+      developmentPluginDirectories: [pluginDirectory],
+      allowDevelopmentPlugins: true,
+    });
+    servers.push(server);
+    const connectionResponse = await dispatchJsonRequest(server, {
+      method: "POST",
+      path: "/api/plugins/jira/connections",
+      body: JSON.stringify({
+        values: {
+          label: "Main Jira",
+          tenantLabel: "Acme",
+          autoSync: false,
+          autoSyncIntervalMinutes: 15,
+          baseUrl: "https://acme.atlassian.net",
+          apiToken: "tok-12345",
+        },
+      }),
+    });
+    const connectionId = (
+      connectionResponse.body as { connection: { id: string } }
+    ).connection.id;
+    return (body: unknown) =>
+      dispatchJsonRequest(server, {
+        method: "POST",
+        path: `/api/plugins/jira/connections/${connectionId}/activity`,
+        body: JSON.stringify(body),
+      });
+  }
+
+  it("answers an item's newest changes as the plugin reads them", async () => {
+    const read = await createServer(true);
+
+    await expect(read({ sourceId: "OPEN-1", limit: 1 })).resolves.toEqual({
+      status: 200,
+      body: {
+        viewer: { id: "me", displayName: "Me" },
+        changes: [
+          {
+            id: "2",
+            kind: "state",
+            at: "2026-12-11T10:00:00Z",
+            actor: { id: "me", displayName: "Me" },
+            from: "To Do",
+            to: "Done",
+          },
+        ],
+      },
+    });
+  });
+
+  it("rejects a malformed request, and reports a failed or malformed read as a gateway error", async () => {
+    const read = await createServer(true);
+
+    expect((await read({ sourceId: "OPEN-1" })).status).toBe(400);
+    await expect(read({ sourceId: "FAIL-1", limit: 5 })).resolves.toEqual({
+      status: 502,
+      body: { error: "Item not found." },
+    });
+    expect((await read({ sourceId: "BAD-1", limit: 5 })).status).toBe(502);
+  });
+
+  it("refuses activity through a plugin that does not read it", async () => {
+    const read = await createServer(false);
+
+    await expect(read({ sourceId: "OPEN-1", limit: 5 })).resolves.toEqual({
+      status: 409,
+      body: { error: "This plugin does not read item activity." },
+    });
+  });
+});
+
 describe("plugin errors that echo a secret", () => {
   const tempDirs: string[] = [];
   const servers: Server[] = [];

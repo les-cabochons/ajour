@@ -23,6 +23,7 @@ export type PluginMethod =
   | "readDescription"
   | "writeDescription"
   | "describeItemTypes"
+  | "listItemActivity"
   | CodeHostOperation
   | CalendarOperation
   | BacklogCommentOperation
@@ -69,6 +70,7 @@ const PLUGIN_METHOD_ARGUMENTS: Record<PluginMethod, ArgumentNames> = {
   readDescription: CONNECTION_AND_REQUEST,
   writeDescription: CONNECTION_AND_REQUEST,
   describeItemTypes: CONNECTION_AND_REQUEST,
+  listItemActivity: CONNECTION_AND_REQUEST,
   ...connectionOperations(codeHostOperations),
   ...connectionOperations(calendarOperations),
   ...connectionOperations(backlogCommentOperations),

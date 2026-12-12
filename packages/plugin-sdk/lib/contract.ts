@@ -211,6 +211,7 @@ export type PluginManifest = {
                   | undefined;
               }[]
             | undefined;
+          activity?: {} | undefined;
         }
       | undefined;
     codeHost?: {} | undefined;
@@ -867,6 +868,7 @@ export type SettleWriteRequest = {
 
 export type SettleWriteResult = {
   state?: string | undefined;
+  revision?: string | undefined;
   stateCategory?: string | undefined;
   stateDone?: boolean | undefined;
   priority?: "urgent" | "high" | "medium" | "low" | undefined;
@@ -921,6 +923,25 @@ export type DescribeItemTypesResult = {
     iconSvg?: string | undefined;
     suggestions?: Record<string, string[]> | undefined;
   }[];
+};
+
+/** Needs `connector.activity`. Answer the newest changes first. */
+export type ItemActivityRequest = { limit: number; sourceId: string };
+
+export type ItemActivityResult = {
+  changes: {
+    at: string;
+    id: string;
+    kind: "state" | "assignee" | "created";
+    from?: string | undefined;
+    actor?:
+      | { id: string; displayName: string; email?: string | undefined }
+      | undefined;
+    to?: string | undefined;
+    revision?: string | undefined;
+  }[];
+  viewer?:
+    { id: string; displayName: string; email?: string | undefined } | undefined;
 };
 
 /** Each code host operation's request and result, by the function name it exports. */
@@ -1324,7 +1345,7 @@ export type CodeHostOperations = {
 /** Each calendar operation's request and result, by the function name it exports. */
 export type CalendarOperations = {
   readonly listCalendarEvents: {
-    request: { from: string; timeZone: string; to: string };
+    request: { from: string; to: string; timeZone: string };
     result: {
       events: {
         title: string;
@@ -1727,8 +1748,8 @@ export type TimeSyncRequest = {
       }
   )[];
   from: string;
-  timeZone: string;
   to: string;
+  timeZone: string;
   cursor?: string | undefined;
 };
 

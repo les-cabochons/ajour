@@ -261,6 +261,10 @@ import {
   backlogCommentOperations,
 } from "../../../packages/shared/backlog-comments.ts";
 import {
+  backlogItemActivityRequestSchema,
+  backlogItemActivityResultSchema,
+} from "../../../packages/shared/backlog-activity.ts";
+import {
   catalog,
   type AjourCatalog,
   type FieldsOf,
@@ -5705,6 +5709,43 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       }
     },
 
+    activityList: async (context) => {
+      const target = await backlogTarget(
+        context,
+        "reading item activity",
+        (plugin) => Boolean(plugin.capabilities.connector?.activity),
+        "This plugin does not read item activity.",
+      );
+      if (!target) return;
+      const { request, response, unit } = context;
+      // A malformed body fails here, outside the try, as a 400.
+      const activityRequest = await readRequest(
+        request,
+        backlogItemActivityRequestSchema,
+      );
+      try {
+        const result = backlogItemActivityResultSchema.parse(
+          await pluginManager.listItemActivity(
+            target.pluginId,
+            pluginConnection(target.connection),
+            activityRequest,
+            target.call.admit,
+          ),
+        );
+        // A count only: states and people stay out of the event (ADR 0008).
+        unit.set({ activity: { change_count: result.changes.length } });
+        writeJson(response, 200, result);
+      } catch (error) {
+        await failPluginCall(
+          response,
+          unit,
+          error,
+          target.call,
+          target.connection,
+        );
+      }
+    },
+
     descriptionWrite: async (context) => {
       const target = await backlogTarget(
         context,
@@ -7371,6 +7412,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       | "assigneeSearch"
       | "descriptionRead"
       | "descriptionWrite"
+      | "activityList"
     >,
     action: string,
     supported: (plugin: PluginManifest) => boolean,
