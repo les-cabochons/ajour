@@ -2,7 +2,7 @@
   "id": "github",
   "name": "GitHub",
   "description": "Bring your GitHub issues into Ajour's backlog, and the pull requests you wrote or were asked to review.",
-  "version": "0.22.0",
+  "version": "0.23.0",
   "pluginApiVersion": 4,
   "capabilities": ["connector", "codeHost"],
   "features": ["work-item-sync", "pull-requests", "process-profiles"],
@@ -17,7 +17,7 @@
   },
   "website": "https://github.com/les-cabochons/ajour-plugins/tree/main/plugins/github#readme",
   "status": "available",
-  "commit": "8e55ce14ea61f4b5eb996a0af55dcda1256c632e",
+  "commit": "06b800db31f0ae0b190123cd88b0cc325add11cd",
   "path": "plugins/github",
   "files": [
     {
@@ -27,12 +27,12 @@
     },
     {
       "path": "package.json",
-      "sha256": "7a3a3e84492fc9eaeed29ff3c034b80f346789ec1f50954e474dda59abfe4119",
+      "sha256": "8a88745c20cf70925c3f75c28e784b6e382e47d93486a1d9fbbe9ed2f18ae694",
       "size": 1205
     },
     {
       "path": "plugin.json",
-      "sha256": "0e5b52c7c3975cbc01795e887aa0329d64e06ba8f9063433f27df2986dde4379",
+      "sha256": "b76c3a14338c56898b27c064dbfe042bd502e69f202889dede1bc4a229ef96c8",
       "size": 11047
     },
     {
@@ -52,8 +52,8 @@
     },
     {
       "path": "src/contract.ts",
-      "sha256": "acc6b7757bd5b1cfe914af4d22c822f26dba7a9fb4c3ffa84db5a417c66c99cb",
-      "size": 20018
+      "sha256": "a4aeeade2dc55b78e3172322933765f8666734606c0d97f9b3f1621ffbe224cd",
+      "size": 20702
     },
     {
       "path": "src/description-source.ts",
@@ -72,8 +72,8 @@
     },
     {
       "path": "src/issues.ts",
-      "sha256": "d7a883eba2c3b42cc8d30996d102be2794748cc8185e670630ae0df4fe88dd38",
-      "size": 10119
+      "sha256": "503a5c688ad3fc8bba2d4a76d95d5d498670b523e6ac25ceb9ed1f8448359e84",
+      "size": 19186
     },
     {
       "path": "src/plugin.ts",

@@ -28,7 +28,7 @@ import gitHubProfilesManifest from "./fixtures/ajour-plugins-github-process-prof
 import gitHubCommentsEntry from "./fixtures/ajour-plugins-github-comments-entry.json";
 import gitHubCommentsManifest from "./fixtures/ajour-plugins-github-comments-plugin.json";
 // The GitHub and Azure DevOps entries built from ajour-plugins commit
-// 8e55ce1 (GitHub 0.22.0, Azure DevOps 2.20.0, item activity, ajour#1086)
+// 06b800d (GitHub 0.23.0, Azure DevOps 2.20.0, item activity, ajour#1086)
 // by its own `buildSource`, and that commit's plugin.json files.
 import gitHubActivityEntry from "./fixtures/ajour-plugins-github-activity-entry.json";
 import gitHubActivityManifest from "./fixtures/ajour-plugins-github-activity-plugin.json";
@@ -282,7 +282,7 @@ describe("ajour.json", () => {
       );
       expect(parsed.skippedPluginIds).toEqual([]);
       expect(parsed.plugins).toEqual([
-        expect.objectContaining({ id: "github", version: "0.22.0" }),
+        expect.objectContaining({ id: "github", version: "0.23.0" }),
         expect.objectContaining({ id: "azure_devops", version: "2.20.0" }),
       ]);
     }
