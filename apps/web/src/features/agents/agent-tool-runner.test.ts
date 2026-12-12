@@ -4461,6 +4461,67 @@ describe("tracker references in work item tools (#1068)", () => {
     });
   });
 
+  it("tells an old caller that sends workItemId to send item instead", async () => {
+    const { call, idOf } = await setupTrackers();
+
+    const result = await call("get_work_item", {
+      workItemId: idOf("Board item"),
+    });
+
+    expect(syncBacklogConnection).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("replace `workItemId` with `item`"),
+    });
+  });
+
+  it("finds an item it refreshed by a URL without its project, by the same organization and id", async () => {
+    const { call, localStore } = await setupTrackers();
+    sourceReturns(adoItem(4200, "Linked without project"));
+
+    const result = await call("get_work_item", {
+      item: "https://contoso.visualstudio.com/_workitems/edit/4200",
+    });
+
+    expect(syncBacklogConnection).toHaveBeenCalledWith(
+      "azure_devops",
+      "ado-1",
+      { refresh: true, sourceId: `${ADO_URL}/4200`, externalId: "4200" },
+      { byAgent: true },
+    );
+    const refreshed = localStore
+      .snapshot()
+      .workItems.find((item) => item.title === "Linked without project")!;
+    expect(result).toMatchObject({
+      ok: true,
+      output: { workItemId: refreshed._id },
+    });
+  });
+
+  it("asks for the connection when another organization could hold the number, though only one has it synced", async () => {
+    const { call, localStore } = await setupTrackers();
+    localStore.importSyncedWorkItems([
+      {
+        ...adoItem(77, "Fabrikam item"),
+        connectionId: "ado-fabrikam",
+        connectionLabel: "Fabrikam",
+        sourceId: "https://dev.azure.com/fabrikam/Ops/_workitems/edit/77",
+        sourceUrl: "https://dev.azure.com/fabrikam/Ops/_workitems/edit/77",
+      },
+    ]);
+
+    const result = await call("snooze_work_item", {
+      item: "AB#4123",
+      until: "2099-01-01T09:00:00Z",
+    });
+
+    expect(syncBacklogConnection).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/several connections \(.*Fabrikam.*\)/),
+    });
+  });
+
   it("refuses an unknown id without a refresh", async () => {
     const { call } = await setupTrackers();
 

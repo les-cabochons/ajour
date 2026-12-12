@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { LocalWorkItem } from "@/domain/local-state";
-import { resolveItemReference } from "@/domain/agents/item-references";
+import {
+  resolveItemReference,
+  type KnownConnection,
+} from "@/domain/agents/item-references";
 
 function synced(
-  _id: string,
   values: Pick<
     LocalWorkItem,
     "source" | "sourceConnectionId" | "sourceExternalId" | "sourceUrl"
@@ -11,100 +13,519 @@ function synced(
     Partial<LocalWorkItem>,
 ): LocalWorkItem {
   return {
-    _id,
-    title: _id,
+    _id: `${values.sourceConnectionId}:${values.sourceExternalId}`,
+    title: values.sourceExternalId,
     status: "active",
     sourceId: values.sourceUrl,
-    sourceConnectionLabel: values.sourceConnectionId,
     ...values,
   } as LocalWorkItem;
 }
 
-const github = (id: string, repository: string, number: number) =>
-  synced(id, {
-    source: "github",
-    sourceConnectionId: "gh",
-    sourceExternalId: `${repository}#${number}`,
-    sourceUrl: `https://github.com/${repository}/issues/${number}`,
+const azure = (
+  connectionId: string,
+  label: string,
+  organizationUrl: string,
+  project: string,
+  number: number,
+) =>
+  synced({
+    source: "azure_devops",
+    sourceConnectionId: connectionId,
+    sourceConnectionLabel: label,
+    sourceExternalId: String(number),
+    sourceUrl: `${organizationUrl}/${project}/_workitems/edit/${number}`,
   });
 
+const github = (
+  connectionId: string,
+  label: string,
+  host: string,
+  repository: string,
+  number: number,
+) =>
+  synced({
+    source: "github",
+    sourceConnectionId: connectionId,
+    sourceConnectionLabel: label,
+    sourceExternalId: `${repository}#${number}`,
+    sourceUrl: `https://${host}/${repository}/issues/${number}`,
+  });
+
+const jira = (key: string, sourceId: string) =>
+  synced({
+    source: "jira",
+    sourceConnectionId: "jira",
+    sourceConnectionLabel: "Jira",
+    sourceExternalId: key,
+    sourceUrl: `https://acme.atlassian.net/browse/${key}`,
+    sourceId,
+  });
+
+const CONTOSO = "https://dev.azure.com/contoso";
+const TFS = "https://tfs.example.com/tfs/DefaultCollection";
+
+/** The connections each case runs against, by name. */
+const worlds = {
+  /** One Azure DevOps organization, one GitHub host with one repository, one Jira site. */
+  one: [
+    azure("contoso", "Contoso boards", CONTOSO, "Mercury", 4123),
+    github("gh", "GitHub", "github.com", "acme/api", 12),
+    github("gh", "GitHub", "github.com", "acme/api", 7),
+    jira("PAY-12", "10023"),
+  ],
+  /** Two Azure DevOps organizations: Contoso has 4123 synced, Fabrikam 77. */
+  twoOrganizations: [
+    azure("contoso", "Contoso boards", CONTOSO, "Mercury", 4123),
+    azure("fabrikam", "Fabrikam", "https://dev.azure.com/fabrikam", "Ops", 77),
+  ],
+  /** Public GitHub and GitHub Enterprise Server. */
+  twoHosts: [
+    github("gh", "GitHub", "github.com", "acme/api", 12),
+    github("ghes", "GHES", "ghe.example.com", "corp/x", 5),
+  ],
+  /** One GitHub connection with issue 12 in two repositories. */
+  twoRepositories: [
+    github("gh", "GitHub", "github.com", "acme/api", 12),
+    github("gh", "GitHub", "github.com", "acme/web", 12),
+  ],
+  /** Azure DevOps Server on premises. */
+  onPremises: [azure("tfs", "Factory TFS", TFS, "Plant", 900)],
+} satisfies Record<string, LocalWorkItem[]>;
+
+type Expected =
+  | { found: string }
+  | {
+      refresh: { connectionId: string; sourceId: string; externalId?: string };
+    }
+  | { refused: RegExp };
+
+interface Case {
+  world: keyof typeof worlds;
+  item: string;
+  connection?: string;
+  known?: KnownConnection[];
+  expected: Expected;
+}
+
+const refresh = (
+  connectionId: string,
+  sourceId: string,
+  externalId?: string,
+): Expected => ({
+  refresh: { connectionId, sourceId, ...(externalId ? { externalId } : {}) },
+});
+
+const cases: Record<string, Case> = {
+  // Ajour's id
+  "Ajour's id": {
+    world: "one",
+    item: "contoso:4123",
+    expected: { found: "contoso:4123" },
+  },
+
+  // AB#
+  "AB# of a synced item": {
+    world: "one",
+    item: "AB#4123",
+    expected: { found: "contoso:4123" },
+  },
+  "ab# in lower case": {
+    world: "one",
+    item: "ab#4123",
+    expected: { found: "contoso:4123" },
+  },
+  "AB# of an unsynced item refreshes at a sibling's address": {
+    world: "one",
+    item: "AB#4200",
+    expected: refresh(
+      "contoso",
+      `${CONTOSO}/Mercury/_workitems/edit/4200`,
+      "4200",
+    ),
+  },
+  "AB# that two organizations could hold, though only one has it synced": {
+    world: "twoOrganizations",
+    item: "AB#4123",
+    expected: { refused: /several connections \(Contoso boards, Fabrikam\)/ },
+  },
+  "AB# that two organizations could hold, synced on neither": {
+    world: "twoOrganizations",
+    item: "AB#4200",
+    expected: { refused: /Pass `connection`/ },
+  },
+  "AB# with the organization's connection": {
+    world: "twoOrganizations",
+    item: "AB#77",
+    connection: "fabrikam",
+    expected: { found: "fabrikam:77" },
+  },
+  "AB# with a known connection that has synced nothing yet": {
+    world: "one",
+    item: "AB#4123",
+    known: [
+      { pluginId: "azure_devops", connectionId: "new", label: "New boards" },
+    ],
+    expected: { refused: /several connections \(New boards, Contoso boards\)/ },
+  },
+  "AB# beside a connection of a plugin with no synced item": {
+    world: "one",
+    item: "AB#4123",
+    known: [{ pluginId: "deck-only", connectionId: "d", label: "Deck only" }],
+    expected: { found: "contoso:4123" },
+  },
+
+  // A number alone
+  "a number alone, with one organization": {
+    world: "one",
+    item: "4123",
+    expected: { found: "contoso:4123" },
+  },
+  "#number with the connection's name": {
+    world: "one",
+    item: "#4123",
+    connection: "contoso boards",
+    expected: { found: "contoso:4123" },
+  },
+  "a number alone where no connection numbers its items alone": {
+    world: "twoHosts",
+    item: "12",
+    expected: { refused: /owner\/repo#12/ },
+  },
+  "a number with a GitHub connection holding one repository": {
+    world: "one",
+    item: "12",
+    connection: "GitHub",
+    expected: { found: "gh:acme/api#12" },
+  },
+  "an unsynced number with a GitHub connection holding one repository": {
+    world: "one",
+    item: "40",
+    connection: "gh",
+    expected: refresh(
+      "gh",
+      "https://github.com/acme/api/issues/40",
+      "acme/api#40",
+    ),
+  },
+  "a number with a GitHub connection where two repositories have it": {
+    world: "twoRepositories",
+    item: "12",
+    connection: "GitHub",
+    expected: { refused: /acme\/api#12, acme\/web#12/ },
+  },
+  "an unsynced number with a GitHub connection holding two repositories": {
+    world: "twoRepositories",
+    item: "40",
+    connection: "GitHub",
+    expected: { refused: /several repositories or projects/ },
+  },
+  "a number with a Jira connection": {
+    world: "one",
+    item: "12",
+    connection: "Jira",
+    expected: { found: "jira:PAY-12" },
+  },
+  "a connection Ajour doesn't know": {
+    world: "one",
+    item: "4123",
+    connection: "Nowhere",
+    expected: { refused: /no connection named Nowhere/ },
+  },
+
+  // owner/repo#n
+  "owner/repo#n of a synced issue": {
+    world: "one",
+    item: "acme/api#12",
+    expected: { found: "gh:acme/api#12" },
+  },
+  "owner/repo#n in another case": {
+    world: "one",
+    item: "Acme/API#12",
+    expected: { found: "gh:acme/api#12" },
+  },
+  "owner/repo#n of an unsynced issue": {
+    world: "one",
+    item: "acme/api#99",
+    expected: refresh(
+      "gh",
+      "https://github.com/acme/api/issues/99",
+      "acme/api#99",
+    ),
+  },
+  "owner/repo#n that public GitHub and GHES could hold": {
+    world: "twoHosts",
+    item: "acme/api#12",
+    expected: { refused: /several connections \(GitHub, GHES\)/ },
+  },
+  "owner/repo#n with the GHES connection": {
+    world: "twoHosts",
+    item: "acme/api#12",
+    connection: "GHES",
+    expected: refresh(
+      "ghes",
+      "https://ghe.example.com/acme/api/issues/12",
+      "acme/api#12",
+    ),
+  },
+  "owner/repo#n with a connection whose items are numbers": {
+    world: "one",
+    item: "acme/api#12",
+    connection: "Contoso boards",
+    expected: { refused: /Contoso boards names its items like 4123/ },
+  },
+  "owner/repo#n with dot segments": {
+    world: "one",
+    item: "acme/..#3",
+    expected: { refused: /No backlog item has the id or reference/ },
+  },
+
+  // PROJ-n
+  "PROJ-n of a synced issue": {
+    world: "one",
+    item: "PAY-12",
+    expected: { found: "jira:PAY-12" },
+  },
+  "PROJ-n in lower case": {
+    world: "one",
+    item: "pay-12",
+    expected: { found: "jira:PAY-12" },
+  },
+  "PROJ-n of an unsynced issue, where source ids aren't addresses": {
+    world: "one",
+    item: "PAY-99",
+    expected: refresh("jira", "PAY-99", "PAY-99"),
+  },
+
+  // Azure DevOps on dev.azure.com
+  "a dev.azure.com URL of a synced item": {
+    world: "one",
+    item: `${CONTOSO}/Mercury/_workitems/edit/4123`,
+    expected: { found: "contoso:4123" },
+  },
+  "a dev.azure.com URL without its project": {
+    world: "one",
+    item: `${CONTOSO}/_workitems/edit/4123`,
+    expected: { found: "contoso:4123" },
+  },
+  "a dev.azure.com URL in another project of the organization": {
+    world: "one",
+    item: `${CONTOSO}/Venus/_workitems/edit/4123`,
+    expected: { found: "contoso:4123" },
+  },
+  "an unsynced dev.azure.com URL without its project, with a query": {
+    world: "one",
+    item: `${CONTOSO}/_workitems/edit/4200/?fullScreen=true#comments`,
+    expected: refresh(
+      "contoso",
+      `${CONTOSO}/Mercury/_workitems/edit/4200`,
+      "4200",
+    ),
+  },
+  "a dev.azure.com URL in an organization no connection syncs": {
+    world: "one",
+    item: "https://dev.azure.com/fabrikam/_workitems/edit/4123",
+    expected: { refused: /fabrikam/ },
+  },
+  "a dev.azure.com URL of the other organization": {
+    world: "twoOrganizations",
+    item: "https://dev.azure.com/fabrikam/Ops/_workitems/edit/4123",
+    expected: refresh(
+      "fabrikam",
+      "https://dev.azure.com/fabrikam/Ops/_workitems/edit/4123",
+      "4123",
+    ),
+  },
+  "a dev.azure.com URL with a connection in another organization": {
+    world: "twoOrganizations",
+    item: `${CONTOSO}/_workitems/edit/77`,
+    connection: "Fabrikam",
+    expected: { refused: /another Azure DevOps organization/ },
+  },
+  "an Azure DevOps API address": {
+    world: "one",
+    item: `${CONTOSO}/Mercury/_apis/wit/workItems/4123`,
+    expected: { refused: /isn't a backlog item's address/ },
+  },
+
+  // Azure DevOps on visualstudio.com
+  "a visualstudio.com URL of an item stored at dev.azure.com": {
+    world: "one",
+    item: "https://contoso.visualstudio.com/Mercury/_workitems/edit/4123",
+    expected: { found: "contoso:4123" },
+  },
+  "a visualstudio.com URL with DefaultCollection, in another case": {
+    world: "one",
+    item: "https://Contoso.VisualStudio.com/DefaultCollection/Mercury/_workitems/edit/4123",
+    expected: { found: "contoso:4123" },
+  },
+  "an unsynced visualstudio.com URL without its project": {
+    world: "one",
+    item: "https://contoso.visualstudio.com/_workitems/edit/4200",
+    expected: refresh(
+      "contoso",
+      `${CONTOSO}/Mercury/_workitems/edit/4200`,
+      "4200",
+    ),
+  },
+
+  // Azure DevOps Server on premises
+  "an on-premises URL of a synced item": {
+    world: "onPremises",
+    item: `${TFS}/Plant/_workitems/edit/900`,
+    expected: { found: "tfs:900" },
+  },
+  "an on-premises URL without its project": {
+    world: "onPremises",
+    item: `${TFS}/_workitems/edit/900`,
+    expected: { found: "tfs:900" },
+  },
+  "an unsynced on-premises URL in another project of the collection": {
+    world: "onPremises",
+    item: `${TFS}/Other/_workitems/edit/901`,
+    expected: refresh("tfs", `${TFS}/Plant/_workitems/edit/901`, "901"),
+  },
+  "an on-premises URL in another collection": {
+    world: "onPremises",
+    item: "https://tfs.example.com/tfs/OtherCollection/_workitems/edit/900",
+    expected: { refused: /othercollection/i },
+  },
+
+  // GitHub
+  "a GitHub issue URL of a synced issue": {
+    world: "one",
+    item: "https://github.com/acme/api/issues/12",
+    expected: { found: "gh:acme/api#12" },
+  },
+  "a GitHub issue URL of an unsynced issue": {
+    world: "one",
+    item: "https://github.com/acme/api/issues/40",
+    expected: refresh(
+      "gh",
+      "https://github.com/acme/api/issues/40",
+      "acme/api#40",
+    ),
+  },
+  "a GitHub pull request URL": {
+    world: "one",
+    item: "https://github.com/acme/api/pull/12",
+    expected: { refused: /pull request/ },
+  },
+  "a GitHub pull request's files URL": {
+    world: "one",
+    item: "https://github.com/acme/api/pull/12/files",
+    expected: { refused: /pull request/ },
+  },
+  "a GitHub discussion URL": {
+    world: "one",
+    item: "https://github.com/acme/api/discussions/12",
+    expected: {
+      refused:
+        /isn't a backlog item's address on GitHub, such as https:\/\/github\.com\/acme\/api\/issues\/12/,
+    },
+  },
+  "a GHES issue URL of a synced issue": {
+    world: "twoHosts",
+    item: "https://ghe.example.com/corp/x/issues/5",
+    expected: { found: "ghes:corp/x#5" },
+  },
+  "a GHES issue URL of an unsynced issue": {
+    world: "twoHosts",
+    item: "https://ghe.example.com/corp/x/issues/6",
+    expected: refresh(
+      "ghes",
+      "https://ghe.example.com/corp/x/issues/6",
+      "corp/x#6",
+    ),
+  },
+
+  // Jira
+  "a Jira URL of a synced issue": {
+    world: "one",
+    item: "https://acme.atlassian.net/browse/PAY-12",
+    expected: { found: "jira:PAY-12" },
+  },
+  "a Jira URL of an unsynced issue, where source ids aren't addresses": {
+    world: "one",
+    item: "https://acme.atlassian.net/browse/PAY-99",
+    expected: refresh(
+      "jira",
+      "https://acme.atlassian.net/browse/PAY-99",
+      "PAY-99",
+    ),
+  },
+
+  // Junk
+  "text that is no reference": {
+    world: "one",
+    item: "not-an-item",
+    expected: { refused: /No backlog item has the id or reference/ },
+  },
+  "a malformed URL": {
+    world: "one",
+    item: "http://%zz",
+    expected: { refused: /No backlog item has the id or reference/ },
+  },
+  "a URL on a host no connection syncs": {
+    world: "one",
+    item: "https://unknown.example.com/acme/api/issues/9",
+    expected: { refused: /unknown\.example\.com/ },
+  },
+};
+
 describe("an agent's item reference", () => {
+  it.each(Object.entries(cases))("%s", (_, testCase) => {
+    const result = resolveItemReference(
+      worlds[testCase.world],
+      {
+        item: testCase.item,
+        ...(testCase.connection ? { connection: testCase.connection } : {}),
+      },
+      testCase.known,
+    );
+
+    const { expected } = testCase;
+    if ("found" in expected)
+      expect(result).toMatchObject({
+        kind: "found",
+        item: { _id: expected.found },
+      });
+    else if ("refresh" in expected)
+      expect(result).toEqual({
+        kind: "refresh",
+        refresh: {
+          pluginId: expect.any(String),
+          label: expect.any(String),
+          ...expected.refresh,
+        },
+      });
+    else
+      expect(result).toEqual({
+        kind: "refused",
+        reason: expect.stringMatching(expected.refused),
+      });
+  });
+
   it("prefers Ajour's id to a reference with the same text", () => {
     const items = [
-      github("12", "acme/api", 3),
-      synced("other", {
-        source: "azure_devops",
-        sourceConnectionId: "ado",
-        sourceExternalId: "12",
-        sourceUrl: "https://dev.azure.com/o/p/_workitems/edit/12",
-      }),
+      { ...github("gh", "GitHub", "github.com", "acme/api", 3), _id: "12" },
+      azure("contoso", "Contoso boards", CONTOSO, "Mercury", 12),
     ];
 
     expect(resolveItemReference(items, { item: "12" })).toMatchObject({
       kind: "found",
-      item: { _id: "12" },
+      item: { _id: "12", sourceConnectionId: "gh" },
     });
   });
 
-  it("guesses an unknown issue's address from its repository's issues, encoding its parts", () => {
-    const items = [github("a", "acme/api", 7), github("b", "acme/web", 1)];
-
-    expect(resolveItemReference(items, { item: "acme/web#40" })).toEqual({
-      kind: "refresh",
-      refresh: {
-        pluginId: "github",
-        connectionId: "gh",
-        label: "gh",
-        sourceId: "https://github.com/acme/web/issues/40",
-        externalId: "acme/web#40",
-      },
-    });
-  });
-
-  it("falls back to the reference itself when no item's source id is an address", () => {
+  it("asks which connection when two on the same host hold items as close to it", () => {
     const items = [
-      synced("a", {
-        source: "jira",
-        sourceConnectionId: "jira",
-        sourceExternalId: "PAY-12",
-        sourceUrl: "https://acme.atlassian.net/browse/PAY-12",
-        sourceId: "10023",
-      }),
-    ];
-
-    expect(resolveItemReference(items, { item: "PAY-13" })).toMatchObject({
-      kind: "refresh",
-      refresh: { sourceId: "PAY-13", externalId: "PAY-13" },
-    });
-  });
-
-  it("reads no reference out of a URL on another host", () => {
-    const items = [github("a", "acme/api", 7)];
-
-    expect(
-      resolveItemReference(items, {
-        item: "https://github.example.com/acme/api/issues/9",
-      }),
-    ).toMatchObject({ kind: "refused" });
-  });
-
-  it("asks which connection when two hold items as close to the reference", () => {
-    const items = [
-      github("a", "acme/api", 7),
-      { ...github("b", "acme/api", 8), sourceConnectionId: "gh-2" },
+      github("gh", "GitHub", "github.com", "acme/api", 7),
+      github("gh-2", "Work GitHub", "github.com", "acme/api", 8),
     ];
 
     expect(resolveItemReference(items, { item: "acme/api#9" })).toEqual({
       kind: "refused",
       reason: expect.stringMatching(/several connections could hold it/),
     });
-  });
-
-  it("refuses text that is neither an id nor a reference", () => {
-    expect(
-      resolveItemReference([github("a", "acme/api", 7)], {
-        item: "http://%zz",
-      }),
-    ).toMatchObject({ kind: "refused" });
   });
 });

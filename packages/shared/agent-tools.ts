@@ -260,7 +260,11 @@ export const agentProjectSchema = z.object({
  */
 export const workItemReferenceShape = {
   item: z
-    .string()
+    // Callers from before #1068 sent `workItemId`, which the schema strips.
+    .string({
+      required_error:
+        "Required. Name the backlog item with `item`: replace `workItemId` with `item`.",
+    })
     .trim()
     .min(1)
     .max(2_000)

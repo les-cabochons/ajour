@@ -3,6 +3,7 @@ import {
   workItemReferenceShape,
   writeToolInputSchemas,
 } from "@ajour/shared/agent-tools";
+import { pluginHasBacklog } from "@ajour/shared";
 import { z } from "zod";
 import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
 import {
@@ -26,14 +27,16 @@ const referenceInputSchema = z.object(workItemReferenceShape).passthrough();
 const errorText = (error: unknown) =>
   error instanceof Error && error.message ? error.message : "Unknown error";
 
-/** The connections the window knows, so one with no synced item can be named. */
+/** The backlog connections the window knows, so one with no synced item can be named. */
 function knownConnections(): KnownConnection[] {
   return (getCachedPluginsOverview()?.connectionGroups ?? []).flatMap((group) =>
-    group.connections.map((connection) => ({
-      pluginId: group.plugin.id,
-      connectionId: connection.id,
-      label: connection.label,
-    })),
+    (pluginHasBacklog(group.plugin) ? group.connections : []).map(
+      (connection) => ({
+        pluginId: group.plugin.id,
+        connectionId: connection.id,
+        label: connection.label,
+      }),
+    ),
   );
 }
 

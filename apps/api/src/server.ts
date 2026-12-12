@@ -5830,18 +5830,35 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         // Older plugins can ignore the optional scope. The host still applies
         // only the requested item and never treats an absent item as fresh.
         if (payload.sourceId) {
-          const externalId = payload.externalId?.toLowerCase();
-          fetched.items = fetched.items.filter(
+          const inConnection = fetched.items.filter(
             (item) =>
-              (item.sourceId === payload.sourceId ||
-                (externalId !== undefined &&
-                  item.externalId.toLowerCase() === externalId)) &&
-              item.source === pluginId &&
-              item.connectionId === connectionId,
+              item.source === pluginId && item.connectionId === connectionId,
           );
+          // The item the source id names. Only when none has it, the one item
+          // whose external id matches, since a source id an agent's reference
+          // gave is a guess. Never a second item, nor one of two that share
+          // the external id.
+          const bySourceId = inConnection.filter(
+            (item) => item.sourceId === payload.sourceId,
+          );
+          const externalId = payload.externalId?.toLowerCase();
+          const byExternalId =
+            externalId === undefined
+              ? []
+              : inConnection.filter(
+                  (item) => item.externalId.toLowerCase() === externalId,
+                );
+          fetched.items =
+            bySourceId.length > 0
+              ? bySourceId
+              : byExternalId.length === 1
+                ? byExternalId
+                : [];
           if (!fetched.items.length)
             throw new Error(
-              "The source did not return this item. It may be unavailable or require a plugin update.",
+              byExternalId.length > 1
+                ? "The source returned several items with this id."
+                : "The source did not return this item. It may be unavailable or require a plugin update.",
             );
           const localIds = new Set(
             workItems.map((item) => item.localWorkItemId),

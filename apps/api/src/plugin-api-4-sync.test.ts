@@ -661,6 +661,8 @@ export async function syncConnection(connection, workItems) {
       externalId: "ENG-9",
     });
     const unscoped = await refresh({ externalId: "ENG-2" });
+    // A source id that names an item wins: the external id never adds a second one.
+    const named = await refresh({ sourceId: "10001", externalId: "ENG-2" });
 
     expect(found.status).toBe(200);
     expect(found.body).toMatchObject({
@@ -669,6 +671,10 @@ export async function syncConnection(connection, workItems) {
     expect((found.body as { items: unknown[] }).items).toHaveLength(1);
     expect(missing.status).toBe(502);
     expect(unscoped.status).toBe(400);
+    expect(named.status).toBe(200);
+    expect((named.body as { items: unknown[] }).items).toEqual([
+      expect.objectContaining({ sourceId: "10001", externalId: "ENG-1" }),
+    ]);
   });
 
   it("records backlog freshness separately from other capabilities and retains it on failure", async () => {
