@@ -7,6 +7,7 @@ import {
   chatReplyStarted,
   chatTitle,
   failChatReply,
+  markApproval,
   markReceiptUndo,
   newChat,
   sendChatMessage,
@@ -277,5 +278,72 @@ describe("a task chat (#1015)", () => {
       task: { runId: "run-1" },
       entries: [{ from: "ajour" }, { reply: { kind: "done" } }],
     });
+  });
+});
+
+describe("an Ask chat's cards (#1040)", () => {
+  const approval = {
+    id: "a1",
+    tool: "stop_timer",
+    input: {},
+    expiresAt: 50_000,
+  };
+  const asked = () =>
+    applyChatTurnEvent(
+      started(),
+      { type: "approval", ...ids, approval },
+      12,
+      () => "Stop the running timer?",
+    );
+  const card = (chat: TimesheetChat) =>
+    chat.entries.find((entry) => entry.kind === "approval");
+
+  it("shows each held write once, before its reply, waiting", () => {
+    const chat = applyChatTurnEvent(
+      asked(),
+      { type: "approval", ...ids, approval },
+      13,
+    );
+    expect(chat.entries.map((entry) => entry.kind)).toEqual([
+      "message",
+      "approval",
+      "reply",
+    ]);
+    expect(card(chat)).toEqual({
+      kind: "approval",
+      at: 12,
+      turnId: "t1",
+      approval,
+      question: "Stop the running timer?",
+      state: "waiting",
+    });
+  });
+
+  it("answers, then settles as the local API says", () => {
+    let chat = markApproval(asked(), "a1", "answering");
+    expect(card(chat)).toMatchObject({ state: "answering" });
+    chat = applyChatTurnEvent(
+      chat,
+      { type: "approval-settled", ...ids, id: "a1", outcome: "allowed" },
+      14,
+    );
+    expect(card(chat)).toMatchObject({ state: "allowed" });
+    // A settled card takes no other answer.
+    expect(markApproval(chat, "a1", "waiting")).toBe(chat);
+  });
+
+  it("withdraws a card still waiting when its turn ends, or when stored", () => {
+    const ended = applyChatTurnEvent(
+      asked(),
+      { type: "ended", ...ids, outcome: "cancelled" },
+      14,
+    );
+    expect(card(ended)).toMatchObject({ state: "withdrawn" });
+    expect(card(chatForStorage(asked(), 10))).toMatchObject({
+      state: "withdrawn",
+    });
+    expect(
+      card(chatForStorage(markApproval(asked(), "a1", "answering"), 10)),
+    ).toMatchObject({ state: "withdrawn" });
   });
 });

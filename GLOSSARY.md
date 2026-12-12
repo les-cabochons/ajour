@@ -544,7 +544,7 @@ One chat in the agent panel where the user talks to their agent about their time
 _Avoid_: Assistant, copilot, Deck chat (that is a pull request's)
 
 **Permission mode**:
-What a timesheet chat's agent may do with Ajour's own tools: Read only, Ask, or Full access. It belongs to the chat, set from the composer's picker, and a new chat takes the default from Settings › Agents. Ajour's MCP server applies it to the chat's calls; an outside client uses its own mode instead. See ADR 0041.
+What a timesheet chat's agent may do with Ajour's own tools: Read only, Ask, or Full access. It belongs to the chat, set from the composer's picker, and a new chat takes the default from Settings › Agents. Ajour's MCP server applies it to the chat's calls: in Ask, each write waits for an Ask card in the chat, which the user allows or denies. An outside client uses its own mode instead. See ADR 0041.
 _Avoid_: Approval mode, sandbox, trust level
 
 **Task chat**:

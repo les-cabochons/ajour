@@ -18,5 +18,6 @@ Every write a chat makes has Undo, and a task it starts has Stop, so a chat coul
 
 ## Consequences
 
-- `agent_tool.call` refuses a Read only chat's write as `chat_read_only`.
+- `agent_tool.call` refuses a Read only chat's write as `chat_read_only`, and an Ask chat's as `user_denied`, `approval_expired` or `chat_turn_ended` (withdrawn by Stop).
+- **Ask holds the call in the local API** (`ToolApprovals`), before the window claims it or the runner starts a task. The card is an `approval` event of the call's turn on the window's event stream, and `approval-settled` says how it ended; the answer is `POST /api/agent-turns/:turnId/approvals/:approvalId` (`agent_turn.approval`). A call waits at most as long as `wait_for_answer`, so it ends inside every CLI's tool timeout, and an Allow re-checks that the chat's turn is still the one that asked.
 - `AgentRun.permission` says the mode a task chat started in, which the window keeps on the chat.

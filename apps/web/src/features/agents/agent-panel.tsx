@@ -39,6 +39,7 @@ import { refreshAgentRunner, useAgentRunner } from "@/lib/agent-runner";
 import { localStore } from "@/lib/local-store";
 import {
   HOME_DRAFT,
+  answerTimesheetApproval,
   attachTimesheetImages,
   composerPermission,
   editTimesheetDraft,
@@ -350,6 +351,9 @@ function PanelContent({
                 text,
                 context: { weekOf, today: todayIsoDate() },
               })
+            }
+            onApproval={(turnId, id, answer) =>
+              answerTimesheetApproval(chat.id, turnId, id, answer)
             }
             onUndo={(actionId, token, kind) =>
               undoReceipt(chat.id, actionId, token, kind)

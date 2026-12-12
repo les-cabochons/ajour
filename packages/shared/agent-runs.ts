@@ -457,6 +457,34 @@ export const agentTurnActionSchema = z.object({
 export type AgentTurnAction = z.infer<typeof agentTurnActionSchema>;
 
 /**
+ * A chat's call that waits for the user in Ask (#1040): the tool and its
+ * input, which the window turns into the card's question, and when it
+ * stops waiting.
+ */
+export const toolApprovalSchema = z.object({
+  id: z.string().min(1),
+  tool: z.string().min(1),
+  input: z.record(z.string(), z.unknown()),
+  /** Epoch ms after which the call is refused as unanswered. */
+  expiresAt: z.number(),
+});
+export type ToolApproval = z.infer<typeof toolApprovalSchema>;
+
+/** How a held call ended: the user's answer, the wait running out, or Stop. */
+export const toolApprovalOutcomeSchema = z.enum([
+  "allowed",
+  "denied",
+  "expired",
+  "withdrawn",
+]);
+export type ToolApprovalOutcome = z.infer<typeof toolApprovalOutcomeSchema>;
+
+/** The card's answer to a held call (#1040). */
+export const toolApprovalAnswerSchema = z.object({
+  answer: z.enum(["allow", "deny"]),
+});
+
+/**
  * The `agent-turn` events on the window's event stream, in order for each
  * turn: `waiting` (only when it waits), `started`, any number of `text` and
  * `action`, then one `ended`. `text` carries the next piece of the answer,
@@ -488,6 +516,20 @@ export const agentTurnEventSchema = z.discriminatedUnion("type", [
     turnId: z.string(),
     conversationId: z.string(),
     action: agentTurnActionSchema,
+  }),
+  /** A chat's call in Ask waits for the user's Allow or Deny (#1040). */
+  z.object({
+    type: z.literal("approval"),
+    turnId: z.string(),
+    conversationId: z.string(),
+    approval: toolApprovalSchema,
+  }),
+  z.object({
+    type: z.literal("approval-settled"),
+    turnId: z.string(),
+    conversationId: z.string(),
+    id: z.string(),
+    outcome: toolApprovalOutcomeSchema,
   }),
   z.object({
     type: z.literal("ended"),

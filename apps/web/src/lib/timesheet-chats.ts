@@ -6,6 +6,8 @@ import {
   agentTurnBlockerSchema,
   chatIdSchema,
   chatPermissionSchema,
+  toolApprovalOutcomeSchema,
+  toolApprovalSchema,
   type AgentRunStarted,
   type ChatPermission,
   type AgentTaskStatus,
@@ -13,6 +15,7 @@ import {
   type ScheduledStart,
   type TimesheetChatContext,
   type TimesheetChatImage,
+  type ToolApproval,
 } from "@ajour/shared/agent-runs";
 import {
   admitImages,
@@ -27,6 +30,7 @@ import {
   chatReplyStarted,
   failChatReply,
   goingTurnId,
+  markApproval,
   markReceiptUndo,
   newChat,
   rememberTaskState,
@@ -41,11 +45,15 @@ import {
 import { watchAgentTurn, watchClosedConversations } from "@/lib/agent-turns";
 import {
   appApiErrorStatus,
+  answerToolApproval,
   cancelAgentTurn,
   startAgentRun,
   startTimesheetChat,
 } from "@/lib/app-api";
-import { defaultChatPermission } from "@/lib/agent-runner";
+import { agentTasksOffered, defaultChatPermission } from "@/lib/agent-runner";
+import { describeToolApproval } from "@/domain/agents/tool-approval";
+import { localStore } from "@/lib/local-store";
+import { todayIsoDate } from "@/lib/utils";
 import { formatShortLocalDate } from "@/domain/time/local-date";
 import { base64Blob, encodeChatImage } from "@/lib/chat-image-encode";
 
@@ -178,6 +186,15 @@ const storedChatSchema = z.object({
         undo: z
           .union([z.literal("undone"), z.object({ refused: z.string() })])
           .optional(),
+      }),
+      // Kept settled: a card still open is withdrawn when stored (#1040).
+      z.object({
+        kind: z.literal("approval"),
+        at: z.number(),
+        turnId: z.string(),
+        approval: toolApprovalSchema,
+        question: z.string(),
+        state: toolApprovalOutcomeSchema,
       }),
     ]),
   ),
@@ -340,7 +357,7 @@ function watch(chatId: string, turnId: string) {
     watchAgentTurn(turnId, (event) => {
       updateChat(
         chatId,
-        (chat) => applyChatTurnEvent(chat, event, Date.now()),
+        (chat) => applyChatTurnEvent(chat, event, Date.now(), describeForCard),
         // The text streams in many pieces: the chat is kept once it ends.
         { persist: event.type !== "text" },
       );
@@ -831,6 +848,39 @@ export function markTimesheetReceiptUndo(
   updateChat(chatId, (chat) => markReceiptUndo(chat, actionId, undo), {
     persist: undo !== "undoing",
   });
+}
+
+/** An Ask card's question, from what this window knows now (#1040). */
+function describeForCard(approval: ToolApproval) {
+  const { projects, timesheetEntries, workItems } = localStore.snapshot();
+  return describeToolApproval(approval, {
+    projects,
+    timesheetEntries,
+    workItems,
+    agentTasks: agentTasksOffered(),
+    year: Number(todayIsoDate().slice(0, 4)),
+  });
+}
+
+/**
+ * Sends the user's answer to an Ask card (#1040). The card shows it as
+ * sent until the local API settles it; an answer that didn't arrive leaves
+ * it waiting again, unless it settled meanwhile, as when it expired.
+ */
+export function answerTimesheetApproval(
+  chatId: string,
+  turnId: string,
+  approvalId: string,
+  answer: "allow" | "deny",
+) {
+  updateChat(chatId, (chat) => markApproval(chat, approvalId, "answering"), {
+    persist: false,
+  });
+  void answerToolApproval(turnId, approvalId, answer).catch(() =>
+    updateChat(chatId, (chat) => markApproval(chat, approvalId, "waiting"), {
+      persist: false,
+    }),
+  );
 }
 
 /** Forgets every chat and stops following their turns, so a test starts again. */

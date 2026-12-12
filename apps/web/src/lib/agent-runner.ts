@@ -63,6 +63,11 @@ export function defaultChatPermission(): ChatPermission {
     : "full";
 }
 
+/** The agent tasks Ajour offers, which an Ask card names (#1040). */
+export function agentTasksOffered() {
+  return current.kind === "ready" ? current.overview.tasks : [];
+}
+
 export function useAgentRunner(): AgentRunnerState {
   return useSyncExternalStore(subscribe, () => current);
 }

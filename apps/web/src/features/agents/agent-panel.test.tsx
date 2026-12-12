@@ -60,6 +60,7 @@ vi.mock("@/lib/app-api", async (importOriginal) => ({
   stopAgentRun: vi.fn(),
   markAgentsSeen: vi.fn(),
   undoScheduledTaskWrite: vi.fn(),
+  answerToolApproval: vi.fn(),
 }));
 
 vi.mock("@/lib/chat-image-encode", () => ({
@@ -607,6 +608,100 @@ it("starts a new chat in the mode Settings › Agents sets as the default (#1039
       expect.objectContaining({ permission: "read" }),
     ),
   );
+});
+
+/** A write an Ask chat's agent asked for, as the window hears of it. */
+function askFor(id: string, tool: string, input: Record<string, unknown>) {
+  send({
+    type: "approval",
+    ...ids,
+    approval: { id, tool, input, expiresAt: Date.now() + 50_000 },
+  });
+}
+
+it("asks before an Ask chat's write, and Allow sends the answer until the local API settles it (#1040)", async () => {
+  vi.mocked(api.answerToolApproval).mockResolvedValue({ answered: true });
+  const panel = await renderPanel();
+  await pickPermission(panel, "Ask");
+  type("Submit this week to Workday");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  await waitFor(() =>
+    expect(api.startTimesheetChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ permission: "ask" }),
+    ),
+  );
+  send({ type: "started", ...ids });
+  askFor("a1", "start_agent_task", {
+    pluginId: "workday",
+    taskId: "enter",
+  });
+
+  const card = within(panel).getByRole("group", {
+    name: "Start Enter in Workday for this week?",
+  });
+  const allow = within(card).getByRole("button", { name: "Allow" });
+  fireEvent.click(allow);
+  expect(api.answerToolApproval).toHaveBeenCalledWith(
+    ids.turnId,
+    "a1",
+    "allow",
+  );
+  await waitFor(() => expect(allow.hasAttribute("disabled")).toBe(true));
+  send({
+    type: "approval-settled",
+    ...ids,
+    id: "a1",
+    outcome: "allowed",
+  });
+  expect(within(card).queryByRole("button")).toBeNull();
+  expect(textOf(card)).toContain("Allowed");
+  send({ type: "ended", ...ids, outcome: "done" });
+  // A settled card is kept with the chat.
+  expect(
+    JSON.parse(window.localStorage.getItem(TIMESHEET_CHATS_STORAGE_KEY)!)[0]
+      .entries[1],
+  ).toMatchObject({ kind: "approval", state: "allowed" });
+});
+
+it("waits again when an answer doesn't arrive, and says a card ran out or was withdrawn (#1040)", async () => {
+  vi.mocked(api.answerToolApproval).mockRejectedValue(new Error("offline"));
+  const [entry] = twoEntries();
+  const panel = await renderPanel();
+  await pickPermission(panel, "Ask");
+  type("Delete Monday's standup");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  await waitFor(() => expect(api.startTimesheetChat).toHaveBeenCalled());
+  send({ type: "started", ...ids });
+  askFor("a2", "delete_entries", { entryIds: [entry] });
+
+  const card = within(panel).getByRole("group", {
+    name: "Delete the Atlas / Dev entry of Nov 23?",
+  });
+  fireEvent.click(within(card).getByRole("button", { name: "Deny" }));
+  expect(api.answerToolApproval).toHaveBeenCalledWith(ids.turnId, "a2", "deny");
+  // The answer didn't arrive: the card takes one again.
+  await waitFor(() =>
+    expect(
+      within(card)
+        .getByRole("button", { name: "Deny" })
+        .hasAttribute("disabled"),
+    ).toBe(false),
+  );
+  send({
+    type: "approval-settled",
+    ...ids,
+    id: "a2",
+    outcome: "expired",
+  });
+  expect(textOf(card)).toContain("Not answered in time");
+
+  askFor("a3", "stop_timer", {});
+  fireEvent.click(within(panel).getByRole("button", { name: "Stop" }));
+  send({ type: "ended", ...ids, outcome: "cancelled" });
+  const stopped = within(panel).getByRole("group", {
+    name: "Stop the running timer?",
+  });
+  expect(textOf(stopped)).toContain("Withdrawn");
 });
 
 it("stops a reply, and shows the API's refusal as the reply's failure", async () => {

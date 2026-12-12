@@ -154,6 +154,8 @@ async function startConversationApi(
     withoutImages?: boolean;
     /** The browser mode in Settings › Agents; "my-chrome" by default. */
     browserMode?: "my-chrome" | "ajour-chrome";
+    /** How long a held call waits for the user (#1040). */
+    waitForAnswerMs?: number;
   } = {},
 ) {
   // Ajour's Chrome window, faked: each start of it, its pages, and whether
@@ -195,6 +197,9 @@ async function startConversationApi(
     ...(options.stallMs ? { agentTurnStallMs: options.stallMs } : {}),
     ...(options.killGraceMs ? { agentKillGraceMs: options.killGraceMs } : {}),
     ...(options.statePath ? { statePath: options.statePath } : {}),
+    ...(options.waitForAnswerMs
+      ? { mcpWaitForAnswerMs: options.waitForAnswerMs }
+      : {}),
   });
   running.push(api.stop);
   mcpUrl = `${api.baseUrl}/mcp/ajour`;
@@ -3372,6 +3377,229 @@ describe("a chat's permission mode (#1039)", () => {
       const [refused] = await api.mcpReplies();
       expect(refused!.reply.result.content[0].text).toBe(READ_ONLY);
       expect(api.toolCalls()).toEqual([]);
+    },
+  );
+});
+
+describe("a chat in Ask (#1040)", () => {
+  const call = (name: string, args: Record<string, unknown> = {}) => ({
+    mcp: { method: "tools/call", params: { name, arguments: args } },
+  });
+  type Approval = Extract<AgentTurnEvent, { type: "approval" }>;
+  const answer = (
+    baseUrl: string,
+    approval: Approval,
+    reply: "allow" | "deny",
+  ) =>
+    apiRequest(
+      baseUrl,
+      `/api/agent-turns/${approval.turnId}/approvals/${approval.approval.id}`,
+      { answer: reply },
+    );
+
+  it(
+    "holds each write for the chat's card: Allow runs it, Deny refuses it, and reads never ask",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(() => [
+        { readTurn: true },
+        call("list_projects"),
+        call("stop_timer"),
+        call("discard_timer"),
+        { result: true },
+        { readTurn: true },
+      ]);
+      api.answerToolCalls((toolCall) =>
+        toolCall.tool === "list_projects"
+          ? { projects: [] }
+          : { stopped: true, countedMinutes: 30, undoToken: "undo-1" },
+      );
+
+      const turn = (
+        await api.chat("chat-1", { message: "Stop it", permission: "ask" })
+      ).body;
+      const first = await api.waitForTurnEvent("approval");
+      expect(first).toMatchObject({
+        turnId: turn.id,
+        approval: {
+          id: expect.any(String),
+          tool: "stop_timer",
+          input: {},
+          expiresAt: expect.any(Number),
+        },
+      });
+      // Only the write waits: the read already ran.
+      expect(api.toolCalls().map((toolCall) => toolCall.tool)).toEqual([
+        "list_projects",
+      ]);
+      expect((await answer(api.baseUrl, first, "allow")).status).toBe(200);
+      const second = await api.waitForTurnEvent(
+        "approval",
+        (event) => event.approval.tool === "discard_timer",
+      );
+      expect((await answer(api.baseUrl, second, "deny")).status).toBe(200);
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === turn.id && event.outcome === "done",
+      );
+
+      const replies = (await api.mcpReplies()).map(
+        (reply) => reply.reply.result,
+      );
+      expect(replies[1].isError).toBeUndefined();
+      expect(replies[2].isError).toBe(true);
+      expect(replies[2].content[0].text).toBe(
+        "The user denied this, so Ajour didn't run discard_timer.",
+      );
+      expect(api.toolCalls().map((toolCall) => toolCall.tool)).toEqual([
+        "list_projects",
+        "stop_timer",
+      ]);
+      expect(
+        api
+          .eventsOf(turn.id)
+          .flatMap((event) =>
+            event.type === "approval-settled" ? [event.outcome] : [],
+          ),
+      ).toEqual(["allowed", "denied"]);
+      // A card answered once can't be answered again.
+      expect((await answer(api.baseUrl, first, "deny")).status).toBe(409);
+      expect(
+        named(api.events, "agent_tool.call")
+          .filter((event) => event.outcome === "refused")
+          .map((event) => event.outcome_reason),
+      ).toEqual(["user_denied"]);
+    },
+  );
+
+  it(
+    "refuses a write the user didn't answer once the wait is over",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(
+        () => [
+          { readTurn: true },
+          call("stop_timer"),
+          { result: true },
+          { readTurn: true },
+        ],
+        { waitForAnswerMs: 300 },
+      );
+
+      const turn = (
+        await api.chat("chat-1", { message: "Stop it", permission: "ask" })
+      ).body;
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === turn.id && event.outcome === "done",
+      );
+
+      const [expired] = await api.mcpReplies();
+      expect(expired!.reply.result.content[0].text).toBe(
+        "The user didn't answer, so Ajour didn't run stop_timer. Say what you were about to do, and the user can ask again.",
+      );
+      expect(api.toolCalls()).toEqual([]);
+      expect(
+        api
+          .eventsOf(turn.id)
+          .flatMap((event) =>
+            event.type === "approval-settled" ? [event.outcome] : [],
+          ),
+      ).toEqual(["expired"]);
+    },
+  );
+
+  it(
+    "withdraws a waiting card when the user stops the turn, and writes nothing",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(() => [
+        { readTurn: true },
+        call("stop_timer"),
+        { waitForInterrupt: true },
+        { readTurn: true },
+      ]);
+
+      const turn = (
+        await api.chat("chat-1", { message: "Stop it", permission: "ask" })
+      ).body;
+      await api.waitForTurnEvent("approval");
+      expect((await api.cancel(turn.id)).status).toBe(200);
+
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === turn.id && event.outcome === "cancelled",
+      );
+      expect(api.toolCalls()).toEqual([]);
+      const [withdrawn] = await api.mcpReplies();
+      expect(withdrawn!.reply.result.isError).toBe(true);
+      expect(
+        api
+          .eventsOf(turn.id)
+          .flatMap((event) =>
+            event.type === "approval-settled" ? [event.outcome] : [],
+          ),
+      ).toEqual(["withdrawn"]);
+    },
+  );
+
+  it(
+    "asks before starting a task, and the task chat it starts asks before its own writes",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(({ index }) =>
+        index === 0
+          ? [
+              { readTurn: true },
+              call("start_agent_task", {
+                pluginId: "ajp-workday-agent",
+                taskId: "enter-week",
+              }),
+              { result: true },
+              { readTurn: true },
+            ]
+          : [
+              { readTurn: true },
+              call("stop_timer"),
+              { result: true },
+              { readTurn: true },
+            ],
+      );
+      api.answerToolCalls(() => ({ running: null, undoToken: "undo-1" }));
+
+      const turn = (
+        await api.chat("chat-1", {
+          message: "Submit this week to Workday",
+          permission: "ask",
+        })
+      ).body;
+      const start = await api.waitForTurnEvent("approval");
+      expect(start.approval).toMatchObject({
+        tool: "start_agent_task",
+        input: { pluginId: "ajp-workday-agent", taskId: "enter-week" },
+      });
+      expect(await api.currentRun()).toBeNull();
+      await answer(api.baseUrl, start, "allow");
+
+      const adopted = await api.waitForWindowEvent<{
+        run: { turnId: string; permission?: string };
+      }>("task-chat-started");
+      expect(adopted.run.permission).toBe("ask");
+      const own = await api.waitForTurnEvent(
+        "approval",
+        (event) => event.turnId === adopted.run.turnId,
+      );
+      expect(own.approval.tool).toBe("stop_timer");
+      await answer(api.baseUrl, own, "allow");
+      await api.waitForTurnEvent(
+        "ended",
+        (event) =>
+          event.turnId === adopted.run.turnId && event.outcome === "done",
+      );
+      expect(api.toolCalls().map((toolCall) => toolCall.tool)).toEqual([
+        "stop_timer",
+      ]);
+      expect(turn.id).not.toBe(adopted.run.turnId);
     },
   );
 });

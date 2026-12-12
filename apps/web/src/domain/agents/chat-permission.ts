@@ -23,4 +23,8 @@ export const PERMISSION_MODES: Readonly<
 };
 
 /** The modes the picker and Settings offer, in their order. */
-export const OFFERED_PERMISSIONS: readonly ChatPermission[] = ["read", "full"];
+export const OFFERED_PERMISSIONS: readonly ChatPermission[] = [
+  "read",
+  "ask",
+  "full",
+];

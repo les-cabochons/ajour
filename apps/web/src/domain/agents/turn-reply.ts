@@ -88,7 +88,10 @@ export function applyReplyEvent(
       }
       if (event.outcome === "cancelled") return stopReply(reply);
       return failReply(reply, event.error ?? "The reply couldn't be finished.");
+    // A write's card is the chat's, not the reply's (#1040).
     case "action":
+    case "approval":
+    case "approval-settled":
     case "conversation-closed":
       return reply;
   }

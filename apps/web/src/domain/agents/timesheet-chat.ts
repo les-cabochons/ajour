@@ -2,6 +2,8 @@ import type {
   AgentTurnAction,
   AgentTurnEvent,
   ChatPermission,
+  ToolApproval,
+  ToolApprovalOutcome,
 } from "@ajour/shared/agent-runs";
 import type { AgentSession, AgentsSnapshot } from "@ajour/shared/agent-tools";
 import {
@@ -23,6 +25,9 @@ import {
  * text. An entry write carries its receipt: the entries it changed and its
  * one Undo, which the user can press from the chat.
  *
+ * In Ask (#1040), each write the agent asks for first shows as a card the
+ * user answers, before the reply, until the local API settles it.
+ *
  * A task chat is one Ajour starts for a plugin's agent task, such as Enter
  * in Workday (ADR 0038): Ajour's message names the task, and the run is
  * the first reply. Its session's card stays at the top of the chat.
@@ -35,6 +40,16 @@ export interface ChatMessageContext {
   /** The Monday of the week the page showed. */
   weekOf?: string;
 }
+
+/**
+ * An Ask card's state: waiting for the user, sent, or how the local API
+ * settled it.
+ */
+export type ApprovalCardState = "waiting" | "answering" | ToolApprovalOutcome;
+
+/** Whether an Ask card still takes the user's answer or is on its way. */
+export const approvalOpen = (state: ApprovalCardState) =>
+  state === "waiting" || state === "answering";
 
 /** What Undo on a receipt did: going, done, or why it was refused. */
 export type ReceiptUndo = "undoing" | "undone" | { refused: string };
@@ -69,6 +84,18 @@ export type TimesheetChatEntry =
       at: number;
       action: AgentTurnAction;
       undo?: ReceiptUndo;
+    }
+  | {
+      kind: "approval";
+      at: number;
+      turnId: string;
+      approval: ToolApproval;
+      /**
+       * What the card asks, such as "Delete the Acme entry of Nov 24?",
+       * written once when it came, so a later change doesn't reword it.
+       */
+      question: string;
+      state: ApprovalCardState;
     };
 
 /**
@@ -341,11 +368,14 @@ export function stopChatReply(chat: TimesheetChat): TimesheetChat {
 /**
  * Moves the chat on with one event of one of its turns: a reply's text or
  * end, or a write it made, shown once as an action before that reply.
+ * `describe` writes an Ask card's question (#1040).
  */
 export function applyChatTurnEvent(
   chat: TimesheetChat,
   event: AgentTurnEvent,
   now: number,
+  describe: (approval: ToolApproval) => string = (approval) =>
+    `Run ${approval.tool}?`,
 ): TimesheetChat {
   if (event.type === "conversation-closed") return chat;
   const at = chat.entries.findIndex(
@@ -368,13 +398,90 @@ export function applyChatTurnEvent(
       ],
     };
   }
+  if (event.type === "approval") {
+    if (cardOf(chat, event.approval.id)) return chat;
+    return {
+      ...chat,
+      updatedAt: now,
+      entries: [
+        ...chat.entries.slice(0, at),
+        {
+          kind: "approval",
+          at: now,
+          turnId: event.turnId,
+          approval: event.approval,
+          question: describe(event.approval),
+          state: "waiting",
+        },
+        ...chat.entries.slice(at),
+      ],
+    };
+  }
+  if (event.type === "approval-settled") {
+    return settleCards(chat, (card) =>
+      card.approval.id === event.id ? event.outcome : undefined,
+    );
+  }
   const reply = applyReplyEvent(target.reply, event);
-  if (reply === target.reply) return chat;
+  // A turn that ended leaves no card waiting, if its settle never came.
+  const settled =
+    event.type === "ended"
+      ? settleCards(chat, (card) =>
+          card.turnId === event.turnId && approvalOpen(card.state)
+            ? "withdrawn"
+            : undefined,
+        )
+      : chat;
+  if (reply === target.reply) return settled;
+  return {
+    ...settled,
+    updatedAt: replyGoing(reply) ? chat.updatedAt : now,
+    entries: settled.entries.map((entry) =>
+      entry === target ? { ...target, reply } : entry,
+    ),
+  };
+}
+
+type ApprovalEntry = Extract<TimesheetChatEntry, { kind: "approval" }>;
+
+function cardOf(chat: TimesheetChat, id: string) {
+  return chat.entries.find(
+    (entry): entry is ApprovalEntry =>
+      entry.kind === "approval" && entry.approval.id === id,
+  );
+}
+
+/** Each card `settle` names an outcome for takes it; the rest stay. */
+function settleCards(
+  chat: TimesheetChat,
+  settle: (card: ApprovalEntry) => ToolApprovalOutcome | undefined,
+): TimesheetChat {
+  let changed = false;
+  const entries = chat.entries.map((entry) => {
+    if (entry.kind !== "approval") return entry;
+    const state = settle(entry);
+    if (!state || state === entry.state) return entry;
+    changed = true;
+    return { ...entry, state };
+  });
+  return changed ? { ...chat, entries } : chat;
+}
+
+/**
+ * The user answered card `id`, or the answer didn't reach the local API
+ * and the card waits again. A settled card takes nothing more.
+ */
+export function markApproval(
+  chat: TimesheetChat,
+  id: string,
+  state: "waiting" | "answering",
+): TimesheetChat {
+  const card = cardOf(chat, id);
+  if (!card || !approvalOpen(card.state) || card.state === state) return chat;
   return {
     ...chat,
-    updatedAt: replyGoing(reply) ? chat.updatedAt : now,
     entries: chat.entries.map((entry) =>
-      entry === target ? { ...target, reply } : entry,
+      entry === card ? { ...card, state } : entry,
     ),
   };
 }
@@ -407,6 +514,10 @@ export function chatForStorage(
   const entries = chat.entries.slice(-entriesMax).map((entry) => {
     if (entry.kind === "reply" && replyGoing(entry.reply)) {
       return { ...entry, reply: stopReply(entry.reply) };
+    }
+    // Its turn is gone with the window, and the local API with it.
+    if (entry.kind === "approval" && approvalOpen(entry.state)) {
+      return { ...entry, state: "withdrawn" as const };
     }
     if (entry.kind === "action" && entry.undo === "undoing") {
       const { undo: _undo, ...rest } = entry;

@@ -32,6 +32,7 @@ import {
   commandAnswerSchema,
 } from "../../../packages/shared/command-modes.ts";
 import { CommandAsks } from "./command-asks.ts";
+import { ToolApprovals } from "./tool-approvals.ts";
 import { z } from "zod";
 import {
   ProcessBroker,
@@ -270,6 +271,7 @@ import {
   agentRunnerSettingsUpdateSchema,
   agentRunStartRequestSchema,
   agentTaskSettingsUpdateSchema,
+  toolApprovalAnswerSchema,
 } from "../../../packages/shared/agent-runs.ts";
 import {
   agentAnswerRequestSchema,
@@ -2349,6 +2351,15 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     readBody: readJsonBody,
     tempRoot: os.tmpdir(),
   });
+  // A chat's writes in Ask wait here for the user's card (#1040), as long
+  // as wait_for_answer waits.
+  const toolApprovals = new ToolApprovals({
+    publish: (event) => mcpBridge.publish("agent-turn", event),
+    waitMs: Math.min(
+      options.mcpWaitForAnswerMs ?? MAX_WAIT_FOR_ANSWER_MS,
+      MAX_WAIT_FOR_ANSWER_MS,
+    ),
+  });
   const agentRunner: AgentRunner = new AgentRunner({
     storage: {
       getMcpSettings: () => storage.getMcpSettings(),
@@ -2417,6 +2428,8 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     // On the window's stream, which the handoffs bridge opens with MCP off.
     // Deck's asks read them too, to cache their answers.
     publishTurnEvent: (event) => {
+      // A turn's cards go before its end shows (#1040).
+      if (event.type === "ended") toolApprovals.withdrawTurn(event.turnId);
       deckAsks.observe(event);
       reviewGuard.observe(event);
       deckGuideRuns.observe(event);
@@ -2901,6 +2914,8 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
   let agentsStopping: AgentsStopping | undefined;
   const stopAgents = (): AgentsStopping => {
     if (agentsStopping) return agentsStopping;
+    // No call waits for a card the window can no longer show (#1040).
+    toolApprovals.withdrawAll();
     const runner = agentRunner.shutdown();
     // Chrome closes even when the runner's stop failed.
     const browser = runner
@@ -2964,6 +2979,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     storage,
     bridge: mcpBridge,
     sessions: agentSessions,
+    toolApprovals,
     waitForAnswerMs: Math.min(
       options.mcpWaitForAnswerMs ?? MAX_WAIT_FOR_ANSWER_MS,
       MAX_WAIT_FOR_ANSWER_MS,
@@ -4417,7 +4433,22 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         writeJson(response, 404, { error: "That agent turn is not going." });
         return;
       }
+      // Its waiting cards go at once: nothing they ask for runs (#1040).
+      toolApprovals.withdrawTurn(params.turnId);
       writeJson(response, 200, { cancelled: true });
+    },
+
+    agentTurnApproval: async ({ request, response, params, unit }) => {
+      unit.set({ agent: { turn_id: params.turnId } });
+      const { answer } = await readRequest(request, toolApprovalAnswerSchema);
+      if (!toolApprovals.answer(params.turnId, params.approvalId, answer)) {
+        unit.refuse("not_waiting");
+        writeJson(response, 409, {
+          error: "That change no longer waits for an answer.",
+        });
+        return;
+      }
+      writeJson(response, 200, { answered: true });
     },
 
     mcpStatus: async ({ response }) => {

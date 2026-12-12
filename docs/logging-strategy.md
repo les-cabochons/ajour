@@ -1153,6 +1153,7 @@ channel to read the event each emits.
 | `agent_session.mark_seen`            | command, request                        | route, client call                               |
 | `agent_task.configure`               | command, request                        | route, client call                               |
 | `agent_tool.call`                    | request, job                            | local API, renderer                              |
+| `agent_turn.approval`                | command, request                        | route, client call                               |
 | `agent_turn.cancel`                  | command, request                        | route, client call                               |
 | `api.health`                         | request                                 | route                                            |
 | `api.request`                        | request                                 | local API                                        |

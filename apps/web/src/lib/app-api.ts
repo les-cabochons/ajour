@@ -587,6 +587,20 @@ export function startReviewHandoff(request: DeckReviewHandoffStart) {
   );
 }
 
+/** Answers an Ask chat's card for a write its agent asked for (#1040). */
+export function answerToolApproval(
+  turnId: string,
+  approvalId: string,
+  answer: "allow" | "deny",
+) {
+  return appApiRequest(
+    "answerToolApproval",
+    `/api/agent-turns/${encodeURIComponent(turnId)}/approvals/${encodeURIComponent(approvalId)}`,
+    { method: "POST", body: JSON.stringify({ answer }) },
+    z.object({ answered: z.literal(true) }),
+  );
+}
+
 /** Stops an agent turn that waits or runs, such as an ask's. */
 export function cancelAgentTurn(turnId: string) {
   return appApiRequest(

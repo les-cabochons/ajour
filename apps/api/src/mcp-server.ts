@@ -68,6 +68,7 @@ import {
 } from "../../../packages/wide-events/index.ts";
 import { AgentSessionError, type AgentSessions } from "./agent-sessions.ts";
 import { ApiToolRefused, type ApiAgentTools } from "./api-agent-tools.ts";
+import type { ToolApprovals } from "./tool-approvals.ts";
 import { CommitRangeRefused } from "./commit-log.ts";
 import {
   DeckReadRefused,
@@ -160,6 +161,8 @@ export interface McpRequestContext {
    * tool calls are refused, since no turn runs.
    */
   chatTurnOf?: (clientId: string) => ChatCallTurn | undefined;
+  /** Holds a chat's writes in Ask for the user's card (#1040). */
+  toolApprovals?: ToolApprovals;
   /**
    * The tools the local API answers itself (#1023, #1024): scheduled tasks
    * and the user's commits. Without them, as in a test of the endpoint
@@ -808,6 +811,54 @@ function chatTurnFor(
   };
 }
 
+/** What the agent hears when a chat's turn ended under its call. */
+const turnEndedRefusal = (tool: string) =>
+  `This chat's turn has ended, so Ajour didn't run ${tool}. Wait for the user's next message.`;
+
+/**
+ * In Ask (#1040), holds a chat's write or task start until the user answers
+ * its card in the chat. Undefined once the user allowed it and its turn
+ * still runs; the refusal the agent reads otherwise. Reads and other
+ * clients' calls never wait.
+ */
+async function askFirst(
+  tool: string,
+  input: unknown,
+  access: "read" | "write",
+  turn: ChatCallTurn | undefined,
+  client: AgentClientRef,
+  context: McpRequestContext,
+  call: ToolCall | undefined,
+): Promise<ToolResult | undefined> {
+  const { toolApprovals } = context;
+  if (!turn || access !== "write" || turn.permission !== "ask")
+    return undefined;
+  if (!toolApprovals) return undefined;
+  const outcome = await toolApprovals.ask(
+    { turnId: turn.turnId, conversationId: turn.conversationId },
+    tool,
+    (input ?? {}) as Record<string, unknown>,
+  );
+  if (outcome === "allowed") {
+    // Stop may have come while the card waited.
+    if (context.chatTurnOf?.(client.id)?.turnId === turn.turnId) return;
+    call?.unit.refuse("chat_turn_ended");
+    return errorResult(turnEndedRefusal(tool));
+  }
+  if (outcome === "denied") {
+    call?.unit.refuse("user_denied");
+    return errorResult(`The user denied this, so Ajour didn't run ${tool}.`);
+  }
+  if (outcome === "expired") {
+    call?.unit.refuse("approval_expired");
+    return errorResult(
+      `The user didn't answer, so Ajour didn't run ${tool}. Say what you were about to do, and the user can ask again.`,
+    );
+  }
+  call?.unit.refuse("chat_turn_ended");
+  return errorResult(turnEndedRefusal(tool));
+}
+
 /**
  * Sends a data tool to the renderer. Its output must match the tool's output
  * schema. A mismatch is a bug in Ajour, so the indicator shows it. A
@@ -826,6 +877,16 @@ function forwardToRenderer(
   return withToolEvent(tool, access, client, context, call, async () => {
     const turned = chatTurnFor(tool, access, client, scope, context, call);
     if ("refused" in turned) return turned.refused;
+    const held = await askFirst(
+      tool,
+      input,
+      access,
+      turned.turn,
+      client,
+      context,
+      call,
+    );
+    if (held) return held;
     const turn: BridgeCallTurn | undefined = turned.turn && {
       turnId: turned.turn.turnId,
       conversationId: turned.turn.conversationId,
@@ -1067,6 +1128,7 @@ function registerApiTools(
   });
   const run = (
     name: ApiToolName,
+    input: unknown,
     extra: { requestId: unknown },
     answer: (turn: ChatCallTurn | undefined) => Promise<{
       output: Record<string, unknown>;
@@ -1081,6 +1143,16 @@ function registerApiTools(
       const turned = chatTurnFor(name, access, client, scope, context, call);
       if ("refused" in turned) return turned.refused;
       const { turn } = turned;
+      const held = await askFirst(
+        name,
+        input,
+        access,
+        turn,
+        client,
+        context,
+        call,
+      );
+      if (held) return held;
       try {
         const { output, activity } = await answer(turn);
         if (activity) {
@@ -1116,7 +1188,7 @@ function registerApiTools(
       "list_scheduled_tasks",
       config("list_scheduled_tasks"),
       async (_input: unknown, extra: { requestId: unknown }) =>
-        run("list_scheduled_tasks", extra, async () => ({
+        run("list_scheduled_tasks", _input, extra, async () => ({
           output: await apiTools.listScheduledTasks(),
         })),
     );
@@ -1126,7 +1198,7 @@ function registerApiTools(
       "list_commits",
       config("list_commits"),
       async (input: unknown, extra: { requestId: unknown }) =>
-        run("list_commits", extra, async () => {
+        run("list_commits", input, extra, async () => {
           const { folderCount, ...output } = await apiTools.listCommits(
             input as ApiInput<"list_commits">,
           );
@@ -1148,7 +1220,7 @@ function registerApiTools(
       "list_agent_tasks",
       config("list_agent_tasks"),
       async (_input: unknown, extra: { requestId: unknown }) =>
-        run("list_agent_tasks", extra, async () => ({
+        run("list_agent_tasks", _input, extra, async () => ({
           output: await apiTools.listAgentTasks(),
         })),
     );
@@ -1163,7 +1235,7 @@ function registerApiTools(
       "start_agent_task",
       config("start_agent_task"),
       async (input: unknown, extra: { requestId: unknown }) =>
-        run("start_agent_task", extra, async (turn) => {
+        run("start_agent_task", input, extra, async (turn) => {
           const output = await apiTools.startAgentTask(
             input as ApiInput<"start_agent_task">,
             startedBy,
@@ -1188,7 +1260,7 @@ function registerApiTools(
       "create_scheduled_task",
       config("create_scheduled_task"),
       async (input: unknown, extra: { requestId: unknown }) =>
-        run("create_scheduled_task", extra, async (turn) => {
+        run("create_scheduled_task", input, extra, async (turn) => {
           const output = await apiTools.createScheduledTask(
             input as ApiInput<"create_scheduled_task">,
             createdBy,
@@ -1213,7 +1285,7 @@ function registerApiTools(
     "delete_scheduled_task",
     config("delete_scheduled_task"),
     async (input: unknown, extra: { requestId: unknown }) =>
-      run("delete_scheduled_task", extra, async (turn) => {
+      run("delete_scheduled_task", input, extra, async (turn) => {
         // The id is set only once Ajour knows it: an id the agent made up is
         // the agent's words, which never go in an event.
         const output = await apiTools.deleteScheduledTask(
