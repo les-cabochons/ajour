@@ -197,7 +197,7 @@ export async function settleBacklogItemWithUndo(
       unit.set({
         comment: {
           queued: commentQueued,
-          body_length: commentQueued ? comment?.trim().length : undefined,
+          body_length: commentQueued ? comment?.length : undefined,
         },
       });
     },
@@ -215,7 +215,7 @@ function afterSettle(
   const settled = localStore
     .snapshot()
     .workItems.find((candidate) => candidate._id === workItem._id);
-  const body = comment?.trim();
+  const body = comment?.trim() ? comment : undefined;
   const commentSource = body
     ? commentSourceOf(workItem, getCachedPluginsOverview())
     : undefined;
@@ -423,7 +423,7 @@ export function SettleDialogHost() {
     : undefined;
   const commentLimit = commentSource?.capability.maxLength;
   const commentTooLong =
-    commentLimit !== undefined && comment.trim().length > commentLimit;
+    commentLimit !== undefined && comment.length > commentLimit;
 
   // A parent with open subitems asks about them here, in the same form, when
   // the user's setting leaves it to them (forms council round 5).

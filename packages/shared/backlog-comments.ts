@@ -126,10 +126,19 @@ export type BacklogListItemCommentsResult = z.infer<
 /** The most text Ajour sends in one comment, whatever the source allows. */
 export const BACKLOG_COMMENT_MAX_LENGTH = 1_000_000;
 
+/**
+ * A comment's text goes to the source tool as written, because leading
+ * spaces make a Markdown code block. Only a comment with no text is refused.
+ */
+export const backlogCommentBodySchema = z
+  .string()
+  .max(BACKLOG_COMMENT_MAX_LENGTH)
+  .refine((body) => body.trim().length > 0, "A comment needs some text.");
+
 export const backlogPostItemCommentRequestSchema = z.object({
   sourceId: z.string().min(1).max(400),
   /** Markdown. Mentions are `[@Name](mention:<id>)`. */
-  body: z.string().trim().min(1).max(BACKLOG_COMMENT_MAX_LENGTH),
+  body: backlogCommentBodySchema,
 });
 export type BacklogPostItemCommentRequest = z.infer<
   typeof backlogPostItemCommentRequestSchema
@@ -151,7 +160,7 @@ const commentRefSchema = z.object({
 /** Needs `comments.edit`. Ajour offers it on the user's own comments only. */
 export const backlogEditItemCommentRequestSchema = commentRefSchema.extend({
   /** Markdown. Mentions are `[@Name](mention:<id>)`. */
-  body: z.string().trim().min(1).max(BACKLOG_COMMENT_MAX_LENGTH),
+  body: backlogCommentBodySchema,
 });
 export type BacklogEditItemCommentRequest = z.infer<
   typeof backlogEditItemCommentRequestSchema
