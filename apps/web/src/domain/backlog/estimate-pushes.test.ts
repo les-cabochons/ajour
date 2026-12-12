@@ -14,7 +14,6 @@ function item(overrides: Partial<LocalWorkItem> = {}): LocalWorkItem {
     source: "azure_devops",
     sourceId: "42",
     sourceConnectionId: "contoso",
-    hierarchyLevel: 0,
     createdAt: 1,
     remainingEstimateHours: 5,
     estimateSync: {

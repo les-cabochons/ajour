@@ -401,7 +401,6 @@ describe("applyDescriptionTimelogs", () => {
         item({
           _id: "child",
           parentWorkItemId: "parent",
-          hierarchyLevel: 1,
           projectId: "other",
           inheritsParentMapping: true,
           description: timelog("Acme", "Design"),
@@ -456,7 +455,6 @@ describe("applyDescriptionTimelogs", () => {
           item({
             _id: "child",
             parentWorkItemId: "item",
-            hierarchyLevel: 1,
             inheritsParentMapping: true,
           }),
         ],

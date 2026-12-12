@@ -2,8 +2,7 @@ import type { LocalWorkItem, LocalWorkflowState } from "@/domain/local-state";
 import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
 import {
   getDirectChildWorkItems,
-  getWorkItemLookupKeys,
-  getWorkItemParentKey,
+  getParentWorkItem,
 } from "./work-item-hierarchy";
 
 /**
@@ -231,18 +230,6 @@ export function findPullRequestsNamingItem(
   );
 }
 
-function findParent(
-  workItem: LocalWorkItem,
-  workItems: readonly LocalWorkItem[],
-) {
-  const key = getWorkItemParentKey(workItem);
-  return key
-    ? workItems.find((candidate) =>
-        getWorkItemLookupKeys(candidate).includes(key),
-      )
-    : undefined;
-}
-
 export function summarizeBacklogItem(
   workItem: LocalWorkItem,
   context: {
@@ -271,7 +258,7 @@ export function summarizeBacklogItem(
   return {
     key: getWorkItemKey(workItem),
     origin: getWorkItemOrigin(workItem),
-    parent: findParent(workItem, context.workItems),
+    parent: getParentWorkItem(workItem, context.workItems),
     subitems: subitems.slice(0, SUMMARY_SUBITEM_LIMIT).map((child) => ({
       workItem: child,
       workflowState: child.workflowStateId
