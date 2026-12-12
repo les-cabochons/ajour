@@ -22,7 +22,7 @@ import azureDevOpsLabelsManifest from "./fixtures/ajour-plugins-azure-devops-lab
 // commit's plugin.json.
 import gitHubProfilesEntry from "./fixtures/ajour-plugins-github-process-profiles-entry.json";
 import gitHubProfilesManifest from "./fixtures/ajour-plugins-github-process-profiles-plugin.json";
-// The GitHub entry built from ajour-plugins commit 16bfd6a (GitHub 0.21.0,
+// The GitHub entry built from ajour-plugins commit 6f704a8 (GitHub 0.21.0,
 // issue comments, ajour#1070) by its own `buildSource`, and that commit's
 // plugin.json.
 import gitHubCommentsEntry from "./fixtures/ajour-plugins-github-comments-entry.json";

@@ -199,6 +199,49 @@ describe("an item that can't take the saved outcome", () => {
   });
 });
 
+describe("a comment with indented lines", () => {
+  const indented =
+    "    const limit = 100;\n    run(limit);\n\nThat is the change.";
+
+  it("posts as written, keeping the indentation Markdown reads as a code block", async () => {
+    const editor = await openEditor(indented);
+
+    submit(editor);
+
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenCalledWith(
+        expect.objectContaining({ pluginId: "azure_devops" }),
+        "item-1",
+        indented,
+      ),
+    );
+  });
+
+  it("goes to a settle or a snooze as written", async () => {
+    const editor = await openEditor(indented);
+
+    submit(editor, { shiftKey: true });
+    submit(editor, { altKey: true });
+
+    expect(mocks.settle).toHaveBeenCalledWith(mocks.workItems[0], {
+      comment: indented,
+      onSettled: expect.any(Function),
+    });
+    expect(mocks.snooze).toHaveBeenCalledWith("item-1", {
+      comment: indented,
+      onSnoozed: expect.any(Function),
+    });
+  });
+
+  it("sends nothing when the text is only spaces", async () => {
+    const editor = await openEditor("   \n  ");
+
+    submit(editor);
+
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+});
+
 describe("the outcome menu", () => {
   it("runs a pick at once, and the button keeps it once the item is settled", async () => {
     await openEditor();
