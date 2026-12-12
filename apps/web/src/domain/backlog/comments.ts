@@ -92,6 +92,23 @@ export function commentSourceOf(
   };
 }
 
+/** "10:42" today, "Oct 13" this year, else with the year. */
+export function formatCommentTime(iso: string, now = new Date()) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  if (date.toDateString() === now.toDateString()) {
+    return date.toLocaleTimeString(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  }
+  return date.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
+}
+
 export function isOwnComment(comment: BacklogComment, viewer: BacklogPerson) {
   return comment.author.id === viewer.id;
 }

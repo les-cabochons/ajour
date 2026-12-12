@@ -84,6 +84,7 @@ const canaryPlugin: TestPlugin = {
         mentions: true,
       },
       description: { write: true },
+      activity: {},
     },
     handoff: {
       tools: [
@@ -184,6 +185,13 @@ export async function readDescription(connection) {
 export async function writeDescription(connection, request) {
   await check(connection);
   return { outcome: "written", description: { text: request.text } };
+}
+export async function listItemActivity(connection) {
+  await check(connection);
+  return {
+    viewer: person,
+    changes: [{ id: "change-" + MARKER, kind: "state", at: "2026-10-13T10:00:00Z", actor: person, from: "Active " + MARKER, to: "Done " + MARKER }],
+  };
 }
 export async function listItemComments(connection) {
   await check(connection);
@@ -1065,6 +1073,13 @@ describe("the privacy canary", () => {
       commentId: comment.id,
     });
 
+    // The peek's Activity: states and people, never in an event.
+    await app.appApi.listItemActivity(
+      "canary",
+      connections.work,
+      { sourceId: synced.sourceId!, limit: 20 },
+      synced._id,
+    );
     // The connection form's lookup of the item types, by name.
     await app.appApi.describeBacklogItemTypes("canary", connections.work, {
       types: [{ name: `Story ${MARKER}`, sourceId: synced.sourceId! }],
@@ -1100,6 +1115,8 @@ describe("the privacy canary", () => {
         "api plugin_operation description.read",
         "api plugin_operation description.write",
         "api plugin_operation item_type.describe",
+        "renderer command activity.list",
+        "api plugin_operation activity.list",
         "renderer command comment.list",
         "renderer command mention.search",
         "renderer command comment.post",

@@ -539,6 +539,12 @@ Feature: Backlog list and board views
     And I save the open Backlog editor
     Then the saved subitem title is "Renamed in a draft"
 
+  Scenario: The peek lists a synced item's activity and marks what Ajour's MCP server wrote
+    Given the Backlog parent is synced
+    And its plugin reads activity, and an agent moved it through Ajour's MCP server
+    When I peek at the Backlog parent
+    Then the peek's Activity shows the move "via Ajour MCP" and Ana's assignment by Ana
+
   Scenario: Read a synced item's comments on its page
     Given the Backlog parent is synced
     And its plugin lists seven comments, two new from others since my last visit

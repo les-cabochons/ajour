@@ -154,6 +154,12 @@ import {
   type BacklogCommentOperationRequest,
   type BacklogCommentOperationResult,
 } from "../../../packages/shared/backlog-comments.ts";
+import {
+  backlogItemActivityRequestSchema,
+  backlogItemActivityResultSchema,
+  type BacklogItemActivityRequest,
+  type BacklogItemActivityResult,
+} from "../../../packages/shared/backlog-activity.ts";
 import { z } from "zod";
 import type {
   PluginAccessSummary,
@@ -332,6 +338,7 @@ export const PLUGIN_OPERATION_EVENTS = {
   readDescription: "description.read",
   writeDescription: "description.write",
   describeItemTypes: "item_type.describe",
+  listItemActivity: "activity.list",
   ...CODE_HOST_EVENTS,
   ...CALENDAR_EVENTS,
   ...COMMENT_EVENTS,
@@ -365,6 +372,7 @@ export function capabilityOfMethod(
     method === "readDescription" ||
     method === "writeDescription" ||
     method === "describeItemTypes" ||
+    method === "listItemActivity" ||
     method in backlogCommentOperations
   ) {
     return "connector";
@@ -1791,6 +1799,29 @@ export class PluginManager {
       requireFeature(
         (manifest) => manifest.capabilities.connector?.description,
         "does not sync descriptions",
+      ),
+    );
+  }
+
+  /** An item's newest changes as its source records them (#1086). */
+  async listItemActivity(
+    pluginId: string,
+    connection: PluginInvocationConnection,
+    request: BacklogItemActivityRequest,
+    admit?: PluginAdmission,
+  ): Promise<BacklogItemActivityResult> {
+    return await this.invokePlugin(
+      pluginId,
+      "listItemActivity",
+      {
+        connection: pluginInvocationConnectionSchema.parse(connection),
+        request: backlogItemActivityRequestSchema.parse(request),
+      },
+      backlogItemActivityResultSchema,
+      admit,
+      requireFeature(
+        (manifest) => manifest.capabilities.connector?.activity,
+        "does not read item activity",
       ),
     );
   }

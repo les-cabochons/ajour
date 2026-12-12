@@ -27,6 +27,13 @@ import gitHubProfilesManifest from "./fixtures/ajour-plugins-github-process-prof
 // plugin.json.
 import gitHubCommentsEntry from "./fixtures/ajour-plugins-github-comments-entry.json";
 import gitHubCommentsManifest from "./fixtures/ajour-plugins-github-comments-plugin.json";
+// The GitHub and Azure DevOps entries built from ajour-plugins commit
+// 1d13f17 (GitHub 0.22.0, Azure DevOps 2.20.0, item activity, ajour#1086)
+// by its own `buildSource`, and that commit's plugin.json files.
+import gitHubActivityEntry from "./fixtures/ajour-plugins-github-activity-entry.json";
+import gitHubActivityManifest from "./fixtures/ajour-plugins-github-activity-plugin.json";
+import azureDevOpsActivityEntry from "./fixtures/ajour-plugins-azure-devops-activity-entry.json";
+import azureDevOpsActivityManifest from "./fixtures/ajour-plugins-azure-devops-activity-plugin.json";
 
 const require = createRequire(import.meta.url);
 const sources = require("./electron/plugin-sources.cjs") as {
@@ -260,6 +267,48 @@ describe("ajour.json", () => {
         installRoot: path.join(root, "plugins"),
       });
       expect(installed.manifest.capabilities.connector?.labels).toEqual({});
+    },
+  );
+
+  it("keeps the GitHub and Azure DevOps entries that read item activity (#1086)", () => {
+    for (const skipInvalidPlugins of [false, true]) {
+      const parsed = sources.parseSourceManifest(
+        bytesOf({
+          schemaVersion: 1,
+          name: "Ajour official plugins",
+          plugins: [gitHubActivityEntry, azureDevOpsActivityEntry],
+        }),
+        { skipInvalidPlugins },
+      );
+      expect(parsed.skippedPluginIds).toEqual([]);
+      expect(parsed.plugins).toEqual([
+        expect.objectContaining({ id: "github", version: "0.22.0" }),
+        expect.objectContaining({ id: "azure_devops", version: "2.20.0" }),
+      ]);
+    }
+  });
+
+  it.each([
+    [gitHubActivityEntry, gitHubActivityManifest],
+    [azureDevOpsActivityEntry, azureDevOpsActivityManifest],
+  ])(
+    "installs %#: the plugin that reads item activity keeps the flag (#1086)",
+    async (entry, manifest) => {
+      // ajour.json doesn't list connector flags: they are in plugin.json,
+      // which the installer reads.
+      expect(manifest).toMatchObject({ id: entry.id, version: entry.version });
+      const root = await mkdtemp(path.join(os.tmpdir(), "ajour-activity-"));
+      temporaryDirectories.push(root);
+      const installed = await installPluginArchive({
+        archiveBytes: sources.createPluginArchive([
+          { path: "plugin.json", bytes: bytesOf(manifest) },
+          // A stand-in: the installer only checks that the entrypoint is there.
+          { path: manifest.entrypoint, bytes: Buffer.from("export {};\n") },
+        ]),
+        archiveFilename: `${entry.id}-${entry.version}.ajour-connector`,
+        installRoot: path.join(root, "plugins"),
+      });
+      expect(installed.manifest.capabilities.connector?.activity).toEqual({});
     },
   );
 

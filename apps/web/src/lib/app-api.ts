@@ -174,6 +174,9 @@ import { describeConnectionDelete } from "@/lib/store-command-fields";
 import {
   calendarListEventsResultSchema,
   type CalendarListEventsRequest,
+  backlogItemActivityRequestSchema,
+  backlogItemActivityResultSchema,
+  type BacklogItemActivityRequest,
   backlogListItemCommentsResultSchema,
   type BacklogListItemCommentsRequest,
   type BacklogListItemCommentsResult,
@@ -2636,6 +2639,31 @@ export function readBacklogDescription(
       ),
     },
     backlogReadDescriptionResultSchema,
+  );
+}
+
+/**
+ * An item's newest state and assignee changes as its source records them,
+ * for the backlog peek's Activity (#1086). Never stored (ADR 0008).
+ */
+export function listItemActivity(
+  pluginId: string,
+  connectionId: string,
+  request: BacklogItemActivityRequest,
+  /** Ajour's own item, for the call's `backlog_item.id`; never its source id. */
+  itemId?: string,
+) {
+  return appApiRequest(
+    "listItemActivity",
+    `/api/plugins/${encodeURIComponent(pluginId)}/connections/${encodeURIComponent(connectionId)}/activity`,
+    {
+      method: "POST",
+      body: JSON.stringify(backlogItemActivityRequestSchema.parse(request)),
+    },
+    backlogItemActivityResultSchema,
+    (unit) => {
+      if (itemId) unit.set({ backlog_item: { id: itemId } });
+    },
   );
 }
 

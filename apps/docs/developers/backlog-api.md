@@ -22,6 +22,7 @@ Export these as named functions from your entry point. Each can be `async`.
 | `setItemCommentReaction` | `capabilities.connector.comments.reactions` | The user adds or removes their reaction.                                                                                               |
 | `searchItemPeople`       | `capabilities.connector.comments.mentions`  | The user types `@` in a comment, and each name after it.                                                                               |
 | `describeItemTypes`      | `capabilities.connector.itemTypes`          | The user opens a saved connection's form, when it has a `typeOverrides` field.                                                         |
+| `listItemActivity`       | `capabilities.connector.activity`           | The backlog peek opens on one of your items.                                                                                           |
 
 ```ts
 export async function validateConnection(
@@ -93,6 +94,11 @@ export async function searchItemPeople(
   connection: PluginConnection,
   request: BacklogSearchItemPeopleRequest,
 ): Promise<BacklogSearchItemPeopleResult>;
+
+export async function listItemActivity(
+  connection: PluginConnection,
+  request: BacklogItemActivityRequest,
+): Promise<BacklogItemActivityResult>;
 ```
 
 To fail, throw an `Error`. Its message reaches the user, with secret connection values replaced by `[secret]`. See [Errors](#errors).
@@ -209,6 +215,16 @@ Declare `capabilities.connector.labels` (`{}`) when your tool puts labels or tag
 
 Send at most 100 per item. Leave `labels` out, or send `[]`, for an item without any: Ajour records an empty list. Ajour keeps the labels of the last sync, so one you removed in your tool leaves Ajour's item at the next sync. Without the flag, Ajour drops any `labels` you send.
 
+## listItemActivity
+
+Declare `capabilities.connector.activity` (`{}`) to list an item's activity in the backlog peek: its creation and its state and assignee changes. Ajour asks when the peek opens, with the item's `sourceId` and a `limit` of up to 100, and never stores the answer. See [ADR 0008](https://github.com/les-cabochons/ajour/blob/main/docs/adr/0008-backlog-comments-are-fetched-and-written-at-once.md).
+
+- Return at most `limit` changes, newest first. Each has an `id` unique within the item, a `kind` (`created`, `state` or `assignee`), and `at`, when your tool recorded it, in ISO 8601.
+- For a state change, `from` and `to` are the state names your sync sends. For an assignee change, they are the people's display names. Leave one out for none, such as `from` on a first assignment.
+- Return `actor`, who made the change, in the same id space as comment authors, and the user as `viewer`. Ajour's MCP server writes with the user's credentials, so your tool names the user for those changes: Ajour marks them "via Ajour MCP" from its own record of the writes it made, and only on changes whose `actor` is the `viewer`.
+- Include the `created` change only when it is among the newest `limit`.
+- A read needs no access choice. If you call an endpoint the sync doesn't, declare it under the access choice that reads the backlog.
+
 ## describeItemTypes
 
 Declare `capabilities.connector.itemTypes` to tell the connection form about your item types, for its [fields by item type](/developers/manifest#fields-by-item-type). Ajour calls it once each time the user opens the form of a saved connection, while its backlog capability is on. A new connection makes no call.
@@ -295,6 +311,27 @@ This block lists the shapes of the contract. `@ajour/plugin-sdk` ships the same 
 
 ```ts
 export type BacklogPriorityLevel = "urgent" | "high" | "medium" | "low";
+
+export interface BacklogItemActivityRequest {
+  sourceId: string;
+  /** 1 to 100. */
+  limit: number;
+}
+
+export interface BacklogItemActivityResult {
+  viewer?: BacklogPerson;
+  /** Newest first, at most `limit`. */
+  changes: {
+    id: string;
+    kind: "created" | "state" | "assignee";
+    /** ISO 8601. */
+    at: string;
+    actor?: BacklogPerson;
+    /** States, or people by display name. Absent means none. */
+    from?: string;
+    to?: string;
+  }[];
+}
 export type PluginFieldValue = string | number | boolean;
 export type PluginFieldValues = Record<string, PluginFieldValue>;
 export type PluginSummaryValues = Record<string, string | number | boolean>;
