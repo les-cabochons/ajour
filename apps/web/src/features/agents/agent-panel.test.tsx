@@ -640,6 +640,8 @@ it("asks before an Ask chat's write, and Allow sends the answer until the local 
     name: "Start Enter in Workday for this week?",
   });
   const allow = within(card).getByRole("button", { name: "Allow" });
+  // Nothing was being typed, so Allow takes the focus.
+  expect(document.activeElement).toBe(allow);
   fireEvent.click(allow);
   expect(api.answerToolApproval).toHaveBeenCalledWith(
     ids.turnId,
@@ -675,7 +677,7 @@ it("waits again when an answer doesn't arrive, and says a card ran out or was wi
   askFor("a2", "delete_entries", { entryIds: [entry] });
 
   const card = within(panel).getByRole("group", {
-    name: "Delete the Atlas / Dev entry of Nov 23?",
+    name: "Delete the Atlas · Dev entry of Nov 23?",
   });
   fireEvent.click(within(card).getByRole("button", { name: "Deny" }));
   expect(api.answerToolApproval).toHaveBeenCalledWith(ids.turnId, "a2", "deny");

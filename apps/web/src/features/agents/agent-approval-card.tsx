@@ -1,4 +1,5 @@
 import { memo, useEffect, useId, useRef } from "react";
+import type { ToolApprovalAnswer } from "@ajour/shared/agent-runs";
 import { RiShieldUserLine } from "@remixicon/react";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,15 +22,20 @@ const SETTLED: Readonly<Record<ApprovalCardState, string>> = {
   withdrawn: "Withdrawn: the reply stopped before you answered.",
 };
 
-/** Whether typing has focus, so a new card doesn't take it away. */
-function typing() {
+/**
+ * Whether the user is writing in the focused field, such as the next
+ * message, so a new card doesn't take the focus away from it. An empty
+ * composer, as after sending, gives it to Allow.
+ */
+function writing() {
   const active = document.activeElement;
-  return (
-    active instanceof HTMLElement &&
-    (active.isContentEditable ||
-      active.tagName === "TEXTAREA" ||
-      active.tagName === "INPUT")
-  );
+  if (
+    active instanceof HTMLTextAreaElement ||
+    active instanceof HTMLInputElement
+  ) {
+    return active.value !== "";
+  }
+  return active instanceof HTMLElement && active.isContentEditable;
 }
 
 export const ApprovalCard = memo(function ApprovalCard({
@@ -42,13 +48,13 @@ export const ApprovalCard = memo(function ApprovalCard({
   question: string;
   state: ApprovalCardState;
   /** Stable across renders. */
-  onAnswer(id: string, answer: "allow" | "deny"): void;
+  onAnswer(id: string, answer: ToolApprovalAnswer): void;
 }) {
   const titleId = useId();
   const allow = useRef<HTMLButtonElement>(null);
   const open = approvalOpen(state);
   useEffect(() => {
-    if (!typing()) allow.current?.focus();
+    if (!writing()) allow.current?.focus();
     // Only when the card first shows.
   }, []);
   return (

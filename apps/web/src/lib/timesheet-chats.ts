@@ -16,6 +16,7 @@ import {
   type TimesheetChatContext,
   type TimesheetChatImage,
   type ToolApproval,
+  type ToolApprovalAnswer,
 } from "@ajour/shared/agent-runs";
 import {
   admitImages,
@@ -30,6 +31,7 @@ import {
   chatReplyStarted,
   failChatReply,
   goingTurnId,
+  approvalGone,
   markApproval,
   markReceiptUndo,
   newChat,
@@ -864,23 +866,29 @@ function describeForCard(approval: ToolApproval) {
 
 /**
  * Sends the user's answer to an Ask card (#1040). The card shows it as
- * sent until the local API settles it; an answer that didn't arrive leaves
- * it waiting again, unless it settled meanwhile, as when it expired.
+ * sent until the local API settles it. An answer that didn't arrive leaves
+ * it waiting again; one the API refused, since the call stopped waiting,
+ * settles it.
  */
 export function answerTimesheetApproval(
   chatId: string,
   turnId: string,
   approvalId: string,
-  answer: "allow" | "deny",
+  answer: ToolApprovalAnswer,
 ) {
   updateChat(chatId, (chat) => markApproval(chat, approvalId, "answering"), {
     persist: false,
   });
-  void answerToolApproval(turnId, approvalId, answer).catch(() =>
+  void answerToolApproval(turnId, approvalId, answer).catch((error) => {
+    // 409: the call no longer waits, and its settle may have been missed.
+    if (appApiErrorStatus(error) === 409) {
+      updateChat(chatId, (chat) => approvalGone(chat, approvalId, Date.now()));
+      return;
+    }
     updateChat(chatId, (chat) => markApproval(chat, approvalId, "waiting"), {
       persist: false,
-    }),
-  );
+    });
+  });
 }
 
 /** Forgets every chat and stops following their turns, so a test starts again. */

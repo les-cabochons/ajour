@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
   AgentTurnEvent,
+  ToolApprovalAnswer,
   ToolApprovalOutcome,
 } from "../../../packages/shared/agent-runs.ts";
 import type { BridgeCallTurn } from "./mcp-bridge.ts";
@@ -75,7 +76,7 @@ export class ToolApprovals {
   }
 
   /** The card's answer. False when that call no longer waits. */
-  answer(turnId: string, id: string, answer: "allow" | "deny"): boolean {
+  answer(turnId: string, id: string, answer: ToolApprovalAnswer): boolean {
     const held = this.held.get(id);
     if (!held || held.turn.turnId !== turnId) return false;
     held.finish(answer === "allow" ? "allowed" : "denied");

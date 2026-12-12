@@ -1,4 +1,7 @@
-import type { AgentTurnAction } from "@ajour/shared/agent-runs";
+import type {
+  AgentTurnAction,
+  ToolApprovalAnswer,
+} from "@ajour/shared/agent-runs";
 import type { AgentsSnapshot } from "@ajour/shared/agent-tools";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Chip } from "@/components/ui/chip";
@@ -236,7 +239,7 @@ export function AgentChatView({
     kind: AgentTurnAction["kind"],
   ): void;
   /** The user's answer to an Ask card (#1040). */
-  onApproval(turnId: string, id: string, answer: "allow" | "deny"): void;
+  onApproval(turnId: string, id: string, answer: ToolApprovalAnswer): void;
 }) {
   const year = Number(todayIsoDate().slice(0, 4));
   const end = useStickToEnd(chat.entries.length);
@@ -246,14 +249,17 @@ export function AgentChatView({
   useEffect(() => {
     handlers.current = { onFollowUp, onUndo, onApproval, chat };
   });
-  const answerApproval = useCallback((id: string, answer: "allow" | "deny") => {
-    const card = handlers.current.chat.entries.find(
-      (entry) => entry.kind === "approval" && entry.approval.id === id,
-    );
-    if (card?.kind === "approval") {
-      handlers.current.onApproval(card.turnId, id, answer);
-    }
-  }, []);
+  const answerApproval = useCallback(
+    (id: string, answer: ToolApprovalAnswer) => {
+      const card = handlers.current.chat.entries.find(
+        (entry) => entry.kind === "approval" && entry.approval.id === id,
+      );
+      if (card?.kind === "approval") {
+        handlers.current.onApproval(card.turnId, id, answer);
+      }
+    },
+    [],
+  );
   const followUp = useCallback(
     (text: string) => handlers.current.onFollowUp(text),
     [],

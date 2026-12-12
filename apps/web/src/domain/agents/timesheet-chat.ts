@@ -468,6 +468,24 @@ function settleCards(
 }
 
 /**
+ * The local API no longer holds card `id`, as when its answer came back
+ * refused because the call stopped waiting: it ran out, or was withdrawn.
+ */
+export function approvalGone(
+  chat: TimesheetChat,
+  id: string,
+  now: number,
+): TimesheetChat {
+  return settleCards(chat, (card) =>
+    card.approval.id === id && approvalOpen(card.state)
+      ? now >= card.approval.expiresAt
+        ? "expired"
+        : "withdrawn"
+      : undefined,
+  );
+}
+
+/**
  * The user answered card `id`, or the answer didn't reach the local API
  * and the card waits again. A settled card takes nothing more.
  */

@@ -20,4 +20,7 @@ Every write a chat makes has Undo, and a task it starts has Stop, so a chat coul
 
 - `agent_tool.call` refuses a Read only chat's write as `chat_read_only`, and an Ask chat's as `user_denied`, `approval_expired` or `chat_turn_ended` (withdrawn by Stop).
 - **Ask holds the call in the local API** (`ToolApprovals`), before the window claims it or the runner starts a task. The card is an `approval` event of the call's turn on the window's event stream, and `approval-settled` says how it ended; the answer is `POST /api/agent-turns/:turnId/approvals/:approvalId` (`agent_turn.approval`). A call waits at most as long as `wait_for_answer`, so it ends inside every CLI's tool timeout, and an Allow re-checks that the chat's turn is still the one that asked.
+- **The card's event carries the call's input, not a summary.** The window writes the question from it with what it knows (`domain/agents/tool-approval.ts`), so the card names projects, entries and work items as the timesheet does, which the API can't. The window writes it once, when the card comes, and keeps it with the chat.
+- **A start that can't happen is refused before its card**, with its reason: an unknown task, one already running, or what blocks it. The user is never asked for a start that would fail.
+- **"Undo" that is never gated is the user's Undo on a receipt.** The agent's own `undo` tool is a write like any other: Read only refuses it and Ask asks first.
 - `AgentRun.permission` says the mode a task chat started in, which the window keeps on the chat.

@@ -196,6 +196,37 @@ export function createApiAgentTools(options: ApiAgentToolsOptions) {
 
   const now = () => options.now?.() ?? new Date();
 
+  /** The task `input` names and what starts it, or why it can't start now. */
+  const startableTask = async (input: ApiToolInput<"start_agent_task">) => {
+    const starter = options.agentTasks;
+    const tasks = (await starter?.list()) ?? [];
+    const task = tasks.find(
+      (candidate) =>
+        candidate.pluginId === input.pluginId &&
+        candidate.taskId === input.taskId,
+    );
+    if (!starter || !task) {
+      throw new ApiToolRefused(
+        "Ajour has no agent task with that pluginId and taskId. Call list_agent_tasks for them.",
+      );
+    }
+    const current = starter.current();
+    if (current) {
+      const running = tasks.find(
+        (candidate) =>
+          candidate.pluginId === current.pluginId &&
+          candidate.taskId === current.taskId,
+      );
+      throw new ApiToolRefused(
+        `${running?.label ?? "An agent task"} is already running. Stop it first.`,
+      );
+    }
+    if (task.blockers.length > 0) {
+      throw new ApiToolRefused(`${task.blockers[0]}.`);
+    }
+    return { task, starter };
+  };
+
   return {
     async listScheduledTasks(): Promise<ApiToolOutput<"list_scheduled_tasks">> {
       const tasks = await storage.listScheduledTasks();
@@ -294,42 +325,29 @@ export function createApiAgentTools(options: ApiAgentToolsOptions) {
      * shows a receipt that opens the task chat, which keeps the chat's
      * permission mode.
      */
+    /**
+     * Refuses a start that can't happen, with its reason: an unknown task,
+     * one already running, or what blocks it. An Ask chat checks it before
+     * its card, so the user isn't asked for a start that would fail (#1040).
+     */
+    checkAgentTaskStart: async (input: ApiToolInput<"start_agent_task">) => {
+      await startableTask(input);
+    },
+
     async startAgentTask(
       input: ApiToolInput<"start_agent_task">,
       startedBy: AgentRun["startedBy"],
       turn?: ChatCallTurn,
     ): Promise<ApiToolOutput<"start_agent_task">> {
-      const tasks = (await options.agentTasks?.list()) ?? [];
-      const task = tasks.find(
-        (candidate) =>
-          candidate.pluginId === input.pluginId &&
-          candidate.taskId === input.taskId,
-      );
-      if (!options.agentTasks || !task) {
-        throw new ApiToolRefused(
-          "Ajour has no agent task with that pluginId and taskId. Call list_agent_tasks for them.",
-        );
-      }
-      const current = options.agentTasks.current();
-      if (current) {
-        const running = tasks.find(
-          (candidate) =>
-            candidate.pluginId === current.pluginId &&
-            candidate.taskId === current.taskId,
-        );
-        throw new ApiToolRefused(
-          `${running?.label ?? "An agent task"} is already running. Stop it first.`,
-        );
-      }
-      const today = now();
+      const { task, starter } = await startableTask(input);
       // The computer's today, in its time zone: "en-CA" writes YYYY-MM-DD.
       const localToday = new Intl.DateTimeFormat("en-CA", {
         timeZone: (options.timeZone ?? localTimeZone)(),
-      }).format(today);
+      }).format(now());
       const weekOf = mondayOf(input.weekOf ?? localToday);
       let started: AgentRunStarted;
       try {
-        started = await options.agentTasks.start(
+        started = await starter.start(
           { pluginId: task.pluginId, taskId: task.taskId, weekOf },
           startedBy,
           turn?.permission,
@@ -350,7 +368,7 @@ export function createApiAgentTools(options: ApiAgentToolsOptions) {
       if (turn) {
         publishAction(turn, {
           kind: "task_started",
-          text: `Started ${task.label} · Week of ${shortDate(weekOf, today.getFullYear())}`,
+          text: `Started ${task.label} · Week of ${shortDate(weekOf, Number(localToday.slice(0, 4)))}`,
           taskChat: { chat: run.chat, label: task.label, weekOf },
         });
       }

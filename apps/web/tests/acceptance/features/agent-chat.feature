@@ -33,3 +33,20 @@ Feature: The agent panel's chat about the timesheet
     When the agent adds "Planning" and "Retro" on Monday
     Then the chat shows the receipt "Added 2 entries" with 2 rows
     And the Day list shows "Planning" 1 times
+
+  Scenario: In Ask, I allow the agent's change before it runs, on a 320-pixel phone
+    Given I have a week of saved entries
+    And MCP is off and Claude Code is picked for the chat
+    And my window is 320 pixels wide
+    When I open Monday's Day list
+    And I open the agent panel with Ctrl+J
+    And I set the chat's permissions to "Ask"
+    And I ask the agent "Delete the API entry"
+    Then the chat's turn runs in "ask"
+    When the agent asks to delete the "mon-dev-2" entry
+    Then the chat asks "Delete the Client Atlas · Development entry of Oct 5?" inside the window
+    When I allow the agent's change
+    Then Ajour answers "allow" for that change
+    When the local API allows it and the agent deletes the entry
+    Then the agent's change says "Allowed."
+    And the Day list shows "API" 0 times

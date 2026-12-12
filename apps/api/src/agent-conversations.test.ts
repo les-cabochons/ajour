@@ -3469,6 +3469,16 @@ describe("a chat in Ask (#1040)", () => {
           .filter((event) => event.outcome === "refused")
           .map((event) => event.outcome_reason),
       ).toEqual(["user_denied"]);
+      expect(
+        named(api.events, "agent_turn.approval").map((event) => [
+          event.outcome,
+          event.outcome_reason,
+        ]),
+      ).toEqual([
+        ["ok", undefined],
+        ["ok", undefined],
+        ["refused", "not_waiting"],
+      ]);
     },
   );
 
@@ -3506,6 +3516,11 @@ describe("a chat in Ask (#1040)", () => {
             event.type === "approval-settled" ? [event.outcome] : [],
           ),
       ).toEqual(["expired"]);
+      expect(
+        named(api.events, "agent_tool.call")
+          .filter((event) => event.outcome === "refused")
+          .map((event) => event.outcome_reason),
+      ).toEqual(["approval_expired"]);
     },
   );
 
@@ -3600,6 +3615,41 @@ describe("a chat in Ask (#1040)", () => {
         "stop_timer",
       ]);
       expect(turn.id).not.toBe(adopted.run.turnId);
+    },
+  );
+
+  it(
+    "refuses a start that can't happen before asking, with its reason",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(() => [
+        { readTurn: true },
+        call("start_agent_task", {
+          pluginId: "ajp-workday-agent",
+          taskId: "no-such-task",
+        }),
+        { result: true },
+        { readTurn: true },
+      ]);
+
+      const turn = (
+        await api.chat("chat-1", {
+          message: "Submit this week to Workday",
+          permission: "ask",
+        })
+      ).body;
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === turn.id && event.outcome === "done",
+      );
+
+      const [refused] = await api.mcpReplies();
+      expect(refused!.reply.result.content[0].text).toBe(
+        "Ajour has no agent task with that pluginId and taskId. Call list_agent_tasks for them.",
+      );
+      expect(
+        api.eventsOf(turn.id).filter((event) => event.type === "approval"),
+      ).toEqual([]);
     },
   );
 });

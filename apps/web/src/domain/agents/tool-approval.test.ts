@@ -43,7 +43,7 @@ describe("describeToolApproval (#1040)", () => {
         taskId: "design",
         minutes: 90,
       }),
-    ).toBe("Add 1h30 to Acme / Design on Nov 24?");
+    ).toBe("Add 1h30 to Acme · Design on Nov 24?");
     expect(
       ask("create_entries", {
         entries: [
@@ -62,13 +62,13 @@ describe("describeToolApproval (#1040)", () => {
       }),
     ).toBe("Add 2 entries, 2h, to 2 projects?");
     expect(ask("edit_entry", { entryId: "e1", minutes: 60 })).toBe(
-      "Change the Acme / Design entry of Nov 24?",
+      "Change the Acme · Design entry of Nov 24?",
     );
     expect(ask("move_entry", { entryId: "e1", date: "2026-11-26" })).toBe(
-      "Move the Acme / Design entry of Nov 24 to Nov 26?",
+      "Move the Acme · Design entry of Nov 24 to Nov 26?",
     );
     expect(ask("delete_entries", { entryIds: ["e1"] })).toBe(
-      "Delete the Acme / Design entry of Nov 24?",
+      "Delete the Acme · Design entry of Nov 24?",
     );
     expect(ask("delete_entries", { entryIds: ["e1", "gone"] })).toBe(
       "Delete 2 entries?",
@@ -82,7 +82,7 @@ describe("describeToolApproval (#1040)", () => {
       "Discard the running timer and its time?",
     );
     expect(ask("start_timer", { projectId: "acme", taskId: "design" })).toBe(
-      "Start a timer on Acme / Design?",
+      "Start a timer on Acme · Design?",
     );
     expect(ask("start_timer", { workItemId: "w1" })).toBe(
       "Start a timer on “Fix the login page”?",

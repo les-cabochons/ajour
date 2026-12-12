@@ -1,12 +1,14 @@
 import type { ToolApproval } from "@ajour/shared/agent-runs";
-import type { LocalAppState } from "@/domain/local-state";
+import {
+  getLocalProjectDisplayName,
+  type LocalAppState,
+} from "@/domain/local-state";
 import { formatCompactDuration } from "@/domain/time/duration";
 import { formatShortLocalDate, getWeekOf } from "@/domain/time/local-date";
-import { entryLabel } from "./entry-receipt";
 
 /*
  * The question an Ask chat's card asks before a write runs (#1040), such
- * as "Add 1h30 to Acme / Design on Nov 24?". It reads the call's input with
+ * as "Add 1h30 to Acme · Design on Nov 24?". It reads the call's input with
  * what this window knows, so the card names projects, entries and work items
  * the way the timesheet shows them. A call it can't read better still asks,
  * by the tool's name.
@@ -38,13 +40,21 @@ function day(names: ApprovalNames, value: unknown) {
   return date ? formatShortLocalDate(date, names.year) : undefined;
 }
 
+/** "Acme · Design", or the project alone; undefined when unknown here. */
+function taskLabel(
+  names: ApprovalNames,
+  projectId: string | undefined,
+  taskId: string | undefined,
+) {
+  const project = names.projects.find((item) => item._id === projectId);
+  if (!project) return undefined;
+  const name = getLocalProjectDisplayName(project);
+  const task = project.tasks.find((item) => item._id === taskId);
+  return task ? `${name} · ${task.name}` : name;
+}
+
 function projectLabel(names: ApprovalNames, input: Input) {
-  const projectId = text(input.projectId);
-  if (!projectId) return undefined;
-  const taskId = text(input.taskId);
-  return (
-    entryLabel(names, { projectId, ...(taskId ? { taskId } : {}) }) || undefined
-  );
+  return taskLabel(names, text(input.projectId), text(input.taskId));
 }
 
 function workItemTitle(names: ApprovalNames, value: unknown) {
@@ -53,13 +63,13 @@ function workItemTitle(names: ApprovalNames, value: unknown) {
   return item ? `“${item.title}”` : undefined;
 }
 
-/** "the Acme / Design entry of Nov 24", or "an entry" when unknown here. */
+/** "the Acme · Design entry of Nov 24", or "an entry" when unknown here. */
 function entryPhrase(names: ApprovalNames, value: unknown) {
   const id = text(value);
   const entry =
     id && names.timesheetEntries.find((candidate) => candidate._id === id);
   if (!entry) return "an entry";
-  const label = entryLabel(names, entry);
+  const label = taskLabel(names, entry.projectId, entry.taskId);
   const date = formatShortLocalDate(entry.localDate, names.year);
   return label ? `the ${label} entry of ${date}` : `the entry of ${date}`;
 }

@@ -7,6 +7,7 @@ import {
   chatReplyStarted,
   chatTitle,
   failChatReply,
+  approvalGone,
   markApproval,
   markReceiptUndo,
   newChat,
@@ -330,6 +331,22 @@ describe("an Ask chat's cards (#1040)", () => {
     expect(card(chat)).toMatchObject({ state: "allowed" });
     // A settled card takes no other answer.
     expect(markApproval(chat, "a1", "waiting")).toBe(chat);
+  });
+
+  it("settles a card the local API no longer holds, by whether its wait ran out", () => {
+    const answering = markApproval(asked(), "a1", "answering");
+    expect(card(approvalGone(answering, "a1", 49_999))).toMatchObject({
+      state: "withdrawn",
+    });
+    expect(card(approvalGone(answering, "a1", 50_000))).toMatchObject({
+      state: "expired",
+    });
+    const allowed = applyChatTurnEvent(
+      answering,
+      { type: "approval-settled", ...ids, id: "a1", outcome: "allowed" },
+      14,
+    );
+    expect(approvalGone(allowed, "a1", 60_000)).toBe(allowed);
   });
 
   it("withdraws a card still waiting when its turn ends, or when stored", () => {

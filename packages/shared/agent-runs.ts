@@ -483,6 +483,9 @@ export type ToolApprovalOutcome = z.infer<typeof toolApprovalOutcomeSchema>;
 export const toolApprovalAnswerSchema = z.object({
   answer: z.enum(["allow", "deny"]),
 });
+export type ToolApprovalAnswer = z.infer<
+  typeof toolApprovalAnswerSchema
+>["answer"];
 
 /**
  * The `agent-turn` events on the window's event stream, in order for each

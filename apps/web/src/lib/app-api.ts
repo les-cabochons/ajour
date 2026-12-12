@@ -156,6 +156,7 @@ import {
   type AgentRunnerSettings,
   type PluginTaskRunRequest,
   type TimesheetChatRequest,
+  type ToolApprovalAnswer,
 } from "@ajour/shared/agent-runs";
 import {
   APP_API_CLIENT,
@@ -591,7 +592,7 @@ export function startReviewHandoff(request: DeckReviewHandoffStart) {
 export function answerToolApproval(
   turnId: string,
   approvalId: string,
-  answer: "allow" | "deny",
+  answer: ToolApprovalAnswer,
 ) {
   return appApiRequest(
     "answerToolApproval",

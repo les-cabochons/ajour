@@ -274,8 +274,9 @@ function calledTool(message: unknown): string {
 }
 
 /**
- * A data tool a client may be given: what a task may declare, and the two
- * writes the API answers that only a client the user created has.
+ * A data tool a client may be given: what a task may declare, and the
+ * tools the API answers itself (`apiReadToolInputSchemas` and
+ * `apiWriteToolInputSchemas`).
  */
 type DataTool = AgentTaskMcpTool | ApiToolName;
 
@@ -833,7 +834,11 @@ async function askFirst(
   const { toolApprovals } = context;
   if (!turn || access !== "write" || turn.permission !== "ask")
     return undefined;
-  if (!toolApprovals) return undefined;
+  // Nothing can ask the user, so nothing runs.
+  if (!toolApprovals) {
+    call?.unit.refuse("chat_turn_ended");
+    return errorResult(turnEndedRefusal(tool));
+  }
   const outcome = await toolApprovals.ask(
     { turnId: turn.turnId, conversationId: turn.conversationId },
     tool,
@@ -877,7 +882,7 @@ function forwardToRenderer(
   return withToolEvent(tool, access, client, context, call, async () => {
     const turned = chatTurnFor(tool, access, client, scope, context, call);
     if ("refused" in turned) return turned.refused;
-    const held = await askFirst(
+    const asked = await askFirst(
       tool,
       input,
       access,
@@ -886,7 +891,7 @@ function forwardToRenderer(
       context,
       call,
     );
-    if (held) return held;
+    if (asked) return asked;
     const turn: BridgeCallTurn | undefined = turned.turn && {
       turnId: turned.turn.turnId,
       conversationId: turned.turn.conversationId,
@@ -1134,6 +1139,8 @@ function registerApiTools(
       output: Record<string, unknown>;
       activity?: { action: string; objectId: string; objectTitle: string };
     }>,
+    /** Refuses a call that can't happen, before an Ask chat's card. */
+    check?: () => Promise<void>,
   ) => {
     const call = callOf(extra);
     const access = Object.hasOwn(apiWriteToolInputSchemas, name)
@@ -1143,17 +1150,18 @@ function registerApiTools(
       const turned = chatTurnFor(name, access, client, scope, context, call);
       if ("refused" in turned) return turned.refused;
       const { turn } = turned;
-      const held = await askFirst(
-        name,
-        input,
-        access,
-        turn,
-        client,
-        context,
-        call,
-      );
-      if (held) return held;
       try {
+        await check?.();
+        const asked = await askFirst(
+          name,
+          input,
+          access,
+          turn,
+          client,
+          context,
+          call,
+        );
+        if (asked) return asked;
         const { output, activity } = await answer(turn);
         if (activity) {
           context.sessions.recordActivity(client, {
@@ -1235,21 +1243,28 @@ function registerApiTools(
       "start_agent_task",
       config("start_agent_task"),
       async (input: unknown, extra: { requestId: unknown }) =>
-        run("start_agent_task", input, extra, async (turn) => {
-          const output = await apiTools.startAgentTask(
-            input as ApiInput<"start_agent_task">,
-            startedBy,
-            turn,
-          );
-          return {
-            output,
-            activity: {
-              action: `Started ${output.label}`,
-              objectId: output.chat,
-              objectTitle: output.label,
-            },
-          };
-        }),
+        run(
+          "start_agent_task",
+          input,
+          extra,
+          async (turn) => {
+            const output = await apiTools.startAgentTask(
+              input as ApiInput<"start_agent_task">,
+              startedBy,
+              turn,
+            );
+            return {
+              output,
+              activity: {
+                action: `Started ${output.label}`,
+                objectId: output.chat,
+                objectTitle: output.label,
+              },
+            };
+          },
+          () =>
+            apiTools.checkAgentTaskStart(input as ApiInput<"start_agent_task">),
+        ),
     );
   }
   // Ajour's own chat adds without a name; any other client is named on
