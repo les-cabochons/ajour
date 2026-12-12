@@ -4,7 +4,8 @@
 // Its items are 10 Azure DevOps specs (Features) of 60 items each, PBIs with
 // some Tasks below them, the last spec one chain 59 deep, and a turned-on
 // Feature → PBI → Task profile (#1075, with state buckets for the spec
-// headers' Spec progress, #1078);
+// headers' Spec progress, #1078), with blocking links between the PBIs of a
+// spec and between the Tasks of a PBI for its blocking order (#1080);
 // `empty` leaves storage clear, as on a fresh install. `now`, in Unix
 // milliseconds, places the workspace around that time instead of the clock's.
 export function seedScript(options = {}) {
@@ -87,6 +88,8 @@ export function seedScript(options = {}) {
     // under it, every fourth item a Task under the PBI before it. The last
     // block is one chain, each item under the one before it.
     let pbi = "";
+    let lastPbi = "";
+    let lastTask = "";
     for (let i = 0; i < 600; i += 1) {
       const [pid, tid] = tasks[i % 3];
       const sourceId = String(90000 + i);
@@ -95,9 +98,14 @@ export function seedScript(options = {}) {
       const task = chain ? i > 541 : !spec && i % 4 === 0 && pbi !== "";
       const type = spec ? "Feature" : task ? "Task" : "Product Backlog Item";
       const parentSourceId = spec ? undefined : chain ? String(90000 + i - 1) : task ? pbi : String(90000 + i - (i % 60));
-      if (!spec && !task) pbi = sourceId;
-      if (spec) pbi = "";
-      workItems.push(wi("big-" + i, "Work item " + i + ": " + ["refactor","fix","review","write","test"][i % 5] + " the " + ["sync","export","grid","dock","palette"][i % 5], { priority: (i % 4) + 1, workflowStateId: states[i % 3], projectId: pid, taskId: tid, remainingEstimateHours: (i % 8) + 1, originalEstimateHours: (i % 8) + 2, createdAt: t0 - 1e6 - i * 1000, ...ado(sourceId, type, "active", "Active"), ...(parentSourceId ? { parentSourceId } : {}) }));
+      // Two of three PBIs wait on the PBI before them, each Task on the Task
+      // before it under the same PBI, and a few on an item not synced.
+      const blockedBy = chain || spec ? [] : task ? (lastTask ? [lastTask] : []) : lastPbi && i % 3 !== 0 ? [lastPbi] : [];
+      if (!spec && !chain && i % 97 === 5) blockedBy.push("88888");
+      if (!spec && !task) { pbi = sourceId; lastPbi = chain ? "" : sourceId; lastTask = ""; }
+      if (task && !chain) lastTask = sourceId;
+      if (spec) { pbi = ""; lastPbi = ""; lastTask = ""; }
+      workItems.push(wi("big-" + i, "Work item " + i + ": " + ["refactor","fix","review","write","test"][i % 5] + " the " + ["sync","export","grid","dock","palette"][i % 5], { priority: (i % 4) + 1, workflowStateId: states[i % 3], projectId: pid, taskId: tid, remainingEstimateHours: (i % 8) + 1, originalEstimateHours: (i % 8) + 2, createdAt: t0 - 1e6 - i * 1000, ...ado(sourceId, type, "active", "Active"), ...(parentSourceId ? { parentSourceId } : {}), ...(blockedBy.length > 0 ? { blockedBy } : {}) }));
     }
     for (let i = 0; i < 1800; i += 1) {
       const [pid, tid] = tasks[i % 3];
