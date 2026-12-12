@@ -499,6 +499,7 @@ describe("PluginManager", () => {
 
     await expect(duringInstall).resolves.toEqual({
       items: [],
+      contextItems: [],
       workItemUpdates: [],
       commentFacts: [],
     });
@@ -1217,7 +1218,12 @@ describe("PluginManager", () => {
     ).rejects.toThrow("Pull requests are off.");
     await expect(
       pluginManager.syncConnection("github", connection),
-    ).resolves.toEqual({ items: [], workItemUpdates: [], commentFacts: [] });
+    ).resolves.toEqual({
+      items: [],
+      contextItems: [],
+      workItemUpdates: [],
+      commentFacts: [],
+    });
   });
 
   it("runs calendar operations only for plugins that declare the capability", async () => {

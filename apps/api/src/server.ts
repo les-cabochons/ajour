@@ -122,6 +122,7 @@ import {
   backlogWriteDescriptionResultSchema,
   backlogSyncRequestSchema,
   backlogSyncResultSchema,
+  backlogContextItemSchema,
   projectSourceSyncRouteRequestSchema,
   projectSourceSyncRouteResponseSchema,
   timeSyncRouteResponseSchema,
@@ -131,6 +132,9 @@ import {
   type PluginValidationResult,
   type BacklogImportCandidate,
   type BacklogImportCandidateInput,
+  type BacklogContextItem,
+  type BacklogPluginSyncResult,
+  type BacklogSourceItem,
   type BacklogSyncWorkItemUpdate,
   backlogImportCommitResponseSchema,
   backlogImportDismissRequestSchema,
@@ -740,6 +744,52 @@ function withLabels(
   return items.map(({ labels, ...item }) =>
     sendsLabels ? { ...item, labels: labels ?? [] } : item,
   );
+}
+
+/**
+ * The fields a source item keeps of a candidate or a context item: the
+ * context item schema's, so a field added there comes along.
+ */
+function sourceItemFields(item: BacklogContextItem): BacklogContextItem {
+  return backlogContextItemSchema.parse(item);
+}
+
+/**
+ * Splits a sync's answer into the candidates, which Ajour may stage, commit
+ * or archive as done, and the source items the web keeps: every candidate
+ * and context item, one per identity, the candidate winning. A candidate
+ * marked not selectable is how an older plugin sends a context parent, so
+ * it is read as a context item (#362), keeping its own source and
+ * connection. A candidate of another connection is never a source item of
+ * this one. Context items never reach done handling, the source states or
+ * staging.
+ */
+function readSyncedItems(
+  pluginId: string,
+  connectionId: string,
+  fetched: Pick<BacklogPluginSyncResult, "items" | "contextItems">,
+) {
+  const candidates = fetched.items.filter((item) => item.selectable);
+  const sourceItems = new Map<string, BacklogSourceItem>();
+  const add = (item: BacklogSourceItem) => {
+    const key = sourceIdentityKey(item);
+    if (!sourceItems.has(key)) sourceItems.set(key, item);
+  };
+  const ownCandidates = [
+    ...candidates,
+    ...fetched.items.filter((candidate) => !candidate.selectable),
+  ].filter(
+    (item) => item.source === pluginId && item.connectionId === connectionId,
+  );
+  for (const item of ownCandidates)
+    add({
+      source: item.source,
+      connectionId: item.connectionId,
+      ...sourceItemFields(item),
+    });
+  for (const item of fetched.contextItems)
+    add({ source: pluginId, connectionId, ...sourceItemFields(item) });
+  return { candidates, sourceItems: [...sourceItems.values()] };
 }
 
 /** Done items go back as `doneItems` so Ajour archives them, never to review. */
@@ -5838,10 +5888,16 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           plugin,
           withAssignees(plugin, fetched.items),
         );
+        // Source items are read before the scope below, so a not-selectable
+        // parent an older plugin sends among the candidates stays one.
+        const received = fetched.items;
+        const synced = readSyncedItems(pluginId, connectionId, fetched);
+        let { sourceItems } = synced;
+        fetched.items = synced.candidates;
         // Older plugins can ignore the optional scope. The host still applies
         // only the requested item and never treats an absent item as fresh.
         if (payload.sourceId) {
-          const inConnection = fetched.items.filter(
+          const inConnection = received.filter(
             (item) =>
               item.source === pluginId && item.connectionId === connectionId,
           );
@@ -5859,18 +5915,21 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
               : inConnection.filter(
                   (item) => item.externalId.toLowerCase() === externalId,
                 );
-          fetched.items =
-            bySourceId.length > 0
-              ? bySourceId
-              : byExternalId.length === 1
-                ? byExternalId
-                : [];
-          if (!fetched.items.length)
+          const requested =
+            bySourceId[0] ??
+            (byExternalId.length === 1 ? byExternalId[0] : undefined);
+          if (!requested)
             throw new Error(
               byExternalId.length > 1
                 ? "The source returned several items with this id."
                 : "The source did not return this item. It may be unavailable or require a plugin update.",
             );
+          fetched.items = fetched.items.filter(
+            (item) =>
+              item.source === pluginId &&
+              item.connectionId === connectionId &&
+              item.sourceId === requested.sourceId,
+          );
           const localIds = new Set(
             workItems.map((item) => item.localWorkItemId),
           );
@@ -5879,6 +5938,15 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           );
           fetched.commentFacts = fetched.commentFacts.filter((item) =>
             localIds.has(item.localWorkItemId),
+          );
+          // Only the item, its own parent and its children come along.
+          sourceItems = sourceItems.filter(
+            (item) =>
+              item.source === pluginId &&
+              item.connectionId === connectionId &&
+              (item.sourceId === requested.sourceId ||
+                item.sourceId === requested.parentSourceId ||
+                item.parentSourceId === requested.sourceId),
           );
         }
         const { openItems, doneItems } = splitDoneItems(fetched.items);
@@ -5970,6 +6038,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
               ).redaction,
             ),
             doneItems,
+            sourceItems,
             viewer: fetched.viewer,
             commentFacts: fetched.commentFacts,
             heldEstimates,
