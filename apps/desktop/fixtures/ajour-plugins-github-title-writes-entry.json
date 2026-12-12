@@ -2,7 +2,7 @@
   "id": "github",
   "name": "GitHub",
   "description": "Bring your GitHub issues into Ajour's backlog, and the pull requests you wrote or were asked to review.",
-  "version": "0.23.0",
+  "version": "0.24.0",
   "pluginApiVersion": 4,
   "capabilities": ["connector", "codeHost"],
   "features": ["work-item-sync", "pull-requests", "process-profiles"],
@@ -17,7 +17,7 @@
   },
   "website": "https://github.com/les-cabochons/ajour-plugins/tree/main/plugins/github#readme",
   "status": "available",
-  "commit": "31b72757331e0dd43ad0caf1e63cfa234aa39c02",
+  "commit": "62201f2e0ea5b7b80be5bc417e6e88100c66572f",
   "path": "plugins/github",
   "files": [
     {
@@ -27,18 +27,23 @@
     },
     {
       "path": "package.json",
-      "sha256": "8a88745c20cf70925c3f75c28e784b6e382e47d93486a1d9fbbe9ed2f18ae694",
+      "sha256": "32360a90a1c0ceb4928f7c91bea34cd3797b56f44d905f7decebd6c1ae45aab1",
       "size": 1205
     },
     {
       "path": "plugin.json",
-      "sha256": "b9e4ee6649c3f46c477b2e80749ef0aae7b6eda35f47a4e0f1180dd9465051d1",
-      "size": 11059
+      "sha256": "02ee54a4cdd1bb805da51ad80345876ba7637dfa8d42073e635500abf2989811",
+      "size": 11081
+    },
+    {
+      "path": "src/activity.ts",
+      "sha256": "4961ca500720a0814c0a2219d08092ff3f3ca0e646de58ecc6e3a99593f887b4",
+      "size": 5194
     },
     {
       "path": "src/comments.ts",
-      "sha256": "d934387425b23a10fdfe97b7628edb807afad0f258362524344e52bf8772d342",
-      "size": 7596
+      "sha256": "be0933361f15bf8818fe32ce1540f342915471b2d5fe151339850c5237c8feea",
+      "size": 7603
     },
     {
       "path": "src/config.ts",
@@ -47,8 +52,8 @@
     },
     {
       "path": "src/contract.ts",
-      "sha256": "ce4001fc6e90b99da19d5c1b445c1833f1e71cc50b35ce833babf427a94ab22d",
-      "size": 20011
+      "sha256": "3d68594515f58c635358231d70dad11b60616282e156e9fcfeb3cd827c82306c",
+      "size": 20812
     },
     {
       "path": "src/description-source.ts",
@@ -72,8 +77,8 @@
     },
     {
       "path": "src/plugin.ts",
-      "sha256": "e60775ac953faae60eeb5c6d36f522037e868ad856b6fa8405a93270490f33ad",
-      "size": 8299
+      "sha256": "295c9899d0fab645484ed614f644e4cfaa115922b9e62d59036f76171ad70d2c",
+      "size": 8835
     },
     {
       "path": "src/pull-request-author.ts",
