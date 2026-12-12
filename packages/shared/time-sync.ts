@@ -68,7 +68,7 @@ function isTimeZone(value: string) {
 /**
  * One entry's values, as both sides compare them. The note is there only
  * for a plugin that declares `notes`, on a connection whose Send notes
- * switch is on (ADR 0038).
+ * switch is on (ADR 0040).
  */
 const entryValuesShape = {
   /** The entry's day, in the user's time zone. */

@@ -51,7 +51,7 @@ export interface LocalProject {
    * Where the project's time goes for each time sync connection that
    * doesn't manage it, keyed by plugin ID then connection ID. No target
    * means Don't send. Personal, like `localOnly`: team sync and source sync
-   * never send or change it. See time-sync.ts and ADR 0037.
+   * never send or change it. See time-sync.ts and ADR 0039.
    */
   timeSyncTargets?: LocalTimeSyncTargets;
   color: string;
@@ -390,7 +390,7 @@ export interface LocalProjectTask {
    * Overrides of the project's time sync target, keyed by plugin ID then
    * connection ID. No override means Same as project. Personal, like the
    * project's targets: team sync and source sync never send or change it.
-   * See time-sync.ts and ADR 0037.
+   * See time-sync.ts and ADR 0039.
    */
   timeSyncTargets?: LocalTaskTimeSyncOverrides;
   team?: LocalTaskTeamLink;
