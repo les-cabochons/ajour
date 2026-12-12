@@ -18,6 +18,12 @@ type SourceLinks = Pick<
   "source" | "sourceId" | "sourceConnectionId"
 >;
 
+/** What names an item's parent: a manual parent's id, or a parent source id. */
+export type ParentLinks = Pick<
+  LocalWorkItem,
+  "source" | "sourceConnectionId" | "parentWorkItemId" | "parentSourceId"
+>;
+
 /** The item's source identity key, or nothing for an item without a source id. */
 export function getWorkItemSourceKey(workItem: SourceLinks) {
   return workItem.sourceId
@@ -29,9 +35,7 @@ export function getWorkItemSourceKey(workItem: SourceLinks) {
     : undefined;
 }
 
-function getParentSourceKey(
-  workItem: SourceLinks & Pick<LocalWorkItem, "parentSourceId">,
-) {
+function getParentSourceKey(workItem: ParentLinks) {
   return parentSourceIdentityKey({
     source: workItem.source,
     connectionId: workItem.sourceConnectionId,
@@ -47,8 +51,11 @@ export function isSubitem(
 }
 
 export interface WorkItemHierarchy {
-  /** The item's direct parent among the items, if it is one of them. */
-  parentOf(workItem: LocalWorkItem): LocalWorkItem | undefined;
+  /**
+   * The direct parent among the items, if it is one of them. It also answers
+   * for a draft or a patch: anything that names a parent.
+   */
+  parentOf(workItem: ParentLinks): LocalWorkItem | undefined;
   /** Direct subitems, newest first; those created together keep list order. */
   subitemsOf(workItem: LocalWorkItem): LocalWorkItem[];
   /**
@@ -155,7 +162,7 @@ export function getWorkItemHierarchy(
 }
 
 export function getParentWorkItem(
-  workItem: LocalWorkItem,
+  workItem: ParentLinks,
   workItems: readonly LocalWorkItem[],
 ) {
   return getWorkItemHierarchy(workItems).parentOf(workItem);

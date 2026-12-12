@@ -11,6 +11,7 @@ import { normalizeDescriptionText } from "@/domain/backlog/description-sync";
 import {
   assertValidParentWorkItem,
   getDescendantWorkItems,
+  getParentWorkItem,
   getWorkItemHierarchy,
   inferInheritedParentMapping,
   isSubitem,
@@ -330,8 +331,14 @@ export function addWorkItem(
   let taskId = workItem.taskId;
 
   if (workItem.parentWorkItemId) {
-    const parent = state.workItems.find(
-      (item) => item._id === workItem.parentWorkItemId,
+    const parent = getParentWorkItem(
+      {
+        source: "manual",
+        sourceConnectionId: undefined,
+        parentWorkItemId: workItem.parentWorkItemId,
+        parentSourceId: undefined,
+      },
+      state.workItems,
     );
     if (!parent) {
       throw new Error("Parent work item not found.");
@@ -484,7 +491,11 @@ export function updateWorkItem(
   const mappingProvided = hasOwn(patch, "projectId") || hasOwn(patch, "taskId");
   const inheritanceProvided = hasOwn(patch, "inheritsParentMapping");
   const nextParent = nextParentWorkItemId
-    ? state.workItems.find((workItem) => workItem._id === nextParentWorkItemId)
+    ? hierarchy.parentOf({
+        ...target,
+        parentWorkItemId: nextParentWorkItemId,
+        parentSourceId: undefined,
+      })
     : undefined;
   let nextProjectId = hasOwn(patch, "projectId")
     ? patch.projectId
