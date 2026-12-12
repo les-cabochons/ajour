@@ -704,6 +704,25 @@ it("keeps the open chat across a close, and Escape and Cmd+J close it", async ()
   expect(textOf(screen.getByTestId("open"))).toContain("false");
 });
 
+it("goes back from a chat to the home, which has no Back", async () => {
+  const panel = await renderPanel();
+  expect(
+    within(panel).queryByRole("button", { name: "Back to the week" }),
+  ).toBeNull();
+  type("Fill my week");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  await within(panel).findByRole("log", { name: "Messages" });
+
+  fireEvent.click(
+    within(panel).getByRole("button", { name: "Back to the week" }),
+  );
+  expect(within(panel).getByRole("region", { name: "This week" })).toBeTruthy();
+  expect(
+    within(panel).queryByRole("button", { name: "Back to the week" }),
+  ).toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(composer()));
+});
+
 it("lists the recent chats under the header's title, and opens one", async () => {
   const panel = await renderPanel();
   type("Fill my week");
