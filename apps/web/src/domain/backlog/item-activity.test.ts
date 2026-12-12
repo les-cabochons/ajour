@@ -88,6 +88,32 @@ describe("which changes came through Ajour's MCP server", () => {
     ]);
   });
 
+  it("marks every change the tracker recorded for one write at the same moment", () => {
+    // GitHub records a reassignment as Unassigned then Assigned, at once.
+    const unassigned: BacklogActivityChange = {
+      id: "9",
+      kind: "assignee",
+      at: "2026-12-12T10:00:30Z",
+      actor: me,
+      from: "Ana",
+    };
+    const assigned = { ...unassigned, id: "10", from: undefined, to: "Bo" };
+    const anaEarlier = { ...unassigned, id: "8", at: "2026-12-12T10:00:00Z" };
+    const rows = readItemActivity(answer(assigned, unassigned, anaEarlier), [
+      {
+        changes: ["assignee"],
+        at: at("2026-12-12T10:00:31Z"),
+        client: "Codex",
+      },
+    ]);
+
+    expect(rows.map((row) => row.viaMcp?.client)).toEqual([
+      "Codex",
+      "Codex",
+      undefined,
+    ]);
+  });
+
   it("marks one change per field of a write that changed both", () => {
     const assigned = { ...moved, id: "8", kind: "assignee" as const, to: "Me" };
     const rows = readItemActivity(answer(assigned, moved), [

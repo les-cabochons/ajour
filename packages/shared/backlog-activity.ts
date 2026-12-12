@@ -32,7 +32,7 @@ export const backlogActivityChangeSchema = z.object({
   at: z.string().min(1).max(40),
   /**
    * Who made it, in the id space of comment authors. Absent when the
-   * tracker doesn't say, such as for a deleted account.
+   * tracker doesn't say. GitHub names a deleted account "ghost".
    */
   actor: backlogPersonSchema.optional(),
   /**

@@ -1,3 +1,4 @@
+import type { McpMarkableKind } from "@/domain/backlog/item-activity";
 import { createDeviceQueue } from "@/lib/device-queue";
 
 /**
@@ -9,9 +10,12 @@ import { createDeviceQueue } from "@/lib/device-queue";
  */
 export const MCP_WRITES_STORAGE_KEY = "ajour.mcp-writes";
 
-/** What a write changed in the tracker. */
+/**
+ * What a write changed in the tracker. The peek's Activity marks the kinds it
+ * shares with the activity read ("state", "assignee").
+ */
 export type McpWriteChange =
-  "state" | "priority" | "assignee" | "comment" | "description";
+  McpMarkableKind | "priority" | "comment" | "description";
 
 const CHANGES: readonly McpWriteChange[] = [
   "state",

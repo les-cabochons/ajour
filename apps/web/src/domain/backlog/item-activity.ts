@@ -1,9 +1,10 @@
-import {
-  isCapabilityActive,
-  type BacklogActivityChange,
-  type BacklogItemActivityResult,
-  type PluginsOverview,
+import type {
+  BacklogActivityChange,
+  BacklogActivityKind,
+  BacklogItemActivityResult,
+  PluginsOverview,
 } from "@ajour/shared";
+import { connectorSourceOf } from "@/domain/backlog/connector-source";
 import type { LocalWorkItem } from "@/domain/local-state";
 
 /**
@@ -30,36 +31,24 @@ export function activitySourceOf(
   item: Pick<LocalWorkItem, "source" | "sourceId" | "sourceConnectionId">,
   overview: PluginsOverview | null | undefined,
 ): ActivitySource | undefined {
-  if (
-    item.source === "manual" ||
-    !item.sourceId ||
-    !item.sourceConnectionId ||
-    !overview
-  ) {
-    return undefined;
-  }
-  const group = overview.connectionGroups.find(
-    (candidate) => candidate.plugin.id === item.source,
-  );
-  if (
-    !group?.plugin.capabilities.connector?.activity ||
-    !isCapabilityActive(group, "connector") ||
-    !group.connections.some(
-      (candidate) => candidate.id === item.sourceConnectionId,
-    )
-  ) {
-    return undefined;
-  }
+  const source = connectorSourceOf(item, overview);
+  if (!source?.group.plugin.capabilities.connector?.activity) return undefined;
   return {
-    pluginId: item.source,
-    connectionId: item.sourceConnectionId,
-    sourceId: item.sourceId,
+    pluginId: source.pluginId,
+    connectionId: source.connectionId,
+    sourceId: source.sourceId,
   };
 }
 
+/**
+ * The activity kinds an MCP write can make. Ajour's record of its writes
+ * names its fields by these (`lib/mcp-writes.ts`), so the two can't drift.
+ */
+export type McpMarkableKind = Exclude<BacklogActivityKind, "created">;
+
 /** A write in Ajour's record of its MCP writes (`lib/mcp-writes.ts`). */
 export interface ActivityMcpWrite {
-  /** The fields it changed, such as "state" or "assignee". */
+  /** The fields it changed, such as "state" or "assignee", among others. */
   changes: readonly string[];
   /** When the tracker took it, in Unix milliseconds. */
   at: number;
@@ -82,9 +71,10 @@ export const MCP_WRITE_MATCH_MS = 2 * 60_000;
 
 /**
  * The plugin's changes, in its order, each marked when an MCP write of the
- * same field made it. A write marks at most one change per field, the
- * nearest in time, and only a change the user made when the tracker says
- * who made it and who the user is.
+ * same field made it. A write marks one change per field, the nearest in
+ * time, with the changes of that field the tracker recorded at the same
+ * moment by the same person, and only changes the user made when the
+ * tracker says who made it and who the user is.
  */
 export function readItemActivity(
   result: BacklogItemActivityResult,
@@ -94,24 +84,22 @@ export function readItemActivity(
   const candidates: {
     change: number;
     write: number;
-    kind: string;
+    kind: McpMarkableKind;
     distance: number;
   }[] = [];
   changes.forEach((change, changeIndex) => {
-    if (change.kind === "created") return;
+    const kind = change.kind;
+    if (kind === "created") return;
     if (viewer && change.actor && change.actor.id !== viewer.id) return;
     const changedAt = Date.parse(change.at);
     if (Number.isNaN(changedAt)) return;
     writes.forEach((write, writeIndex) => {
       const distance = Math.abs(changedAt - write.at);
-      if (
-        write.changes.includes(change.kind) &&
-        distance <= MCP_WRITE_MATCH_MS
-      ) {
+      if (write.changes.includes(kind) && distance <= MCP_WRITE_MATCH_MS) {
         candidates.push({
           change: changeIndex,
           write: writeIndex,
-          kind: change.kind,
+          kind,
           distance,
         });
       }
@@ -123,8 +111,20 @@ export function readItemActivity(
   for (const candidate of candidates) {
     const writeField = `${candidate.write}:${candidate.kind}`;
     if (marked.has(candidate.change) || used.has(writeField)) continue;
-    marked.set(candidate.change, writes[candidate.write]!.client);
     used.add(writeField);
+    // A tracker can record one write as several events at the same moment,
+    // such as GitHub's Unassigned and Assigned for one reassignment.
+    const nearest = changes[candidate.change]!;
+    changes.forEach((change, index) => {
+      if (
+        !marked.has(index) &&
+        change.kind === nearest.kind &&
+        change.at === nearest.at &&
+        change.actor?.id === nearest.actor?.id
+      ) {
+        marked.set(index, writes[candidate.write]!.client);
+      }
+    });
   }
   return changes.map((change, index) => {
     const client = marked.get(index);
