@@ -2547,8 +2547,11 @@ async function runBacklogSync(
         : { importedCount: 0, updatedCount: 0 };
     // A backlog item the source now reports only around the user's items,
     // such as someone else's parent, leaves the backlog (ADR 0037). Not for
-    // a connection removed while the sync ran.
+    // a connection removed while the sync ran, nor for a check: it leaves
+    // out unchanged candidates, so a changed child can name the user's own
+    // parent as context (#1073).
     if (
+      !payload.changedSince &&
       result.contextSourceIds.length > 0 &&
       connectionGeneration(pluginId, connectionId) === generation
     ) {

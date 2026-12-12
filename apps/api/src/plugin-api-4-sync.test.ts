@@ -795,6 +795,40 @@ export async function syncConnection(connection, workItems) {
       ]);
     });
 
+    it("names no context items with a check, whose answer leaves out the unchanged candidates (#369)", async () => {
+      // Every item is a child of ENG-0, which the plugin sends as context.
+      const withParent = PLUGIN_SOURCE.replace(
+        "depth: 0,\n    })),\n  };",
+        'depth: 1,\n      parentSourceId: "10000",\n    })),\n    contextItems: [{ sourceId: "10000", externalId: "ENG-0", title: "Epic", workItemType: "Epic" }],\n  };',
+      );
+      expect(withParent).not.toBe(PLUGIN_SOURCE);
+      const { server, service } = await setup(
+        withParent,
+        CHANGED_SINCE_MANIFEST,
+      );
+      const saved = await saveConnection(server, service.baseUrl);
+      const connectionId = (saved.body as { connection: { id: string } })
+        .connection.id;
+
+      const full = await syncOf(server, connectionId, { trigger: "auto" });
+      const check = await syncOf(server, connectionId, {
+        trigger: "auto",
+        changedSince: true,
+      });
+
+      expect(full.status, JSON.stringify(full.body)).toBe(200);
+      expect(full.body).toMatchObject({ contextSourceIds: ["10000"] });
+      expect(check.status, JSON.stringify(check.body)).toBe(200);
+      // A changed child names its parent, which may be a candidate the
+      // check left out because it didn't change.
+      expect(check.body).toMatchObject({
+        sourceItems: expect.arrayContaining([
+          expect.objectContaining({ sourceId: "10000" }),
+        ]),
+        contextSourceIds: [],
+      });
+    });
+
     it("asks in the tracker's time, read from the Date of the full sync's answers", async () => {
       const { server, service, seen } = await setup(
         PLUGIN_SOURCE,

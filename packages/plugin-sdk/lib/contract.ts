@@ -756,7 +756,6 @@ export type BacklogSyncResult = {
     connectionLabel: string;
     externalId: string;
     workItemType: string;
-    depth: 0 | 1;
     state?: string | undefined;
     projectName?: string | undefined;
     description?:
@@ -778,9 +777,10 @@ export type BacklogSyncResult = {
     assignedTo?: string | undefined;
     priority?: "urgent" | "high" | "medium" | "low" | undefined;
     parentSourceId?: string | undefined;
-    parentTitle?: string | undefined;
-    selectable?: boolean | undefined;
     selected?: boolean | undefined;
+    parentTitle?: string | undefined;
+    depth?: number | undefined;
+    selectable?: boolean | undefined;
     childCount?: number | undefined;
   }[];
   viewer?:

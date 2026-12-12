@@ -783,7 +783,7 @@ function readSyncedItems(
   pluginId: string,
   connectionId: string,
   fetched: Pick<BacklogPluginSyncResult, "items" | "contextItems">,
-  scope: { oneItem: boolean },
+  scope: { partial: boolean },
 ) {
   const candidates = fetched.items.filter(
     (item) => !isSentAsContextParent(item),
@@ -813,10 +813,11 @@ function readSyncedItems(
     sourceItems: [...sourceItems.values()],
     /**
      * The source items that are not candidates: the context items. Only a
-     * full sync's answer tells them apart; a one-item refresh leaves the
-     * other candidates out, so it names none.
+     * full sync's answer tells them apart. A one-item refresh and a
+     * changed-since check (#1073) leave other candidates out, such as an
+     * unchanged parent a changed child names as context, so they name none.
      */
-    contextSourceIds: scope.oneItem
+    contextSourceIds: scope.partial
       ? []
       : [...sourceItems.values()]
           .filter((item) => !candidateKeys.has(sourceIdentityKey(item)))
@@ -6026,7 +6027,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         // parent an older plugin sends among the candidates stays one.
         const received = fetched.items;
         const synced = readSyncedItems(pluginId, connectionId, fetched, {
-          oneItem: Boolean(payload.sourceId),
+          partial: Boolean(payload.sourceId || changedSince),
         });
         let { sourceItems } = synced;
         const { contextSourceIds } = synced;
