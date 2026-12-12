@@ -2,7 +2,7 @@ import { normalizeSourceStatusKey } from "@ajour/shared";
 import { getOpenSubitems } from "@/domain/backlog/backlog-item-lifecycle";
 import { showErrorToast } from "@/components/ui/toast";
 import {
-  findWorkflowStateForSourceState,
+  findWorkflowStateMapping,
   getSourceStatesMappedTo,
   planWorkflowStateWrite,
 } from "@/domain/backlog/workflow-states";
@@ -605,25 +605,32 @@ export async function moveSpecToSourceStateWithUndo(
   if (!readWritableItem(spec)) return;
   const available = await loadSourceStatesOrShowError(spec);
   if (!available) return;
-  const label = findListedSourceState(available, sourceStatusLabel);
+  const listed = findListedSourceState(available, sourceStatusLabel);
   const current = readWritableItem(spec);
   if (!current) return;
-  const workflowStateId = label
-    ? findWorkflowStateForSourceState(
+  const mapping = listed
+    ? findWorkflowStateMapping(
         localStore.snapshot().workflowStateMappings,
-        current,
-        label,
+        current.source,
+        current.sourceConnectionId,
+        normalizeSourceStatusKey(listed),
+        current.sourceProjectName,
       )
     : undefined;
-  if (!label || !workflowStateId) {
+  const workflowStateId = mapping?.workflowStateId;
+  if (!listed || !mapping || !workflowStateId) {
     showErrorToast({
       title: "Couldn't move the spec",
-      description: label
-        ? `${label} in ${toolName} isn't mapped to a workflow state.`
+      description: listed
+        ? `${listed} in ${toolName} isn't mapped to a workflow state.`
         : `${toolName} has no state ${sourceStatusLabel} for it.`,
     });
     return;
   }
+  // The mapping's own label, as `getSourceStatesMappedTo` gives it, which
+  // the move checks its write against: the plugin may list the state in
+  // another case.
+  const label = mapping.sourceStatusLabel ?? mapping.sourceStatusKey;
   const title = `Moved to ${label} in ${toolName}`;
   if (workflowStateId === current.workflowStateId) {
     offerUndo(localStore.changeWorkItemSourceState(current._id, label), {

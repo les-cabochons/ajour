@@ -39,6 +39,7 @@ Feature: Agent work in Backlog
     And the spec "Agent work in Backlog" reads "Open in Example" and "Done 1 of 1"
     When I move the spec "Agent work in Backlog" to "Closed" from its hint
     Then the spec "Agent work in Backlog" is closed in "Done"
+    And the spec "Agent work in Backlog" waits to write "Closed" to the source
     And the list has no group "Agent work in Backlog"
     When I undo with the toast button
     Then the spec "Agent work in Backlog" reads "Open in Example" and "Done 1 of 1"

@@ -371,6 +371,28 @@ Then(
   },
 );
 
+Then(
+  "the spec {string} waits to write {string} to the source",
+  async ({ page }, spec: string, sourceState: string) => {
+    await expect
+      .poll(() =>
+        page.evaluate((title) => {
+          const state = JSON.parse(
+            localStorage.getItem("ajour.local-state.v2")!,
+          );
+          const item = state.workItems.find(
+            (workItem: { title: string }) => workItem.title === title,
+          );
+          return {
+            sourceStatusLabel: item.sourceStatusLabel,
+            pendingState: item.pendingSourceWrite?.state,
+          };
+        }, spec),
+      )
+      .toEqual({ sourceStatusLabel: sourceState, pendingState: sourceState });
+  },
+);
+
 Then("the list has no group {string}", async ({ page }, name: string) => {
   await expect(group(page, name)).toHaveCount(0);
 });

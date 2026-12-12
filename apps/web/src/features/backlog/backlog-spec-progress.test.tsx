@@ -47,6 +47,14 @@ const skills: ProcessProfile = {
   stateBuckets: { Open: "notStarted", Closed: "done" },
 };
 
+/** A bucket lookup from one profile, on the connection's list. */
+function bucketsOf(profile: ProcessProfile) {
+  return (_ref: unknown, state: string) => {
+    const bucket = profile.stateBuckets?.[state];
+    return bucket ? { bucket, projectOwn: false } : undefined;
+  };
+}
+
 function issue(
   number: string,
   title: string,
@@ -140,7 +148,7 @@ beforeEach(() => {
         state: "Closed",
       }),
     ],
-    { stateBucketOf: (_ref, state) => skills.stateBuckets?.[state] },
+    { stateBucketOf: bucketsOf(skills) },
   );
   cachePluginsOverview(overview);
   localStore.setProcessSettings("github-1", {
@@ -223,6 +231,33 @@ it("moves a spec whose state disagrees in one click, with the Undo window", asyn
   expect(spec("Agent work in Backlog").pendingSourceWrite).toBeUndefined();
 });
 
+it("writes the mapping's own label when the plugin lists the state in another case", async () => {
+  sourceStates.github = ["Open", "CLOSED"];
+  try {
+    await renderBacklog();
+
+    act(() => {
+      fireEvent.click(
+        within(group("Agent work in Backlog")).getByRole("button", {
+          name: "Move to Closed",
+        }),
+      );
+    });
+
+    await waitFor(() => expect(undos).toHaveLength(1));
+    expect(spec("Agent work in Backlog")).toMatchObject({
+      sourceStatusLabel: "Closed",
+      status: "archived",
+      pendingSourceWrite: { state: "Closed" },
+    });
+    act(() => {
+      localStore.undo(undos[0]!.token!);
+    });
+  } finally {
+    sourceStates.github = ["Open", "Closed"];
+  }
+});
+
 it("keeps the spec closed after the write and the next sync", async () => {
   await renderBacklog();
 
@@ -248,7 +283,7 @@ it("keeps the spec closed after the write and the next sync", async () => {
   act(() => {
     localStore.importSyncedWorkItems(
       [issue("10", "Agent work in Backlog", { state: "Closed" })],
-      { stateBucketOf: (_ref, state) => skills.stateBuckets?.[state] },
+      { stateBucketOf: bucketsOf(skills) },
     );
   });
   expect(spec("Agent work in Backlog")).toMatchObject({
@@ -322,7 +357,7 @@ it("moves a spec to an open state its profile's bucket maps, without closing it"
       }),
     ],
     // Active fills In progress through the profile's bucket.
-    { stateBucketOf: (_ref, state) => featurePbi.stateBuckets?.[state] },
+    { stateBucketOf: bucketsOf(featurePbi) },
   );
   await renderBacklog();
 
