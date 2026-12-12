@@ -873,7 +873,7 @@ export class PluginManager {
     connection: PluginInvocationConnection,
     workItems: BacklogSyncWorkItem[] = [],
     admit?: PluginAdmission,
-    syncOptions?: { sourceIds?: string[] },
+    syncOptions?: { sourceIds?: string[]; changedSince?: string },
   ): Promise<BacklogPluginSyncResult> {
     const payload = {
       connection: pluginInvocationConnectionSchema.parse(connection),

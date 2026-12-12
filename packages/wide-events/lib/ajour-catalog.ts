@@ -1414,6 +1414,10 @@ export const catalog = defineCatalog({
           mode: operational<"review" | "backlog">(),
           /** The synced items Ajour sent, for their updates. */
           items_sent: operational<number>(),
+          /** A changed-since check rather than a full sync (#1073). */
+          changed_since: operational<boolean>(),
+          /** The service answered one of the sync's requests with a rate limit. */
+          rate_limited: operational<boolean>(),
           items_received: operational<number>(),
           staged_count: operational<number>(),
           updated_count: operational<number>(),
@@ -1428,6 +1432,11 @@ export const catalog = defineCatalog({
           held_estimate_count: operational<number>(),
           /** In the renderer: the items the answer added straight to the backlog. */
           imported_count: operational<number>(),
+          /**
+           * In the renderer: a check's answer was dropped, as a full sync
+           * started after it had already applied its own (#1073).
+           */
+          superseded: operational<boolean>(),
         },
         /** In the renderer: the item a one-item sync, such as a refresh, was scoped to. */
         backlog_item: { id: operational() },

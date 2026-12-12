@@ -278,6 +278,19 @@ export function connectionGeneration(pluginId: string, connectionId: string) {
   return connectionGenerations.get(connectionKey(pluginId, connectionId)) ?? 0;
 }
 
+/**
+ * Each connection's backlog syncs in the order they started (#1073): each
+ * sync takes the next number as it starts, and `fullApplied` is the highest
+ * number of a full sync whose answer was applied. A check's answer that
+ * lands after a full sync started after it is older than what the store
+ * holds: it could bring back an item that full sync found gone, so it is
+ * dropped.
+ */
+const backlogSyncOrder = new Map<
+  string,
+  { started: number; fullApplied: number }
+>();
+
 const deckPath = (pluginId: string, connectionId: string, route: string) =>
   `/api/deck/${encodeURIComponent(pluginId)}/connections/${encodeURIComponent(connectionId)}/${route}`;
 
@@ -2320,7 +2333,10 @@ export function syncBacklogConnection(
   pluginId: string,
   connectionId: string,
   input?: Partial<
-    Pick<BacklogSyncRequest, "trigger" | "refresh" | "sourceId" | "externalId">
+    Pick<
+      BacklogSyncRequest,
+      "trigger" | "refresh" | "sourceId" | "externalId" | "changedSince"
+    >
   >,
   options?: { byAgent?: boolean },
 ): Promise<SyncBacklogConnectionResult> {
@@ -2335,6 +2351,7 @@ export function syncBacklogConnection(
           connectionId,
           sourceId: input?.sourceId,
           trigger,
+          check: input?.changedSince === true,
         });
   return wideEvents
     .run(
@@ -2380,9 +2397,19 @@ async function runBacklogSync(
   pluginId: string,
   connectionId: string,
   trigger: BacklogSyncRequest["trigger"],
-  input?: Pick<BacklogSyncRequest, "refresh" | "sourceId" | "externalId">,
+  input?: Pick<
+    BacklogSyncRequest,
+    "refresh" | "sourceId" | "externalId" | "changedSince"
+  >,
 ): Promise<SyncBacklogConnectionResult> {
   const generation = connectionGeneration(pluginId, connectionId);
+  const orderKey = connectionKey(pluginId, connectionId);
+  const order = backlogSyncOrder.get(orderKey) ?? {
+    started: 0,
+    fullApplied: 0,
+  };
+  backlogSyncOrder.set(orderKey, order);
+  const sequence = ++order.started;
   const syncedWorkItems = localStore
     .snapshot()
     .workItems.filter(
@@ -2446,6 +2473,14 @@ async function runBacklogSync(
     },
     backlogSyncResultSchema,
   );
+  if (payload.changedSince && order.fullApplied > sequence) {
+    // A full sync started after this check has applied its answer.
+    job.set({ backlog_sync: { superseded: true } });
+    return { ...result, backlogImportedCount: 0, backlogUpdatedCount: 0 };
+  }
+  // A sync of the whole connection replaces its set of items.
+  if (!payload.sourceId && !payload.changedSince)
+    order.fullApplied = Math.max(order.fullApplied, sequence);
   job.set({
     backlog_sync: {
       mode: result.mode,
@@ -2510,10 +2545,12 @@ async function runBacklogSync(
       result.mode === "backlog"
         ? localStore.importSyncedWorkItems(result.items, {
             sinceGeneration,
+            // A check lists only changed items: the rest aren't missing.
             archiveMissingFromConnectionId:
               payload.trigger === "auto" &&
               !payload.refresh &&
-              !payload.sourceId
+              !payload.sourceId &&
+              !payload.changedSince
                 ? connectionId
                 : undefined,
           })
@@ -2522,10 +2559,16 @@ async function runBacklogSync(
       result.workItemUpdates,
       payload.workItems,
     );
-    // Not for a connection removed while the sync ran.
+    // Not for a connection removed while the sync ran. A one-item refresh
+    // and a check report only some items: they add and update, and only a
+    // full sync replaces the connection's set.
     if (connectionGeneration(pluginId, connectionId) === generation)
       recordSyncedSourceItems(
-        { source: pluginId, connectionId, scoped: Boolean(payload.sourceId) },
+        {
+          source: pluginId,
+          connectionId,
+          scoped: Boolean(payload.sourceId) || payload.changedSince === true,
+        },
         result.sourceItems,
       );
     // The estimate changes the connection didn't upload stay, held for

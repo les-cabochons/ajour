@@ -2,7 +2,7 @@
   "id": "github",
   "name": "GitHub",
   "description": "Bring your GitHub issues into Ajour's backlog, and the pull requests you wrote or were asked to review.",
-  "version": "0.24.0",
+  "version": "0.25.0",
   "pluginApiVersion": 4,
   "capabilities": ["connector", "codeHost"],
   "features": ["work-item-sync", "pull-requests", "process-profiles"],
@@ -17,7 +17,7 @@
   },
   "website": "https://github.com/les-cabochons/ajour-plugins/tree/main/plugins/github#readme",
   "status": "available",
-  "commit": "62201f2e0ea5b7b80be5bc417e6e88100c66572f",
+  "commit": "92acc8cdfee435a35303804bc10f23b94992ba24",
   "path": "plugins/github",
   "files": [
     {
@@ -27,13 +27,13 @@
     },
     {
       "path": "package.json",
-      "sha256": "32360a90a1c0ceb4928f7c91bea34cd3797b56f44d905f7decebd6c1ae45aab1",
+      "sha256": "4636098307afa5174640c111cdfd9cff78413a03d1735d1579249eecd23b3b5e",
       "size": 1205
     },
     {
       "path": "plugin.json",
-      "sha256": "02ee54a4cdd1bb805da51ad80345876ba7637dfa8d42073e635500abf2989811",
-      "size": 11081
+      "sha256": "d669bcf62d507f72fd631b810ef5dbdb42e7c1933d5d3515c9f42f07ee065655",
+      "size": 11174
     },
     {
       "path": "src/activity.ts",
@@ -67,18 +67,18 @@
     },
     {
       "path": "src/github.ts",
-      "sha256": "b0c8f5f4ef295f4ca7b3bafd483be261bd2094d1002347c43fbd367851fa1e65",
-      "size": 31154
+      "sha256": "f4ca59b36e3ef553c9cdf163d7f5ef40795734d627a591206ac028d8f761c884",
+      "size": 32763
     },
     {
       "path": "src/issues.ts",
-      "sha256": "89ee09029b5d3a4b028e0686d59ade5d0986530e5805f3f073ca906cb0a0a145",
-      "size": 19931
+      "sha256": "b6aedb9b2b2759b987cfcf8f6210d9b0cdab84c806d24e029cd38e07cedf4b54",
+      "size": 25586
     },
     {
       "path": "src/plugin.ts",
-      "sha256": "295c9899d0fab645484ed614f644e4cfaa115922b9e62d59036f76171ad70d2c",
-      "size": 8835
+      "sha256": "27dcfc5266b3ea4fe573f517f69a61239896af735b1e50c48e8965f2979a74b5",
+      "size": 9031
     },
     {
       "path": "src/pull-request-author.ts",

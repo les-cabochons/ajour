@@ -2,7 +2,7 @@
   "id": "azure_devops",
   "name": "Azure DevOps",
   "description": "Sync Azure DevOps work items into Ajour's local backlog and update estimates from Ajour, and bring in your pull requests.",
-  "version": "2.24.0",
+  "version": "2.25.0",
   "pluginApiVersion": 4,
   "capabilities": ["connector", "codeHost"],
   "features": ["work-item-sync", "estimate-update", "pull-requests"],
@@ -17,7 +17,7 @@
   },
   "website": "https://github.com/les-cabochons/ajour-plugins/tree/main/plugins/azure-devops#readme",
   "status": "available",
-  "commit": "62201f2e0ea5b7b80be5bc417e6e88100c66572f",
+  "commit": "92acc8cdfee435a35303804bc10f23b94992ba24",
   "path": "plugins/azure-devops",
   "files": [
     {
@@ -27,13 +27,13 @@
     },
     {
       "path": "package.json",
-      "sha256": "d8bc0bfb85d27053aacb18d36691d51bf8caa3be82e49905241f4fbcd6b42bd9",
+      "sha256": "8b675287554eced6361287e301eb069232ccc70e8537dc9e02e998e5f27a42a7",
       "size": 1249
     },
     {
       "path": "plugin.json",
-      "sha256": "157dbb76db75ccd84d9f759c89e5496e7faa3354840f327be055a2218d3ef08c",
-      "size": 29080
+      "sha256": "9e54e31c3c9ec4affd5c33586542fd94297dc07c24bea2a20bdf8f87d5e9a782",
+      "size": 29106
     },
     {
       "path": "src/activity.ts",
@@ -42,8 +42,8 @@
     },
     {
       "path": "src/azure-devops.ts",
-      "sha256": "a952698bca66a2391b501cf5db77de2017783c07e0d9451c96afe6f3cc238736",
-      "size": 60919
+      "sha256": "0ff25a5c80fcdd21883cfaa5a1fe12849ef8dc7e0fc0000acaed0e1d60bc93ce",
+      "size": 63384
     },
     {
       "path": "src/comments.ts",
@@ -117,8 +117,8 @@
     },
     {
       "path": "src/plugin.ts",
-      "sha256": "0b150097f0d2eb85025d071cca208f23c77518ae15275c5f633a8fc6548f820e",
-      "size": 18825
+      "sha256": "74af20be82cefc61dfb56c14c5c1ce8d3566c0b09dbcff2d0ab42aa5752b6e7c",
+      "size": 19351
     },
     {
       "path": "src/priority-levels.ts",
