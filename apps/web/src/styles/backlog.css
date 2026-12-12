@@ -2097,13 +2097,22 @@
      step of 1.25rem per level. A row's columns and its title's 6rem take
      about 21rem besides the indent, so while the list is narrower than
      22rem plus eight full steps, such as beside the sidebar and the peek,
-     the step shrinks to share what is left, down to 0.25rem. Unlayered, as
-     the row's own padding is. */
+     the step shrinks to share what is left, down to 0.25rem. The With
+     column (#1079) takes 5.5rem more. Unlayered, as the row's own padding
+     is. */
   [data-depth] > .backlog-list-row {
     padding-left: calc(
       var(--page-gutter) + var(--app-workspace-content-gutter, 0px) +
-        var(--backlog-depth, 0) * clamp(0.25rem, (100cqi - 22rem) / 8, 1.25rem)
+        var(--backlog-depth, 0) *
+        clamp(
+          0.25rem,
+          (100cqi - var(--backlog-row-columns, 22rem)) / 8,
+          1.25rem
+        )
     );
+  }
+  .backlog-grouped-list[data-with] {
+    --backlog-row-columns: 27.5rem;
   }
 }
 

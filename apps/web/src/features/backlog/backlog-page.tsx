@@ -1138,6 +1138,8 @@ export function BacklogPage() {
               {!collapsed.has(lane.key) && (
                 <div
                   className={board ? "backlog-board" : "backlog-grouped-list"}
+                  // Its rows' With column narrows the indent step (CSS).
+                  data-with={!board && showsWith ? "" : undefined}
                 >
                   {groups.map((group, column) => {
                     const key = `${lane.key}/${group.key}`;
