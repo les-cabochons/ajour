@@ -167,7 +167,7 @@ function EventsEmpty({
   action?: ReactNode;
 }) {
   return (
-    <Empty align="start" className="border-b">
+    <Empty align="start" className="settings-card">
       <EmptyHeader>
         <EmptyTitle>{title}</EmptyTitle>
         <EmptyDescription>{children}</EmptyDescription>

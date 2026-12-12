@@ -2,6 +2,7 @@ import { deckPullRequestKey } from "@ajour/shared/deck";
 import { handoffsSnapshotSchema, type Handoff } from "@ajour/shared/handoffs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
 import { recordingEvents } from "../../../desktop/recording-events.ts";
 import {
   afterAll,
@@ -269,6 +270,10 @@ export async function getFileContent(connection, request) {
     throw new Error("ENOENT: no such file or directory, open '" + request.path + "'");
   }
   return { kind: "text", content: "File " + MARKER };
+}
+export async function getFileContents(connection, request) {
+  await check(connection);
+  return { files: request.files.map(() => ({ kind: "text", content: "File " + MARKER })) };
 }
 export async function getPullRequestConversation(connection) {
   await check(connection);
@@ -1176,6 +1181,64 @@ describe("the privacy canary", () => {
     expectNoLeak();
   });
 
+  it("keeps a scheduled task's name, prompt, desktop app, summary and reasons out of every event (#1021, #1025)", async () => {
+    const from = mark();
+    const { appApi } = app;
+    const task = await appApi.addScheduledTask({
+      name: `Task ${MARKER}`,
+      prompt: `Prompt ${MARKER}`,
+      time: "18:00",
+      days: [1, 2, 3, 4, 5],
+      timeZone: "America/Montreal",
+      browser: true,
+      capture: {
+        window: `Window ${MARKER}`,
+        app: `App ${MARKER}`,
+        launch: `/Applications/${MARKER}.app`,
+      },
+    });
+    await appApi.updateScheduledTask(task.id, {
+      name: `Renamed ${MARKER}`,
+      prompt: `Changed ${MARKER}`,
+      capture: { window: `Other window ${MARKER}` },
+    });
+    // A skipped time with a reason, then a run that ends with a summary.
+    await appApi.claimScheduledRun(task.id, {
+      kind: "scheduled",
+      activeFrom: task.activeFrom,
+      occurrence: new Date(Date.now() - 3_600_000).toISOString(),
+      outcome: "skipped",
+      reason: `Skipped ${MARKER}`,
+    });
+    const occurrence = new Date(Date.now() - 60_000).toISOString();
+    await appApi.claimScheduledRun(task.id, {
+      kind: "now",
+      occurrence,
+      outcome: "running",
+      chat: "canary-chat",
+    });
+    await appApi.endScheduledRun(task.id, {
+      occurrence,
+      outcome: "failed",
+      chat: "canary-chat",
+      summary: `Summary ${MARKER}`,
+      reason: `Failed ${MARKER}`,
+    });
+    await appApi.listScheduledTasks();
+    await appApi.removeScheduledTask(task.id);
+
+    expect(namesSince(from)).toEqual(
+      expect.arrayContaining([
+        "api request scheduled_task.add",
+        "api request scheduled_task.update",
+        "api request scheduled_task.claim",
+        "api request scheduled_task.end",
+        "api request scheduled_task.remove",
+      ]),
+    );
+    expectNoLeak();
+  });
+
   it("keeps calendar events' titles and IDs out of every event", async () => {
     const from = mark();
     const cache = new app.calendar.CalendarEventCache(
@@ -1285,6 +1348,36 @@ describe("the privacy canary", () => {
         workItemId: synced._id,
         description: `Description ${MARKER}\n\nAgent ${MARKER}`,
       });
+      // Scheduled tasks and the user's commits, which the local API answers
+      // itself (#1023, #1024): a marked name, prompt, repository folder,
+      // commit subject and author email.
+      const { task } = (await call("create_scheduled_task", {
+        name: `Task ${MARKER}`,
+        prompt: `Prompt ${MARKER}`,
+        time: "18:00",
+      })) as { task: { id: string } };
+      await call("list_scheduled_tasks", {});
+      await call("delete_scheduled_task", { id: task.id });
+      await call("delete_scheduled_task", { id: `gone-${MARKER}` });
+      const folders = await mkdtemp(path.join(os.tmpdir(), "ajour-canary-"));
+      const repository = path.join(folders, `repo-${MARKER}`);
+      const notGit = path.join(folders, `notes-${MARKER}`);
+      await mkdir(repository);
+      await mkdir(notGit);
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd: repository, stdio: "ignore" });
+      git("init", "-q");
+      git("config", "user.email", `${MARKER.toLowerCase()}@example.com`);
+      git("config", "user.name", `Name ${MARKER}`);
+      git("commit", "--allow-empty", "-q", "-m", `Commit ${MARKER}`);
+      await api.addRepositoryFolder(project._id, repository);
+      await api.addRepositoryFolder(project._id, notGit);
+      const today = new Date().toLocaleDateString("en-CA");
+      const commits = await call("list_commits", { from: today, to: today });
+      // The marker went through: it is in the answer, never in an event.
+      expect(JSON.stringify(commits)).toContain(`Commit ${MARKER}`);
+      await rm(folders, { recursive: true, force: true, maxRetries: 5 });
+
       // Calls that fail: a tool Ajour lacks, and arguments it refuses.
       await call(`tool_${MARKER}`, { prompt: MARKER });
       await call("create_entry", { date: MARKER, projectId: MARKER });
@@ -1370,6 +1463,13 @@ describe("the privacy canary", () => {
         "getFileContent",
         { repository: REPOSITORY, sha: "sha7", path: CHANGED_PATH },
       ],
+      [
+        "getFileContents",
+        {
+          repository: REPOSITORY,
+          files: [{ sha: "sha7", path: CHANGED_PATH }],
+        },
+      ],
       ["getPullRequestConversation", pull],
       ["getLinkedTickets", pull],
       [
@@ -1439,6 +1539,7 @@ describe("the privacy canary", () => {
           "load_versions",
           "load",
           "load_file",
+          "load_files",
           "load_conversation",
           "browse",
           "submit_review",

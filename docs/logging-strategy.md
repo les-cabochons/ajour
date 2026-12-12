@@ -586,6 +586,9 @@ The local API emits these (#305, #306):
 | `agent.session`                       | `AgentSessions`, from begin to end                                                                                                                      |
 | `agent.run`                           | `AgentRunner`, from the start's first launch step to its one finalizer                                                                                  |
 | `agent.conversation`, `agent.turn`    | `AgentConversations` in `apps/api/src/agent-runner/conversations.ts`: a conversation from its first turn to its close, a turn from its start to its end |
+| `agent.browser`                       | `AjourChrome` in `apps/api/src/agent-runner/ajour-chrome.ts`, from Chrome's launch to its close                                                         |
+| `browser_mcp.request`                 | `BrowserMcp.handle` in `apps/api/src/browser-mcp.ts`, on the request's event                                                                            |
+| `browser_mcp.sweep`                   | `BrowserMcp` in `apps/api/src/browser-mcp.ts`, once at the local API's start, for the session folders a crashed Ajour left                              |
 | `deck.guide_build`                    | `createGuideBuilds` in `apps/api/src/deck-guide-builds.ts`, for each guide build, from its start in the worker to its end                               |
 | `deck.clone_kept`                     | `createDeckClones` in `apps/api/src/deck-clones.ts`, once a run for each worktree folder its cleanup leaves where it was                                |
 | `deck.review_clone`                   | `createDeckReviewClones` in `apps/api/src/deck-review-clones.ts`, when one of Ajour's review clones is made, reused, deleted, or couldn't be made       |
@@ -756,6 +759,17 @@ text or argument enters its event:
   after Stop, ends `refused` with `chat_turn_ended` and never reaches the
   window. `agent.turn` names the task `timesheet.chat`, never the message,
   and counts its images in `image_count`, never what they show.
+- The local API answers four tools itself, without the window (#1023,
+  #1024): `list_scheduled_tasks`, `create_scheduled_task`,
+  `delete_scheduled_task` and `list_commits`. Their `agent_tool.call` holds
+  the task's id once Ajour knows it (`scheduled_task_id`, never an id the
+  agent sent that matches no task), and for `list_commits` counts only:
+  `commit_count`, `folder_count`, `folder_error_count` and `truncated`. Never
+  a task's name, prompt or schedule, a folder, a commit subject, a hash or an
+  email. A refusal, such as a time Ajour can't read or a range over 62 days,
+  ends `refused` with `tool_refused`. Undo of a chat's scheduled task is
+  `scheduled_task.undo`, which ends `refused` with `undo_expired` when that
+  change can't be undone any more.
 - A JSON-RPC error reply records its code only.
 - A request the transport rejects before any reply, such as one with the
   wrong `jsonrpc` version, ends by its HTTP status: `refused` for a 4xx and
@@ -779,6 +793,50 @@ The order of outcomes is the package's: `worstOutcome()` and
 
 A session the runner began takes the run's trigger, `user`.
 
+### Ajour's Chrome window (#1048, ADR 0032)
+
+Lifecycle facts only, never a URL, a page title or anything a page shows
+(ADR 0011).
+
+- **`agent.browser`** is one Chrome, from its launch to its close.
+  `agent_browser.launched_by` says what started it: `agent` (a tool call) or
+  `user` (Settings). `launch_ms` is the time Chrome took to start.
+  `close_reason` is `idle` (no agent held it and no window the user opened
+  was left, for 15 minutes), `shutdown` (Ajour quit) or `browser_closed`
+  (the user closed Chrome). `tool_call_count`, `open_count` and
+  `client_count` count the browser tool calls, the times Settings showed the
+  window, and the agent clients Ajour let drive it. A launch that fails ends
+  `error` with `launch_failed`, and records the error without its message's
+  paths.
+- **`browser_mcp.request`** is one request to `/mcp/browser`, with
+  `mcp.method`, `agent.client_id`, `browser_mcp.tool` (the tool's name when
+  it is one of the bundled Playwright MCP's own tools, otherwise `other`,
+  so a name a caller makes up is never recorded) and
+  `browser_mcp.session_opened`. A request refused before Playwright sees it
+  ends `refused` with its reason: `browser_origin` (a browser page's
+  request), `token_missing`, `token_unknown` or `token_revoked`,
+  `browser_not_allowed` (a client Ajour didn't let drive the browser, or
+  one it withdrew), `unknown_session` (another client's session, or none),
+  `not_driving` (a tool call while another task or chat holds the turn
+  slot) and `protocol_error` (one the transport rejects). `browser_unavailable`
+  is a request that comes while Ajour quits. `browser_not_allowed` also
+  covers a request whose client Ajour withdrew while its body came in or
+  its session opened.
+- **`browser_mcp.sweep`** is the sweep, once at the local API's start, of
+  the session folders an Ajour that crashed left in the temp folder.
+  `browser_mcp.removed_folder_count` counts the folders it removed. It is a
+  quiet noop when it removed none, and ends `error` when it couldn't read
+  the temp folder or remove one, with the error's type and code, never a
+  path.
+- **`agent_browser.open`** is the Settings button. `agent_browser.started`
+  is true when it started Chrome and false when it only showed it. It ends
+  `refused` with `browser_mode` in My Chrome mode, `chrome_missing`
+  without Chrome, and `browser_unavailable` while Ajour quits.
+- A run's or a chat's end takes the browser back before it revokes the
+  client, as its own cleanup step: `agent.run` and `agent.conversation`
+  name a failure `withdraw_browser` in `cleanup.failed_steps`, and the
+  revoke still runs.
+
 ### The renderer (#307)
 
 The renderer creates its emitter at its first use. On desktop it reports the
@@ -788,7 +846,11 @@ one launch. Each field is checked and falls back on its own: the web build,
 or a main process that hands none over, makes its own launch ID, and the web
 build reports the `web` channel. Each window load gets its own window ID.
 The renderer knows neither the home folder nor the user data folder, so its
-events keep an error's type and code but leave its message out. Its sink
+events keep an error's type and code but leave its message out. React and
+Base UI replace their messages with a fixed sentence and a number in
+production, so an error of theirs without a code of its own gets that
+number as its code, such as `base-ui#31` (`errorIdentity` in
+`packages/wide-events/lib/errors.ts`). Its sink
 also passes on only the fields the catalog declares for each event, so a
 field without a privacy class never leaves the renderer, whatever set it,
 and a field holds only what the shared privacy filter allows it (see
@@ -868,7 +930,11 @@ developer sets `AJOUR_WIDE_EVENTS=console`.
   handler also shows a refused write as a toast, and the event then says
   `handled_by: toast` (else `none`). It names the store command that threw.
   An error event without an error, such as a ResizeObserver warning, is
-  noise and emits nothing.
+  noise and emits nothing. A render error that the router's error page
+  catches never reaches the window, so the React root's `onCaughtError`
+  (`recordCaughtError`) records it, with `origin: error_boundary` and
+  `handled_by: error_page`. The router renders the page again after each
+  load, and each try that throws is one more event.
 
 - **Local API calls** (#310). Every client function in `lib/app-api.ts`
   names its event in `APP_API_CLIENT`: the request event of the route it
@@ -1010,6 +1076,7 @@ item's.
 | `update.check`, `update.install`                                                                                                   | `automatic-update.cjs`, on the IPC event that asked, or as its own job. One install is one event: an updater error lands on it, where the install was. After the handoff it stays open until the app quits for the installer (`will-quit`), or for the quit's 10 seconds, since electron-updater reports an installer that fails to start later. `update.handoff` says which: `app_quit`, `installer_failed`, or `timed_out`, which ends the event as a `timeout`. It records only the offered release's version                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `plugin.install`, `plugin.uninstall`, `catalog.configure`, `dev_plugins.configure`                                                 | their IPC handlers in main.cjs. An install's result comes from `pluginInstallResultOf` in `plugin-install.cjs`, from the error's code only: the local API's installer marks every archive-validation error `invalid_archive` (bad tar or gzip, a missing or unparseable manifest, a failed schema, a missing entrypoint, the size and entry limits; `INVALID_PLUGIN_ARCHIVE` in `apps/api/src/plugin-package.ts`), picking an archive here marks one too, the catalog marks `not_available`, an unsigned install while unsigned installs are off is `unsigned_not_allowed` (`confirmUnsignedInstall` in main.cjs, which also records `plugin.signed`), and the plugin host marks an install it refuses while plugin operations run `busy` (`PLUGIN_HOST_BUSY` in `apps/api/src/plugin-host.ts`). A Node system error is the archive's fault only on a path inside the extraction folder (a manifest or entrypoint the archive lacks, an entry tar cannot write); opening the staged archive, reaching the extraction folder itself, and a full, locked or busy disk anywhere are `failed`, as is anything else |
 | `context_menu.show`                                                                                                                | the picked id only when it is one of the renderer's object actions (`OBJECT_ACTION_IDS` in `context-menu.cjs`), else `other`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `window_capture.list`, `window_capture.choose_app`, `window_capture.capture`, `notice.show`                                        | `window-capture.cjs` and `system-notices.cjs`: how many windows a picker listed, whether an app was chosen, a capture by its reason (`locked`, `not_found`, `launch_refused`, `launch_failed`, `unsupported_system`, `unverified`, and for the keys pressed first `invalid_keys`, `not_in_front` (the window never came in front within 2 s), `focus_lost`, `no_permission`, `keys_failed`), whether it launched or restored the app, how many keys it pressed before the capture (`keys`, #1046) and after it (`keys_after`), why the keys after failed (`keys_after_failure`: `locked`, `unverified`, `not_found`, `not_in_front`, `focus_lost`, `no_permission` or `keys_failed`, which never fail the capture) and the image size; a run notice by its outcome and whether the system showed it. Never a window title, an app path, which keys, the image, a task name or the notice text                                                                                                                                                                                                                  |
 | `logs.status`, `logs.configure`, `logs.delete_all`, `logs.open_folder`, `logs.sweep`                                               | `local-logs.cjs`: the local log file's IPC channels, with its state, the settings saved and what a deletion removed; and each retention sweep, at launch, hourly or when a limit changes, with what it deleted and what is left. Never a path. Both `logs.status` and `logs.sweep` count what the renderer forwarded since launch, in `logs.forwarded`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `logs.query`, `logs.trace`, `logs.actions`, `logs.aggregate`, `logs.tail`                                                          | `local-log-query.cjs`: the diagnostics viewer's reads of the local log file (#442), with the day files read, the days the range asked for that had no file, the lines that weren't events, and how many events or actions matched and came back. Never the filter, a path or what was answered. `invalid_query` refuses a filter outside its closed shape. `logs.tail` starts or stops a tail; what a tail delivers emits nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `wide_events.forward`                                                                                                              | a batch of the renderer's events main did not take: from a sender other than the active window, or a call that failed. A batch it takes emits nothing (`record: "failures"`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -1035,7 +1102,10 @@ desktop typecheck checks main.cjs. It also throws when it registers.
 
 The local API's stop, split into the agent runner and the plugins with the
 operations still running, is the local API's own `api.stop` (#306), not
-`app.quit`'s.
+`app.quit`'s. `api.agent_runner_ms` is the agent runner's stop, from the
+drain's start, and `api.browser_ms` the close of Ajour's Chrome window after
+it (ADR 0032). A server that closes without a stop closes them too, and
+records a failure as an `api.stop` of its own.
 
 ## The catalog
 
@@ -1061,10 +1131,13 @@ channel to read the event each emits.
 
 | Event                                | Kinds                                   | Emitted by                                       |
 | ------------------------------------ | --------------------------------------- | ------------------------------------------------ |
+| `agent.browser`                      | job                                     | local API                                        |
 | `agent.conversation`                 | job                                     | local API                                        |
 | `agent.run`                          | job                                     | local API                                        |
 | `agent.session`                      | job                                     | local API                                        |
 | `agent.turn`                         | job                                     | local API                                        |
+| `agent_browser.open`                 | command, request                        | route, client call                               |
+| `agent_chat.turn`                    | request, command, job                   | route, client call                               |
 | `agent_client.create`                | command, request                        | route, client call                               |
 | `agent_client.revoke`                | command, request                        | route, client call                               |
 | `agent_comment.send`                 | job                                     | renderer                                         |
@@ -1130,6 +1203,8 @@ channel to read the event each emits.
 | `backlog_item.unsettle`              | command                                 | store command                                    |
 | `backlog_item.unsnooze`              | command                                 | store command                                    |
 | `backlog_item.update`                | command                                 | store command                                    |
+| `browser_mcp.request`                | request                                 | local API                                        |
+| `browser_mcp.sweep`                  | job                                     | local API                                        |
 | `calendar.fetch`                     | job, request, plugin_operation          | route, plugin method, client call, renderer      |
 | `catalog.add_source`                 | command, ipc                            | IPC channel                                      |
 | `catalog.configure`                  | command, ipc                            | IPC channel                                      |
@@ -1186,6 +1261,7 @@ channel to read the event each emits.
 | `deck.review_policy_update`          | command                                 | store command                                    |
 | `deck.review_submission_complete`    | command                                 | store command                                    |
 | `deck.review_submission_prepare`     | command                                 | store command                                    |
+| `deck.sections_update`               | command                                 | store command                                    |
 | `deck.since_review`                  | command, request                        | route, client call                               |
 | `deck.storage_clear`                 | request, command                        | route, client call                               |
 | `deck.storage_open_kept`             | request, command                        | route, client call                               |
@@ -1240,6 +1316,7 @@ channel to read the event each emits.
 | `mcp_bridge.result`                  | command, request                        | route, client call                               |
 | `mention.search`                     | command, request, plugin_operation      | route, plugin method, client call                |
 | `menu.run_item`                      | ipc                                     | IPC channel                                      |
+| `notice.show`                        | ipc                                     | IPC channel                                      |
 | `pending_writes.flush`               | job                                     | renderer                                         |
 | `plugin.activate`                    | command, request                        | route, client call                               |
 | `plugin.install`                     | command, ipc                            | IPC channel                                      |
@@ -1288,6 +1365,7 @@ channel to read the event each emits.
 | `pull_request.load_checks`           | command, request, plugin_operation      | route, plugin method, client call                |
 | `pull_request.load_conversation`     | command, request, plugin_operation      | route, plugin method, client call                |
 | `pull_request.load_file`             | command, request, plugin_operation      | route, plugin method                             |
+| `pull_request.load_files`            | command, request, plugin_operation      | route, plugin method                             |
 | `pull_request.load_tickets`          | command, request, plugin_operation      | route, plugin method                             |
 | `pull_request.load_versions`         | command, request, plugin_operation      | route, plugin method, client call                |
 | `pull_request.mark_file_viewed`      | command, request, plugin_operation      | route, plugin method, client call                |
@@ -1312,6 +1390,13 @@ channel to read the event each emits.
 | `review_bot.guard`                   | job, request                            | route, client call                               |
 | `review_bot.send`                    | command, job, request                   | route, client call                               |
 | `route.change`                       | navigation                              | renderer                                         |
+| `scheduled_task.add`                 | request, command                        | route, client call                               |
+| `scheduled_task.claim`               | request, command, job                   | route, client call                               |
+| `scheduled_task.end`                 | request, command, job                   | route, client call                               |
+| `scheduled_task.list`                | request, command, job                   | route, client call                               |
+| `scheduled_task.remove`              | request, command                        | route, client call                               |
+| `scheduled_task.undo`                | request, command                        | route, client call                               |
+| `scheduled_task.update`              | request, command                        | route, client call                               |
 | `schema.list`                        | command, request                        | route, client call                               |
 | `settle_comment.send`                | job                                     | renderer                                         |
 | `settle_rule.set`                    | command                                 | store command                                    |
@@ -1383,6 +1468,9 @@ channel to read the event each emits.
 | `window.navigate`                    | navigation                              | main process                                     |
 | `window.set_theme`                   | ipc                                     | IPC channel                                      |
 | `window.unresponsive`                | crash                                   | main process                                     |
+| `window_capture.capture`             | ipc                                     | IPC channel                                      |
+| `window_capture.choose_app`          | ipc                                     | IPC channel                                      |
+| `window_capture.list`                | ipc                                     | IPC channel                                      |
 | `workflow_state.auto_map`            | command                                 | store command                                    |
 | `workflow_state.create`              | command                                 | store command                                    |
 | `workflow_state.delete`              | command                                 | store command                                    |

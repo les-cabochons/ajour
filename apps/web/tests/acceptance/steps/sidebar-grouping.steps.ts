@@ -91,6 +91,10 @@ When("I group the sidebar by project in Settings", async ({ page }) => {
     .getByRole("link", { name: "Settings", exact: true })
     .click();
   await page
+    .getByRole("navigation", { name: "Settings sections" })
+    .getByRole("link", { name: "Appearance", exact: true })
+    .click();
+  await page
     .getByRole("group", { name: "Sidebar grouping" })
     .getByRole("button", { name: "By project", exact: true })
     .click();

@@ -20,7 +20,7 @@ import {
  * one Undo, which the user can press from the chat.
  *
  * A task chat is one Ajour starts for a plugin's agent task, such as Enter
- * in Workday (ADR 0030): Ajour's message names the task, and the run is
+ * in Workday (ADR 0038): Ajour's message names the task, and the run is
  * the first reply. Its session's card stays at the top of the chat.
  */
 
@@ -67,11 +67,23 @@ export type TimesheetChatEntry =
       undo?: ReceiptUndo;
     };
 
+/**
+ * Who started a chat the user didn't: a scheduled task's run (#1021),
+ * which the chat names on its first message and in Recent.
+ */
+export interface ChatOrigin {
+  kind: "scheduled";
+  taskId: string;
+  taskName: string;
+}
+
 export interface TimesheetChat {
   /** The chat's own id, which the local API keys its conversation by. */
   id: string;
-  /** From the first message. */
+  /** From the first message, or the scheduled task's name and day. */
   title: string;
+  /** Set when Ajour started the chat. */
+  origin?: ChatOrigin;
   createdAt: number;
   updatedAt: number;
   entries: TimesheetChatEntry[];

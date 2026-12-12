@@ -1154,12 +1154,16 @@ export function SettingsPluginsPage({
               : null}
 
             {group.connections.length === 0 ? (
-              <EmptyListText title="No connections yet">
-                Add a {group.plugin.displayName} connection to configure its
-                source and sync behavior.
-              </EmptyListText>
+              <AppPanel>
+                <EmptyListText title="No connections yet">
+                  Add a {group.plugin.displayName} connection to configure its
+                  source and sync behavior.
+                </EmptyListText>
+              </AppPanel>
             ) : (
-              <div className="flex flex-col gap-6">
+              // One cell per connection; the one being edited shows its
+              // form in its place.
+              <AppPanel>
                 {group.connections.map((connection) =>
                   connection.id === groupFormState?.editingConnectionId ? (
                     <div key={connection.id}>{connectionForm}</div>
@@ -1393,7 +1397,7 @@ export function SettingsPluginsPage({
                     </div>
                   ),
                 )}
-              </div>
+              </AppPanel>
             )}
           </section>
         ) : null}
@@ -1509,44 +1513,49 @@ export function SettingsPluginsPage({
               Remove the plugin package and its saved connections from this
               device. Imported backlog items will remain available.
             </p>
-            <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-3">
-              <p className="max-w-[62ch] min-w-0 flex-1 basis-64 text-[13px] text-muted-foreground">
-                Deactivate the plugin instead if you want to keep its
-                configuration for later.
-              </p>
-              <AlertDialog>
-                <AlertDialogTrigger
-                  render={
-                    <Button variant="destructive" disabled={isMutatingPlugin} />
-                  }
-                >
-                  <Trash2 data-icon="inline-start" />
-                  Uninstall
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>
-                      Uninstall {group.plugin.displayName}?
-                    </AlertDialogTitle>
-                    <AlertDialogDescription>
-                      This removes the plugin package, saved connections,
-                      credentials, staged imports, and source states. Already
-                      imported backlog items are preserved.
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction
-                      variant="destructive"
-                      disabled={isMutatingPlugin}
-                      onClick={() => void handleUninstallPlugin(group)}
-                    >
-                      Uninstall plugin
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
-            </div>
+            <AppPanel>
+              <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-3">
+                <p className="max-w-[62ch] min-w-0 flex-1 basis-64 text-[13px] text-muted-foreground">
+                  Deactivate the plugin instead if you want to keep its
+                  configuration for later.
+                </p>
+                <AlertDialog>
+                  <AlertDialogTrigger
+                    render={
+                      <Button
+                        variant="destructive"
+                        disabled={isMutatingPlugin}
+                      />
+                    }
+                  >
+                    <Trash2 data-icon="inline-start" />
+                    Uninstall
+                  </AlertDialogTrigger>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>
+                        Uninstall {group.plugin.displayName}?
+                      </AlertDialogTitle>
+                      <AlertDialogDescription>
+                        This removes the plugin package, saved connections,
+                        credentials, staged imports, and source states. Already
+                        imported backlog items are preserved.
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>Cancel</AlertDialogCancel>
+                      <AlertDialogAction
+                        variant="destructive"
+                        disabled={isMutatingPlugin}
+                        onClick={() => void handleUninstallPlugin(group)}
+                      >
+                        Uninstall plugin
+                      </AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
+              </div>
+            </AppPanel>
           </section>
         ) : null}
 

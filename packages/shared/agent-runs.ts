@@ -10,7 +10,7 @@ import {
 import { isoDateSchema } from "./agent-tools.ts";
 
 /**
- * Contracts for the agent runner: Settings > Agents, the agent tasks
+ * Contracts for the agent runner: Settings › Agents, the agent tasks
  * plugins declare, and runs. See
  * docs/specs/2026-10-15-ajour-agent-runner-design.md.
  */
@@ -75,8 +75,8 @@ export const agentTaskStatusSchema = z.object({
 });
 export type AgentTaskStatus = z.infer<typeof agentTaskStatusSchema>;
 
-/** An agent panel chat's id, which the window makes up. */
-export const timesheetChatIdSchema = z
+/** A chat id, as the window makes it up: 1 to 64 letters, digits, - or _. */
+export const chatIdSchema = z
   .string()
   .regex(
     /^[A-Za-z0-9_-]{1,64}$/,
@@ -94,7 +94,7 @@ export const agentRunSchema = z.object({
   weekOf: isoDateSchema,
   sessionId: z.string(),
   startedAt: z.number(),
-  chat: timesheetChatIdSchema,
+  chat: chatIdSchema,
   turnId: z.string(),
   conversationId: z.string(),
 });
@@ -123,7 +123,7 @@ export const pluginTaskRunRequestSchema = z.object({
    * The task chat's id, which the window makes up so it can show the chat
    * at once. Ajour makes one up when it is absent.
    */
-  chat: timesheetChatIdSchema.optional(),
+  chat: chatIdSchema.optional(),
 });
 export type PluginTaskRunRequest = z.infer<typeof pluginTaskRunRequestSchema>;
 
@@ -211,13 +211,56 @@ export const timesheetChatImageSchema = z.object({
 });
 export type TimesheetChatImage = z.infer<typeof timesheetChatImageSchema>;
 
+/** The claim a scheduled run's start carries, as the window made it. */
+export const scheduledStartSchema = z
+  .object({
+    taskId: z.string().min(1).max(64),
+    /** The claimed occurrence, as ISO 8601. */
+    occurrence: z.string().datetime(),
+    kind: z.enum(["scheduled", "now"]),
+    /** The task's `activeFrom` the claim read; a `now` claim names none. */
+    activeFrom: z.number().optional(),
+    /**
+     * The desktop app whose window the window captured for this start, as
+     * its claim read the task (#1025): one the task no longer reads refuses
+     * the start as changed. The shape of `scheduledTaskCaptureSchema`,
+     * which this file can't import.
+     */
+    capture: z
+      .object({
+        window: z.string().max(120),
+        app: z.string().max(120).optional(),
+        launch: z.string().max(1024).optional(),
+        /** The keys it pressed first (#1046), in their one form. */
+        keys: z.array(z.string().max(40)).max(5).optional(),
+        /** The keys it presses once the capture is over (#1046). */
+        keysAfter: z.array(z.string().max(40)).max(5).optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+export type ScheduledStart = z.infer<typeof scheduledStartSchema>;
+
+/** Why the local API refused to start a scheduled run for good. */
+export type ScheduledStartRefusal = "disabled" | "changed" | "gone";
+
+/**
+ * The local API's answer to a scheduled run's start: refused for good, or
+ * admitted with what the task's record allows the run, read there and never
+ * from the window: whether it gets the browser (#1025).
+ */
+export type ScheduledStartAdmission =
+  | { refusal: ScheduledStartRefusal; browser?: undefined }
+  | { refusal?: undefined; browser: boolean };
+
 /**
  * One message of an agent panel chat about the user's timesheet. Each chat
  * is its own conversation, keyed by `chat`, which the window makes up.
  */
 export const timesheetChatRequestSchema = z.object({
   task: z.literal("timesheet.chat"),
-  chat: timesheetChatIdSchema,
+  chat: chatIdSchema,
   message: z.string().trim().min(1).max(AGENT_TURN_MESSAGE_MAX),
   context: timesheetChatContextSchema.optional(),
   /**
@@ -231,6 +274,19 @@ export const timesheetChatRequestSchema = z.object({
     .array(timesheetChatImageSchema)
     .max(TIMESHEET_CHAT_IMAGES_MAX)
     .optional(),
+  /**
+   * Set by a scheduled task's run (#1021): refused with 409 while another
+   * turn or an agent run goes, instead of replacing its conversation, so a
+   * run Ajour starts never stops the user's. The window tries again later.
+   */
+  whenIdle: z.literal(true).optional(),
+  /**
+   * Set with `whenIdle` by a scheduled task's run (#1021): the run's claim.
+   * The local API admits the turn only while the task still is what that
+   * claim read (`admitScheduledStart`), on every try, and refuses a final
+   * 409 with a `reason` otherwise.
+   */
+  scheduled: scheduledStartSchema.optional(),
 });
 export type TimesheetChatRequest = z.infer<typeof timesheetChatRequestSchema>;
 
@@ -307,6 +363,11 @@ export const agentTurnActionSchema = z.object({
     "ready",
     "regroup",
     "timesheet",
+    /**
+     * A timesheet chat's scheduled task write (#1023), which the local API
+     * made and answers Undo for, by `undoToken`.
+     */
+    "scheduled_task",
   ]),
   /** The line as the chat shows it, such as "Commented on src/api.ts:12". */
   text: z.string().min(1).max(AGENT_TURN_ACTION_TEXT_MAX),

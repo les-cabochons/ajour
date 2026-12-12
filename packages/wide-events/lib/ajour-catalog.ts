@@ -177,6 +177,24 @@ const requestReasons = [
 ] as const;
 
 /**
+ * Why the local API refused a change to a scheduled task (#1021): it is
+ * gone, its time already has a run, no run of it goes, the time hasn't
+ * come, it is off or changed since the window read it, or the list is full. `ScheduledTaskRefused` in the local API.
+ */
+const scheduledTaskReasons = [
+  ...requestReasons,
+  "not_found",
+  "already_claimed",
+  "not_running",
+  "not_due",
+  "disabled",
+  "changed",
+  "full",
+  /** A receipt's Undo whose token the local API no longer holds (#1023). */
+  "undo_expired",
+] as const;
+
+/**
  * Why the local API refused the window's claim of a bridge call (#796), as
  * `bridgeClaimRefusalReasons` in the shared agent tools lists them.
  */
@@ -370,6 +388,8 @@ export const catalog = defineCatalog({
         api: {
           port: operational<number>(),
           agent_runner_ms: operational<number>(),
+          /** How long Ajour's Chrome window took to close, after the agent runner stopped (ADR 0032). */
+          browser_ms: operational<number>(),
           /** How long the running requests and plugin operations took to finish, up to the drain's 5 s. */
           drain_ms: operational<number>(),
           plugins_ms: operational<number>(),
@@ -458,6 +478,8 @@ export const catalog = defineCatalog({
         "outside_pull_request",
         /** A timesheet chat's client called a session tool: a chat turn has none (ADR 0025). */
         "outside_chat",
+        /** A task chat's client called a scheduled task write: a plugin's prompt started it (#1023). */
+        "task_chat_refused",
         /** A pull request conversation's agent asked to merge: Ajour has no such tool (#796). */
         "merge_refused",
         /** In the renderer: the local API refused the window's claim of the call (#796). */
@@ -477,8 +499,9 @@ export const catalog = defineCatalog({
           /** One of Ajour's tools, or `other` for a name it doesn't have. */
           name: operational(),
           /**
-           * Read and write data tools run in the renderer. Session tools, and
-           * the local log tools (`read`), run in the API.
+           * Read and write data tools run in the renderer. Session tools, the
+           * local log tools (`read`), and the scheduled task and commit tools
+           * (#1023, #1024) run in the API.
            */
           access: operational<"read" | "write" | "session">(),
           /** How long the renderer took to answer over the bridge. */
@@ -487,6 +510,17 @@ export const catalog = defineCatalog({
           queue_ms: operational<number>(),
           /** In the renderer: the write left an Undo behind. */
           undo_offered: operational<boolean>(),
+          /** The scheduled task a scheduled task tool added or removed (#1023). */
+          scheduled_task_id: operational(),
+          /**
+           * list_commits (#1024): how many commits it returned, how many
+           * repository folders it read and couldn't read, and whether it
+           * cut the list. Never a subject, an email or a path (ADR 0011).
+           */
+          commit_count: operational<number>(),
+          folder_count: operational<number>(),
+          folder_error_count: operational<number>(),
+          truncated: operational<boolean>(),
         },
       },
     },
@@ -611,7 +645,10 @@ export const catalog = defineCatalog({
         cleanup: {
           outcome: operational<"ok" | "failed">(),
           /** Every cleanup step that failed. */
-          failed_steps: operational<("end_session" | "revoke_client")[]>(),
+          failed_steps:
+            operational<
+              ("end_session" | "withdraw_browser" | "revoke_client")[]
+            >(),
           /** The first failed step's error: its type and code, never its message. */
           error: { type: operational(), code: operational() },
         },
@@ -632,6 +669,11 @@ export const catalog = defineCatalog({
           cli_version: operational(),
           /** `warm` keeps one process across turns; `per-turn` starts one per turn. */
           conversation_mode: operational<"warm" | "per-turn">(),
+          /**
+           * Set when the conversation has the browser: a chat a scheduled
+           * task with "Use the browser" on started (#1025).
+           */
+          browser_mode: operational<"ajour-chrome" | "my-chrome">(),
           turn_count: operational<number>(),
           launch_count: operational<number>(),
           /** Launches that continued an earlier conversation of the provider. */
@@ -646,7 +688,9 @@ export const catalog = defineCatalog({
         cleanup: {
           outcome: operational<"ok" | "failed">(),
           failed_steps:
-            operational<("revoke_client" | "remove_work_folder")[]>(),
+            operational<
+              ("withdraw_browser" | "revoke_client" | "remove_work_folder")[]
+            >(),
           /** The first failed step's error: its type and code, never its message. */
           error: { type: operational(), code: operational() },
         },
@@ -718,6 +762,95 @@ export const catalog = defineCatalog({
         },
       },
     },
+    /**
+     * Ajour's Chrome window (ADR 0032), from its start to its close: who
+     * started it, why it closed and counts. Never a page's address, title
+     * or content (ADR 0011).
+     */
+    "agent.browser": {
+      kinds: ["job"],
+      reasons: [
+        /** Chrome didn't start, as when another Chrome holds Ajour's profile. */
+        "launch_failed",
+      ],
+      fields: {
+        agent_browser: {
+          /** An agent's first tool call started it, or Settings' Open Ajour's Chrome. */
+          launched_by: operational<"agent" | "user">(),
+          launch_ms: operational<number>(),
+          /** `browser_closed`: the user closed its last window, or Chrome ended on its own. */
+          close_reason: operational<"idle" | "shutdown" | "browser_closed">(),
+          /** Agent tool calls it served. */
+          tool_call_count: operational<number>(),
+          /** Times Settings opened or showed it. */
+          open_count: operational<number>(),
+          /** Runs and chats allowed it while it ran. */
+          client_count: operational<number>(),
+        },
+      },
+    },
+    /**
+     * A request to Ajour's Chrome window's MCP endpoint, /mcp/browser (ADR
+     * 0032): its method, and a tool call's Playwright tool name. Never a
+     * call's arguments, such as an address, nor what a page shows.
+     */
+    "browser_mcp.request": {
+      kinds: ["request"],
+      reasons: [
+        "browser_origin",
+        "token_missing",
+        "token_unknown",
+        "token_revoked",
+        /** The client isn't a run's or a chat's that has the browser. */
+        "browser_not_allowed",
+        /** A request outside a session this client opened. */
+        "unknown_session",
+        /** A tool call from a client that doesn't hold the agent slot now. */
+        "not_driving",
+        "protocol_error",
+        "browser_unavailable",
+        ...requestReasons,
+      ],
+      fields: {
+        ...requestFields,
+        mcp: { method: operational<McpMethod>() },
+        agent: { client_id: operational() },
+        browser_mcp: {
+          /** One of Playwright's `browser_` tools, or `other`, such as a tool a page registers. */
+          tool: operational(),
+          /** The request opened the client's session, closing an older one. */
+          session_opened: operational<boolean>(),
+        },
+      },
+    },
+    /**
+     * The sweep, at the local API's start, of the session folders /mcp/browser
+     * left in the temp root when an Ajour crashed. Never a folder's path.
+     */
+    "browser_mcp.sweep": {
+      kinds: ["job"],
+      fields: {
+        browser_mcp: { removed_folder_count: operational<number>() },
+      },
+    },
+    /** Settings' Open Ajour's Chrome (ADR 0032). */
+    "agent_browser.open": {
+      kinds: ["command", "request"],
+      reasons: [
+        /** Settings › Agents uses the user's own Chrome. */
+        "browser_mode",
+        "chrome_missing",
+        "browser_unavailable",
+        ...requestReasons,
+      ],
+      fields: {
+        ...requestFields,
+        agent_browser: {
+          /** The button started Chrome; false when it only showed it. */
+          started: operational<boolean>(),
+        },
+      },
+    },
     "agent_run.start": {
       kinds: ["command", "request"],
       reasons: [
@@ -745,6 +878,12 @@ export const catalog = defineCatalog({
       kinds: ["command", "request"],
       reasons: ["not_running", ...requestReasons],
       fields: { ...requestFields, agent: { turn_id: operational() } },
+    },
+    /** Whether a timesheet chat's turn is still going (#1022). */
+    "agent_chat.turn": {
+      kinds: ["request", "command", "job"],
+      reasons: requestReasons,
+      fields: { ...requestFields },
     },
     "agent_run.stop": {
       kinds: ["command", "request"],
@@ -878,6 +1017,102 @@ export const catalog = defineCatalog({
       },
     },
     "terminal.read": { kinds: ["ipc"], reasons: [], fields: {} },
+    /**
+     * The open windows a scheduled task can read (#1025): how many, never
+     * their titles.
+     */
+    "window_capture.list": {
+      kinds: ["ipc"],
+      reasons: ["foreign_sender"],
+      fields: {
+        ipc: ipcFields,
+        window_capture: { count: operational<number>() },
+      },
+    },
+    /** The app a scheduled task starts, picked in the system's dialog. */
+    "window_capture.choose_app": {
+      kinds: ["ipc"],
+      reasons: ["foreign_sender"],
+      fields: {
+        ipc: ipcFields,
+        window_capture: { chosen: operational<boolean>() },
+      },
+    },
+    /**
+     * One window captured for a scheduled run (#1025): whether the app was
+     * started or its window restored, how many keys were pressed in it
+     * first and after the capture (#1046), why the keys after failed, and
+     * the capture's size, never the window's title, its app, which keys or
+     * the image (ADR 0011).
+     */
+    "window_capture.capture": {
+      kinds: ["ipc"],
+      reasons: [
+        "foreign_sender",
+        /** The screen was locked. */
+        "locked",
+        /** No window matched, also 20 seconds after starting its app. */
+        "not_found",
+        /** The app to start isn't one the user picked on this computer. */
+        "launch_refused",
+        "launch_failed",
+        /** Linux: Electron can't see a lock screen there. */
+        "unsupported_system",
+        /** The lock state or a window's owning app couldn't be read. */
+        "unverified",
+        /** The keys to press aren't ones main presses (#1046). */
+        "invalid_keys",
+        /** The window never came in front, within 2 s, to press its keys (#1061). */
+        "not_in_front",
+        /** The window wasn't in front right before a press, or right after it on Windows. */
+        "focus_lost",
+        /** macOS: no Accessibility access. */
+        "no_permission",
+        "keys_failed",
+      ],
+      fields: {
+        ipc: ipcFields,
+        window_capture: {
+          launched: operational<boolean>(),
+          restored: operational<boolean>(),
+          width: operational<number>(),
+          height: operational<number>(),
+          /** How many keys were pressed before the capture, never which. */
+          keys: operational<number>(),
+          /**
+           * How many keys were pressed once the capture was over, when the
+           * task has some, never which. Their failure never fails the run.
+           */
+          keys_after: operational<number>(),
+          /** Why not all the keys after were pressed. */
+          keys_after_failure: operational<
+            | "locked"
+            | "unverified"
+            | "not_found"
+            | "not_in_front"
+            | "focus_lost"
+            | "no_permission"
+            | "keys_failed"
+          >(),
+        },
+      },
+    },
+    /**
+     * A system notification of how a scheduled run went (#1026), while the
+     * window was hidden: its outcome, never its text.
+     */
+    "notice.show": {
+      kinds: ["ipc"],
+      reasons: ["foreign_sender"],
+      fields: {
+        ipc: ipcFields,
+        notice: {
+          outcome: operational<"done" | "failed" | "stopped">(),
+          /** False when the system has no notifications. */
+          shown: operational<boolean>(),
+        },
+      },
+    },
     "terminal.update": { kinds: ["ipc"], reasons: [], fields: {} },
     "plugin.open": {
       kinds: ["job"],
@@ -1563,18 +1798,23 @@ export const catalog = defineCatalog({
     },
     /**
      * An error nothing else caught, or a startup that failed. The renderer
-     * reports a refused write its toast showed as handled `toast`.
+     * reports a refused write its toast showed as handled `toast`, and a
+     * render error the router's error page caught as `error_boundary`,
+     * handled `error_page`.
      */
     "app.error": {
       kinds: ["crash"],
       fields: {
         crash: {
           origin: operational<
-            "uncaught_exception" | "unhandled_rejection" | "startup_failure"
+            | "uncaught_exception"
+            | "unhandled_rejection"
+            | "startup_failure"
+            | "error_boundary"
           >(),
           /** The unit of work that was active, by name. */
           active_unit: operational(),
-          handled_by: operational<"dialog" | "toast" | "none">(),
+          handled_by: operational<"dialog" | "toast" | "error_page" | "none">(),
         },
       },
     },
@@ -2696,6 +2936,79 @@ export const catalog = defineCatalog({
         },
       },
     },
+    /**
+     * Settings › Scheduled tasks (#1021). Each names the task by its id and
+     * a run by its outcome, never the task's name or prompt (ADR 0011).
+     */
+    "scheduled_task.list": {
+      kinds: ["request", "command", "job"],
+      reasons: [...requestReasons],
+      fields: {
+        ...requestFields,
+        scheduled_task: { count: operational<number>() },
+      },
+    },
+    "scheduled_task.add": {
+      kinds: ["request", "command"],
+      reasons: [...scheduledTaskReasons],
+      fields: { ...requestFields, scheduled_task: { id: operational() } },
+    },
+    "scheduled_task.update": {
+      kinds: ["request", "command"],
+      reasons: [...scheduledTaskReasons],
+      fields: {
+        ...requestFields,
+        scheduled_task: {
+          id: operational(),
+          /** Whether the change turned it on or off, when it did. */
+          enabled: operational<boolean>(),
+        },
+      },
+    },
+    "scheduled_task.remove": {
+      kinds: ["request", "command"],
+      reasons: [...scheduledTaskReasons],
+      fields: { ...requestFields, scheduled_task: { id: operational() } },
+    },
+    /**
+     * A window claims one of a task's times, to run it or as skipped
+     * (#1022). Refused as `already_claimed` when that time, or a later
+     * one, already has a run, or a run still goes.
+     */
+    "scheduled_task.claim": {
+      kinds: ["request", "command", "job"],
+      reasons: [...scheduledTaskReasons],
+      fields: {
+        ...requestFields,
+        scheduled_task: {
+          id: operational(),
+          outcome: operational<"running" | "skipped">(),
+          /** Whether Run now claimed it, rather than the task's time. */
+          run_now: operational<boolean>(),
+        },
+      },
+    },
+    /** How a claimed run ended. */
+    "scheduled_task.end": {
+      kinds: ["request", "command", "job"],
+      reasons: [...scheduledTaskReasons],
+      fields: {
+        ...requestFields,
+        scheduled_task: {
+          id: operational(),
+          outcome: operational<"done" | "failed" | "stopped">(),
+        },
+      },
+    },
+    /**
+     * Undo on a chat's receipt of a scheduled task write (#1023): removes
+     * the task the chat added, or puts back the one it removed.
+     */
+    "scheduled_task.undo": {
+      kinds: ["request", "command"],
+      reasons: [...scheduledTaskReasons],
+      fields: { ...requestFields },
+    },
     "repository_folder.list": {
       kinds: ["request", "command"],
       reasons: [...requestReasons],
@@ -3097,6 +3410,12 @@ export const catalog = defineCatalog({
       reasons: pluginRequestReasons,
       fields: { ...requestFields, ...pluginOperationFields },
     },
+    /** Several file versions in one run, as Deck opens a pull request (#1008). */
+    "pull_request.load_files": {
+      kinds: ["command", "request", "plugin_operation"],
+      reasons: pluginRequestReasons,
+      fields: { ...requestFields, ...pluginOperationFields },
+    },
     "pull_request.load_conversation": {
       kinds: ["command", "request", "plugin_operation"],
       reasons: pluginRequestReasons,
@@ -3228,6 +3547,8 @@ export const catalog = defineCatalog({
           guide_built: operational<boolean>(),
           /** True when the pull request has more hunks than a guide is built for, so the pipeline didn't run. */
           guide_skipped: operational<boolean>(),
+          /** True when the open answered before its guide was built, and the page reads the guide after (#1008). */
+          guide_pending: operational<boolean>(),
         },
       },
     },

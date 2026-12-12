@@ -441,7 +441,7 @@ describe("the access difference between two manifests", () => {
 
   it("doesn't widen access for a newly declared MCP tool, which no longer limits a task's chat", () => {
     // A task's run is a task chat with a chat's tools, whatever it
-    // declares (ADR 0030).
+    // declares (ADR 0038).
     expect(
       widensAccess({
         ...NOTHING,

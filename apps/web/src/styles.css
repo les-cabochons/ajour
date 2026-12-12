@@ -434,6 +434,33 @@
 }
 
 @layer components {
+  /* A person's picture (`components/avatar.tsx`): a 20px circle holding
+     their initials, which the picture covers once it loads. */
+  .avatar {
+    position: relative;
+    display: inline-grid;
+    width: 1.25rem;
+    height: 1.25rem;
+    flex: none;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--hover-bg);
+    color: var(--text-secondary);
+    font-size: var(--text-2xs);
+    font-weight: 500;
+    line-height: 1;
+    user-select: none;
+  }
+
+  .avatar > img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    object-fit: cover;
+  }
+
   /* ----------------------------------------------------------------
      Top nav — glassmorphism
      ---------------------------------------------------------------- */
@@ -1843,6 +1870,36 @@
   .searchable-select-empty {
     color: var(--text-tertiary);
     cursor: default;
+  }
+
+  /* TimeField (#1045): the chip's time, then the list's mark. */
+  .time-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .time-field-chevron {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    color: var(--text-tertiary);
+    pointer-events: none;
+  }
+
+  /* Turned without a transition: chips don't animate (ui-rules, Motion). */
+  .time-field[data-open="true"] .time-field-chevron {
+    transform: rotate(180deg);
+  }
+
+  .time-field-option {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .time-field-option[data-checked="true"] {
+    color: var(--text);
+    font-weight: 500;
   }
 
   .field-textarea {

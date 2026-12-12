@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { HandoffToolConnections } from "@ajour/shared/handoffs";
-import { SettingRow } from "@/components/app-surface";
+import { AppPanel, SettingRow } from "@/components/app-surface";
 import { OptionSelect } from "@/components/ui/option-select";
 import {
   getHandoffToolConnections,
@@ -100,46 +100,48 @@ export function PluginHandoffConnections({
         The connection each tool hands off through. Ajour detects the tool and
         reads its handoffs through it.
       </p>
-      {connected.map((tool) => {
-        const picked = picks?.[tool.id] ?? "";
-        return (
-          <SettingRow
-            key={tool.id}
-            label={tool.label}
-            description={
-              connections.length === 0
-                ? `Add a connection above. ${tool.label} hands off through one.`
-                : !picked && only
-                  ? `Uses ${only.label}, the plugin's only connection.`
-                  : undefined
-            }
-          >
-            {connections.length > 0 && picks ? (
-              <OptionSelect
-                label={`${tool.label} connection`}
-                value={picked}
-                disabled={saving}
-                onChange={(value) => void pick(tool.id, value)}
-                options={[
-                  ...(picked
-                    ? []
-                    : [
-                        {
-                          value: "",
-                          label: "Choose a connection",
-                          disabled: true,
-                        },
-                      ]),
-                  ...connections.map((connection) => ({
-                    value: connection.id,
-                    label: connection.label,
-                  })),
-                ]}
-              />
-            ) : null}
-          </SettingRow>
-        );
-      })}
+      <AppPanel>
+        {connected.map((tool) => {
+          const picked = picks?.[tool.id] ?? "";
+          return (
+            <SettingRow
+              key={tool.id}
+              label={tool.label}
+              description={
+                connections.length === 0
+                  ? `Add a connection above. ${tool.label} hands off through one.`
+                  : !picked && only
+                    ? `Uses ${only.label}, the plugin's only connection.`
+                    : undefined
+              }
+            >
+              {connections.length > 0 && picks ? (
+                <OptionSelect
+                  label={`${tool.label} connection`}
+                  value={picked}
+                  disabled={saving}
+                  onChange={(value) => void pick(tool.id, value)}
+                  options={[
+                    ...(picked
+                      ? []
+                      : [
+                          {
+                            value: "",
+                            label: "Choose a connection",
+                            disabled: true,
+                          },
+                        ]),
+                    ...connections.map((connection) => ({
+                      value: connection.id,
+                      label: connection.label,
+                    })),
+                  ]}
+                />
+              ) : null}
+            </SettingRow>
+          );
+        })}
+      </AppPanel>
       {error ? (
         <p role="alert" className="text-sm text-destructive">
           {error}

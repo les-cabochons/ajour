@@ -90,6 +90,20 @@ describe("Claude Code conversation", () => {
     expect(JSON.stringify(files)).not.toContain(TOKEN);
   });
 
+  it("reaches Ajour's Chrome window over HTTP with the token from the environment (ADR 0032)", () => {
+    const ajourChrome = { url: "http://127.0.0.1:8787/mcp/browser" };
+    const { files } = conversation.buildInvocation({
+      ...conversationInput,
+      playwright: ajourChrome,
+    });
+    expect(JSON.parse(files["mcp.json"]!).mcpServers.playwright).toEqual({
+      type: "http",
+      url: ajourChrome.url,
+      headers: { Authorization: "Bearer ${AJOUR_MCP_TOKEN}" },
+    });
+    expect(JSON.stringify(files)).not.toContain(TOKEN);
+  });
+
   it("reads a clone's worktree with its read-only file tools only, and nothing without one", () => {
     const without = conversation.buildInvocation(conversationInput).args;
     expect(without[without.indexOf("--tools") + 1]).toBe("");

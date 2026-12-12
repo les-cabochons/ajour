@@ -16,6 +16,7 @@ const {
   app,
   BrowserWindow,
   clipboard,
+  desktopCapturer,
   dialog,
   Menu,
   nativeImage,
@@ -28,6 +29,7 @@ const {
   screen,
   session,
   shell,
+  systemPreferences,
   Tray,
   WebContentsView,
 } = require("electron");
@@ -93,6 +95,12 @@ const {
   selectDevelopmentPluginDirectory,
 } = require("./development-plugin-settings.cjs");
 const { createIpcListeners, refusedSender } = require("./ipc-listeners.cjs");
+const {
+  createWindowCapture,
+  keysAfterOf,
+  WindowCaptureError,
+} = require("./window-capture.cjs");
+const { createSystemNotices } = require("./system-notices.cjs");
 const {
   closeActionOf,
   createTrayController,
@@ -770,6 +778,180 @@ ipc.handle("ajour:get-terminal-app", async (event) => {
 ipc.handle("ajour:set-terminal-app", async (event, value) => {
   assertActiveDesktopWindow(event, "set the terminal app");
   return terminalPreferences().save(value);
+});
+
+// A scheduled task reads a desktop app by capturing its window only, never
+// the screen, and never clicks in it (window-capture.cjs, #1025). The only
+// keys it presses are the ones the user set in Settings, before and after
+// the capture, in that window only (#1046). Main starts only an app the user picked in its own dialog,
+// kept here.
+const captureAppsFile = () =>
+  path.join(app.getPath("userData"), "capture-apps.json");
+const windowCapture = createWindowCapture({
+  platform: process.platform,
+  desktopCapturer,
+  openPath: (target) => shell.openPath(target),
+  execFile: (file, args, options) =>
+    new Promise((resolve, reject) =>
+      execFile(file, args, options, (error, stdout) =>
+        error ? reject(error) : resolve({ stdout: String(stdout) }),
+      ),
+    ),
+  idleState: () => powerMonitor.getSystemIdleState(1),
+  display: () => {
+    const display = screen.getPrimaryDisplay();
+    return {
+      width: display.size.width,
+      height: display.size.height,
+      scaleFactor: display.scaleFactor,
+    };
+  },
+  // Ajour's windows, the tray panel's too, are never offered or captured.
+  ownSourceIds: () =>
+    BrowserWindow.getAllWindows()
+      .filter((window) => !window.isDestroyed())
+      .map((window) => window.getMediaSourceId()),
+  ownProcessIds: () => [
+    process.pid,
+    ...app.getAppMetrics().map((metric) => metric.pid),
+  ],
+  readAllowedApps: async () => {
+    try {
+      const saved = JSON.parse(
+        await fsPromises.readFile(captureAppsFile(), "utf8"),
+      );
+      return Array.isArray(saved)
+        ? saved.filter((one) => typeof one === "string")
+        : [];
+    } catch {
+      return [];
+    }
+  },
+  writeAllowedApps: (apps) =>
+    fsPromises.writeFile(captureAppsFile(), JSON.stringify(apps), "utf8"),
+  showOpenDialog: (options) =>
+    mainWindow
+      ? dialog.showOpenDialog(mainWindow, options)
+      : dialog.showOpenDialog(options),
+  // macOS: keys need Accessibility access. False asks nothing of the user.
+  accessibilityTrusted: () =>
+    systemPreferences?.isTrustedAccessibilityClient?.(false) ?? false,
+});
+ipc.handle("ajour:list-capture-windows", async (event) => {
+  assertActiveDesktopWindow(event, "list the windows to read");
+  const windows = await windowCapture.listWindows();
+  events.current()?.set({ window_capture: { count: windows.length } });
+  return windows;
+});
+ipc.handle("ajour:choose-capture-app", async (event) => {
+  assertActiveDesktopWindow(event, "choose the app to start");
+  const chosen = await windowCapture.chooseApp();
+  events.current()?.set({ window_capture: { chosen: chosen !== null } });
+  if (chosen === null) events.current()?.cancel();
+  return chosen;
+});
+ipc.handle("ajour:capture-window", async (event, request) => {
+  assertActiveDesktopWindow(event, "read a window");
+  try {
+    const capture = await windowCapture.capture(request);
+    events.current()?.set({
+      window_capture: {
+        launched: capture.launched,
+        restored: capture.restored,
+        width: capture.width,
+        height: capture.height,
+        // How many keys it pressed first, never which (#1046).
+        keys: capture.keys,
+        // And after the capture, with why they failed: never the run's.
+        ...keysAfterFields(capture),
+      },
+    });
+    return { image: capture.image, ...keysAfterWarning(capture) };
+  } catch (error) {
+    // How the keys after went, also for an error the system threw, which
+    // is rethrown as it is once recorded.
+    const after = keysAfterOf(error) ?? {};
+    events.current()?.set({ window_capture: keysAfterFields(after) });
+    if (!(error instanceof WindowCaptureError)) {
+      if (after.keysAfterWarning === undefined) throw error;
+      // Rethrown, the warning would be lost on the way to the window: the
+      // event records the error, and the window gets a failure with it.
+      events.current()?.fail(error);
+      return {
+        failed: `Couldn't read ${captureRequestLabel(request)}'s window`,
+        ...keysAfterWarning(after),
+      };
+    }
+    if (error.keys !== undefined) {
+      events.current()?.set({ window_capture: { keys: error.keys } });
+    }
+    events.current()?.refuse(error.reason);
+    return { failed: error.message, ...keysAfterWarning(after) };
+  }
+});
+
+/**
+ * How the keys after a capture went, as `window_capture.capture` records
+ * them: how many, and why they failed, never which (#1046). Nothing when
+ * the task has none.
+ * @param {{ keysAfter?: number, keysAfterFailure?: string }} capture
+ */
+function keysAfterFields(capture) {
+  // Never `keysAfterWarning`: its words name the app.
+  return {
+    ...(capture.keysAfter === undefined
+      ? {}
+      : { keys_after: capture.keysAfter }),
+    ...(capture.keysAfterFailure === undefined
+      ? {}
+      : { keys_after_failure: capture.keysAfterFailure }),
+  };
+}
+
+/**
+ * What a failure names the app a capture reads by, as the window's own
+ * failure does: its app, else its window's words. Only called for a request
+ * the capture already took.
+ * @param {unknown} request
+ */
+function captureRequestLabel(request) {
+  const { app, window } = /** @type {{ app?: unknown, window?: unknown }} */ (
+    request ?? {}
+  );
+  return typeof app === "string" && app.trim()
+    ? app.trim()
+    : typeof window === "string" && window.trim()
+      ? window.trim()
+      : "the app";
+}
+
+/**
+ * The warning the window shows with the run's notice when the keys after
+ * failed for a reason the user can fix, such as Accessibility access.
+ * @param {{ keysAfterWarning?: string }} capture
+ */
+function keysAfterWarning(capture) {
+  return capture.keysAfterWarning === undefined
+    ? {}
+    : { warning: capture.keysAfterWarning };
+}
+
+// How a scheduled run went, while the window is hidden (#1026). A click
+// shows the window and opens the run's chat there.
+const systemNotices = createSystemNotices({
+  Notification,
+  onClick: ({ chatId }) => {
+    showMainWindow();
+    if (chatId && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("ajour:notice-clicked", { chatId });
+    }
+  },
+});
+ipc.handle("ajour:show-notice", (event, notice) => {
+  assertActiveDesktopWindow(event, "show a notice");
+  const shown = systemNotices.show(notice);
+  events.current()?.set({ notice: { outcome: notice.outcome, shown } });
+  return shown;
 });
 
 ipc.handle("ajour:get-cli-command", async (event) => {
@@ -2707,6 +2889,9 @@ if (!hasSingleInstanceLock) {
       powerMonitor.on("shutdown", () => {
         quitTrigger = "os";
       });
+      // A scheduled run never captures a locked screen (#1025).
+      powerMonitor.on("lock-screen", () => windowCapture.setLocked(true));
+      powerMonitor.on("unlock-screen", () => windowCapture.setLocked(false));
 
       // An install of the ajour command that a quit or a crash cut short
       // is finished first: rolled back, or kept if it committed.

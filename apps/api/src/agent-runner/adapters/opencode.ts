@@ -1,10 +1,12 @@
 import path from "node:path";
-import type {
-  AgentCliAdapter,
-  ConversationAdapter,
-  ConversationCodec,
-  ConversationEvent,
-  TurnImage,
+import {
+  isHttpServer,
+  type AgentCliAdapter,
+  type BrowserServerSpec,
+  type ConversationAdapter,
+  type ConversationCodec,
+  type ConversationEvent,
+  type TurnImage,
 } from "../adapter.ts";
 
 /** OPENCODE_ variables that carry the user's login, not their config. */
@@ -52,13 +54,29 @@ function isolatedEnv(
   };
 }
 
-/** Ajour's MCP server. OpenCode fills the header from the environment. */
+/**
+ * Ajour's MCP server, or Ajour's Chrome window (ADR 0032). OpenCode fills
+ * the header from the environment.
+ */
 function ajourServer(url: string) {
   return {
     type: "remote",
     url,
     oauth: false,
     headers: { Authorization: "Bearer {env:AJOUR_MCP_TOKEN}" },
+  };
+}
+
+/**
+ * Playwright MCP: Ajour's Chrome window, a remote server with the run's
+ * token, or a local server OpenCode starts for the user's own Chrome.
+ */
+function playwrightServer(playwright: BrowserServerSpec) {
+  if (isHttpServer(playwright)) return ajourServer(playwright.url);
+  return {
+    type: "local",
+    command: [playwright.command, ...playwright.args],
+    environment: playwright.env,
   };
 }
 
@@ -139,18 +157,9 @@ const opencodeConversation: ConversationAdapter = {
         "opencode.json": configFile(
           {
             ajour: ajourServer(input.ajourMcpUrl),
-            // A task chat's browser (#1015).
+            // A scheduled task's chat with "Use the browser" on (#1025).
             ...(input.playwright
-              ? {
-                  playwright: {
-                    type: "local",
-                    command: [
-                      input.playwright.command,
-                      ...input.playwright.args,
-                    ],
-                    environment: input.playwright.env,
-                  },
-                }
+              ? { playwright: playwrightServer(input.playwright) }
               : {}),
           },
           {
@@ -237,7 +246,7 @@ const said = (...events: ConversationEvent[]): Read => ({ events, reply: [] });
  */
 /** Why an ACP agent that doesn't advertise images gets no turn with them. */
 export const OPENCODE_NO_IMAGES =
-  "OpenCode can't read images with this model. Pick another agent in Settings > Agents, or send the message without the image.";
+  "OpenCode can't read images with this model. Pick another agent in Settings › Agents, or send the message without the image.";
 
 function createAcpCodec(
   workDirectory: string,

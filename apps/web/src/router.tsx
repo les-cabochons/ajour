@@ -8,6 +8,7 @@ import {
   redirect,
 } from "@tanstack/react-router";
 import { parseSyncReviewSearch } from "@/features/backlog/sync-conflicts";
+import { RouteErrorPage } from "@/features/feedback/route-error-page";
 import {
   parsePluginDetailSearch,
   replaceTargetOf,
@@ -19,6 +20,7 @@ import {
 } from "@/features/settings/settings-location";
 import {
   SettingsAgentsPage,
+  SettingsAppearancePage,
   SettingsBacklogPage,
   SettingsCalendarPage,
   SettingsDebugPage,
@@ -30,13 +32,16 @@ import {
   SettingsProjectsPage,
   SettingsStoragePage,
   SettingsSyncReviewPage,
+  SettingsTimePage,
   SettingsTimeEntriesPage,
   SettingsVaultPage,
   SettingsWhatsNewPage,
   SettingsWorkflowPage,
   SettingsWorktreesPage,
+  SettingsScheduledTasksPage,
 } from "@/features/settings/settings-pages";
 import { hasLocalLogsBridge } from "@/features/settings/use-local-logs";
+import { hasScheduledTasks } from "@/lib/scheduled-tasks";
 import { hasWorktrees } from "@/lib/worktrees";
 import { isNarrowView } from "@/lib/use-narrow-view";
 import { lazy, Suspense, type ReactNode } from "react";
@@ -296,6 +301,26 @@ const settingsGeneralRoute = createRoute({
   ),
 });
 
+const settingsAppearanceRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/appearance",
+  component: () => (
+    <RouteSuspense>
+      <SettingsAppearancePage />
+    </RouteSuspense>
+  ),
+});
+
+const settingsTimeRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/time",
+  component: () => (
+    <RouteSuspense>
+      <SettingsTimePage />
+    </RouteSuspense>
+  ),
+});
+
 const settingsPluginsRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/plugins",
@@ -417,6 +442,22 @@ const settingsWorktreesRoute = createRoute({
   ),
 });
 
+const settingsScheduledTasksRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/scheduled-tasks",
+  // Desktop only: runs happen only while the desktop app runs (#1021).
+  beforeLoad: () => {
+    if (!hasScheduledTasks()) {
+      throw redirect({ to: "/settings/general", replace: true });
+    }
+  },
+  component: () => (
+    <RouteSuspense>
+      <SettingsScheduledTasksPage />
+    </RouteSuspense>
+  ),
+});
+
 const settingsTimeEntriesRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/time-entries",
@@ -500,6 +541,8 @@ const routeTree = rootRoute.addChildren([
     settingsRoute.addChildren([
       settingsIndexRoute,
       settingsGeneralRoute,
+      settingsAppearanceRoute,
+      settingsTimeRoute,
       settingsPluginsRoute,
       settingsPluginDetailRoute,
       settingsVaultRoute,
@@ -511,6 +554,7 @@ const routeTree = rootRoute.addChildren([
       settingsCalendarRoute,
       settingsProjectsRoute,
       settingsWorktreesRoute,
+      settingsScheduledTasksRoute,
       settingsTimeEntriesRoute,
       settingsSyncReviewRoute,
       settingsStorageRoute,
@@ -520,7 +564,12 @@ const routeTree = rootRoute.addChildren([
   ]),
 ]);
 
-const router = createRouter({ routeTree });
+// Each route gets Ajour's error page, so a page that throws leaves the
+// shell around it working.
+const router = createRouter({
+  routeTree,
+  defaultErrorComponent: RouteErrorPage,
+});
 watchRouteChanges(router);
 
 declare module "@tanstack/react-router" {

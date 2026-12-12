@@ -143,7 +143,7 @@ To hide a backlog item or pull request from the sidebar until a chosen moment, a
 _Avoid_: Defer, postpone, hide
 
 **Returned**:
-The state of a backlog item or pull request that came back to the sidebar on its own, because its snooze ended or something unsettled it, and that the user has not opened since.
+The state of a backlog item or pull request that came back to the sidebar on its own, because its snooze ended or something unsettled it, and that the user has not opened since. Deck's **Returned to you** section uses the word in a second sense: the user's own pull requests that came back to them for a new review, reply, comment or mention, or with changes requested. A pull request there need not carry the Returned mark, and one with the mark can sit in another section.
 _Avoid_: Unread, new, woken
 
 ### Code review
@@ -156,9 +156,17 @@ _Avoid_: PR (in user-facing text), merge request, code review, review item
 The view that lists the user's pull requests and opens each one for review. The name is shared with Review Deck, the Azure DevOps extension.
 _Avoid_: Pull requests page, PR hub, inbox
 
+**Deck section**:
+One section of Deck's list: a name, filters, a sort and whether its pull requests add to Deck's badge. The filters are groups of conditions, such as "Author is: you", joined by And inside a group and by Or between groups. A pull request shows once, in the first section from the top whose filters match. Deck starts with eight, from Needs your review to Recently closed.
+_Avoid_: Group, bucket, view, shelf
+
 **Label**:
 A name the code host puts on a pull request to sort it: a GitHub label, with its color, or an Azure DevOps tag. Deck lists, searches and filters pull requests by their labels. Ajour adds none of its own.
 _Avoid_: Tag (except for Azure DevOps' own), category
+
+**Merging**:
+An open pull request set to merge on its own once its requirements pass: GitHub's auto-merge or merge queue, Azure DevOps' auto-complete. Deck settles the user's own merging pull requests, as nothing there needs them. Not the merge Ajour makes from the review page.
+_Avoid_: Auto-merge, auto-complete (except for each code host's own)
 
 **Guide**:
 A pull request's changes split into concerns, in reading order, each with a title and a one-line rationale. Deck always builds one from the code; an agent can regroup it, and Deck keeps the built one to go back to.
@@ -505,7 +513,7 @@ Something an agent asks the user during an agent session. It waits until the use
 A task for an agent. A plugin task is one a plugin declares, such as "Enter in Workday": a prompt, its settings and where its button shows, and no plugin code runs. A core task is one Ajour defines.
 
 **Agent run**:
-One plugin agent task Ajour started, as the first turn of its Task chat: the task's prompt filled for a week, with its own agent session, whose card shows at the top of the chat. The run ends when its turn ends; the chat stays. See ADR 0030.
+One plugin agent task Ajour started, as the first turn of its Task chat: the task's prompt filled for a week, with its own agent session, whose card shows at the top of the chat. The run ends when its turn ends; the chat stays. See ADR 0038.
 
 **Core task**:
 An agent task Ajour itself defines, not a plugin, such as Deck's guide, ask and chat, or a timesheet chat's message. It runs as an agent turn, without the timesheet rules an agent run follows.
@@ -519,13 +527,37 @@ _Avoid_: Agent session (that is the timesheet's), chat, thread
 One message to an agent conversation and the answer it streams back. Only one agent turn or agent run goes at a time across Ajour; a turn that has to wait says what it waits for, another turn or an agent run, and any turn can be stopped.
 _Avoid_: Run, request, ask (an Ask is one kind of turn)
 
+**Agent slot**:
+The one place across Ajour where an agent works at a time. An agent run holds it for the whole run, an agent turn only while it runs, and an idle agent conversation never; the others wait in the order they asked. Only its holder drives Ajour's Chrome window. The code calls it the turn slot (`turn-slot.ts`).
+_Avoid_: Lock, queue, turn slot (in user-facing text)
+
 **Timesheet chat**:
 One chat in the agent panel where the user talks to their agent about their timesheet. Each is its own agent conversation, and each message an agent turn, which may carry images, such as a calendar to fill a week from; Ajour keeps them for that turn only. Its agent has the tools a client the user creates has, without agent sessions, and works with MCP off. A change it makes applies at once, as one action with one Undo. See ADR 0025.
 _Avoid_: Assistant, copilot, Deck chat (that is a pull request's)
 
 **Task chat**:
-The timesheet chat Ajour starts for an agent run, which lists with the user's own chats. Ajour's message names the task, and the run streams in as its first reply. Its agent has a timesheet chat's tools, except the local log tools, the session tools for the run and the browser. See ADR 0030.
+The timesheet chat Ajour starts for an agent run, which lists with the user's own chats. Ajour's message names the task, and the run streams in as its first reply. Its agent has a timesheet chat's tools, except the local log tools, the session tools for the run and the browser. See ADR 0038.
 _Avoid_: Run log, activity
+
+**Scheduled task**:
+A prompt Ajour sends to the user's agent at a time of day, on the days the user picked, while Ajour runs. It has a name, a switch and its last run. The user adds one in Settings or asks the timesheet chat to; an agent client can add one too, and its row names that client. See ADR 0030.
+_Avoid_: Rule, routine, cron job, automation
+
+**Scheduled run**:
+One time of a scheduled task, claimed once with the local API: it runs as a timesheet chat Ajour starts, or is skipped when Ajour was closed at that time. Its outcome is the task's last run: done, failed, stopped or skipped.
+_Avoid_: Job, execution
+
+**Occurrence**:
+One time a scheduled task is due: the task's time on one of its days. A scheduled run claims an occurrence, and the local API records each once.
+_Avoid_: Tick, trigger
+
+**Window capture**:
+The image of one desktop app's window a scheduled run takes before its chat starts, for its agent to read, as the first message's image. Ajour brings the window up, first presses the keys the user set for the task, if any (#1046), captures it, then presses the task's keys after, if any, to put the app back; the agent never clicks or types in the app, and Ajour never captures the screen. See ADR 0031.
+_Avoid_: Screenshot of the screen, screen capture, screen reading
+
+**Ajour's Chrome window**:
+The one Chrome, with Ajour's own profile, that Ajour starts and keeps for its agents when Settings › Agents' browser is Ajour's Chrome window, as opposed to My Chrome, the user's own. Agent runs, scheduled runs' chats and the user, from Settings' Open Ajour's Chrome, share it. It stays open between answers, so a sign-in the user makes there is kept for later runs, and each run or chat continues on its own page; only the agent slot's holder drives it. Ajour closes it when it quits, or after 15 minutes when no agent may drive it and the window the user opened is closed. See ADR 0032.
+_Avoid_: Agent browser, headless browser, Playwright's browser
 
 **Agent indicator**:
 The corner control that shows whether agents are idle, active, waiting for the user, failed or in error.

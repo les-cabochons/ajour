@@ -129,6 +129,7 @@ const OPERATION_LABELS: Record<string, string> = {
   syncPullRequests: "sync pull requests",
   getPullRequestContent: "read pull request changes",
   getFileContent: "read files",
+  getFileContents: "read files",
   getPullRequestConversation: "read pull request conversations",
   getChecks: "read pull request checks",
   getLinkedTickets: "read pull request linked tickets",
@@ -451,7 +452,7 @@ export function describeAccess(
     ...summary.mcpTools.map((entry) => entry.task),
   ]);
   // A task's run is a task chat, with the Ajour tools any chat has: the
-  // tools a task declares no longer narrow them (ADR 0030).
+  // tools a task declares no longer narrow them (ADR 0038).
   for (const id of taskIds) {
     const promptChanged = (difference?.agentPrompts ?? []).includes(id);
     const parts = onlyNew

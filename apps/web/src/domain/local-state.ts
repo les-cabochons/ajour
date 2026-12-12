@@ -24,6 +24,7 @@ import type { ReviewPolicyRule } from "@/domain/deck/review-policy";
 import type { ReviewBotRepository } from "@/domain/deck/review-bot";
 import type { DeckDraftReview } from "@/domain/deck/draft-review";
 import type { DeckViewedMarks } from "@/domain/deck/viewed-marks";
+import type { DeckSectionDefinition } from "@/domain/deck/deck-sections";
 
 export interface LocalProject {
   _id: string;
@@ -1127,6 +1128,12 @@ export interface LocalAppState {
    * `domain/deck/viewed-marks.ts`.
    */
   deckViewedMarks?: DeckViewedMarks[];
+  /**
+   * Deck's sections, top to bottom (#1033); absent means the defaults, so
+   * a reset stores nothing. See `domain/deck/deck-sections.ts`. Which ones
+   * are folded stays per device, in `lib/deck-view.ts`.
+   */
+  deckSections?: DeckSectionDefinition[];
   /** Decisions about calendar event occurrences. See ADR 0005. */
   calendarDecisions?: LocalCalendarDecision[];
   /** Remembered and hidden meetings. */

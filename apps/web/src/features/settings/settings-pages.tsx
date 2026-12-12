@@ -7,6 +7,7 @@ import {
 import { SettingsSearchProvider } from "@/features/settings/settings-link";
 import type { SettingsLocation } from "@/features/settings/settings-location";
 import { hasLocalLogsBridge } from "@/features/settings/use-local-logs";
+import { hasScheduledTasks } from "@/lib/scheduled-tasks";
 import { hasWorktrees } from "@/lib/worktrees";
 import { trackPageChunk } from "@/lib/route-events";
 
@@ -21,6 +22,18 @@ export const SettingsGeneralPage = lazy(
   trackPageChunk(async () => {
     const module = await import("@/features/settings/settings-general-page");
     return { default: module.SettingsGeneralPage };
+  }),
+);
+export const SettingsAppearancePage = lazy(
+  trackPageChunk(async () => {
+    const module = await import("@/features/settings/settings-appearance-page");
+    return { default: module.SettingsAppearancePage };
+  }),
+);
+export const SettingsTimePage = lazy(
+  trackPageChunk(async () => {
+    const module = await import("@/features/settings/settings-time-page");
+    return { default: module.SettingsTimePage };
   }),
 );
 export const SettingsPluginsPage = lazy(
@@ -45,6 +58,13 @@ export const SettingsAgentsPage = lazy(
   trackPageChunk(async () => {
     const module = await import("@/features/settings/settings-agents-page");
     return { default: module.SettingsAgentsPage };
+  }),
+);
+export const SettingsScheduledTasksPage = lazy(
+  trackPageChunk(async () => {
+    const module =
+      await import("@/features/settings/settings-scheduled-tasks-page");
+    return { default: module.SettingsScheduledTasksPage };
   }),
 );
 export const SettingsDiagnosticsPage = lazy(
@@ -127,13 +147,15 @@ export function SettingsPageSuspense({ children }: { children: ReactNode }) {
 /**
  * The location the Settings window opens for `location`: General in place
  * of a page this window doesn't have. The web build has no log file, so no
- * Diagnostics (#438), and hands nothing off, so no Worktrees (#860).
+ * Diagnostics (#438), hands nothing off, so no Worktrees (#860), and runs
+ * no scheduled task (#1021).
  */
 export function shownSettingsLocation(
   location: SettingsLocation,
 ): SettingsLocation {
   return (location.page === "diagnostics" && !hasLocalLogsBridge()) ||
-    (location.page === "worktrees" && !hasWorktrees())
+    (location.page === "worktrees" && !hasWorktrees()) ||
+    (location.page === "scheduled-tasks" && !hasScheduledTasks())
     ? { page: "general", search: {} }
     : location;
 }
@@ -144,6 +166,10 @@ export function settingsPageElement(location: SettingsLocation) {
   switch (page) {
     case "general":
       return <SettingsGeneralPage />;
+    case "appearance":
+      return <SettingsAppearancePage />;
+    case "time":
+      return <SettingsTimePage />;
     case "plugins":
       return <SettingsPluginsPage />;
     case "vault":
@@ -152,6 +178,9 @@ export function settingsPageElement(location: SettingsLocation) {
       return <SettingsMcpPage />;
     case "agents":
       return <SettingsAgentsPage />;
+    case "scheduled-tasks":
+      // Desktop only: runs happen only while the desktop app runs (#1021).
+      return hasScheduledTasks() ? <SettingsScheduledTasksPage /> : null;
     case "diagnostics":
       // Desktop only: the web build has no log file (#438).
       return hasLocalLogsBridge() ? <SettingsDiagnosticsPage /> : null;

@@ -732,7 +732,7 @@ it("says why the consent couldn't be recorded", async () => {
   );
   vi.mocked(api.grantDeckConsent).mockRejectedValueOnce(
     new AppApiError(
-      "Settings > Agents now picks Codex. Ask again to allow it.",
+      "Settings › Agents now picks Codex. Ask again to allow it.",
       409,
     ),
   );
@@ -746,7 +746,7 @@ it("says why the consent couldn't be recorded", async () => {
 
   expect(
     await within(concern).findByText(
-      "Settings > Agents now picks Codex. Ask again to allow it.",
+      "Settings › Agents now picks Codex. Ask again to allow it.",
     ),
   ).toBeTruthy();
   expect(api.askDeck).toHaveBeenCalledTimes(1);

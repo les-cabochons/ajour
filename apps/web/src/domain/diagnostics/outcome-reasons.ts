@@ -27,6 +27,8 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
   agent_access: "Agents aren't allowed to do this, so the call was refused.",
   agent_changed:
     "Settings › Agents picked another agent than the one the dialog named, so nothing was allowed.",
+  already_claimed:
+    "That time of the scheduled task already had a run, or a run of it was still going, so it didn't run again.",
   already_running: "An agent run is already going, so a new one didn't start.",
   api_stop_failed: "Ajour quit, but stopping the local API failed first.",
   api_stop_timed_out: "Ajour quit, but the local API took too long to stop.",
@@ -44,8 +46,16 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
     "The Ajour window didn't answer the agent's tool call in time.",
   bridge_unavailable:
     "No Ajour window was connected to answer the agent's tool call.",
+  browser_mode:
+    "Settings › Agents uses your own Chrome, so Ajour has no Chrome window of its own to open.",
+  browser_not_allowed:
+    "This agent client wasn't given Ajour's Chrome window: only a run's or a chat's client gets it, while it lasts.",
   browser_origin:
     "The request came from a web page, not from a tool, so it was refused.",
+  browser_unavailable:
+    "Ajour was quitting, so its Chrome window couldn't be used.",
+  chrome_missing:
+    "Google Chrome isn't installed, so Ajour couldn't open its Chrome window.",
   call_already_claimed:
     "The window had already claimed this tool call, so the second claim did nothing.",
   call_not_waiting:
@@ -54,6 +64,8 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
   capacity:
     "The plugin host was already running as many operations as it allows, so this one didn't start.",
   capture_incomplete: "The command's output couldn't be captured in full.",
+  changed:
+    "The scheduled task's times changed after the window read them, so its old time didn't run.",
   changed_since:
     "The record changed after this action, so undoing it would overwrite newer work.",
   chat_turn_ended:
@@ -89,6 +101,7 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
   development_build: "This development build of Ajour doesn't do this.",
   digest_mismatch:
     "The download didn't match its published checksum, so it wasn't used.",
+  disabled: "The scheduled task was turned off, so its time didn't run.",
   disconnected: "The local API closed the window's agent connection for good.",
   dismissed: "The agent session was dismissed.",
   duplicate_id: "The agent sent a request with an id it was already using.",
@@ -104,6 +117,8 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
   expired: "Undo is no longer available for this action.",
   files_in_use:
     "An ajour command running in Linux holds its files, so the old version stays until it ends.",
+  focus_lost:
+    "Another window came in front while Ajour pressed a scheduled task's keys in its app's window, so Ajour stopped pressing and read nothing.",
   folder_unavailable:
     "The repository folder or the worktree's folder is gone or can't be read, or its .ajour/worktrees is a link or a file, so nothing was made, listed, opened or deleted there.",
   folder_changed:
@@ -114,6 +129,7 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
     "Another ajour command that Ajour didn't install is already there. Remove it, then try again.",
   foreign_sender:
     "The call came from a window or page that may not make it, so it was refused.",
+  full: "Ajour keeps at most 50 scheduled tasks, so another wasn't added.",
   git_failed: "A git command Ajour ran for a worktree failed.",
   git_missing:
     "This computer has no git, so the hand off started in the main folder, or the worktree wasn't deleted.",
@@ -135,6 +151,8 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
     "The branch for the new worktree isn't a valid git branch name.",
   invalid_call:
     "The agent called a tool that doesn't exist, or gave it arguments it doesn't take.",
+  invalid_keys:
+    "A scheduled task asked to press keys Ajour doesn't press, so nothing was pressed or read.",
   invalid_query:
     "The viewer asked the log file for something outside what it answers.",
   invalid_request:
@@ -144,13 +162,21 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
     "The settings sent were outside what's allowed, so nothing changed.",
   invalid_signature:
     "The download's signature didn't check out, so it wasn't used.",
+  keys_failed:
+    "Ajour couldn't press a scheduled task's keys in its app's window, so it read nothing.",
+  launch_failed:
+    "An app couldn't start: the app a scheduled task reads, from the path the user picked, or Ajour's Chrome window, often because Chrome was already open with Ajour's profile.",
   launch_flag:
     "Plugins are off because Ajour was started with a flag that turns them off.",
+  launch_refused:
+    "A scheduled task asked to start an app the user didn't pick on this computer, so nothing started.",
   listen_error: "The local API couldn't start listening for connections.",
   load_cancelled: "Loading the window was cancelled.",
   load_failed: "The page failed to load.",
   local_only_target:
     "The task to merge into exists only in Ajour, not in the project source.",
+  locked:
+    "The screen was locked, so the scheduled task's window wasn't captured.",
   locked_week:
     "The change touches a submitted week, which stays locked, so nothing was written.",
   lossy_not_allowed:
@@ -173,14 +199,22 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
     "The service couldn't be reached: no network, a name that didn't resolve, or a refused connection.",
   no_agent_task: "The plugin has no agent task with that id.",
   no_guide: "The pull request has no guide to regroup or ask about.",
+  no_permission:
+    "The Mac didn't let Ajour press a scheduled task's keys: Ajour needs Accessibility access.",
   no_origin:
     "The window's agent connection carried no origin, so it was refused.",
   no_result:
     "The agent ended its turn without what the task asks for, such as a regrouped guide.",
   no_route: "No route of the local API matches that address.",
   flagged: "The review bot's guard kept what it wrote as a draft.",
+  not_driving:
+    "Another agent task or chat held the agent, so this agent's browser action was refused.",
   not_held: "Deck couldn't read the pull request at that head.",
+  not_due:
+    "That time of the scheduled task hadn't come yet, so it wasn't claimed.",
   not_found: "There was nothing of that name to change.",
+  not_in_front:
+    "A scheduled task's app window didn't come in front within 2 seconds, so Ajour pressed none of its keys and read nothing.",
   not_open:
     "Deck no longer held that pull request at that commit, so nothing was asked.",
   no_transport: "Plugins reach the network only from the desktop app.",
@@ -284,6 +318,8 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
     "The plugin stopped 3 times in 10 minutes, so it runs nothing until you turn it back on.",
   system_off: "Plugins are turned off for all of Ajour.",
   timeout: "It took longer than its time limit, so Ajour stopped waiting.",
+  unknown_session:
+    "The agent used a browser session that ended or isn't its own.",
   token_missing: "The agent didn't send its token.",
   token_refused:
     "The request to the local API didn't carry this window's token.",
@@ -302,6 +338,8 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
   unchecked_response:
     "The answer couldn't be checked for secrets within the broker's budget, so it was dropped.",
   undeclared: "The plugin asked for something its manifest doesn't declare.",
+  undo_expired:
+    "The scheduled task change was too old to undo: Ajour keeps its Undo only while it runs.",
   uninstalled: "The plugin was uninstalled while it ran.",
   unknown_anchor:
     "The guide has no such concern or summary line, so nothing was asked.",
@@ -323,6 +361,10 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
     "Plugins are off because this operating system can't sandbox them.",
   unsupported_platform:
     "The ajour command isn't available for this computer's platform.",
+  unsupported_system:
+    "This system can't show whether the screen is locked, so a desktop app isn't read.",
+  unverified:
+    "Ajour couldn't tell whether the screen was locked, or which app owned a window, so the scheduled task's window wasn't captured.",
   update_cancelled: "Installing the update was cancelled during the quit.",
   url_not_allowed: "That address isn't one Ajour allows here.",
   user_denied: "You said no when asked whether the command may run.",

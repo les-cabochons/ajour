@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { getSettingsGroups, getSettingsPages } from "./settings-navigation";
+import {
+  getSettingsGroups,
+  getSettingsPages,
+  settingsPageAt,
+} from "./settings-navigation";
 
 describe("getSettingsPages", () => {
   it("keeps the project import and export page in wide windows", () => {
@@ -48,12 +52,48 @@ describe("getSettingsGroups", () => {
     expect(work(false)).not.toContain("/settings/calendar");
   });
 
-  it("lists Vault between Plugins and MCP in the App group", () => {
+  it("lists Scheduled tasks under Agents, after Agents, only where the desktop app runs them", () => {
+    const agents = (hasScheduledTasks: boolean) =>
+      getSettingsGroups("wide", false, false, false, hasScheduledTasks)
+        .find((group) => group.label === "Agents")!
+        .pages.map((page) => page.label);
+    expect(agents(true).slice(0, 3)).toEqual([
+      "Agents",
+      "Scheduled tasks",
+      "MCP",
+    ]);
+    expect(agents(false)).not.toContain("Scheduled tasks");
+  });
+
+  it("lists the groups App, Agents, Work and Data, in that order", () => {
+    expect(getSettingsGroups("wide").map((group) => group.label)).toEqual([
+      "App",
+      "Agents",
+      "Work",
+      "Data",
+    ]);
+  });
+
+  it("opens the App group with General, Appearance, Plugins and Vault", () => {
     const labels = getSettingsGroups("wide")[0]!.pages.map(
       (page) => page.label,
     );
-    expect(labels.slice(labels.indexOf("Plugins"))[1]).toBe("Vault");
-    expect(labels.indexOf("MCP")).toBe(labels.indexOf("Vault") + 1);
+    expect(labels.slice(0, 4)).toEqual([
+      "General",
+      "Appearance",
+      "Plugins",
+      "Vault",
+    ]);
+  });
+
+  it("opens the Work group with Time", () => {
+    const work = getSettingsGroups("wide").find(
+      (group) => group.label === "Work",
+    )!;
+    expect(work.pages[0]).toMatchObject({
+      to: "/settings/time",
+      label: "Time",
+    });
   });
 
   it("lists Storage last in the Data group, in both views", () => {
@@ -68,10 +108,11 @@ describe("getSettingsGroups", () => {
     }
   });
 
-  it("lists Agents after MCP in the App group", () => {
-    const app = getSettingsGroups("wide")[0]!;
-    const labels = app.pages.map((page) => page.label);
-    expect(labels.indexOf("Agents")).toBe(labels.indexOf("MCP") + 1);
+  it("lists Agents, then MCP, in the Agents group", () => {
+    const agents = getSettingsGroups("wide").find(
+      (group) => group.label === "Agents",
+    )!;
+    expect(agents.pages.map((page) => page.label)).toEqual(["Agents", "MCP"]);
   });
 });
 
@@ -81,11 +122,11 @@ describe("Diagnostics", () => {
       (page) => page.to,
     );
 
-  it("is listed under App after Agents when the desktop bridge exists", () => {
+  it("is listed under App after Vault when the desktop bridge exists", () => {
     for (const view of ["wide", "narrow"] as const) {
       const routes = app(true, view);
       expect(routes.indexOf("/settings/diagnostics")).toBe(
-        routes.indexOf("/settings/agents") + 1,
+        routes.indexOf("/settings/vault") + 1,
       );
     }
   });
@@ -99,21 +140,31 @@ describe("Diagnostics", () => {
 });
 
 describe("Worktrees", () => {
-  const work = (hasWorktrees: boolean, view: "wide" | "narrow" = "wide") =>
+  const agents = (hasWorktrees: boolean, view: "wide" | "narrow" = "wide") =>
     getSettingsGroups(view, false, false, hasWorktrees)
-      .find((group) => group.label === "Work")!
+      .find((group) => group.label === "Agents")!
       .pages.map((page) => page.to as string);
 
-  it("is listed under Work after Projects in the desktop app", () => {
-    expect(work(true).slice(-2)).toEqual([
-      "/settings/projects",
-      "/settings/worktrees",
-    ]);
-    expect(work(true, "narrow")).toContain("/settings/worktrees");
+  it("is listed last under Agents in the desktop app", () => {
+    expect(agents(true).at(-1)).toBe("/settings/worktrees");
+    expect(agents(true, "narrow")).toContain("/settings/worktrees");
   });
 
   it("is left out of the web build, which hands nothing off", () => {
-    expect(work(false)).not.toContain("/settings/worktrees");
-    expect(work(false, "narrow")).not.toContain("/settings/worktrees");
+    expect(agents(false)).not.toContain("/settings/worktrees");
+    expect(agents(false, "narrow")).not.toContain("/settings/worktrees");
+  });
+});
+
+describe("settingsPageAt", () => {
+  it("names Time entries, not Time, at /settings/time-entries", () => {
+    expect(settingsPageAt("/settings/time-entries")?.label).toBe(
+      "Time entries",
+    );
+    expect(settingsPageAt("/settings/time")?.label).toBe("Time");
+  });
+
+  it("names the page above a page under it", () => {
+    expect(settingsPageAt("/settings/plugins/jira")?.label).toBe("Plugins");
   });
 });

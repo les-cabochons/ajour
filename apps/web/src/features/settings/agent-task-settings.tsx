@@ -184,7 +184,7 @@ function TaskSettingsForm({
   const now = Date.now();
 
   return (
-    <AppPanel className="pb-4">
+    <AppPanel>
       <form
         className="flex flex-col gap-4"
         aria-label="Task settings"

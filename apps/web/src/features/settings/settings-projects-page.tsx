@@ -351,7 +351,7 @@ export function SettingsProjectsPage() {
             </SettingRow>
 
             {sortedProjects.length === 0 ? null : (
-              <div className="-mx-2 grid gap-x-6 gap-y-1 desktop:grid-cols-2">
+              <div className="grid gap-x-6 gap-y-1 desktop:grid-cols-2">
                 {sortedProjects.map((project) => {
                   const isSelected = selectedProjectIds.includes(project._id);
                   return (

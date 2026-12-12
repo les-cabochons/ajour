@@ -22,7 +22,12 @@ export function builtFrom(
 /** A code host whose pull requests each add one file, `a.ts`, at these commits. */
 export function addedFileCodeHost(headSha: string, baseSha: string) {
   const codeHost: DeckCodeHost = {
-    async run(operation) {
+    async run(operation, request) {
+      const file = { kind: "text", content: "export const a = 1;\n" };
+      if (operation === "getFileContents") {
+        const { files } = request as { files: unknown[] };
+        return { files: files.map(() => file) } as never;
+      }
       if (operation === "getPullRequestContent") {
         return {
           headSha,
@@ -38,7 +43,7 @@ export function addedFileCodeHost(headSha: string, baseSha: string) {
           ],
         } as never;
       }
-      return { kind: "text", content: "export const a = 1;\n" } as never;
+      return file as never;
     },
   };
   return codeHost;

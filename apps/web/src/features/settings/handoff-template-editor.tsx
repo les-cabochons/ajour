@@ -23,6 +23,7 @@ import {
   reviewPolicyInstructions,
   type ReviewPolicyRule,
 } from "@/domain/deck/review-policy";
+import { AppPanel } from "@/components/app-surface";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { SearchableSelect } from "@/components/ui/searchable-select";
@@ -140,168 +141,177 @@ export function HandoffTemplateEditor({
         slot. Add |slug inside a slot for a branch segment. The Review prompt
         starts a review of a pull request from Deck, with its own slots.
       </p>
-      <form
-        className="flex flex-col gap-4"
-        onSubmit={async (event) => {
-          event.preventDefault();
-          if (!parsed.success) return;
-          setSaving(true);
-          setError("");
-          setSaved(false);
-          try {
-            await onSave(parsed.data);
-            setSaved(true);
-          } catch (error) {
-            setError(
-              error instanceof Error
-                ? error.message
-                : "Could not save templates.",
+      <AppPanel>
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            if (!parsed.success) return;
+            setSaving(true);
+            setError("");
+            setSaved(false);
+            try {
+              await onSave(parsed.data);
+              setSaved(true);
+            } catch (error) {
+              setError(
+                error instanceof Error
+                  ? error.message
+                  : "Could not save templates.",
+              );
+            } finally {
+              setSaving(false);
+            }
+          }}
+        >
+          {TEMPLATE_KEYS.map((key) => {
+            const multiline = key === "prompt" || key === "review";
+            const Field = multiline ? Textarea : Input;
+            return (
+              <label key={key} className="flex flex-col gap-1 text-sm">
+                {LABELS[key]} template
+                <Field
+                  disabled={saving}
+                  aria-label={`${LABELS[key]} template`}
+                  ref={(
+                    node: HTMLTextAreaElement | HTMLInputElement | null,
+                  ) => {
+                    if (node) fields.current[key] = node;
+                  }}
+                  {...(multiline ? { rows: 7 } : {})}
+                  className="font-mono"
+                  value={draft[key]}
+                  onFocus={() => {
+                    setActive(key);
+                  }}
+                  onChange={(event) => {
+                    setDraft({ ...draft, [key]: event.target.value });
+                    setSaved(false);
+                  }}
+                />
+              </label>
             );
-          } finally {
-            setSaving(false);
-          }
-        }}
-      >
-        {TEMPLATE_KEYS.map((key) => {
-          const multiline = key === "prompt" || key === "review";
-          const Field = multiline ? Textarea : Input;
-          return (
-            <label key={key} className="flex flex-col gap-1 text-sm">
-              {LABELS[key]} template
-              <Field
+          })}
+          <div
+            className="flex flex-wrap gap-1"
+            aria-label={`${LABELS[active]} template slots`}
+          >
+            {slots.map((slot) => (
+              <Button
+                key={slot}
+                type="button"
+                variant="outline"
+                size="sm"
                 disabled={saving}
-                aria-label={`${LABELS[key]} template`}
-                ref={(node: HTMLTextAreaElement | HTMLInputElement | null) => {
-                  if (node) fields.current[key] = node;
-                }}
-                {...(multiline ? { rows: 7 } : {})}
-                className="font-mono"
-                value={draft[key]}
-                onFocus={() => {
-                  setActive(key);
-                }}
-                onChange={(event) => {
-                  setDraft({ ...draft, [key]: event.target.value });
+                aria-label={`Insert ${slot}`}
+                onClick={() => {
+                  const key = active;
+                  const field = fields.current[key];
+                  const start = field?.selectionStart ?? draft[key].length;
+                  const end = field?.selectionEnd ?? start;
+                  const text = `{{${slot}}}`;
+                  setDraft({
+                    ...draft,
+                    [key]:
+                      draft[key].slice(0, start) + text + draft[key].slice(end),
+                  });
                   setSaved(false);
+                  requestAnimationFrame(() => {
+                    field?.focus();
+                    field?.setSelectionRange(
+                      start + text.length,
+                      start + text.length,
+                    );
+                  });
                 }}
-              />
-            </label>
-          );
-        })}
-        <div
-          className="flex flex-wrap gap-1"
-          aria-label={`${LABELS[active]} template slots`}
-        >
-          {slots.map((slot) => (
-            <Button
-              key={slot}
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={saving}
-              aria-label={`Insert ${slot}`}
-              onClick={() => {
-                const key = active;
-                const field = fields.current[key];
-                const start = field?.selectionStart ?? draft[key].length;
-                const end = field?.selectionEnd ?? start;
-                const text = `{{${slot}}}`;
-                setDraft({
-                  ...draft,
-                  [key]:
-                    draft[key].slice(0, start) + text + draft[key].slice(end),
-                });
-                setSaved(false);
-                requestAnimationFrame(() => {
-                  field?.focus();
-                  field?.setSelectionRange(
-                    start + text.length,
-                    start + text.length,
-                  );
-                });
-              }}
-            >{`{{${slot}}}`}</Button>
-          ))}
-        </div>
-        {!parsed.success ? (
-          <p role="alert" className="text-destructive">
-            {parsed.error.issues[0]?.message}
-          </p>
-        ) : null}
-        <Button
-          className="self-start"
-          disabled={saving || !parsed.success}
-          type="submit"
-        >
-          Save templates
-        </Button>
-        {error ? (
-          <p role="alert" className="text-destructive">
-            {error}
-          </p>
-        ) : null}
-        {saved ? <p role="status">Templates saved.</p> : null}
-      </form>
-      <div className="mt-4">
-        <p className="text-sm">Preview item</p>
-        <PreviewItemPicker
-          items={items}
-          selected={selected}
-          onChange={selectItem}
-        />
-      </div>
-      {invalidBranch ? (
-        <p role="alert" className="text-destructive">
-          The branch template produces an invalid git branch. Leave it empty to
-          name a new worktree's branch after its folder, such as aj-4821.
-        </p>
-      ) : null}
-      {!items.length ? (
-        <p className="text-muted-foreground">
-          Add a backlog item to preview these templates.
-        </p>
-      ) : null}
-      {preview ? (
-        <div className="mt-4 flex flex-col gap-3">
-          {(["prompt", "title", "branch"] as const).map((key) => (
-            <div key={key}>
-              <h3 className="text-sm">{LABELS[key]} preview</h3>
+              >{`{{${slot}}}`}</Button>
+            ))}
+          </div>
+          {!parsed.success ? (
+            <p role="alert" className="text-destructive">
+              {parsed.error.issues[0]?.message}
+            </p>
+          ) : null}
+          <Button
+            className="self-start"
+            disabled={saving || !parsed.success}
+            type="submit"
+          >
+            Save templates
+          </Button>
+          {error ? (
+            <p role="alert" className="text-destructive">
+              {error}
+            </p>
+          ) : null}
+          {saved ? <p role="status">Templates saved.</p> : null}
+        </form>
+        {/* The previews: a second cell of the card. */}
+        <div>
+          <div>
+            <p className="text-sm">Preview item</p>
+            <PreviewItemPicker
+              items={items}
+              selected={selected}
+              onChange={selectItem}
+            />
+          </div>
+          {invalidBranch ? (
+            <p role="alert" className="text-destructive">
+              The branch template produces an invalid git branch. Leave it empty
+              to name a new worktree's branch after its folder, such as aj-4821.
+            </p>
+          ) : null}
+          {!items.length ? (
+            <p className="text-muted-foreground">
+              Add a backlog item to preview these templates.
+            </p>
+          ) : null}
+          {preview ? (
+            <div className="mt-4 flex flex-col gap-3">
+              {(["prompt", "title", "branch"] as const).map((key) => (
+                <div key={key}>
+                  <h3 className="text-sm">{LABELS[key]} preview</h3>
+                  <pre
+                    aria-label={`${LABELS[key]} preview`}
+                    className="text-sm break-words whitespace-pre-wrap"
+                  >
+                    {key === "title"
+                      ? handoffTitle(preview.title)
+                      : preview[key]}
+                  </pre>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          <div className="mt-4">
+            <p className="text-sm">Preview pull request</p>
+            <PreviewItemPicker
+              items={pullRequests}
+              selected={selectedPullRequest}
+              onChange={setSelectedPullRequest}
+              ariaLabel="Preview pull request"
+              placeholder="Choose a pull request…"
+            />
+          </div>
+          {!pullRequests.length ? (
+            <p className="text-muted-foreground">
+              Deck lists no open pull request to preview the Review prompt with.
+            </p>
+          ) : null}
+          {reviewPreview !== undefined ? (
+            <div className="mt-4">
+              <h3 className="text-sm">Review prompt preview</h3>
               <pre
-                aria-label={`${LABELS[key]} preview`}
+                aria-label="Review prompt preview"
                 className="text-sm break-words whitespace-pre-wrap"
               >
-                {key === "title" ? handoffTitle(preview.title) : preview[key]}
+                {reviewPreview}
               </pre>
             </div>
-          ))}
+          ) : null}
         </div>
-      ) : null}
-      <div className="mt-4">
-        <p className="text-sm">Preview pull request</p>
-        <PreviewItemPicker
-          items={pullRequests}
-          selected={selectedPullRequest}
-          onChange={setSelectedPullRequest}
-          ariaLabel="Preview pull request"
-          placeholder="Choose a pull request…"
-        />
-      </div>
-      {!pullRequests.length ? (
-        <p className="text-muted-foreground">
-          Deck lists no open pull request to preview the Review prompt with.
-        </p>
-      ) : null}
-      {reviewPreview !== undefined ? (
-        <div className="mt-4">
-          <h3 className="text-sm">Review prompt preview</h3>
-          <pre
-            aria-label="Review prompt preview"
-            className="text-sm break-words whitespace-pre-wrap"
-          >
-            {reviewPreview}
-          </pre>
-        </div>
-      ) : null}
+      </AppPanel>
     </section>
   );
 }

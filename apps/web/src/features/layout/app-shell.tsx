@@ -73,10 +73,7 @@ import {
   MAIN_CONTENT_ID,
   SkipToContent,
 } from "@/features/layout/skip-to-content";
-import {
-  getSettingsPages,
-  unlistedSettingsPages,
-} from "@/features/settings/settings-navigation";
+import { settingsPageAt } from "@/features/settings/settings-navigation";
 import {
   useOpenSettings,
   useSettingsWindowLocation,
@@ -103,6 +100,11 @@ import { watchSettleEnds } from "@/features/backlog/backlog-source-writes";
 import { watchEstimateChanges } from "@/features/backlog/estimate-pushes";
 import { flushPendingWrites } from "@/features/layout/pending-writes-flush";
 import { BacklogAutoSyncScheduler } from "@/features/layout/backlog-auto-sync-scheduler";
+import {
+  ScheduledRunNotices,
+  ScheduledTaskScheduler,
+} from "@/features/agents/scheduled-task-scheduler";
+import { hasScheduledTasks } from "@/lib/scheduled-tasks";
 import { CloseSubitemsDialogHost } from "@/features/backlog/close-subitems-dialog";
 import { TaskCreationDialogHost } from "@/features/projects/task-creation";
 import { WaitingTasksDialogHost } from "@/features/projects/waiting-tasks-dialog";
@@ -598,12 +600,7 @@ export function AppShell() {
   );
   const isNarrowView = useIsNarrowView();
   const narrowSettingsPage =
-    isNarrowView && isSettingsActive
-      ? [
-          ...getSettingsPages("wide", true, true, true),
-          ...unlistedSettingsPages,
-        ].find((page) => pathname.startsWith(page.to))
-      : undefined;
+    isNarrowView && isSettingsActive ? settingsPageAt(pathname) : undefined;
   // In wide windows Settings is a window over the page (`SettingsWindow`),
   // open while the page's search names a settings page. Cmd/Ctrl+B waits
   // while it is open.
@@ -684,6 +681,8 @@ export function AppShell() {
       {isDesktopShell && <DesktopTrayState />}
       {isDesktopShell && <DesktopTrayPanel />}
       <BacklogAutoSyncScheduler />
+      {hasScheduledTasks() && <ScheduledTaskScheduler />}
+      {hasScheduledTasks() && <ScheduledRunNotices />}
       <PendingSourceWritesFlush />
       <ShortcutOverlay />
       <AgentBridgeHost />

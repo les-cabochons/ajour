@@ -11,7 +11,7 @@ import {
 } from "@remixicon/react";
 import type { ComponentProps } from "react";
 import type { PluginOverviewGroup } from "@ajour/shared";
-import { MessagePanel } from "@/components/app-surface";
+import { AppPanel, MessagePanel } from "@/components/app-surface";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import {
@@ -149,9 +149,23 @@ function CommandDisclosure({ item }: { item: AccessItem }) {
  * program behind a disclosure.
  * `label` names the list for assistive technology.
  */
-function AccessList({ items, label }: { items: AccessItem[]; label: string }) {
+function AccessList({
+  items,
+  label,
+  card = false,
+}: {
+  items: AccessItem[];
+  label: string;
+  /** A card of one cell per item, as on the plugin's page. */
+  card?: boolean;
+}) {
+  const List = card ? AppPanel : "ul";
   return (
-    <ul aria-label={label} className="flex flex-col gap-3">
+    <List
+      as={card ? "ul" : undefined}
+      aria-label={label}
+      className={card ? undefined : "flex flex-col gap-3"}
+    >
       {items.map((item) => {
         const Icon = KIND_ICON[item.kind];
         return (
@@ -184,7 +198,7 @@ function AccessList({ items, label }: { items: AccessItem[]; label: string }) {
           </li>
         );
       })}
-    </ul>
+    </List>
   );
 }
 
@@ -254,7 +268,7 @@ export function PluginAccessSection({
           <p className="text-sm text-muted-foreground" data-access-activity>
             {describeLastUse(group.accessActivity?.lastRequestAt, now)}.
           </p>
-          <AccessList items={items} label="Access" />
+          <AccessList items={items} label="Access" card />
         </>
       ) : null}
       {refused ? (

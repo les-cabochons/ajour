@@ -14,7 +14,6 @@ import {
 import { TooltipButton } from "@/components/tooltip-button";
 import { selectSidebarBacklogItems } from "@/domain/backlog/backlog-item-lifecycle";
 import { createSidebarMatcher } from "@/domain/backlog/sidebar-filter";
-import { isPullRequestReturned } from "@/domain/pull-requests/pull-request-lifecycle";
 import { getSectionPathname } from "@/features/backlog/backlog-item-search";
 import { requestNewBacklogItem } from "@/features/backlog/new-backlog-item-dialog";
 import { SidebarHeaderActions } from "@/features/layout/sidebar-header-actions";
@@ -218,9 +217,6 @@ export function AppNavigationSidebar({
     () => selectSidebarBacklogItems(state, now),
     [state, now],
   );
-  const returnedPullRequests = pullRequests.items.filter((item) =>
-    isPullRequestReturned(item, pullRequests.now),
-  ).length;
 
   const views: SidebarViewOption[] = [
     { view: "time", count: <TodayTotal /> },
@@ -228,7 +224,7 @@ export function AppNavigationSidebar({
     {
       view: "deck",
       count: pullRequests.items.length,
-      highlighted: returnedPullRequests > 0,
+      highlighted: pullRequests.returned,
     },
     { view: "projects" },
   ];
@@ -290,7 +286,11 @@ export function AppNavigationSidebar({
 
       <SidebarContent>
         <SidebarBacklogList pathname={pathname} matcher={matcher}>
-          <SidebarPullRequests pathname={pathname} matcher={matcher} />
+          <SidebarPullRequests
+            pathname={pathname}
+            matcher={matcher}
+            pullRequests={pullRequests}
+          />
         </SidebarBacklogList>
       </SidebarContent>
 

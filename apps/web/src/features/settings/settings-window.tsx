@@ -20,6 +20,7 @@ import {
 } from "@/features/settings/settings-navigation";
 import { SettingsWindowPage } from "@/features/settings/settings-pages";
 import { hasLocalLogsBridge } from "@/features/settings/use-local-logs";
+import { hasScheduledTasks } from "@/lib/scheduled-tasks";
 import { hasWorktrees } from "@/lib/worktrees";
 import { useCalendarSources } from "@/lib/calendar-suggestions";
 
@@ -37,7 +38,7 @@ function isOpen(page: string, entry: string) {
  * Settings in wide windows: a window over the page, as in T3 Code. The page
  * behind stays where it was, blurred and dimmed, and Esc or Close returns to
  * it with nothing moved. The window has the settings pages in a column at
- * the left, under their App, Work and Data groups, with the version and the
+ * the left, under their App, Agents, Work and Data groups, with the version and the
  * desktop update button at its foot, and the open page at the right under a
  * "Settings / Page" header.
  * Which page is open lives in the page's `settings` search, so the browser
@@ -51,6 +52,7 @@ export function SettingsWindow({ location }: { location: SettingsLocation }) {
     calendars.length > 0,
     hasLocalLogsBridge(),
     hasWorktrees(),
+    hasScheduledTasks(),
   );
   const openEntry = [
     ...groups.flatMap((group) => group.pages),

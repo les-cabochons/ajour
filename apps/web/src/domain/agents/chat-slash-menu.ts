@@ -63,6 +63,12 @@ export const CHAT_STARTERS: readonly ChatStarter[] = [
   },
   {
     kind: "starter",
+    command: "/schedule",
+    label: "Schedule a task",
+    prompt: "Every weekday at 18:00, ",
+  },
+  {
+    kind: "starter",
     command: "/notes",
     label: "Write missing notes",
     prompt:

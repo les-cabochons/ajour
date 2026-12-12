@@ -92,6 +92,8 @@ function fakeStorage({
       };
     },
     rebindMcpClient: async () => true,
+    admitScheduledStart: async () => ({ browser: false }),
+    scheduledTaskBrowser: async () => false,
     revokeMcpClient: async (clientId: string) => {
       revoked.push(clientId);
       return true;
@@ -150,6 +152,8 @@ async function setup(
     /** Whether MCP is on before the run starts. */
     mcpEnabled?: boolean;
     readPrompt?: () => Promise<string>;
+    /** What taking Ajour's Chrome window back from the client throws. */
+    withdrawError?: Error;
     /** Replaces the sink that collects `events`. */
     sink?: Sink;
     /** What `<cli> --version` prints. */
@@ -174,6 +178,8 @@ async function setup(
   const revoked: string[] = [];
   const clients: { name: string; scope?: unknown }[] = [];
   const mcp = { enabled: options.mcpEnabled ?? true };
+  /** What the runner and its chat did with Ajour's Chrome window, in order. */
+  const browser: string[] = [];
   const conversation: FakeConversation =
     typeof script === "function" ? script : () => script;
   const adapter = (options.adapter ?? fakeAdapter)(report, conversation);
@@ -201,8 +207,15 @@ async function setup(
     readVersion: async () => options.versionOutput ?? "1.0.0",
     loginShellPath: async () => process.env.PATH ?? "",
     chromeInstalled: async () => options.chrome ?? true,
-    playwright: () => ({ command: "node", args: ["pw.js"], env: {} }),
-    profileDirectory: path.join(work, "profile"),
+    browser: {
+      server: () => ({ url: "http://127.0.0.1:8787/mcp/browser" }),
+      allow: (clientId, owner) =>
+        browser.push(`allow ${clientId} ${JSON.stringify(owner)}`),
+      withdraw: async (clientId) => {
+        browser.push(`withdraw ${clientId}`);
+        if (options.withdrawError) throw options.withdrawError;
+      },
+    },
     tempRoot: work,
     ajourMcpUrl: "http://127.0.0.1:8787/mcp/ajour",
     events: apiEvents,
@@ -210,7 +223,17 @@ async function setup(
     interruptGraceMs: 2000,
   });
   runners.push(runner);
-  return { runner, sessions, revoked, clients, events, work, report, mcp };
+  return {
+    runner,
+    sessions,
+    revoked,
+    clients,
+    events,
+    work,
+    report,
+    mcp,
+    browser,
+  };
 }
 
 const fakeAdapter = (report: string, conversation: FakeConversation) =>
@@ -614,6 +637,36 @@ describe("AgentRunner", () => {
     const [launch] = await reportLines(report);
     expect(launch!.hasToken).toBe(true);
     expect(JSON.stringify(launch!.argv)).not.toContain("ajour_");
+    await runner.shutdown();
+    expect(revoked).toEqual(["c-Claude Code, timesheet chat"]);
+  });
+
+  it("lets its client reach Ajour's Chrome window from the run's start until its chat closes (ADR 0032)", async () => {
+    const { runner, browser, revoked } = await setup(WORKS);
+    const run = await runner.start(request);
+    const client = "c-Claude Code, timesheet chat";
+    // Its page is the run's own (#1048).
+    const allow = `allow ${client} ${JSON.stringify({ run: run.id })}`;
+    expect(browser).toEqual([allow]);
+    await vi.waitFor(() => expect(runner.drivesBrowser(client)).toBe(true));
+    expect(runner.drivesBrowser("c-someone-else")).toBe(false);
+    runner.stop(run.id);
+    await settled(runner);
+    // Between turns it doesn't drive the browser, but keeps it: the chat
+    // stays open for what the user says next.
+    expect(runner.drivesBrowser(client)).toBe(false);
+    expect(browser).toEqual([allow]);
+    await runner.shutdown();
+    expect(browser).toEqual([allow, `withdraw ${client}`]);
+    expect(revoked).toEqual([client]);
+  });
+
+  it("still revokes the chat's client when taking the browser back failed", async () => {
+    const { runner, revoked } = await setup(ANSWERS, {
+      withdrawError: Object.assign(new Error("EBUSY"), { code: "EBUSY" }),
+    });
+    await runner.start(request);
+    await settled(runner);
     await runner.shutdown();
     expect(revoked).toEqual(["c-Claude Code, timesheet chat"]);
   });

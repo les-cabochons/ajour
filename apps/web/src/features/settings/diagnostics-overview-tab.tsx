@@ -7,7 +7,7 @@ import {
 } from "@remixicon/react";
 import { MessagePanel } from "@/components/app-surface";
 import { BarChart, type BarChartSeries } from "@/components/bar-chart";
-import { SectionHeading } from "@/components/section-heading";
+import { DiagnosticsSectionHeading } from "./diagnostics-section-heading";
 import { TooltipButton } from "@/components/tooltip-button";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -190,7 +190,7 @@ function HealthFigure({
   return (
     <section
       aria-label={title}
-      className="flex min-w-0 flex-col gap-2 border-t border-border pt-3"
+      className="settings-card flex flex-col gap-2 px-4 py-3"
     >
       <SettingsLink
         page="diagnostics"
@@ -423,26 +423,31 @@ function ProblemsChart({
   const total = bars.reduce((sum, bar) => sum + bar.total, 0);
   return (
     <section aria-label="Problems per hour">
-      <SectionHeading trailing={<Value tone="muted">{total}</Value>}>
+      <DiagnosticsSectionHeading trailing={<Value tone="muted">{total}</Value>}>
         Problems per hour
-      </SectionHeading>
-      <BarChart
-        label="Problems per hour"
-        series={CHART_SERIES}
-        bars={bars}
-        idleLine={`${bars.length.toLocaleString()} hours · point at a bar for its problems`}
-        renderBar={(bar, { children, ...props }) => (
-          <SettingsLink page="diagnostics" search={bar.search} {...props}>
-            {children}
-          </SettingsLink>
-        )}
-      />
+      </DiagnosticsSectionHeading>
+      <div className="settings-card px-4 py-3">
+        <BarChart
+          label="Problems per hour"
+          series={CHART_SERIES}
+          bars={bars}
+          idleLine={`${bars.length.toLocaleString()} hours · point at a bar for its problems`}
+          renderBar={(bar, { children, ...props }) => (
+            <SettingsLink page="diagnostics" search={bar.search} {...props}>
+              {children}
+            </SettingsLink>
+          )}
+        />
+      </div>
     </section>
   );
 }
 
 const PROBLEM_ROW =
-  "grid h-11 grid-cols-[0.5rem_minmax(0,1fr)_3rem_5.5rem] items-center gap-x-3 border-b border-[var(--border-row)] px-2 text-xs hover:bg-[var(--hover-bg)]";
+  "grid h-11 grid-cols-[0.5rem_minmax(0,1fr)_3rem_5.5rem] items-center gap-x-3 border-b border-[var(--border-row)] px-4 text-xs hover:bg-[var(--hover-bg)]";
+
+/** A card of rows that each draw the line under them: the last one's goes. */
+const ROW_CARD = "settings-card flex flex-col [&>li:last-child>*]:border-b-0";
 
 function TopProblems({
   overview,
@@ -462,12 +467,12 @@ function TopProblems({
       : (names.plugins.get(place.plugin_id!) ?? place.plugin_id!);
   return (
     <section aria-label="Top problems">
-      <SectionHeading
+      <DiagnosticsSectionHeading
         trailing={<Value tone="muted">{overview.problems.length}</Value>}
       >
         Top problems
-      </SectionHeading>
-      <ul className="flex flex-col">
+      </DiagnosticsSectionHeading>
+      <ul className={ROW_CARD}>
         {rows.map((row) => (
           <li key={row.key}>
             <SettingsLink
@@ -503,7 +508,7 @@ function TopProblems({
 }
 
 const SLOW_ROW =
-  "grid h-7 grid-cols-[minmax(0,1fr)_4.5rem_4.5rem] items-center gap-x-3 px-2 text-xs @md:grid-cols-[minmax(0,1fr)_3.5rem_4.5rem_4.5rem]";
+  "grid h-7 grid-cols-[minmax(0,1fr)_4.5rem_4.5rem] items-center gap-x-3 px-4 text-xs @md:grid-cols-[minmax(0,1fr)_3.5rem_4.5rem_4.5rem]";
 
 function SlowestOperations({
   overview,
@@ -516,42 +521,47 @@ function SlowestOperations({
   if (rows.length === 0) return null;
   return (
     <section aria-label="Slowest operations">
-      <SectionHeading>Slowest operations</SectionHeading>
-      <div
-        aria-hidden
-        className={cn(SLOW_ROW, "text-2xs font-medium text-muted-foreground")}
-      >
-        <span>Event</span>
-        <span className="hidden text-right @md:block">Runs</span>
-        <span className="text-right">p50</span>
-        <span className="text-right">p95</span>
+      <DiagnosticsSectionHeading>Slowest operations</DiagnosticsSectionHeading>
+      <div className="settings-card">
+        <div
+          aria-hidden
+          className={cn(
+            SLOW_ROW,
+            "border-b border-[var(--border-row)] text-2xs font-medium text-muted-foreground",
+          )}
+        >
+          <span>Event</span>
+          <span className="hidden text-right @md:block">Runs</span>
+          <span className="text-right">p50</span>
+          <span className="text-right">p95</span>
+        </div>
+        <ul className="flex flex-col [&>li:last-child>*]:border-b-0">
+          {rows.map((row) => (
+            <li key={row.name}>
+              <SettingsLink
+                page="diagnostics"
+                search={row.search}
+                className={cn(
+                  SLOW_ROW,
+                  "border-b border-[var(--border-row)] hover:bg-[var(--hover-bg)]",
+                )}
+                data-testid="slow-row"
+              >
+                <span className="truncate">{row.name}</span>
+                <Value tone="muted" className="hidden text-right @md:block">
+                  {row.count.toLocaleString()}
+                </Value>
+                <Value className="text-right">
+                  {formatDurationMs(row.p50Ms)}
+                </Value>
+                <Value className="text-right">
+                  {formatDurationMs(row.p95Ms)}
+                </Value>
+              </SettingsLink>
+            </li>
+          ))}
+        </ul>
       </div>
-      <ul className="flex flex-col">
-        {rows.map((row) => (
-          <li key={row.name}>
-            <SettingsLink
-              page="diagnostics"
-              search={row.search}
-              className={cn(
-                SLOW_ROW,
-                "border-b border-[var(--border-row)] hover:bg-[var(--hover-bg)]",
-              )}
-              data-testid="slow-row"
-            >
-              <span className="truncate">{row.name}</span>
-              <Value tone="muted" className="hidden text-right @md:block">
-                {row.count.toLocaleString()}
-              </Value>
-              <Value className="text-right">
-                {formatDurationMs(row.p50Ms)}
-              </Value>
-              <Value className="text-right">
-                {formatDurationMs(row.p95Ms)}
-              </Value>
-            </SettingsLink>
-          </li>
-        ))}
-      </ul>
     </section>
   );
 }
@@ -566,7 +576,7 @@ function OverviewEmpty({
   action?: ReactNode;
 }) {
   return (
-    <Empty align="start" className="border-b">
+    <Empty align="start" className="settings-card">
       <EmptyHeader>
         <EmptyTitle>{title}</EmptyTitle>
         <EmptyDescription>{children}</EmptyDescription>

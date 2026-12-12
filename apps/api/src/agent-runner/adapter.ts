@@ -7,6 +7,26 @@ export interface StdioServerSpec {
   env: Record<string, string>;
 }
 
+/**
+ * An MCP server the CLI reaches over HTTP, with the run's own token
+ * (AJOUR_MCP_TOKEN) as its bearer token, as it reaches Ajour's server.
+ */
+export interface HttpServerSpec {
+  url: string;
+}
+
+/**
+ * Playwright MCP: Ajour's Chrome window, which Ajour serves over HTTP, or
+ * the user's own Chrome through Playwright's extension, which the CLI
+ * starts (ADR 0032).
+ */
+export type BrowserServerSpec = StdioServerSpec | HttpServerSpec;
+
+/** Whether the browser server is one Ajour serves over HTTP. */
+export function isHttpServer(spec: BrowserServerSpec): spec is HttpServerSpec {
+  return "url" in spec;
+}
+
 export interface AdapterInvocation {
   command: string;
   args: string[];
@@ -55,10 +75,12 @@ export interface ConversationInput {
   /** The provider's ID of an earlier conversation to continue. */
   resume?: string;
   /**
-   * The browser a task chat's agent drives, as an MCP server named
-   * `playwright` beside Ajour's (#1015). Absent for every other chat.
+   * The browser a task chat's agent drives (#1015), or a chat that a
+   * scheduled task with "Use the browser" on started (#1025): the adapter
+   * adds it as an MCP server named `playwright` beside Ajour's and allows
+   * its tools. Absent: the conversation has no browser.
    */
-  playwright?: StdioServerSpec;
+  playwright?: BrowserServerSpec;
   /**
    * A folder the CLI may read with its own read-only file tools, and never
    * change: the worktree of the user's clone at the pull request's head

@@ -58,6 +58,7 @@ vi.mock("@/lib/app-api", async (importOriginal) => ({
   dismissAgentSession: vi.fn(),
   stopAgentRun: vi.fn(),
   markAgentsSeen: vi.fn(),
+  undoScheduledTaskWrite: vi.fn(),
 }));
 
 vi.mock("@/lib/chat-image-encode", () => ({
@@ -392,6 +393,45 @@ it("says why Undo can't undo a write any more", async () => {
   );
 });
 
+it("shows a scheduled task the chat added as a line whose Undo the local API answers (#1023)", async () => {
+  const panel = await renderPanel();
+  type("Every weekday at 6pm, turn my commits into entries");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  await waitFor(() => expect(api.startTimesheetChat).toHaveBeenCalled());
+  send({ type: "started", ...ids });
+  for (const [id, text, undoToken] of [
+    ["receipt-1", "Scheduled Daily commits · Weekdays at 18:00", "token-1"],
+    ["receipt-2", "Removed the scheduled task Weekly review", "token-2"],
+  ]) {
+    send({
+      type: "action",
+      ...ids,
+      action: { id: id!, kind: "scheduled_task", text: text!, undoToken },
+    });
+  }
+  vi.mocked(api.undoScheduledTaskWrite)
+    .mockResolvedValueOnce([])
+    .mockRejectedValueOnce(new Error("That change can't be undone any more."));
+
+  const created = within(panel)
+    .getByText("Scheduled Daily commits · Weekdays at 18:00")
+    .closest("li")!;
+  fireEvent.click(within(created).getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(within(created).getByText("Undone")).toBeTruthy());
+  expect(api.undoScheduledTaskWrite).toHaveBeenCalledWith("token-1");
+
+  const removed = within(panel)
+    .getByText("Removed the scheduled task Weekly review")
+    .closest("li")!;
+  fireEvent.click(within(removed).getByRole("button", { name: "Undo" }));
+  await waitFor(() =>
+    expect(textOf(within(removed).getByRole("alert"))).toContain(
+      "That change can't be undone any more.",
+    ),
+  );
+  expect(api.undoScheduledTaskWrite).toHaveBeenLastCalledWith("token-2");
+});
+
 it("stops a reply, and shows the API's refusal as the reply's failure", async () => {
   const panel = await renderPanel();
   type("Hello");
@@ -403,12 +443,12 @@ it("stops a reply, and shows the API's refusal as the reply's failure", async ()
   expect(textOf(panel)).toContain("Stopped.");
 
   vi.mocked(api.startTimesheetChat).mockRejectedValueOnce(
-    new Error("Pick an installed agent in Settings > Agents."),
+    new Error("Pick an installed agent in Settings › Agents."),
   );
   type("Again");
   fireEvent.keyDown(composer(), { key: "Enter" });
   expect(textOf(await within(panel).findByRole("alert"))).toContain(
-    "Pick an installed agent in Settings > Agents.",
+    "Pick an installed agent in Settings › Agents.",
   );
 });
 
@@ -504,6 +544,7 @@ it("opens the slash menu at a slash: a starter fills the request, a plugin task 
     "/splitSplit an entry",
     "/gapsFill the week's gaps",
     "/calendarFill the week from a calendar screenshot",
+    "/scheduleSchedule a task",
     "/notesWrite missing notes",
     "/enter-in-workdayEnter in Workdayabout 4 min",
   ]);
@@ -764,6 +805,72 @@ it("keeps the open chat across a close, and Escape and Cmd+J close it", async ()
   expect(textOf(screen.getByTestId("open"))).toContain("false");
 });
 
+it("lists the recent chats under the header's title, and opens one", async () => {
+  const panel = await renderPanel();
+  type("Fill my week");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  await waitFor(() => expect(api.startTimesheetChat).toHaveBeenCalled());
+  send({ type: "ended", ...ids, outcome: "done" });
+  fireEvent.click(within(panel).getByRole("button", { name: "New chat" }));
+
+  // The menu's "Recent" label once crashed the app: a group label outside
+  // its group throws in Base UI.
+  fireEvent.click(within(panel).getByRole("button", { name: /recent chats/ }));
+  const menu = await screen.findByRole("menu");
+  const recent = within(menu).getByRole("group", { name: "Recent" });
+  fireEvent.click(
+    within(recent).getByRole("menuitem", { name: "Fill my week" }),
+  );
+
+  const log = await within(panel).findByRole("log", { name: "Messages" });
+  expect(textOf(log)).toContain("Fill my week");
+});
+
+it("shows a chat a scheduled task started as started by Ajour, in Recent and on its first message", async () => {
+  window.localStorage.setItem(
+    TIMESHEET_CHATS_STORAGE_KEY,
+    JSON.stringify([
+      {
+        id: "scheduled-chat",
+        title: "Daily commits · Nov 23",
+        origin: {
+          kind: "scheduled",
+          taskId: "daily",
+          taskName: "Daily commits",
+        },
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        entries: [
+          {
+            kind: "message",
+            id: "m1",
+            at: Date.now(),
+            text: "Turn today's commits into entries.",
+          },
+          {
+            kind: "reply",
+            id: "m1:reply",
+            at: Date.now(),
+            reply: { kind: "done", text: "Added 6 entries." },
+          },
+        ],
+      },
+    ]),
+  );
+  resetTimesheetChatsForTests();
+  const panel = await renderPanel();
+
+  fireEvent.click(
+    within(panel).getByRole("button", {
+      name: /Daily commits · Nov 23\s*Started by Ajour/,
+    }),
+  );
+
+  const log = await within(panel).findByRole("log", { name: "Messages" });
+  expect(textOf(log)).toContain("Started by Ajour · Daily commits");
+  expect(textOf(log)).toContain("Turn today's commits into entries.");
+});
+
 it("is a full-height sheet in the narrow view", async () => {
   stubNarrowView(true);
   await renderRoutes({
@@ -858,7 +965,7 @@ it("takes images dropped on the panel", async () => {
 it("keeps the images to send again when the agent can't read them", async () => {
   vi.mocked(api.startTimesheetChat).mockRejectedValueOnce(
     new Error(
-      "Codex can't read images. Pick another agent in Settings > Agents, or send the message without the image.",
+      "Codex can't read images. Pick another agent in Settings › Agents, or send the message without the image.",
     ),
   );
   const panel = await renderPanel();

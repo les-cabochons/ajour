@@ -4,14 +4,13 @@ import path from "node:path";
 import type { DeckReviewClone } from "../../../packages/shared/deck.ts";
 import { fetchableHostOf } from "./clone-identity.ts";
 import {
-  defaultNativeGit,
   quietGit,
   type DeckCloneEntry,
   type DeckCloneRepository,
   type DeckGit,
   type DeckReviewCloneOutcome,
 } from "./deck-clones.ts";
-import type { Git } from "./git-process.ts";
+import { defaultNativeGit, type Git } from "./git-process.ts";
 
 /*
  * Ajour's own clones for reviews (#1005, ADR 0029). When the user picked no

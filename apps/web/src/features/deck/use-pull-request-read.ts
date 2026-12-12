@@ -9,6 +9,7 @@ import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifec
 import {
   AppApiError,
   openDeckPullRequest,
+  readDeckGuide,
   readDeckSinceReview,
   readPullRequestChecks,
   readPullRequestConversation,
@@ -158,9 +159,11 @@ function usePullRequestRead<T>(
 
 /**
  * The pull request's diff from the merge base to the head, and its guide,
- * as the local API builds them. `replaceGuide` shows another guide of the
- * diff at `head`, such as the agent's after a regroup (#794), keeping the
- * rest; a guide of another head than the one shown is dropped.
+ * as the local API builds them. The diff shows first: a guide still being
+ * built is read once it is (#1008), and one that can't be read leaves the
+ * files A–Z. `replaceGuide` shows another guide of the diff at `head`, such
+ * as the agent's after a regroup (#794), keeping the rest; a guide of
+ * another head than the one shown is dropped.
  */
 export function usePullRequestDiff(pullRequest: LocalPullRequest | undefined) {
   const read = usePullRequestRead<DeckOpenedPullRequest>(
@@ -169,16 +172,45 @@ export function usePullRequestDiff(pullRequest: LocalPullRequest | undefined) {
     "Unable to read the pull request's changes.",
     true,
   );
-  const { update } = read;
+  const { state, update } = read;
   const replaceGuide = useCallback(
     (guide: DeckGuide | null, head: string) =>
       update((opened) =>
-        opened.headSha !== head || opened.guide === guide
+        opened.headSha !== head ||
+        (opened.guide === guide && !opened.guidePending)
           ? opened
-          : { ...opened, guide },
+          : { ...opened, guide, guidePending: undefined },
       ),
     [update],
   );
+  const pluginId = pullRequest?.pluginId;
+  const connectionId = pullRequest?.connectionId;
+  const repository = pullRequest?.facts.repository;
+  const number = pullRequest?.facts.number;
+  const pendingHead =
+    state.status === "ready" && state.value.guidePending
+      ? state.value.headSha
+      : undefined;
+  useEffect(() => {
+    if (!pendingHead || !pluginId || !connectionId || !repository || !number)
+      return;
+    let current = true;
+    readDeckGuide(pluginId, connectionId, {
+      repository,
+      number,
+      head: pendingHead,
+    }).then(
+      ({ guide }) => {
+        if (current) replaceGuide(guide, pendingHead);
+      },
+      () => {
+        if (current) replaceGuide(null, pendingHead);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [pendingHead, pluginId, connectionId, repository, number, replaceGuide]);
   return { ...read, replaceGuide };
 }
 

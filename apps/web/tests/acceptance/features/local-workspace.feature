@@ -151,8 +151,8 @@ Feature: Open the local time workspace
     When I choose "Edit" from the action menu
     And I open the entry editor's task picker
     Then the task picker shows "Development" without its key badge
-    When I open Settings General on the phone
-    Then General offers Changes end a snooze early and no Sidebar section
+    When I open Settings Appearance on the phone
+    Then Appearance offers the color mode and no Sidebar section
 
   Scenario: The Week Grid keeps its task column in view while it scrolls sideways
     Given I have a week of saved entries

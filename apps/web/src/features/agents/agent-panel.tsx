@@ -6,8 +6,16 @@ import {
   type DragEvent,
   type ReactNode,
 } from "react";
-import { RiArrowDownSLine, RiCloseLine, RiEditBoxLine } from "@remixicon/react";
-import type { AgentTaskStatus } from "@ajour/shared/agent-runs";
+import {
+  RiArrowDownSLine,
+  RiCalendarScheduleLine,
+  RiCloseLine,
+  RiEditBoxLine,
+} from "@remixicon/react";
+import type {
+  AgentTaskStatus,
+  AgentTurnAction,
+} from "@ajour/shared/agent-runs";
 import type { AgentsSnapshot } from "@ajour/shared/agent-tools";
 import { SidePanel } from "@/components/side-panel";
 import { TooltipButton } from "@/components/tooltip-button";
@@ -15,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -40,6 +49,7 @@ import {
   stopTimesheetChat,
   useTimesheetChats,
 } from "@/lib/timesheet-chats";
+import { undoScheduledTaskReceipt } from "@/lib/scheduled-tasks";
 import { useIsNarrowView } from "@/lib/use-narrow-view";
 import { todayIsoDate } from "@/lib/utils";
 import { AGENT_RUN_GOING_REASON, isAgentRunGoing } from "./agent-task-buttons";
@@ -70,8 +80,20 @@ export interface AgentPanelProps {
 
 const EXPIRED = "That change can't be undone any more.";
 
-/** Undo on a receipt: the write's one action, as its toast would undo it. */
-function undoReceipt(chatId: string, actionId: string, token: string) {
+/**
+ * Undo on a receipt: the write's one action, as its toast would undo it. A
+ * scheduled task write's Undo is the local API's, which holds the task.
+ */
+function undoReceipt(
+  chatId: string,
+  actionId: string,
+  token: string,
+  kind: AgentTurnAction["kind"],
+) {
+  if (kind === "scheduled_task") {
+    void undoScheduledTaskReceipt(chatId, actionId, token);
+    return;
+  }
   markTimesheetReceiptUndo(chatId, actionId, "undoing");
   const toastShows = localStore.isLatestOpenUndo(token);
   let result: ReturnType<typeof localStore.undo>;
@@ -132,21 +154,33 @@ function PanelHeader({
           <DropdownMenuContent className="w-72">
             <DropdownMenuItem onClick={onNewChat}>New chat</DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuLabel>Recent</DropdownMenuLabel>
-            {recent.map((chat) => (
-              <DropdownMenuItem
-                key={chat.id}
-                aria-current={chat.id === openId ? "true" : undefined}
-                onClick={() => openTimesheetChat(chat.id)}
-              >
-                {chat.task ? (
-                  <TaskChatMark state={taskChatState(chat, snapshot)} dot />
-                ) : null}
-                <span className="truncate">
-                  {chat.title || "Untitled chat"}
-                </span>
-              </DropdownMenuItem>
-            ))}
+            {/* Base UI throws for a group label outside its group. */}
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Recent</DropdownMenuLabel>
+              {recent.map((chat) => (
+                <DropdownMenuItem
+                  key={chat.id}
+                  aria-current={chat.id === openId ? "true" : undefined}
+                  onClick={() => openTimesheetChat(chat.id)}
+                >
+                  {chat.task ? (
+                    <TaskChatMark state={taskChatState(chat, snapshot)} dot />
+                  ) : null}
+                  <span className="truncate">
+                    {chat.title || "Untitled chat"}
+                  </span>
+                  {chat.origin ? (
+                    <>
+                      <RiCalendarScheduleLine
+                        aria-hidden="true"
+                        className="ml-auto text-muted-foreground"
+                      />
+                      <span className="sr-only">Started by Ajour</span>
+                    </>
+                  ) : null}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuGroup>
           </DropdownMenuContent>
         </DropdownMenu>
       ) : (
@@ -212,7 +246,7 @@ function PanelContent({
   // An older API doesn't say; its refusal then says it as the reply's failure.
   const imagesBlocked =
     cli?.installed && cli.images === false
-      ? `${cli.label} can't read images. Pick another agent in Settings > Agents.`
+      ? `${cli.label} can't read images. Pick another agent in Settings › Agents.`
       : undefined;
   const held = attachments[draftKey] ?? [];
 
@@ -315,7 +349,9 @@ function PanelContent({
                 context: { weekOf, today: todayIsoDate() },
               })
             }
-            onUndo={(actionId, token) => undoReceipt(chat.id, actionId, token)}
+            onUndo={(actionId, token, kind) =>
+              undoReceipt(chat.id, actionId, token, kind)
+            }
           />
         ) : (
           <AgentPanelHome

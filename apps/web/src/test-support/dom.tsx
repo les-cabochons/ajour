@@ -7,8 +7,9 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  type ErrorRouteComponent,
 } from "@tanstack/react-router";
-import { act, render } from "@testing-library/react";
+import { act, render, type RenderOptions } from "@testing-library/react";
 import { vi } from "vitest";
 
 /**
@@ -60,16 +61,22 @@ export function installDomShims() {
 
 /**
  * Renders `routes` inside a memory router, with `shell` around every route.
- * Resolves once the first route has rendered.
+ * Resolves once the first route has rendered. `defaultErrorComponent` is the
+ * router's, as `router.tsx` sets it, and `onCaughtError` the React root's,
+ * as `main.tsx` sets it.
  */
 export async function renderRoutes({
   shell: Shell = ({ children }: { children: ReactNode }) => <>{children}</>,
   routes,
   path = "/",
+  defaultErrorComponent,
+  onCaughtError,
 }: {
   shell?: ComponentType<{ children: ReactNode }>;
   routes: Record<string, FunctionComponent>;
   path?: string;
+  defaultErrorComponent?: ErrorRouteComponent;
+  onCaughtError?: RenderOptions["onCaughtError"];
 }) {
   const root = createRootRoute({
     component: () => (
@@ -85,10 +92,11 @@ export async function renderRoutes({
       ),
     ),
     history: createMemoryHistory({ initialEntries: [path] }),
+    defaultErrorComponent,
   });
   await router.load();
   const view = await act(async () =>
-    render(<RouterProvider router={router} />),
+    render(<RouterProvider router={router} />, { onCaughtError }),
   );
   return { router, ...view };
 }

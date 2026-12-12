@@ -32,6 +32,13 @@ import {
 } from "@ajour/shared/command-modes";
 import { repositoryFoldersSchema } from "@ajour/shared/repository-folders";
 import {
+  scheduledTaskSchema,
+  type ScheduledRunClaim,
+  type ScheduledRunEnd,
+  type ScheduledTaskInput,
+  type ScheduledTaskUpdate,
+} from "@ajour/shared/scheduled-tasks";
+import {
   itemWorktreesRouteSchema,
   repositoryBranchesSchema,
   listedWorktreesSchema,
@@ -591,9 +598,38 @@ export function cancelAgentTurn(turnId: string) {
 }
 
 /**
+ * Whether the local API still has a turn going for the timesheet chat: the
+ * authority on a scheduled run whose end the window may have missed.
+ */
+export function chatTurnGoing(chat: string) {
+  return appApiRequest(
+    "chatTurnGoing",
+    `/api/agent-chats/${encodeURIComponent(chat)}/turn`,
+    undefined,
+    z.object({ going: z.boolean() }),
+  ).then((answer) => answer.going);
+}
+
+/**
+ * Whether the agent is free for the scheduled run's chat now (#1025): no
+ * turn runs or waits, and no agent task holds it. A run that reads a
+ * desktop app asks before capturing; the start's admission still decides.
+ */
+export function agentFreeForScheduledRun(chat: string) {
+  return appApiRequest(
+    "agentFreeForScheduledRun",
+    `/api/agent-chats/${encodeURIComponent(chat)}/turn`,
+    undefined,
+    z.object({ free: z.boolean() }),
+  ).then((answer) => answer.free);
+}
+
+/**
  * Opens a pull request in Deck: its diff from the merge base to the head,
  * which the local API builds from both versions of each changed file, and
- * its guide, built from the code by Review Deck's pipeline.
+ * its guide, built from the code by Review Deck's pipeline. The answer
+ * comes once the diff is written (#1008): a guide still being built comes
+ * back as `guidePending`, for `readDeckGuide`.
  */
 export function openDeckPullRequest(
   pluginId: string,
@@ -606,7 +642,7 @@ export function openDeckPullRequest(
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(pullRequest),
+      body: JSON.stringify({ ...pullRequest, guideLater: true }),
     },
     deckOpenedPullRequestSchema,
     (unit) =>
@@ -2741,6 +2777,19 @@ export async function updateAgentRunnerSettings(
   );
 }
 
+/**
+ * Opens Ajour's Chrome window, or brings it up when it is open, so the user
+ * can sign in to their tools there once (ADR 0032).
+ */
+export async function openAjourChrome() {
+  return appApiRequest(
+    "openAjourChrome",
+    "/api/agents/browser/open",
+    { method: "POST", body: "{}" },
+    z.object({ started: z.boolean() }),
+  );
+}
+
 /** Saves the settings every agent task of the plugin shares. */
 export async function saveAgentTaskSettings(
   pluginId: string,
@@ -2897,6 +2946,104 @@ export async function markAgentsSeen() {
     "/api/mcp/seen",
     { method: "POST", body: "{}" },
     agentsSnapshotSchema,
+  );
+}
+
+const scheduledTasksSchema = z.array(scheduledTaskSchema);
+const scheduledTaskPath = (id: string) =>
+  `/api/scheduled-tasks/${encodeURIComponent(id)}`;
+
+/** Settings › Scheduled tasks (#1021), with each one's last run. */
+export function listScheduledTasks() {
+  return appApiRequest(
+    "listScheduledTasks",
+    "/api/scheduled-tasks",
+    undefined,
+    scheduledTasksSchema,
+  );
+}
+export function addScheduledTask(input: ScheduledTaskInput) {
+  return appApiRequest(
+    "addScheduledTask",
+    "/api/scheduled-tasks",
+    { method: "POST", body: JSON.stringify(input) },
+    scheduledTaskSchema,
+  );
+}
+/** Changes only what `update` names, such as its switch. */
+export function updateScheduledTask(id: string, update: ScheduledTaskUpdate) {
+  return appApiRequest(
+    "updateScheduledTask",
+    scheduledTaskPath(id),
+    { method: "POST", body: JSON.stringify(update) },
+    scheduledTaskSchema,
+    (unit) => {
+      unit.set({
+        scheduled_task: {
+          id,
+          ...(update.enabled !== undefined ? { enabled: update.enabled } : {}),
+        },
+      });
+    },
+  );
+}
+/** Removes a scheduled task, and answers the ones left. */
+export function removeScheduledTask(id: string) {
+  return appApiRequest(
+    "removeScheduledTask",
+    scheduledTaskPath(id),
+    { method: "DELETE" },
+    scheduledTasksSchema,
+    (unit) => {
+      unit.set({ scheduled_task: { id } });
+    },
+  );
+}
+/**
+ * Undo on a chat's receipt of a scheduled task write (#1023): the local API
+ * removes the task the chat added, or puts back the one it removed. Answers
+ * the tasks after it; refused with 409 once the API no longer holds it.
+ */
+export function undoScheduledTaskWrite(token: string) {
+  return appApiRequest(
+    "undoScheduledTaskWrite",
+    "/api/scheduled-tasks/undo",
+    { method: "POST", body: JSON.stringify({ token }) },
+    scheduledTasksSchema,
+  );
+}
+/**
+ * Claims one of a task's times, to run it or as skipped. Refused with 409
+ * when that time already has a run, or a run of the task still goes: the
+ * window then runs nothing.
+ */
+export function claimScheduledRun(id: string, claim: ScheduledRunClaim) {
+  return appApiRequest(
+    "claimScheduledRun",
+    `${scheduledTaskPath(id)}/occurrences`,
+    { method: "POST", body: JSON.stringify(claim) },
+    scheduledTaskSchema,
+    (unit) => {
+      unit.set({
+        scheduled_task: {
+          id,
+          outcome: claim.outcome,
+          run_now: claim.kind === "now",
+        },
+      });
+    },
+  );
+}
+/** Records how a claimed run ended. */
+export function endScheduledRun(id: string, end: ScheduledRunEnd) {
+  return appApiRequest(
+    "endScheduledRun",
+    `${scheduledTaskPath(id)}/occurrences/end`,
+    { method: "POST", body: JSON.stringify(end) },
+    scheduledTaskSchema,
+    (unit) => {
+      unit.set({ scheduled_task: { id, outcome: end.outcome } });
+    },
   );
 }
 

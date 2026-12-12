@@ -28,7 +28,7 @@ const UNMEASURED_HEIGHT = 448;
  * out and duration narrows, so the name keeps room to read.
  */
 const COLUMNS =
-  "grid grid-cols-[7rem_0.75rem_minmax(0,1fr)_3.5rem] items-center gap-x-2 px-2 @md:grid-cols-[7.5rem_0.75rem_minmax(0,1fr)_4.5rem_4.5rem]";
+  "grid grid-cols-[7rem_0.75rem_minmax(0,1fr)_3.5rem] items-center gap-x-2 px-3 @md:grid-cols-[7.5rem_0.75rem_minmax(0,1fr)_4.5rem_4.5rem]";
 const RUNTIME_COLUMN = "hidden @md:block";
 
 /**
@@ -194,7 +194,7 @@ export function EventTable({
       role="grid"
       aria-label="Events"
       aria-rowcount={events.length + 1}
-      className="@container flex min-w-0 flex-col border-y"
+      className="settings-card @container flex flex-col"
     >
       <div
         role="row"

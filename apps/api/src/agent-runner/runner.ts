@@ -18,6 +18,8 @@ import type {
   CoreAgentTask,
   DeckAgentTask,
   PluginTaskRunRequest,
+  ScheduledStart,
+  ScheduledStartAdmission,
 } from "../../../../packages/shared/agent-runs.ts";
 import {
   agentTaskSettingFields,
@@ -39,7 +41,8 @@ import {
   type AgentSessions,
 } from "../agent-sessions.ts";
 import type { ApiEvents } from "../events.ts";
-import type { AgentCliAdapter, StdioServerSpec } from "./adapter.ts";
+import type { AgentCliAdapter } from "./adapter.ts";
+import type { AgentBrowser } from "./playwright-mcp.ts";
 import { spawnRefusalMessage } from "../process-spawn/index.ts";
 import { defaultReadVersion } from "./cli-path.ts";
 import { DEFAULT_KILL_GRACE_MS } from "./cli-process.ts";
@@ -107,6 +110,11 @@ interface RunnerStorage {
     binding: McpClientPullRequestBinding,
   ): Promise<boolean>;
   revokeMcpClient(clientId: string): Promise<boolean>;
+  admitScheduledStart(
+    start: ScheduledStart,
+    message: string,
+  ): Promise<ScheduledStartAdmission>;
+  scheduledTaskBrowser(taskId: string): Promise<boolean>;
 }
 
 interface RunnerPlugins {
@@ -138,11 +146,12 @@ export interface AgentRunnerOptions {
   ) => Promise<string | { refused: string } | undefined>;
   loginShellPath: () => Promise<string>;
   chromeInstalled: () => Promise<boolean>;
-  playwright: (input: {
-    browserMode: AgentRunnerSettings["browserMode"];
-    profileDirectory: string;
-  }) => StdioServerSpec;
-  profileDirectory: string;
+  /**
+   * The browser a run and a browser chat get (ADR 0032): the server for the
+   * browser mode, and Ajour's Chrome window, which a client reaches only
+   * while Ajour allows it, from its run's or chat's start to its end.
+   */
+  browser: AgentBrowser;
   tempRoot: string;
   ajourMcpUrl: string;
   /** Where each run's one `agent.run` event goes. */
@@ -184,7 +193,7 @@ type LaunchStep =
   "read_prompt" | "create_client" | "begin_session" | "start_turn";
 
 /** What ends a run. A failure here never stops the others. */
-type CleanupStep = "end_session" | "revoke_client";
+type CleanupStep = "end_session" | "withdraw_browser" | "revoke_client";
 
 interface StepFailure<Step extends string> {
   step: Step;
@@ -253,6 +262,7 @@ export class AgentRunner {
       loginShellPath: options.loginShellPath,
       tempRoot: options.tempRoot,
       ajourMcpUrl: options.ajourMcpUrl,
+      browser: { chromeInstalled: options.chromeInstalled, ...options.browser },
       events: options.events,
       publish: options.publishTurnEvent ?? (() => undefined),
       admits: options.admitsTurn ?? (async () => false),
@@ -303,7 +313,28 @@ export class AgentRunner {
     return this.conversations.completeTurn(turnId);
   }
 
-  /** Stops a turn that waits or runs. False when it isn't going. */
+  /** Whether a turn of the timesheet chat runs or waits. */
+  chatTurnGoing(chat: string): boolean {
+    return this.conversations.chatTurnGoing(chat);
+  }
+
+  /**
+   * Whether the client holds the agent slot now, so it may drive the
+   * browser: the running plugin run's, or the chat whose turn runs.
+   */
+  drivesBrowser(clientId: string): boolean {
+    const { active } = this;
+    if (active && !active.finalized && active.client.id === clientId) {
+      return true;
+    }
+    return this.conversations.runningTurnOf(clientId) !== undefined;
+  }
+
+  /** Whether a scheduled run's turn would find the agent free now. */
+  agentIdle(): boolean {
+    return this.conversations.idle();
+  }
+
   cancelTurn(turnId: string): boolean {
     return this.conversations.cancelTurn(turnId);
   }
@@ -325,7 +356,7 @@ export class AgentRunner {
     return this.active?.run ?? null;
   }
 
-  /** Settings > Agents and the Commit page read this. */
+  /** Settings › Agents and the Commit page read this. */
   async overview(): Promise<AgentRunnerOverview> {
     const settings = await this.options.storage.getAgentRunnerSettings();
     const clis = await this.detectClis();
@@ -339,7 +370,7 @@ export class AgentRunner {
     };
   }
 
-  /** The agent Settings > Agents picks, as Settings shows it, or null for none. */
+  /** The agent Settings › Agents picks, as Settings shows it, or null for none. */
   async selectedCli(): Promise<AgentCliStatus | null> {
     const { cli } = await this.options.storage.getAgentRunnerSettings();
     if (!cli) return null;
@@ -430,7 +461,7 @@ export class AgentRunner {
         const blockers = [
           ...(cli?.supported && cli.installed
             ? []
-            : ["Pick an installed agent in Settings > Agents"]),
+            : ["Pick an installed agent in Settings › Agents"]),
           ...fields
             .filter(
               (field) =>
@@ -618,6 +649,11 @@ export class AgentRunner {
       );
       client = { id: created.client.id, name: created.client.name };
       event.set({ agent: { client_id: client.id } });
+      // Ajour's Chrome window, shared with any chat that has it: the run
+      // reaches it with its own token until it ends.
+      if (settings.browserMode === "ajour-chrome") {
+        this.options.browser.allow(client.id, { run: runId });
+      }
 
       step = "begin_session";
       const runClient = client;
@@ -673,10 +709,7 @@ export class AgentRunner {
         {
           taskRun: {
             client: { id: created.client.id, token: created.token },
-            playwright: this.options.playwright({
-              browserMode: settings.browserMode,
-              profileDirectory: this.options.profileDirectory,
-            }),
+            browser: this.options.browser.server(settings.browserMode),
             prompt,
             started: () => this.options.sessions.release(sessionId),
             ended: (turnEnding) => {
@@ -822,6 +855,12 @@ export class AgentRunner {
     ending?: SessionEnding & { sessionId: string },
   ): Promise<StepFailure<CleanupStep>[]> {
     const failures = ending ? this.endSession(client, ending) : [];
+    // Its own step, so a withdraw that failed never keeps the client.
+    try {
+      await this.options.browser.withdraw(client.id);
+    } catch (error) {
+      failures.push({ step: "withdraw_browser", error });
+    }
     try {
       await this.options.storage.revokeMcpClient(client.id);
     } catch (error) {

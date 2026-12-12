@@ -31,6 +31,7 @@ export const CODE_HOST_EVENTS = {
   syncPullRequests: "pull_request.sync",
   getPullRequestContent: "pull_request.load",
   getFileContent: "pull_request.load_file",
+  getFileContents: "pull_request.load_files",
   getPullRequestConversation: "pull_request.load_conversation",
   getChecks: "pull_request.load_checks",
   getLinkedTickets: "pull_request.load_tickets",

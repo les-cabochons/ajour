@@ -47,6 +47,14 @@ import {
 import { summarizePluginAccess } from "../../../packages/shared/plugin-access.ts";
 import { FolderResolver } from "./repository-folders.ts";
 import { WorktreeRefused, Worktrees } from "./worktrees.ts";
+import { ScheduledTaskRefused } from "./scheduled-tasks.ts";
+import { createApiAgentTools } from "./api-agent-tools.ts";
+import {
+  scheduledRunClaimSchema,
+  scheduledRunEndSchema,
+  scheduledTaskInputSchema,
+  scheduledTaskUpdateSchema,
+} from "../../../packages/shared/scheduled-tasks.ts";
 import { handoffWorkFolder } from "./handoff-state.ts";
 import {
   itemWorktreesRouteSchema,
@@ -329,7 +337,13 @@ import {
   findExecutable,
   resolveLoginShellPath,
 } from "./agent-runner/cli-path.ts";
-import { playwrightMcpServer } from "./agent-runner/playwright-mcp.ts";
+import { browserServer } from "./agent-runner/playwright-mcp.ts";
+import {
+  AjourChrome,
+  AjourChromeStoppedError,
+  type ChromeLauncher,
+} from "./agent-runner/ajour-chrome.ts";
+import { BROWSER_MCP_PATH, BrowserMcp } from "./browser-mcp.ts";
 import { AgentRunError, AgentRunner } from "./agent-runner/runner.ts";
 import { PICK_AN_AGENT } from "./agent-runner/launch.ts";
 import {
@@ -501,6 +515,12 @@ interface AppApiServerOptions {
   agentTurnStallMs?: number;
   /** Time between SIGTERM and SIGKILL for an agent's CLI. Tests shorten it. */
   agentKillGraceMs?: number;
+  /** Whether Google Chrome is installed. Tests answer it. */
+  agentChromeInstalled?: () => Promise<boolean>;
+  /** Starts Ajour's Chrome window (ADR 0032). Tests give a fake Chrome. */
+  agentChromeLaunch?: ChromeLauncher;
+  /** How long Ajour's Chrome window stays open unused. Tests shorten it. */
+  agentChromeIdleMs?: number;
   /**
    * How the broker sends an API 4 plugin's requests. The desktop app passes
    * Electron's `net.request` on a session of the broker's own; tests pass a
@@ -544,6 +564,12 @@ interface AppApiServerOptions {
 /** The vault file the desktop app keeps beside the state file. */
 export { FileSecretVault } from "./secret-vault.ts";
 
+/** The agent runner's stop, then the browser's, as `stopAgents` starts them. */
+interface AgentsStopping {
+  runner: Promise<void>;
+  browser: Promise<void>;
+}
+
 interface AppApiRuntime {
   events: ApiEvents;
   /** The connections open now. */
@@ -562,6 +588,12 @@ interface AppApiRuntime {
   pluginManager: PluginManager;
   projectDataShapePluginManager: ProjectDataShapePluginManager;
   agentRunner: AgentRunner;
+  /**
+   * Stops the agent runner, then Ajour's Chrome window and its MCP endpoint
+   * (ADR 0032) once no run or chat can reach them. The stop and the
+   * server's close both call it: a second call gets the first's promises.
+   */
+  stopAgents: () => AgentsStopping;
   processBroker: ProcessBroker;
   /** The package each plugin with a process session has, kept between checks. */
   sessionPackages: SessionPackageGate;
@@ -901,6 +933,36 @@ function writeInvalidRequest(
     { error: errorMessage(error) },
     { Connection: "close" },
   );
+}
+
+/**
+ * Answers a scheduled task route with what `answer` gives, or with the
+ * refusal it threw (`ScheduledTaskRefused`), its status and reason.
+ */
+async function answerScheduledTask(
+  response: ServerResponse,
+  unit: Pick<
+    Unit<
+      AjourCatalog,
+      | "scheduled_task.add"
+      | "scheduled_task.update"
+      | "scheduled_task.remove"
+      | "scheduled_task.claim"
+      | "scheduled_task.end"
+      | "scheduled_task.undo"
+    >,
+    "refuse"
+  >,
+  answer: () => Promise<{ status: number; body: unknown }>,
+) {
+  try {
+    const { status, body } = await answer();
+    writeJson(response, status, body);
+  } catch (error) {
+    if (!(error instanceof ScheduledTaskRefused)) throw error;
+    unit.refuse(error.reason);
+    writeJson(response, error.status, { error: error.message });
+  }
 }
 
 /** Reads a JSON body and checks it against the route's schema. */
@@ -2266,7 +2328,28 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     refresh: (id) => handoffs.refreshFromHook(id),
     ...options.handoffHooks,
   });
-  const agentRunner = new AgentRunner({
+  const chromeInstalled =
+    options.agentChromeInstalled ?? (() => isChromeInstalled());
+  // Ajour's Chrome window (ADR 0032): one Chrome, with Ajour's profile,
+  // that plugin runs, scheduled chats and Settings share.
+  const ajourChrome = new AjourChrome({
+    profileDirectory: path.join(storage.dataDirectory, "agent-browser-profile"),
+    events,
+    ...(options.agentChromeLaunch ? { launch: options.agentChromeLaunch } : {}),
+    ...(options.agentChromeIdleMs === undefined
+      ? {}
+      : { idleMs: options.agentChromeIdleMs }),
+  });
+  const browserMcp: BrowserMcp = new BrowserMcp({
+    chrome: ajourChrome,
+    events,
+    storage,
+    // Only the holder of the agent slot drives the browser.
+    drives: (clientId): boolean => agentRunner.drivesBrowser(clientId),
+    readBody: readJsonBody,
+    tempRoot: os.tmpdir(),
+  });
+  const agentRunner: AgentRunner = new AgentRunner({
     storage: {
       getMcpSettings: () => storage.getMcpSettings(),
       setMcpEnabled: async (enabled) => {
@@ -2292,6 +2375,11 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         storage.rebindMcpClient(clientId, binding),
       revokeMcpClient: (clientId) =>
         storage.revokeMcpClient(clientId, Date.now()),
+      admitScheduledStart: (start, message) =>
+        storage.admitScheduledStart(start, message),
+      scheduledTaskBrowser: async (taskId) =>
+        (await storage.listScheduledTasks()).find((task) => task.id === taskId)
+          ?.browser ?? false,
     },
     sessions: agentSessions,
     plugins: {
@@ -2312,9 +2400,17 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       options.agentCliPath === undefined
         ? resolveLoginShellPath
         : async () => options.agentCliPath!,
-    chromeInstalled: () => isChromeInstalled(),
-    playwright: playwrightMcpServer,
-    profileDirectory: path.join(storage.dataDirectory, "agent-browser-profile"),
+    chromeInstalled,
+    browser: {
+      server: (browserMode) =>
+        browserServer({
+          browserMode,
+          // The port the API listens on, read at each start.
+          ajourChromeUrl: `http://${host}:${runtime.port}${BROWSER_MCP_PATH}`,
+        }),
+      allow: (clientId, owner): void => browserMcp.allow(clientId, owner),
+      withdraw: (clientId): Promise<void> => browserMcp.withdraw(clientId),
+    },
     tempRoot: os.tmpdir(),
     ajourMcpUrl: `http://${host}:${port}/mcp/ajour`,
     events,
@@ -2547,6 +2643,36 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
   });
 
   /**
+   * The plugin versions that don't export `getFileContents` (#1008), as
+   * older versions of a plugin: Deck reads their files one by one, and
+   * doesn't start a run each time to learn it again.
+   */
+  const deckUnbatched = new Set<string>();
+  const deckRun =
+    (
+      plugin: { id: string; version: string },
+      run: DeckCodeHost["run"],
+    ): DeckCodeHost["run"] =>
+    async (operation, request) => {
+      const key = JSON.stringify([plugin.id, plugin.version]);
+      const batch = operation === "getFileContents";
+      if (batch && deckUnbatched.has(key)) {
+        throw new PluginExportMissing(
+          "The plugin doesn't read files in batches.",
+          "plugin_error",
+        );
+      }
+      try {
+        return await run(operation, request);
+      } catch (error) {
+        if (batch && error instanceof PluginExportMissing) {
+          deckUnbatched.add(key);
+        }
+        throw error;
+      }
+    };
+
+  /**
    * The code host a Deck pull request reads through, outside a route (#981):
    * its plugin and connection, with the user's access choices checked as
    * an open's are. Refused with a sentence for the agent.
@@ -2567,7 +2693,11 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     if (!connection) {
       throw new DeckReadRefused("The pull request's connection was removed.");
     }
-    for (const operation of ["getPullRequestContent", "getFileContent"]) {
+    for (const operation of [
+      "getPullRequestContent",
+      "getFileContent",
+      "getFileContents",
+    ]) {
       if (connectionAccessRefusal(plugin, connection, operation)) {
         throw new DeckReadRefused(
           "The user's access choices don't let Ajour read this pull request's code.",
@@ -2576,7 +2706,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     }
     const call = admittedCall(plugin, connection.secrets);
     return {
-      run: (operation, operationRequest) =>
+      run: deckRun(plugin, (operation, operationRequest) =>
         pluginManager.runCodeHostOperation(
           source.pluginId,
           operation,
@@ -2584,6 +2714,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           operationRequest,
           call.admit,
         ),
+      ),
       generation,
     };
   }
@@ -2767,6 +2898,23 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     },
   });
 
+  let agentsStopping: AgentsStopping | undefined;
+  const stopAgents = (): AgentsStopping => {
+    if (agentsStopping) return agentsStopping;
+    const runner = agentRunner.shutdown();
+    // Chrome closes even when the runner's stop failed.
+    const browser = runner
+      .catch(() => undefined)
+      .then(async () => {
+        await browserMcp.close();
+        await ajourChrome.shutdown();
+      });
+    // Whoever awaits them records a failure; none goes unhandled meanwhile.
+    runner.catch(() => undefined);
+    browser.catch(() => undefined);
+    agentsStopping = { runner, browser };
+    return agentsStopping;
+  };
   const runtime: AppApiRuntime = {
     flushDeckCache: () => deckService.cache.flush(),
     removePluginData,
@@ -2781,6 +2929,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     pluginManager,
     projectDataShapePluginManager,
     agentRunner,
+    stopAgents,
     processBroker,
     sessionPackages,
     stopping: false,
@@ -2793,6 +2942,14 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     agentRunner.tick();
   }, 15_000);
   stallTimer.unref();
+  // The agent tools the API answers itself (#1023, #1024). A scheduled
+  // task change goes to the window, so Settings shows it at once.
+  const apiAgentTools = createApiAgentTools({
+    storage,
+    publishTurnEvent: (event) => mcpBridge.publish("agent-turn", event),
+    publishScheduledTasks: (tasks) =>
+      mcpBridge.publish("scheduled-tasks", tasks),
+  });
   const mcpContext = {
     appVersion: options.launch?.appVersion,
     storage,
@@ -2838,6 +2995,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     },
     deckGuides: deckGuideRuns,
     deckChat,
+    apiTools: apiAgentTools,
     // A timesheet chat's data tool calls go with their turn (ADR 0025).
     chatTurnOf: (clientId: string) => {
       const turn = agentRunner.runningTurnOf(clientId);
@@ -3976,6 +4134,67 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         await storage.listRepositoryFolders(params.projectId),
       );
     },
+    scheduledTaskList: async ({ response, unit }) => {
+      const tasks = await storage.listScheduledTasks();
+      unit.set({ scheduled_task: { count: tasks.length } });
+      writeJson(response, 200, tasks);
+    },
+    // Settings adds them; MCP clients will name themselves (#1023).
+    scheduledTaskAdd: async ({ request, response, unit }) => {
+      const input = await readRequest(request, scheduledTaskInputSchema);
+      await answerScheduledTask(response, unit, async () => {
+        const task = await storage.addScheduledTask(input, "settings");
+        unit.set({ scheduled_task: { id: task.id } });
+        return { status: 201, body: task };
+      });
+    },
+    scheduledTaskUpdate: async ({ request, response, params, unit }) => {
+      unit.set({ scheduled_task: { id: params.taskId } });
+      const update = await readRequest(request, scheduledTaskUpdateSchema);
+      if (update.enabled !== undefined) {
+        unit.set({ scheduled_task: { enabled: update.enabled } });
+      }
+      await answerScheduledTask(response, unit, async () => ({
+        status: 200,
+        body: await storage.updateScheduledTask(params.taskId, update),
+      }));
+    },
+    scheduledTaskRemove: async ({ response, params, unit }) => {
+      unit.set({ scheduled_task: { id: params.taskId } });
+      await answerScheduledTask(response, unit, async () => {
+        await storage.removeScheduledTask(params.taskId);
+        return { status: 200, body: await storage.listScheduledTasks() };
+      });
+    },
+    // Undo on a chat's receipt of a scheduled task write (#1023).
+    scheduledTaskUndo: async ({ request, response, unit }) => {
+      const { token } = await readRequest(
+        request,
+        z.object({ token: z.string().min(1).max(64) }).strict(),
+      );
+      await answerScheduledTask(response, unit, async () => ({
+        status: 200,
+        body: await apiAgentTools.undo(token),
+      }));
+    },
+    scheduledTaskClaim: async ({ request, response, params, unit }) => {
+      unit.set({ scheduled_task: { id: params.taskId } });
+      const claim = await readRequest(request, scheduledRunClaimSchema);
+      unit.set({ scheduled_task: { outcome: claim.outcome } });
+      await answerScheduledTask(response, unit, async () => ({
+        status: 200,
+        body: await storage.claimScheduledRun(params.taskId, claim),
+      }));
+    },
+    scheduledTaskEnd: async ({ request, response, params, unit }) => {
+      unit.set({ scheduled_task: { id: params.taskId } });
+      const end = await readRequest(request, scheduledRunEndSchema);
+      unit.set({ scheduled_task: { outcome: end.outcome } });
+      await answerScheduledTask(response, unit, async () => ({
+        status: 200,
+        body: await storage.endScheduledRun(params.taskId, end),
+      }));
+    },
     health: ({ response }) => {
       writeJson(response, 200, { ok: true });
     },
@@ -3991,6 +4210,37 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       );
       await storage.updateAgentRunnerSettings(payload);
       writeJson(response, 200, await agentRunner.overview());
+    },
+
+    // Settings' Open Ajour's Chrome (ADR 0032): starts or shows the one
+    // Chrome runs and chats share, so the user can sign in to their tools.
+    agentBrowserOpen: async ({ response, unit }) => {
+      const { browserMode } = await storage.getAgentRunnerSettings();
+      if (browserMode !== "ajour-chrome") {
+        unit.refuse("browser_mode");
+        writeJson(response, 409, {
+          error: "Settings › Agents uses your own Chrome.",
+        });
+        return;
+      }
+      if (!(await chromeInstalled())) {
+        unit.refuse("chrome_missing");
+        writeJson(response, 400, {
+          error: "Install Google Chrome to use the browser.",
+        });
+        return;
+      }
+      let started: boolean;
+      try {
+        ({ started } = await ajourChrome.open());
+      } catch (error) {
+        if (!(error instanceof AjourChromeStoppedError)) throw error;
+        unit.refuse("browser_unavailable");
+        writeJson(response, 503, { error: error.message });
+        return;
+      }
+      unit.set({ agent_browser: { started } });
+      writeJson(response, 200, { started });
     },
 
     // A plugin's agent tasks share their settings, so they save together.
@@ -4116,7 +4366,10 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
               ? "no_agent_task"
               : "blocked",
         );
-        writeJson(response, error.status, { error: error.message });
+        writeJson(response, error.status, {
+          error: error.message,
+          ...(error.reason ? { reason: error.reason } : {}),
+        });
       }
     },
 
@@ -4134,6 +4387,14 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         return;
       }
       writeJson(response, 200, agentSessions.snapshot());
+    },
+
+    agentChatTurn: ({ response, params }) => {
+      writeJson(response, 200, {
+        going: agentRunner.chatTurnGoing(params.chat),
+        // Whether a scheduled run's start would find the agent free (#1025).
+        free: agentRunner.agentIdle(),
+      });
     },
 
     agentTurnCancel: ({ response, params, unit }) => {
@@ -5811,6 +6072,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             concern_count: opened.guide?.concerns.length,
             guide_built: opened.guide !== null,
             guide_skipped: opened.guideSkipped !== undefined,
+            guide_pending: opened.guidePending === true,
           },
         });
         writeJson(response, 200, opened);
@@ -6051,7 +6313,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       if (cli.id !== payload.cli) {
         unit.refuse("agent_changed");
         writeJson(response, 409, {
-          error: `Settings > Agents now picks ${cli.label}. Ask again to allow it.`,
+          error: `Settings › Agents now picks ${cli.label}. Ask again to allow it.`,
         });
         return;
       }
@@ -7170,6 +7432,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     for (const operation of [
       "getPullRequestContent",
       "getFileContent",
+      "getFileContents",
       ...operations,
     ]) {
       if (refuseAccessOff(response, unit, plugin, connection, operation)) {
@@ -7178,7 +7441,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     }
     const call = admittedCall(plugin, connection.secrets);
     const codeHost: DeckCodeHost = {
-      run: (operation, operationRequest) =>
+      run: deckRun(plugin, (operation, operationRequest) =>
         pluginManager.runCodeHostOperation(
           pluginId,
           operation,
@@ -7186,6 +7449,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           operationRequest,
           call.admit,
         ),
+      ),
       generation,
     };
     return {
@@ -7431,6 +7695,18 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           await serveHandoffHook(request, response, url, hookId, unit);
           return;
         }
+        if (url.pathname === BROWSER_MCP_PATH) {
+          try {
+            await browserMcp.handle(request, response, unit);
+          } catch (error) {
+            if (exchange.isHangUp(error)) return;
+            if (unit.outcome === undefined) unit.fail(withoutContent(error));
+            if (!response.headersSent) {
+              writeJson(response, 500, { error: errorMessage(error) });
+            }
+          }
+          return;
+        }
         if (isMcp) {
           try {
             return await handleMcpRequest(request, response, url.pathname, {
@@ -7641,7 +7917,17 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     mcpBridge.close();
     clearInterval(stallTimer);
     agentSessions.close();
-    void agentRunner.shutdown();
+    // Chrome closes once no run or chat can reach it any more. A stop
+    // records a failure on its own `api.stop`; a close without one records
+    // it on an `api.stop` of its own.
+    const agents = stopAgents();
+    void Promise.all([agents.runner, agents.browser]).catch((error) => {
+      if (runtime.stopping) return;
+      events
+        .start("api.stop", { kind: "lifecycle", trigger: "system" })
+        .fail(error)
+        .end();
+    });
     sessionPackages.close();
     // A stop closes the server first, and drains the plugins itself.
     if (!runtime.stopping) {
@@ -7974,8 +8260,14 @@ export async function stopAppApiServer(server: Server): Promise<void> {
       ]);
       unit?.set({ api: { plugins_ms: Date.now() - phaseStartedAt } });
     })();
-    await runtime?.agentRunner.shutdown();
+    const agents = runtime?.stopAgents();
+    await agents?.runner;
     unit?.set({ api: { agent_runner_ms: Date.now() - phaseStartedAt } });
+    // Ajour's Chrome window closes with Ajour (ADR 0032), once no run or
+    // chat can reach it.
+    const browserStartedAt = Date.now();
+    await agents?.browser;
+    unit?.set({ api: { browser_ms: Date.now() - browserStartedAt } });
     await pluginsStopped;
     await runtime?.processBroker.shutdown();
     // No plugin sends a request now: write what the broker gathered for

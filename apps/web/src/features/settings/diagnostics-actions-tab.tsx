@@ -12,6 +12,7 @@ import {
 } from "@remixicon/react";
 import { MessagePanel, SurfaceCallout } from "@/components/app-surface";
 import { SectionHeading } from "@/components/section-heading";
+import { DiagnosticsSectionHeading } from "./diagnostics-section-heading";
 import { TooltipButton } from "@/components/tooltip-button";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -138,7 +139,7 @@ export function DiagnosticsActionsTab() {
       </div>
 
       <section aria-label="Actions">
-        <SectionHeading
+        <DiagnosticsSectionHeading
           trailing={
             list.matchCount !== null ? (
               <Value tone="muted">{list.matchCount}</Value>
@@ -146,7 +147,7 @@ export function DiagnosticsActionsTab() {
           }
         >
           Actions
-        </SectionHeading>
+        </DiagnosticsSectionHeading>
         {list.error ? (
           <MessagePanel tone="warning" role="alert">
             Couldn't read the actions. The log file may be busy; try Refresh.
@@ -156,7 +157,7 @@ export function DiagnosticsActionsTab() {
             Loading actions…
           </p>
         ) : list.actions.length === 0 ? (
-          <Empty align="start" className="px-0">
+          <Empty align="start" className="settings-card">
             <EmptyHeader>
               <EmptyTitle>{EMPTY_LIST[show][0]}</EmptyTitle>
               <EmptyDescription>{EMPTY_LIST[show][1]}</EmptyDescription>
@@ -164,7 +165,7 @@ export function DiagnosticsActionsTab() {
           </Empty>
         ) : (
           <>
-            <ul className="max-h-90 overflow-y-auto border-t border-[var(--border-row)]">
+            <ul className="settings-card max-h-90 overflow-y-auto [&>li:last-child]:border-b-0">
               {list.actions.map((action) => (
                 <ActionRow
                   key={`${action.event.runtime}:${action.event.span_id}`}
@@ -342,7 +343,7 @@ function ActionRow({
         aria-current={selected ? "true" : undefined}
         onClick={onSelect}
         className={cn(
-          "grid min-h-9 w-full items-center gap-3 px-2 py-1 text-left text-sm hover:bg-[var(--highlight-bg)] sm:h-9 sm:py-0",
+          "grid min-h-9 w-full items-center gap-3 px-4 py-1 text-left text-sm hover:bg-[var(--highlight-bg)] sm:h-9 sm:py-0",
           ROW_COLUMNS,
           selected && "bg-[var(--hover-bg)] hover:bg-[var(--hover-bg)]",
         )}
@@ -420,7 +421,7 @@ function TraceSection({
   const state = useLogTrace(traceId, reload);
   return (
     <section aria-label="Trace">
-      <SectionHeading>Trace</SectionHeading>
+      <DiagnosticsSectionHeading>Trace</DiagnosticsSectionHeading>
       {!traceId ? (
         <TraceEmpty
           title="Pick an action"
@@ -448,7 +449,7 @@ function TraceSection({
 
 function TraceEmpty({ title, line }: { title: string; line: string }) {
   return (
-    <Empty align="start" className="px-0">
+    <Empty align="start" className="settings-card">
       <EmptyHeader>
         <EmptyTitle>{title}</EmptyTitle>
         <EmptyDescription>{line}</EmptyDescription>
@@ -477,7 +478,7 @@ function TraceView({ trace }: { trace: DesktopLogTrace }) {
   }, [rows]);
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="settings-card flex flex-col gap-4 p-4">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <span className="text-sm font-medium text-foreground">{root.name}</span>
         <span className="text-xs text-[var(--text-tertiary)]">

@@ -13,7 +13,11 @@
 //    answers each one;
 // 4. opens the window from the tray menu and finds the saved entry in the
 //    page's local state;
-// 5. clicks Quit in the tray menu, and checks that main exits within the
+// 5. hides the window again and asks main for a scheduled run's notice, as
+//    the page does while hidden (#1026): main shows a system notification
+//    (kept by the check's main, not shown), and clicking it shows the window
+//    on the run's chat;
+// 6. clicks Quit in the tray menu, and checks that main exits within the
 //    local API's 10 s stop budget and every process it started is gone 5 s
 //    later, as the plugin sandbox check does.
 //
@@ -65,6 +69,9 @@ const QUIT_BUDGET_MS = 10_000;
 // What the plugin sandbox check allows the processes after main exits.
 const GONE_AFTER_EXIT_MS = 5_000;
 const STEP_TIMEOUT_MS = 30_000;
+/** The scheduled run's chat a system notification's click opens (#1026). */
+const NOTICE_CHAT_ID = "lifecycle-notice-chat";
+const NOTICE_CHAT_MESSAGE = "Lifecycle notice: add today's meetings";
 
 const failures = [];
 function expect(condition, message, detail) {
@@ -278,6 +285,43 @@ async function main() {
     );
     const token = created.client.body?.token;
     if (!token) throw new Error("No agent client token.");
+
+    // A scheduled run's chat, kept in Recent as a finished run leaves it,
+    // for the system notification's click to open (step 5, #1026).
+    await page.evaluate(
+      ({ key, chat }) => {
+        const kept = JSON.parse(localStorage.getItem(key) ?? "[]");
+        localStorage.setItem(key, JSON.stringify([chat, ...kept]));
+      },
+      {
+        key: "ajour.agent-chats",
+        chat: {
+          id: NOTICE_CHAT_ID,
+          title: "Lifecycle notice",
+          origin: {
+            kind: "scheduled",
+            taskId: "lifecycle-task",
+            taskName: "Lifecycle notice",
+          },
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          entries: [
+            {
+              kind: "message",
+              id: "lifecycle-notice-message",
+              at: Date.now(),
+              text: NOTICE_CHAT_MESSAGE,
+            },
+            {
+              kind: "reply",
+              id: "lifecycle-notice-reply",
+              at: Date.now(),
+              reply: { kind: "done", text: "Added 1 entry." },
+            },
+          ],
+        },
+      },
+    );
 
     // The app reads the MCP setting at launch: a reload opens the bridge.
     await page.reload();
@@ -646,7 +690,60 @@ async function main() {
     await agent.close().catch(() => undefined);
     agent = undefined;
 
-    // 5. Quit from the tray: every process the app started ends.
+    // 5. A scheduled run's notice while the window is hidden (#1026): the
+    //    window asks main for a system notification, main shows one, and
+    //    clicking it shows the window on the run's chat.
+    await electronApp.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()
+        .find((candidate) => candidate.webContents.getURL() !== "about:blank")
+        .close();
+    });
+    await waitFor(async () => !(await windowState()).visible, {
+      what: "the window to hide for the notice",
+    });
+    const noticeShown = await page.evaluate(
+      (chatId) =>
+        window.ajourDesktop.showNotice({
+          title: "Lifecycle notice added 1 entry",
+          chatId,
+          outcome: "done",
+        }),
+      NOTICE_CHAT_ID,
+    );
+    const notification = await electronApp.evaluate(() => {
+      const shown = globalThis.ajourKeepRunningCheck.notifications.at(-1);
+      return shown ? { title: shown.title, body: shown.body } : null;
+    });
+    expect(
+      noticeShown === true &&
+        notification?.title === "Lifecycle notice added 1 entry",
+      "a notice asked while the window is hidden shows a system notification",
+      { noticeShown, notification },
+    );
+    expect(
+      !(await page.getByText(NOTICE_CHAT_MESSAGE, { exact: true }).isVisible()),
+      "the run's chat isn't open before the click",
+    );
+    await electronApp.evaluate(() => {
+      globalThis.ajourKeepRunningCheck.notifications.at(-1).emit("click");
+    });
+    await waitFor(async () => (await windowState()).visible, {
+      what: "the notification's click to show the window",
+    }).catch(() => undefined);
+    expect(
+      (await windowState()).visible,
+      "clicking the notification shows the window",
+    );
+    const chatOpened = await page
+      .getByText(NOTICE_CHAT_MESSAGE, { exact: true })
+      .waitFor({ timeout: STEP_TIMEOUT_MS })
+      .then(
+        () => true,
+        () => false,
+      );
+    expect(chatOpened, "and opens the agent panel on the run's chat");
+
+    // 6. Quit from the tray: every process the app started ends.
     const metrics = await electronApp.evaluate(({ app }) =>
       app.getAppMetrics().map(({ pid, type }) => ({ pid, type })),
     );

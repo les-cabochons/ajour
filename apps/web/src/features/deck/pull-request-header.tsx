@@ -6,14 +6,11 @@ import { authorActions } from "@/domain/deck/author-actions";
 import { personName } from "@/domain/deck/review-status";
 import {
   isPullRequestSnoozed,
+  PULL_REQUEST_REASONS,
   type LocalPullRequest,
 } from "@/domain/pull-requests/pull-request-lifecycle";
 import { PullRequestTitle, useDraftToggle } from "./author-actions";
-import {
-  pullRequestActions,
-  reasonLabels,
-  runPullRequestAction,
-} from "./pull-request-row";
+import { pullRequestActions, runPullRequestAction } from "./pull-request-row";
 
 /** The repository's own name, as the top bar's crumb shows it: `acme/api` reads `api`. */
 const repositoryName = (repository: string) =>
@@ -62,7 +59,7 @@ export function PullRequestHeader({
       ? "Settled"
       : isPullRequestSnoozed(pullRequest, now)
         ? "Snoozed"
-        : reasonLabels[pullRequest.reason ?? "manual"];
+        : PULL_REQUEST_REASONS[pullRequest.reason ?? "manual"].label;
   return (
     <>
       <PageHeader

@@ -13,21 +13,26 @@ Then(
   "the sidebar shows backlog controls and pull requests together",
   async ({ page }) => {
     const section = page.getByRole("region", {
-      name: "Pull requests on your plate",
+      name: "Pull requests that need you",
     });
     await expect(section).toBeVisible();
     // Sidebar rows open their actions with right-click, not a "…" button.
     await expect(
       section.getByRole("button", { name: /^Actions for/ }),
     ).toHaveCount(0);
-    // Nothing is snoozed or settled, so those sections are not shown.
-    await expect(page.getByRole("button", { name: /^Snoozed/ })).toHaveCount(0);
+    // Nothing is snoozed or settled, so the sidebar shows no such section;
+    // Deck's list shows each of its sections.
+    const sidebar = page.getByRole("navigation", {
+      name: "Primary navigation",
+    });
+    await expect(sidebar.getByRole("button", { name: /^Snoozed/ })).toHaveCount(
+      0,
+    );
     await expect(
-      page.getByRole("button", { name: "Settled", exact: true }),
+      sidebar.getByRole("button", { name: "Settled", exact: true }),
     ).toHaveCount(0);
     await expect(
-      page
-        .getByRole("navigation", { name: "Primary navigation" })
+      sidebar
         .locator("[data-backlog-item-id]")
         .filter({ hasText: "Plan next release" }),
     ).toBeVisible();
@@ -42,19 +47,19 @@ Then("Deck stays open", async ({ page }) => {
 Then("the sidebar has no Pull requests section", async ({ page }) => {
   // The nav still lists Deck.
   await expect(
-    page.getByRole("region", { name: "Pull requests on your plate" }),
+    page.getByRole("region", { name: "Pull requests that need you" }),
   ).toHaveCount(0);
   expect(await viewOptions(page)).toContain("Deck");
 });
 When("I collapse the sidebar Pull requests section", async ({ page }) => {
   await page
-    .getByRole("region", { name: "Pull requests on your plate" })
+    .getByRole("region", { name: "Pull requests that need you" })
     .getByRole("button", { name: /^Pull requests \d+$/ })
     .click();
 });
 Then("the sidebar pull requests are collapsed", async ({ page }) => {
   const section = page.getByRole("region", {
-    name: "Pull requests on your plate",
+    name: "Pull requests that need you",
   });
   await expect(
     section.getByRole("button", { name: /^Pull requests \d+$/ }),
@@ -95,7 +100,7 @@ Then(
   "the sidebar has no Pull requests section and backlog controls are visible",
   async ({ page }) => {
     await expect(
-      page.getByRole("region", { name: "Pull requests on your plate" }),
+      page.getByRole("region", { name: "Pull requests that need you" }),
     ).toHaveCount(0);
     await expect(page.locator('[aria-label="Backlog items"]')).toBeVisible();
   },
@@ -261,7 +266,7 @@ When("I open Deck", async ({ page }) => {
   ).toBeVisible();
 });
 Then(
-  "review requests appear under Needs your review and authored changes under Your pull requests",
+  "review requests appear under Needs your review and authored changes under Waiting for reviewers",
   async ({ page }) => {
     await expect(
       page
@@ -270,16 +275,111 @@ Then(
     ).toBeVisible();
     await expect(
       page
-        .getByRole("region", { name: "Your pull requests", exact: true })
+        .getByRole("region", { name: "Waiting for reviewers", exact: true })
         .getByRole("link", { name: "Open Author's change" }),
     ).toBeVisible();
+  },
+);
+Then("Deck shows its eight sections at 1280px and 320px", async ({ page }) => {
+  const viewport = page.viewportSize()!;
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const [name, count] of [
+      ["Needs your review", 1],
+      ["Returned to you", 0],
+      ["Approved", 0],
+      ["Waiting for reviewers", 1],
+      ["Drafts", 0],
+      ["Snoozed", 0],
+      ["Settled", 0],
+      ["Recently closed", 0],
+    ] as const) {
+      const toggle = page
+        .getByRole("region", { name, exact: true })
+        .getByRole("button", { name: new RegExp(`^${name}\\s*${count}$`) });
+      await toggle.scrollIntoViewIfNeeded();
+      await expect(toggle).toBeVisible();
+      const box = (await toggle.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    }
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width);
+  }
+  await page.setViewportSize(viewport);
+});
+When("I open Deck at {int}px wide", async ({ page }, width: number) => {
+  await page.setViewportSize({ width, height: 900 });
+  await page.goto("/deck");
+  await expect(
+    page.getByRole("heading", { name: "Deck", exact: true }),
+  ).toBeVisible();
+});
+When(
+  "I edit Waiting for reviewers so its author is not me",
+  async ({ page }) => {
+    await page
+      .getByRole("button", { name: "Edit Waiting for reviewers" })
+      .click();
+    const editor = page.getByRole("dialog", {
+      name: "Edit Waiting for reviewers",
+    });
+    await editor
+      .getByRole("group", { name: "Author is: you" })
+      .getByRole("combobox", { name: "Author: is or is not" })
+      .click();
+    await page.getByRole("option", { name: "is not", exact: true }).click();
+    await expect(
+      editor.getByRole("group", { name: "Author is not: you" }),
+    ).toBeVisible();
+  },
+);
+Then("the section editor fits the viewport", async ({ page }) => {
+  const width = page.viewportSize()!.width;
+  const box = (await page
+    .getByRole("dialog", { name: "Edit Waiting for reviewers" })
+    .boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(width);
+});
+When("I close the section editor", async ({ page }) => {
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+const sectionToggle = (page: Page, name: string, count: number) =>
+  page
+    .getByRole("region", { name, exact: true })
+    .getByRole("button", { name: new RegExp(`^${name}\\s*${count}$`) });
+Then(
+  "the author's change moves from Waiting for reviewers to Settled",
+  async ({ page }) => {
+    await expect(sectionToggle(page, "Waiting for reviewers", 0)).toBeVisible();
+    await expect(sectionToggle(page, "Settled", 1)).toBeVisible();
+    const row = page
+      .getByRole("region", { name: "Settled", exact: true })
+      .getByRole("link", { name: "Open Author's change" });
+    await row.scrollIntoViewIfNeeded();
+    await expect(row).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(page.viewportSize()!.width);
+  },
+);
+When("I undo the last change with its key", async ({ page }) => {
+  await page.keyboard.press("ControlOrMeta+z");
+});
+Then(
+  "the author's change is back under Waiting for reviewers",
+  async ({ page }) => {
+    await expect(sectionToggle(page, "Waiting for reviewers", 1)).toBeVisible();
+    await expect(sectionToggle(page, "Settled", 0)).toBeVisible();
   },
 );
 Then(
   "the pull request sidebar contains only active review requests",
   async ({ page }) => {
     const sidebar = page.getByRole("region", {
-      name: "Pull requests on your plate",
+      name: "Pull requests that need you",
     });
     await expect(
       sidebar.getByRole("link", { name: "Open Fix request handling" }),
@@ -305,7 +405,7 @@ Then(
   async ({ page }) => {
     await expect(
       page
-        .getByRole("region", { name: "Pull requests on your plate" })
+        .getByRole("region", { name: "Pull requests that need you" })
         .getByRole("link", { name: "Open Fix request handling" }),
     ).toHaveCount(0);
     await page.reload();
@@ -338,7 +438,7 @@ Then(
   async ({ page }) => {
     await expect(
       page
-        .getByRole("region", { name: "Pull requests on your plate" })
+        .getByRole("region", { name: "Pull requests that need you" })
         .getByRole("link", { name: "Open Fix request handling" }),
     ).toHaveCount(0);
   },
@@ -377,14 +477,14 @@ Then(
   async ({ page }) => {
     await expect(
       page
-        .getByRole("region", { name: "Pull requests on your plate" })
+        .getByRole("region", { name: "Pull requests that need you" })
         .getByRole("link", { name: "Open Fix request handling" }),
     ).toContainText("Returned");
   },
 );
 When("I open the requested pull request summary", async ({ page }) => {
   await page
-    // A mention moves it to Mentions and replies; the sidebar has one too.
+    // A mention keeps it in Needs your review; the sidebar has one too.
     .getByRole("main")
     .getByRole("link", { name: "Open Fix request handling" })
     .click();
@@ -394,7 +494,7 @@ Then("the Returned mark is acknowledged", async ({ page }) => {
     page.getByRole("heading", { name: "Fix request handling" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("region", { name: "Pull requests on your plate" }),
+    page.getByRole("region", { name: "Pull requests that need you" }),
   ).not.toContainText("Returned");
   await page.screenshot({ path: "test-results/pull-request-summary.png" });
 });

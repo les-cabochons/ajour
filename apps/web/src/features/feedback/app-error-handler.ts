@@ -5,9 +5,44 @@ import { storeCommandThatThrew } from "@/lib/store-command-events";
 import { wideEvents } from "@/lib/wide-events";
 
 /**
+ * Emits one `app.error` event: where the error came from, what showed it to
+ * the user, the store command that threw it if one did, and its message only
+ * once scrubbed.
+ */
+function recordAppError(
+  error: unknown,
+  origin: "uncaught_exception" | "unhandled_rejection" | "error_boundary",
+  handledBy: "toast" | "error_page" | "none",
+) {
+  const unit = wideEvents.start("app.error", {
+    kind: "crash",
+    trigger: "system",
+    detached: true,
+  });
+  unit.set({
+    crash: {
+      origin,
+      active_unit: storeCommandThatThrew(error),
+      handled_by: handledBy,
+    },
+  });
+  unit.fail(error);
+  unit.end();
+}
+
+/**
+ * The React root's `onCaughtError`: records an error that an error boundary
+ * caught while React rendered. Such an error never reaches the window, so
+ * the window's handler below never sees it. Today the only boundary is the
+ * router's, whose error page replaces the whole app.
+ */
+export function recordCaughtError(error: unknown) {
+  recordAppError(error, "error_boundary", "error_page");
+}
+
+/**
  * The renderer's handler for uncaught errors and unhandled rejections. Each
- * one emits an `app.error` event, with the store command it came from when a
- * store command threw it, and its message only once scrubbed.
+ * one emits an `app.error` event through `recordAppError`.
  *
  * It also shows Ajour's refusal of a write to a submitted week as a toast.
  * Every local store write runs the lock check and throws `LockedWeekError`,
@@ -33,20 +68,7 @@ export function installAppErrorHandler(
       event.preventDefault();
       showToast(error.message);
     }
-    const unit = wideEvents.start("app.error", {
-      kind: "crash",
-      trigger: "system",
-      detached: true,
-    });
-    unit.set({
-      crash: {
-        origin,
-        active_unit: storeCommandThatThrew(error),
-        handled_by: refusal ? "toast" : "none",
-      },
-    });
-    unit.fail(error);
-    unit.end();
+    recordAppError(error, origin, refusal ? "toast" : "none");
   };
   target.addEventListener("error", (event) => {
     const { error } = event as ErrorEvent;

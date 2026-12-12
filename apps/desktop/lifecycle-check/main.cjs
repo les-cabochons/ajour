@@ -8,9 +8,12 @@
 // - The tray menus main builds are kept on `globalThis.ajourKeepRunningCheck`,
 //   so the check clicks the same Open Ajour and Quit items the tray shows.
 // - The quit's steps are printed as event lines, for the log of a failed run.
+// - System notifications are kept on the check object instead of shown, so
+//   the check clicks the one a scheduled run's notice made (#1026) without
+//   the system's notification center, which CI runners don't have.
 "use strict";
 
-const { app, Menu } = require("electron");
+const { app, Menu, Notification } = require("electron");
 const path = require("node:path");
 
 if (!app.isPackaged && process.env.AJOUR_CLI_CHECK_VERSION)
@@ -28,8 +31,14 @@ for (const name of [
   app.commandLine.removeSwitch(name);
 }
 
-const check = { trayMenus: [] };
+const check = { trayMenus: [], notifications: [] };
 globalThis.ajourKeepRunningCheck = check;
+// Main's own Notification, built and wired as it is for users; only its
+// show() is kept here. A click is `emit("click")` on the kept one.
+Notification.isSupported = () => true;
+Notification.prototype.show = function show() {
+  check.notifications.push(this);
+};
 const buildFromTemplate = Menu.buildFromTemplate.bind(Menu);
 Menu.buildFromTemplate = (template) => {
   const menu = buildFromTemplate(template);

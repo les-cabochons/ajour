@@ -1,3 +1,4 @@
+import type { AgentTurnAction } from "@ajour/shared/agent-runs";
 import type { AgentsSnapshot } from "@ajour/shared/agent-tools";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Chip } from "@/components/ui/chip";
@@ -223,7 +224,11 @@ export function AgentChatView({
   /** The images each message sent this session, by message id. */
   sentImages: Readonly<Record<string, readonly string[]>>;
   onFollowUp(text: string): void;
-  onUndo(actionId: string, undoToken: string): void;
+  onUndo(
+    actionId: string,
+    undoToken: string,
+    kind: AgentTurnAction["kind"],
+  ): void;
 }) {
   const year = Number(todayIsoDate().slice(0, 4));
   const end = useStickToEnd(chat.entries.length);
@@ -238,8 +243,8 @@ export function AgentChatView({
     [],
   );
   const undoAction = useCallback(
-    (actionId: string, undoToken: string) =>
-      handlers.current.onUndo(actionId, undoToken),
+    (actionId: string, undoToken: string, kind: AgentTurnAction["kind"]) =>
+      handlers.current.onUndo(actionId, undoToken, kind),
     [],
   );
   const lastReply = [...chat.entries]
@@ -251,6 +256,7 @@ export function AgentChatView({
         (question) => question.sessionId === taskSession.id,
       )
     : [];
+  const firstMessage = chat.entries.find((entry) => entry.kind === "message");
   return (
     <div className="agent-chat" ref={end}>
       {taskSession ? (
@@ -289,6 +295,11 @@ export function AgentChatView({
           if (entry.kind === "message") {
             return (
               <li key={entryKey(entry)} className="agent-chat-message">
+                {chat.origin && entry === firstMessage ? (
+                  <span className="agent-chat-message-origin">
+                    Started by Ajour · {chat.origin.taskName}
+                  </span>
+                ) : null}
                 {entry.context?.selected ? (
                   <span className="agent-chat-message-context">
                     <Chip tone="accent">
