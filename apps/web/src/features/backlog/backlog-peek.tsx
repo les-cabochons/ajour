@@ -1,8 +1,11 @@
 import { getCompletedEstimateShare } from "@/domain/backlog/work-item-estimates";
 import {
+  OpenInSourceLink,
+  useSourceToolName,
+} from "@/features/backlog/open-in-source-link";
+import {
   RiCloseLine,
   RiExpandDiagonalLine,
-  RiExternalLinkLine,
   RiPencilLine,
   RiPlayFill,
   RiStopLine,
@@ -38,7 +41,8 @@ import {
   useWorkItemIconData,
 } from "@/features/backlog/work-item-icons";
 import { parseWorkItemReference } from "@/features/backlog/work-item-timer-comment";
-import { cn } from "@/lib/utils";
+import { getSubitemProgress } from "@/domain/backlog/subitem-progress";
+import { SubitemRow, toSubitemRowEntry } from "@/features/backlog/subitem-row";
 
 /**
  * The peek on the right of the backlog page: a smaller item page. It keeps the
@@ -89,10 +93,13 @@ export function BacklogPeek({
     [item.description],
   );
   const project = state.projects.find((p) => p._id === item.projectId);
+  const sourceToolName = useSourceToolName(item);
   const actions = getBacklogSurfaceActions(item, state, now);
   const startAction = actions.find((action) => action.id === "start-entry");
   const stopAction = actions.find((action) => action.id === "stop-entry");
   const children = getDirectChildWorkItems(item, state.workItems);
+  const childEntries = children.map(toSubitemRowEntry);
+  const childProgress = getSubitemProgress(childEntries);
   const reference = parseWorkItemReference(item.sourceId) ?? item.sourceId;
   const notice = getVisitNotice(item, now, returnNotice);
   const progress = getCompletedEstimateShare(item);
@@ -137,17 +144,11 @@ export function BacklogPeek({
                 {getLocalProjectDisplayName(project)}
               </Chip>
             ) : null}
-            {item.sourceUrl ? (
-              <a
-                href={item.sourceUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1"
-              >
-                Open in source
-                <RiExternalLinkLine className="size-3" />
-              </a>
-            ) : null}
+            <OpenInSourceLink
+              url={item.sourceUrl}
+              toolName={sourceToolName}
+              className="inline-flex items-center gap-1"
+            />
           </div>
         </div>
       </header>
@@ -218,34 +219,26 @@ export function BacklogPeek({
           <DescriptionText body={descriptionBody} />
         </section>
       ) : null}
-      {children.length > 0 ? (
+      {childProgress ? (
         <section>
           <SectionHeading
-            trailing={`${children.filter((i) => i.status === "archived").length} of ${children.length} done`}
+            trailing={`${childProgress.closed} of ${childProgress.total} done`}
           >
             Subitems
           </SectionHeading>
           <div className="backlog-item-rows">
-            {children.map((child) => (
-              <button
+            {children.map((child, index) => (
+              <SubitemRow
                 key={child._id}
-                type="button"
-                className="backlog-item-row text-left"
-                onClick={() => onSelect(child)}
-              >
-                <WorkItemIcon icon={resolveWorkItemIcon(child, iconData)} />
-                <span
-                  className={cn(
-                    "backlog-item-row-title",
-                    child.status === "archived" && "text-muted-foreground",
-                  )}
-                >
-                  {child.title}
-                </span>
-                <Value tone="muted" className="w-10 text-right">
-                  {formatHours(child.remainingEstimateHours)}
-                </Value>
-              </button>
+                subitem={childEntries[index]!}
+                className="text-left"
+                render={
+                  <button type="button" onClick={() => onSelect(child)} />
+                }
+                leading={
+                  <WorkItemIcon icon={resolveWorkItemIcon(child, iconData)} />
+                }
+              />
             ))}
           </div>
         </section>

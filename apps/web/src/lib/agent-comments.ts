@@ -1,9 +1,10 @@
 import { createDeviceQueue } from "@/lib/device-queue";
 
 /**
- * Comments an agent posted, waiting for their Undo window (map #234, ADR
- * 0008): each goes to the source tool when its Undo toast closes, or at the
- * next launch if Ajour quit first. Kept per device, outside the local state.
+ * Comments an agent posted that an older Ajour kept waiting for their Undo
+ * window (map #234, ADR 0008). An agent's comment now goes at once (ADR
+ * 0034); the ones left from before go at the next launch. Kept per device,
+ * outside the local state.
  */
 export const PENDING_AGENT_COMMENTS_STORAGE_KEY =
   "ajour.pending-agent-comments";

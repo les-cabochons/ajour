@@ -388,19 +388,26 @@ export function restoreUndo(
   // So are the estimates' sync state an upload or a sync left since, unless
   // the action changed it itself, as Keep local does: Undo then puts the old
   // value back over what the source agreed on, and it uploads again.
+  // Labels follow the source the same way: a sync that changed them since
+  // neither blocks Undo nor gets rolled back, unless the action changed them.
   const currentItems = new Map(state.workItems.map((item) => [item._id, item]));
   const keepSyncEvidence = (
     item: LocalWorkItem | undefined,
     keepEstimateSync: boolean,
+    keepLabels: boolean,
   ) => {
     const current = item && currentItems.get(item._id);
-    return item && current
-      ? {
-          ...item,
-          sourceSyncedAt: current.sourceSyncedAt,
-          ...(keepEstimateSync ? { estimateSync: current.estimateSync } : {}),
-        }
-      : item;
+    if (!item || !current) return item;
+    const kept: LocalWorkItem = {
+      ...item,
+      sourceSyncedAt: current.sourceSyncedAt,
+      ...(keepEstimateSync ? { estimateSync: current.estimateSync } : {}),
+    };
+    if (keepLabels) {
+      if (current.labels === undefined) delete kept.labels;
+      else kept.labels = current.labels;
+    }
+    return kept;
   };
   undo = {
     ...undo,
@@ -409,10 +416,14 @@ export function restoreUndo(
         change.before?.estimateSync,
         change.after?.estimateSync,
       );
+      const keepLabels = recordsEqual(
+        change.before?.labels,
+        change.after?.labels,
+      );
       return {
         ...change,
-        before: keepSyncEvidence(change.before, keepEstimateSync),
-        after: keepSyncEvidence(change.after, keepEstimateSync),
+        before: keepSyncEvidence(change.before, keepEstimateSync, keepLabels),
+        after: keepSyncEvidence(change.after, keepEstimateSync, keepLabels),
       };
     }),
   };

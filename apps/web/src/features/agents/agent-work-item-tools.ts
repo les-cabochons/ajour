@@ -1,8 +1,10 @@
 import {
   writeToolInputSchemas,
   type AgentClientRef,
+  type TrackerWrite,
   type WriteToolName,
 } from "@ajour/shared/agent-tools";
+import { chatAgentName } from "@/domain/agents/chat-client";
 import {
   getBacklogItemActions,
   type BacklogItemActionId,
@@ -39,6 +41,14 @@ import {
   requireProjectTask,
   type AgentWriteOutcome,
 } from "@/features/agents/agent-write-tools";
+import {
+  heldMessage,
+  postSettleCommentAtOnce,
+  recordTrackerWrite,
+  refuseWhileUserWriteWaits,
+  trackerNameOf,
+  writeToTrackerAtOnce,
+} from "@/features/agents/agent-tracker-writes";
 import { fetchPluginsOverview, listBacklogSettleStates } from "@/lib/app-api";
 import {
   agentAccessAllows,
@@ -56,7 +66,6 @@ import {
 } from "@/domain/backlog/description-sync";
 import { saveSyncedDescription } from "@/lib/description-save";
 import { localStore } from "@/lib/local-store";
-import { queueSettleComment } from "@/lib/settle-comments";
 import { reentry, withEventAttribution } from "@/lib/wide-events";
 
 /**
@@ -262,19 +271,21 @@ async function prepareAgentDescription(
 /**
  * Writes the agent's description, saved in Ajour, to the source as the user's
  * save does, and says what came of it. An unchanged text is written only when
- * the source lacks it.
+ * the source lacks it. A text the tracker took is kept in the record of MCP
+ * writes.
  */
 async function saveAgentDescription(
   itemId: string,
   allowedLoss: readonly string[],
   unchanged: boolean,
+  client: string,
 ) {
   const saved = findWorkItemOrRefuse(localStore.snapshot(), itemId);
-  const sourceName = saved.sourceConnectionLabel ?? "the source";
+  const tracker = trackerNameOf(saved);
   if (unchanged && saved.descriptionSync?.conflict) {
     return {
       outcome: "conflict" as const,
-      message: `The description already conflicts with a change in ${sourceName}, so nothing was written there. The user resolves the conflict in Sync review.`,
+      message: `The description already conflicts with a change in ${tracker}, so nothing was written there. The user resolves the conflict in Sync review.`,
     };
   }
   if (unchanged && !hasUnwrittenDescription(saved)) {
@@ -287,51 +298,55 @@ async function saveAgentDescription(
   );
   switch (result.kind) {
     case "written":
+      recordTrackerWrite(saved, ["description"], client);
       return result.merged
         ? {
             outcome: "merged" as const,
-            message: `Merged with a change in ${sourceName}; read the item again for the text now.`,
+            message: `Merged with a change in ${tracker} and written there; read the item again for the text now.`,
           }
-        : { outcome: "written" as const };
+        : { outcome: "written" as const, message: `Written to ${tracker}.` };
     case "agreed":
       return { outcome: "unchanged" as const };
     case "conflict":
       return {
         outcome: "conflict" as const,
-        message: `Saved in Ajour, but a change in ${sourceName} touches the same lines, so nothing was written there. The user resolves the conflict in Sync review.`,
+        message: `Saved in Ajour, but a change in ${tracker} touches the same lines, so nothing was written there. The user resolves the conflict in Sync review.`,
       };
     case "held":
       return {
-        outcome: "failed" as const,
-        message: `Saved in Ajour, but not in ${sourceName}: editing work items is off for its connection. The change is held for the user to review in Sync review.`,
+        outcome: "held" as const,
+        message: `Saved in Ajour. ${heldMessage(saved)}`,
       };
     case "failed":
       return {
         outcome: "failed" as const,
-        message: `Saved in Ajour, but not in ${sourceName}: ${result.message}`,
+        message: `Saved in Ajour, but not in ${tracker}: ${result.message}`,
       };
   }
 }
 
-/** Reads the item back after the write, so the agent sees its new state. */
+/**
+ * Reads the item back after the write, so the agent sees its new state, and
+ * where its tracker write went when it made one.
+ */
 function outcome(
   workItemId: string,
   undoToken: string | null,
   action: string,
-  sourceWriteIds: string[] = [],
-  settleComments: AgentWriteOutcome["settleComments"] = [],
+  trackerWrite?: TrackerWrite,
 ): AgentWriteOutcome {
   const after = localStore.snapshot();
   const item = findWorkItemOrRefuse(after, workItemId);
   return {
-    output: toAgentWorkItem(after, item, Date.now()),
+    output: {
+      ...toAgentWorkItem(after, item, Date.now()),
+      ...(trackerWrite ? { trackerWrite } : {}),
+    },
     undoToken,
     action,
     objectId: item._id,
     objectTitle: item.title,
     undoSubject: "backlog item",
-    sourceWriteIds,
-    settleComments,
   };
 }
 
@@ -342,6 +357,8 @@ export async function runWorkItemWriteTool(
 ): Promise<AgentWriteOutcome> {
   // The tool call's unit: work after an `await` runs in it again, as the agent's.
   const asAgent = reentry({ trigger: "agent" });
+  // A chat's write is named by its agent alone, as in its Undo toast.
+  const clientName = chatAgentName(client);
   const state = localStore.snapshot();
   const now = Date.now();
   const actionsFor = (item: LocalWorkItem) =>
@@ -437,21 +454,38 @@ export async function runWorkItemWriteTool(
       if (Object.keys(patch).length === 0 && !syncedDescription) {
         throw new AgentToolRefusal("Pass at least one field to change.");
       }
-      // Like the user's, a new priority level goes to the source when the
-      // Undo toast closes.
+      // A new level goes to the tracker at once, with no Undo (ADR 0034),
+      // before the other fields, whose Undo then never brings back the
+      // level the tracker no longer has.
       const writesToSource = "priority" in patch && canWriteToSource(item);
-      const sourceWriteIds = writesToSource ? [item._id] : [];
-      if (!syncedDescription) {
-        const undoToken = asAgent(() =>
-          localStore.updateWorkItemWithUndo(item._id, patch, undefined, {
-            writesToSource,
-          }),
+      let trackerWrite: TrackerWrite | undefined;
+      const { priority, ...localPatch } = patch;
+      const keptPatch: WorkItemPatch = writesToSource ? localPatch : patch;
+      if (writesToSource) {
+        refuseWhileUserWriteWaits(item._id);
+        asAgent(() =>
+          localStore.saveWorkItemEdits(
+            item._id,
+            { priority },
+            { writesToSource },
+          ),
         );
+        trackerWrite = await asAgent(() =>
+          writeToTrackerAtOnce(null, [item._id], clientName),
+        );
+      }
+      if (!syncedDescription) {
+        const undoToken =
+          Object.keys(keptPatch).length > 0
+            ? asAgent(() =>
+                localStore.updateWorkItemWithUndo(item._id, keptPatch),
+              )
+            : null;
         return outcome(
           item._id,
           undoToken,
           "Edited a backlog item",
-          sourceWriteIds,
+          trackerWrite,
         );
       }
       // The text has no Undo: like the user's, it is written at once. The
@@ -471,18 +505,17 @@ export async function runWorkItemWriteTool(
           item._id,
           syncedDescription.allowedLoss,
           unchanged,
+          clientName,
         ),
       );
       const undoToken = asAgent(() =>
-        localStore.applyWorkItemEditsSince(item._id, patch, before, {
-          writesToSource,
-        }),
+        localStore.applyWorkItemEditsSince(item._id, keptPatch, before),
       );
       const edited = outcome(
         item._id,
         undoToken,
         "Edited a backlog item",
-        sourceWriteIds,
+        trackerWrite,
       );
       return { ...edited, output: { ...edited.output, descriptionSave } };
     }
@@ -491,6 +524,7 @@ export async function runWorkItemWriteTool(
       const input = writeToolInputSchemas.move_work_item.parse(rawInput);
       const item = findWorkItemOrRefuse(state, input.workItemId);
       const destination = requireWorkflowState(state, input.workflowStateId);
+      refuseWhileUserWriteWaits(item._id);
       let result;
       try {
         result = await asAgent(() =>
@@ -502,6 +536,10 @@ export async function runWorkItemWriteTool(
                 input.includeSubitems,
               ),
             chooseSourceState: chooseMoveSourceState(input.sourceState),
+            // Checked again once the states loaded: the user may have
+            // changed the item, or a subitem it carries, meanwhile.
+            beforeCommit: (workItemIds) =>
+              refuseWhileUserWriteWaits(item._id, ...workItemIds),
           }),
         );
       } catch (error) {
@@ -519,13 +557,20 @@ export async function runWorkItemWriteTool(
           throw new AgentToolRefusal(
             "The item changed while Ajour prepared the move. Read it again with get_work_item.",
           );
-        case "moved":
-          return outcome(
-            item._id,
-            result.undoToken,
-            result.title,
-            result.sourceWriteIds,
+        case "moved": {
+          // A move that writes to the tracker goes at once (ADR 0034).
+          if (result.sourceWriteIds.length === 0) {
+            return outcome(item._id, result.undoToken, result.title);
+          }
+          const trackerWrite = await asAgent(() =>
+            writeToTrackerAtOnce(
+              result.undoToken,
+              result.sourceWriteIds,
+              clientName,
+            ),
           );
+          return outcome(item._id, null, result.title, trackerWrite);
+        }
       }
     }
 
@@ -546,6 +591,7 @@ export async function runWorkItemWriteTool(
       const includeSubitems = await asAgent(() =>
         resolveAgentIncludeSubitems(item, "settle", input.includeSubitems),
       );
+      refuseWhileUserWriteWaits(item._id);
       const undoToken = asAgent(() =>
         localStore.settleWorkItem(item._id, change, { includeSubitems }),
       );
@@ -555,30 +601,32 @@ export async function runWorkItemWriteTool(
         );
       }
       const settled = findWorkItemOrRefuse(localStore.snapshot(), item._id);
-      const commentId = crypto.randomUUID();
-      if (commentSource && input.comment) {
-        queueSettleComment({
-          id: commentId,
-          settleId: settled.settleId,
-          agentClient: client.name,
-          itemId: item._id,
-          pluginId: commentSource.pluginId,
-          connectionId: commentSource.connectionId,
-          sourceId: commentSource.sourceId,
-          body: input.comment,
-          at: Date.now(),
-        });
-      }
-      return outcome(
-        item._id,
-        undoToken,
+      const action =
         settled.status === "archived"
           ? "Archived a backlog item"
-          : "Settled a backlog item",
-        // Like the UI, the settle's source write goes when the Undo toast closes.
-        settled.pendingSourceWrite ? [item._id] : [],
-        commentSource ? [{ commentId, workItemId: item._id }] : [],
+          : "Settled a backlog item";
+      // A settle that writes to the tracker goes at once (ADR 0034). One
+      // that stays in Ajour keeps its Undo; its comment still goes at once.
+      const settleWrite = settled.pendingSourceWrite
+        ? await asAgent(() =>
+            writeToTrackerAtOnce(undoToken, [item._id], clientName),
+          )
+        : undefined;
+      const kept = settled.pendingSourceWrite ? null : undoToken;
+      if (!commentSource || !input.comment) {
+        return outcome(item._id, kept, action, settleWrite);
+      }
+      const { comment } = input;
+      const trackerWrite = await asAgent(() =>
+        postSettleCommentAtOnce(
+          findWorkItemOrRefuse(localStore.snapshot(), item._id),
+          commentSource,
+          comment,
+          clientName,
+          settleWrite,
+        ),
       );
+      return outcome(item._id, kept, action, trackerWrite);
     }
 
     case "snooze_work_item": {

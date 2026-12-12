@@ -1204,6 +1204,7 @@ channel to read the event each emits.
 | `backlog_item.unsettle`              | command                                 | store command                                    |
 | `backlog_item.unsnooze`              | command                                 | store command                                    |
 | `backlog_item.update`                | command                                 | store command                                    |
+| `backlog_item.write_at_once`         | command                                 | store command                                    |
 | `browser_mcp.request`                | request                                 | local API                                        |
 | `browser_mcp.sweep`                  | job                                     | local API                                        |
 | `calendar.fetch`                     | job, request, plugin_operation          | route, plugin method, client call, renderer      |

@@ -611,6 +611,46 @@ describe("backlog and project undo", () => {
     expect(restored.state.workItems[0]?.title).toBe("Renamed");
   });
 
+  it.each([
+    ["changed", [{ name: "ready-for-human" }]],
+    ["removed", undefined],
+  ] as const)(
+    "undoes an edit after a sync %s the item's labels, and keeps the synced labels",
+    (_change, syncedLabels) => {
+      const labelled = workItem({
+        _id: "labelled",
+        source: "github",
+        sourceId: "1",
+        labels: [{ name: "ready-for-agent" }],
+      });
+      const backlog = createBacklogState();
+      const before = {
+        ...backlog,
+        workItems: [...backlog.workItems, labelled],
+      };
+      const { after, undo } = undoAction(before, (state) =>
+        updateWorkItem(state, "labelled", { priority: 1 }),
+      );
+      const synced = {
+        ...after,
+        workItems: after.workItems.map((item) => {
+          if (item._id !== "labelled") return item;
+          const { labels: _labels, ...rest } = item;
+          return syncedLabels ? { ...rest, labels: [...syncedLabels] } : rest;
+        }),
+      };
+
+      const restored = restoreUndo(synced, undo);
+
+      expect(restored.result).toBe("restored");
+      const item = restored.state.workItems.find(
+        (candidate) => candidate._id === "labelled",
+      );
+      expect(item?.priority).toBe(labelled.priority);
+      expect(item?.labels).toEqual(syncedLabels);
+    },
+  );
+
   it("restores an archived backlog item to active", () => {
     const before = createBacklogState();
     const { after, undo } = undoAction(before, (state) =>

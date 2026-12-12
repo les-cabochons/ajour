@@ -132,6 +132,37 @@ describe("a synced item's source section", () => {
     expect(screen.getByText("No one")).toBeTruthy();
   });
 
+  it("shows the source's labels after the assignee, None without any, and no row when the plugin doesn't say", () => {
+    renderSection({
+      ...billet,
+      labels: [{ name: "ready-for-agent", color: "0e8a16" }, { name: "bug" }],
+    });
+    const terms = screen.getAllByRole("term").map((dt) => dt.textContent);
+    expect(terms).toEqual([
+      "ID",
+      "Type",
+      "State",
+      "Assigned to",
+      "Labels",
+      "Connection",
+      "Synced",
+    ]);
+    const list = screen.getByRole("list", { name: "Labels" });
+    expect(
+      Array.from(list.querySelectorAll("li"), (li) => li.textContent),
+    ).toEqual(["ready-for-agent", "bug"]);
+    cleanup();
+
+    renderSection({ ...billet, labels: [] });
+    expect(screen.getByText("None")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Labels" })).toBeNull();
+    cleanup();
+
+    renderSection(billet);
+    expect(screen.queryByRole("term", { name: "Labels" })).toBeNull();
+    expect(screen.queryByText("Labels")).toBeNull();
+  });
+
   it("opens the item in the source from the plugin's icon and the number", () => {
     renderSection(billet);
 

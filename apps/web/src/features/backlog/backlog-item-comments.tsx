@@ -1,3 +1,4 @@
+import { InitialsBadge } from "@/components/initials-badge";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   RiArrowUpSLine as EarlierIcon,
@@ -37,7 +38,6 @@ import {
   isEditedComment,
   isOwnComment,
   mergeEarlierComments,
-  personInitials,
   withPostedComments,
   withViewerReaction,
   type CommentSource,
@@ -984,9 +984,10 @@ function CommentItem({
         </li>
       ) : null}
       <li className="backlog-comment">
-        <span className="backlog-comment-avatar" aria-hidden="true">
-          {personInitials(comment.author.displayName || "?")}
-        </span>
+        <InitialsBadge
+          name={comment.author.displayName}
+          className="backlog-comment-avatar"
+        />
         <article
           className="backlog-comment-box"
           aria-label={own ? "Your comment" : `${author}'s comment`}

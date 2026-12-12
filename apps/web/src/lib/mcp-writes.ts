@@ -1,0 +1,96 @@
+import { createDeviceQueue } from "@/lib/device-queue";
+
+/**
+ * The writes Ajour made to a tracker for an agent, through its MCP server
+ * (ADR 0034). The peek's Activity reads them to mark a tracker change "via
+ * Ajour MCP" (#1086); the tracker itself only knows the user made it, since
+ * the agent writes with the user's credentials. Kept per device, outside the
+ * local state, and small: the newest few per item, for a few months.
+ */
+export const MCP_WRITES_STORAGE_KEY = "ajour.mcp-writes";
+
+/** What a write changed in the tracker. */
+export type McpWriteChange =
+  "state" | "priority" | "assignee" | "comment" | "description";
+
+const CHANGES: readonly McpWriteChange[] = [
+  "state",
+  "priority",
+  "assignee",
+  "comment",
+  "description",
+];
+
+export interface McpWrite {
+  /** The backlog item in Ajour. */
+  itemId: string;
+  pluginId: string;
+  connectionId: string;
+  /** The item's id in its tracker. */
+  sourceId: string;
+  changes: McpWriteChange[];
+  /** The agent client's name, such as "Claude Code". */
+  client: string;
+  /** When the tracker took the write. */
+  at: number;
+}
+
+/** The newest writes kept per item. */
+export const MCP_WRITES_PER_ITEM = 20;
+/** How long a write is kept: 90 days. */
+export const MCP_WRITE_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+
+const isMcpWrite = (value: unknown): value is McpWrite => {
+  if (!value || typeof value !== "object") return false;
+  const entry = value as Record<string, unknown>;
+  return (
+    ["itemId", "pluginId", "connectionId", "sourceId", "client"].every(
+      (key) => typeof entry[key] === "string",
+    ) &&
+    typeof entry.at === "number" &&
+    Array.isArray(entry.changes) &&
+    entry.changes.length > 0 &&
+    entry.changes.every((change) => CHANGES.includes(change as McpWriteChange))
+  );
+};
+
+const queue = createDeviceQueue(MCP_WRITES_STORAGE_KEY, (value) =>
+  isMcpWrite(value) ? value : undefined,
+);
+
+/**
+ * The kept writes, without those past their age by the clock or by the
+ * newest write, which go from storage too: the record holds no write longer
+ * than its age, whether or not another write came since.
+ */
+function load(newest = Date.now()): McpWrite[] {
+  const oldest = Math.max(newest, Date.now()) - MCP_WRITE_MAX_AGE_MS;
+  const stored = queue.read();
+  const kept = stored.filter((entry) => entry.at >= oldest);
+  if (kept.length < stored.length) queue.write(kept);
+  return kept;
+}
+
+/** Keeps the write, and drops writes past their age or their item's count. */
+export function recordMcpWrite(write: McpWrite) {
+  const kept = [...load(write.at), write].sort(
+    (left, right) => right.at - left.at,
+  );
+  const perItem = new Map<string, number>();
+  queue.write(
+    kept
+      .filter((entry) => {
+        const count = (perItem.get(entry.itemId) ?? 0) + 1;
+        perItem.set(entry.itemId, count);
+        return count <= MCP_WRITES_PER_ITEM;
+      })
+      .reverse(),
+  );
+}
+
+/** The item's writes through Ajour's MCP server, newest first. */
+export function mcpWritesOf(itemId: string): McpWrite[] {
+  return load()
+    .filter((entry) => entry.itemId === itemId)
+    .sort((left, right) => right.at - left.at);
+}

@@ -665,22 +665,18 @@ Given(
   },
 );
 
-Then("the bridge received the queued comment", async () => {
+Then("the bridge received the posted comment", async () => {
   await expect
     .poll(() => mcp.postedResults[0])
     .toMatchObject({
       requestId: "call-1",
       ok: true,
-      output: { workItemId: "synced", queued: true },
+      output: {
+        workItemId: "synced",
+        undoToken: null,
+        trackerWrite: { outcome: "written" },
+      },
     });
-  expect(postedComments).toEqual([]);
-});
-
-When("the agent's Undo toast closes on its own", async ({ page }) => {
-  await page.mouse.move(0, 0);
-  await expect(
-    page.getByRole("button", { name: "Undo", exact: true }),
-  ).toHaveCount(0, { timeout: 15_000 });
 });
 
 Then("the source received the comment {string}", async ({}, body: string) => {
