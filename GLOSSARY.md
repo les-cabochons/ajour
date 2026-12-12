@@ -91,7 +91,7 @@ A backlog item nested one level under another backlog item.
 _Avoid_: Subtask, child item
 
 **Spec**:
-A backlog item that a process profile places at the top of a tree of planned work, such as an Azure DevOps Feature. It stays a backlog item, with its own source state, and also shows the progress of the backlog items under it. A spec's own parent, such as an Epic, is context only.
+A backlog item that a process profile places at the top of a tree of planned work, such as an Azure DevOps Feature. It stays a backlog item, with its own source state, and also shows the progress of the backlog items under it. Its whole tree is in the user's backlog, including items that aren't theirs. A spec's own parent, such as an Epic, is context only.
 _Avoid_: Feature, epic, PRD (as Ajour's term)
 
 **Spec progress**:
