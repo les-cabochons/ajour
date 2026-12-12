@@ -46,7 +46,7 @@ Use this file as the local index for important library choices. Check official d
 
 - Persisted local-state contracts and pure selectors: `apps/web/src/domain/local-state.ts`
 - Workflow state normalization, the Done flag, CRUD and ordering transitions, and source state mapping reconciliation: `apps/web/src/domain/backlog/workflow-states.ts`
-- Work-item hierarchy lookup, validation, and inherited mapping rules: `apps/web/src/domain/backlog/work-item-hierarchy.ts`
+- Work-item hierarchy: every parent lookup and child index goes through `getWorkItemHierarchy` (`parentOf`, `subitemsOf`, `descendantsOf`, built once per work item list) or its helpers `getParentWorkItem`, `getDirectChildWorkItems` and `getDescendantWorkItems`, with `isSubitem`, parent validation and inherited mapping rules: `apps/web/src/domain/backlog/work-item-hierarchy.ts`. A synced item's identity is its source, connection and source id, keyed by `sourceIdentityKey` in `packages/shared/source-identity.ts`, which the local API's Sync review uses too. Never key or match synced items by source id alone.
 - Work-item estimate normalization, display values, reversible logged-time adjustments, overrun tracking, and imported baselines: `apps/web/src/domain/backlog/work-item-estimates.ts`
 - Manual work-item creation, hierarchy-aware edits, ordering, deletion, and estimate-conflict decisions: `apps/web/src/domain/backlog/work-item-transitions.ts`
 - Which synced items have comments, the New divider, edited comments and page merging: `apps/web/src/domain/backlog/comments.ts`. The thread is `features/backlog/backlog-item-comments.tsx`, and each item's last visit lives in `lib/comments-seen.ts`, outside the local state.

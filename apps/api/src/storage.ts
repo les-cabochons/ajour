@@ -114,6 +114,10 @@ import {
   type SecretFieldSummary,
   type SwitchableCapability,
 } from "../../../packages/shared/plugins.ts";
+import {
+  parentSourceIdentityKey,
+  sourceIdentityKey,
+} from "../../../packages/shared/source-identity.ts";
 import type { McpSettings } from "../../../packages/shared/agent-tools.ts";
 import {
   pluginAccessActivitySchema,
@@ -793,7 +797,7 @@ function importKey(
     "source" | "connectionId" | "sourceId"
   >,
 ) {
-  return `${item.source}:${item.connectionId}:${item.sourceId}`;
+  return sourceIdentityKey(item);
 }
 
 /**
@@ -4928,20 +4932,21 @@ export class AppApiStorage {
         const itemsById = new Map(
           state.stagedImports.map((item) => [item.id, item] as const),
         );
-        const childrenByParentSourceId = new Map<
-          string,
-          BacklogImportCandidate[]
-        >();
+        // Subitems and parents within the item's own source and connection.
+        const itemsByKey = new Map(
+          state.stagedImports.map((item) => [importKey(item), item] as const),
+        );
+        const childrenByParentKey = new Map<string, BacklogImportCandidate[]>();
 
         for (const item of state.stagedImports) {
-          if (!item.parentSourceId) {
+          const parentKey = parentSourceIdentityKey(item);
+          if (!parentKey) {
             continue;
           }
 
-          const siblings =
-            childrenByParentSourceId.get(item.parentSourceId) ?? [];
+          const siblings = childrenByParentKey.get(parentKey) ?? [];
           siblings.push(item);
-          childrenByParentSourceId.set(item.parentSourceId, siblings);
+          childrenByParentKey.set(parentKey, siblings);
         }
 
         const dismissedIds = new Set<string>();
@@ -4959,22 +4964,17 @@ export class AppApiStorage {
 
           dismissedIds.add(nextId);
 
-          const childItems = childrenByParentSourceId.get(item.sourceId) ?? [];
+          const childItems = childrenByParentKey.get(importKey(item)) ?? [];
           for (const child of childItems) {
             if (!dismissedIds.has(child.id)) {
               queue.push(child.id);
             }
           }
 
-          if (item.parentSourceId) {
-            const parent = state.stagedImports.find(
-              (candidate) =>
-                candidate.connectionId === item.connectionId &&
-                candidate.sourceId === item.parentSourceId,
-            );
-            if (parent && !parent.selectable && !dismissedIds.has(parent.id)) {
-              queue.push(parent.id);
-            }
+          const parentKey = parentSourceIdentityKey(item);
+          const parent = parentKey ? itemsByKey.get(parentKey) : undefined;
+          if (parent && !parent.selectable && !dismissedIds.has(parent.id)) {
+            queue.push(parent.id);
           }
         }
 
@@ -5123,21 +5123,18 @@ export class AppApiStorage {
         };
       }
 
-      const stagedByParentKey = new Map(
-        state.stagedImports.map(
-          (item) => [`${item.connectionId}:${item.sourceId}`, item] as const,
-        ),
+      const stagedByKey = new Map(
+        state.stagedImports.map((item) => [importKey(item), item] as const),
       );
       const committedIds = new Set(selectedItems.map((item) => item.id));
 
       for (const item of selectedItems) {
-        if (item.depth !== 1 || !item.parentSourceId) {
+        const parentKey = parentSourceIdentityKey(item);
+        if (item.depth !== 1 || !parentKey) {
           continue;
         }
 
-        const parent = stagedByParentKey.get(
-          `${item.connectionId}:${item.parentSourceId}`,
-        );
+        const parent = stagedByKey.get(parentKey);
         if (parent) {
           committedIds.add(parent.id);
         }

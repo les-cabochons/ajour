@@ -12,10 +12,7 @@ import { itemKeySchema } from "@ajour/shared/handoff-threads";
 import type { LocalProject, LocalWorkItem } from "@/domain/local-state";
 import { getWorkItemKey } from "@/domain/backlog/backlog-item-summary";
 import { syncAge } from "@/domain/backlog/sync-freshness";
-import {
-  getWorkItemLookupKeys,
-  getWorkItemParentKey,
-} from "@/domain/backlog/work-item-hierarchy";
+import { getParentWorkItem } from "@/domain/backlog/work-item-hierarchy";
 
 /**
  * Handoffs as the window shows them, from "Hand off to a coding tool" in
@@ -311,12 +308,7 @@ export function getHandoffItem(
   item: LocalWorkItem,
   workItems: readonly LocalWorkItem[],
 ): HandoffStartRoute["item"] {
-  const parentKey = getWorkItemParentKey(item);
-  const parent = parentKey
-    ? workItems.find((candidate) =>
-        getWorkItemLookupKeys(candidate).includes(parentKey),
-      )
-    : undefined;
+  const parent = getParentWorkItem(item, workItems);
   return {
     key: getHandoffItemKey(item),
     title: item.title,

@@ -314,11 +314,9 @@ describe("settling a backlog item", () => {
         synced("parent"),
         synced("follows", {
           parentSourceId: "source-parent",
-          hierarchyLevel: 1,
         }),
         synced("own", {
           parentSourceId: "source-parent",
-          hierarchyLevel: 1,
           priority: 1,
         }),
       ],
@@ -388,7 +386,6 @@ describe("settling with a change to the source", () => {
         synced("parent", { importedPriority: 2, priority: 2 }),
         synced("follows", {
           parentSourceId: "source-parent",
-          hierarchyLevel: 1,
         }),
       ],
     });
@@ -556,7 +553,6 @@ describe("settling with a new assignee", () => {
         synced("a", { importedPriority: 2, priority: 2, assignee: alex }),
         synced("sub", {
           parentSourceId: "source-a",
-          hierarchyLevel: 1,
           assignee: bo,
         }),
       ],
@@ -723,7 +719,6 @@ describe("sending a settle's write", () => {
           synced("parent", { importedPriority: 2, priority: 2 }),
           synced("follows", {
             parentSourceId: "source-parent",
-            hierarchyLevel: 1,
           }),
         ],
       }),
@@ -807,7 +802,6 @@ describe("archiving a settled backlog item", () => {
           synced("parent"),
           synced("follows", {
             parentSourceId: "source-parent",
-            hierarchyLevel: 1,
           }),
         ],
       }),
@@ -834,7 +828,6 @@ describe("unsettling and restoring a backlog item", () => {
           synced("parent"),
           synced("follows", {
             parentSourceId: "source-parent",
-            hierarchyLevel: 1,
           }),
         ],
       }),
@@ -857,7 +850,7 @@ describe("unsettling and restoring a backlog item", () => {
       createState({
         workItems: [
           item("parent"),
-          item("child", { parentWorkItemId: "parent", hierarchyLevel: 1 }),
+          item("child", { parentWorkItemId: "parent" }),
         ],
       }),
       "parent",
@@ -949,10 +942,9 @@ describe("the sidebar's backlog items", () => {
       backlogSortMode: "custom",
       workItems: [
         item("first"),
-        item("follows", { parentWorkItemId: "first", hierarchyLevel: 1 }),
+        item("follows", { parentWorkItemId: "first" }),
         item("own", {
           parentWorkItemId: "first",
-          hierarchyLevel: 1,
           priority: 1,
         }),
         item("snoozed", { snoozedUntil: 9_000 }),
@@ -1001,7 +993,6 @@ describe("the sidebar's backlog items", () => {
         item("parent", { snoozedUntil: 9_000 }),
         item("own", {
           parentWorkItemId: "parent",
-          hierarchyLevel: 1,
           priority: 3,
         }),
         item("last"),
@@ -1024,7 +1015,6 @@ describe("the sidebar's backlog items", () => {
         item("p3", { priority: 3 }),
         item("sub-p1", {
           parentWorkItemId: "p3",
-          hierarchyLevel: 1,
           priority: 1,
         }),
       ],
@@ -1079,14 +1069,12 @@ describe("the sidebar's backlog items", () => {
         item("a"),
         item("a-sub", {
           parentWorkItemId: "a",
-          hierarchyLevel: 1,
           priority: 2,
         }),
         item("pinned", { pinnedAt: 1 }),
         item("b"),
         item("pinned-sub", {
           parentWorkItemId: "pinned",
-          hierarchyLevel: 1,
           priority: 2,
         }),
       ],
@@ -1224,12 +1212,10 @@ describe("moving a backlog item between workflow states", () => {
       synced("parent", { workflowStateId: "doing" }),
       synced("open", {
         parentSourceId: "source-parent",
-        hierarchyLevel: 1,
         workflowStateId: "todo",
       }),
       synced("waiting", {
         parentSourceId: "source-parent",
-        hierarchyLevel: 1,
         status: "settled",
         workflowStateId: "doing",
         settledAt: 200,
@@ -1237,7 +1223,6 @@ describe("moving a backlog item between workflow states", () => {
       }),
       synced("already-closed", {
         parentSourceId: "source-parent",
-        hierarchyLevel: 1,
         status: "archived",
         workflowStateId: "done",
         archivedAt: 100,

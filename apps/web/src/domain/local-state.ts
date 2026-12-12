@@ -824,8 +824,9 @@ export interface LocalWorkItem {
   sourceExternalId?: string;
   sourceProjectName?: string;
   sourceWorkItemType?: string;
-  hierarchyLevel?: 0 | 1;
+  /** A manual subitem's parent. Ajour derives the depth from the links. */
   parentWorkItemId?: string;
+  /** A synced subitem's parent, by source id within its source and connection. */
   parentSourceId?: string;
   /** Ajour's level. A synced item follows its source value until the user sets one. */
   priority?: PriorityLevel;
@@ -1027,6 +1028,8 @@ export type PersistedLocalWorkItem = Omit<
   status?: LocalWorkItem["status"] | "open" | "done";
   archivedAt?: number;
   completedAt?: number;
+  /** The depth, stored before Ajour derived it from the parent links. */
+  hierarchyLevel?: unknown;
   /** Workflow states were called backlog statuses before. */
   backlogStatusId?: string;
   importedBacklogStatusId?: string;
