@@ -18,6 +18,17 @@ Feature: Agent work in Backlog
     Then the Backlog asks to turn on a process
     And the link "Process for Work" leads to the connection's Process section
 
+  Scenario: Under a spec, an item moves with its subitems, and the drop line shows where they land
+    Given the connection turns on the Wayfinder and Matt Pocock skills profiles
+    And the spec "Invoice export to PDF" also holds "Email the invoice" with "Attach the PDF" below it
+    When I open the Backlog grouped by spec
+    And I drag the spec row "Export one invoice" below "Email the invoice" without dropping
+    Then the drop line shows after "Attach the PDF"
+    When I drop the dragged row
+    Then the spec "Invoice export to PDF" lists "Email the invoice, Attach the PDF, Export one invoice, Pick the paper size"
+    When I drag the spec row "Export one invoice" into the spec "Agent work in Backlog" without dropping
+    Then no group takes the dragged row
+
   Scenario: A spec header shows its source state beside its Spec progress, and moves a spec that disagrees in one click
     Given the connection turns on the Wayfinder and Matt Pocock skills profiles
     And the profiles count Open as not started and Closed as done

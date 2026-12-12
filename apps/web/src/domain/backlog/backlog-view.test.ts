@@ -636,6 +636,24 @@ describe("grouping by spec", () => {
     ]);
   });
 
+  it("indents a subitem only under the rows shown above it", () => {
+    const byId = (id: string) =>
+      workItems.find((workItem) => workItem._id === id)!;
+    // gh-11 is filtered out, and the order puts gh-12 before its subitem.
+    const groups = group(["gh-1", "gh-12", "gh-111"].map(byId));
+    const tree = groups[0]!;
+    expect(tree.items.map((workItem) => workItem._id)).toEqual([
+      "gh-12",
+      "gh-111",
+    ]);
+    // gh-111 is no subitem of gh-12, so it sits at gh-12's depth.
+    expect(
+      tree.items.map((workItem) =>
+        tree.kind === "spec" ? tree.depths.get(workItem._id) : undefined,
+      ),
+    ).toEqual([0, 0]);
+  });
+
   it("shows a spec's header while the spec is shown, even with no item shown", () => {
     const groups = group([workItems[1]!]);
     expect(groups.map((entry) => [entry.label, entry.items.length])).toEqual([
