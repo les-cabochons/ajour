@@ -42,6 +42,7 @@ const RECORD_COLLECTIONS = Object.freeze([
   "deckReviewPolicy",
   "deckReviewBots",
   "deckViewedMarks",
+  "deckSections",
   "calendarDecisions",
   "calendarEventRules",
   "workflowStates",

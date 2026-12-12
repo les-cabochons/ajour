@@ -143,7 +143,7 @@ To hide a backlog item or pull request from the sidebar until a chosen moment, a
 _Avoid_: Defer, postpone, hide
 
 **Returned**:
-The state of a backlog item or pull request that came back to the sidebar on its own, because its snooze ended or something unsettled it, and that the user has not opened since.
+The state of a backlog item or pull request that came back to the sidebar on its own, because its snooze ended or something unsettled it, and that the user has not opened since. Deck's **Returned to you** section uses the word in a second sense: the user's own pull requests that came back to them for a new review, reply, comment or mention, or with changes requested. A pull request there need not carry the Returned mark, and one with the mark can sit in another section.
 _Avoid_: Unread, new, woken
 
 ### Code review
@@ -156,9 +156,17 @@ _Avoid_: PR (in user-facing text), merge request, code review, review item
 The view that lists the user's pull requests and opens each one for review. The name is shared with Review Deck, the Azure DevOps extension.
 _Avoid_: Pull requests page, PR hub, inbox
 
+**Deck section**:
+One section of Deck's list: a name, filters, a sort and whether its pull requests add to Deck's badge. The filters are groups of conditions, such as "Author is: you", joined by And inside a group and by Or between groups. A pull request shows once, in the first section from the top whose filters match. Deck starts with eight, from Needs your review to Recently closed.
+_Avoid_: Group, bucket, view, shelf
+
 **Label**:
 A name the code host puts on a pull request to sort it: a GitHub label, with its color, or an Azure DevOps tag. Deck lists, searches and filters pull requests by their labels. Ajour adds none of its own.
 _Avoid_: Tag (except for Azure DevOps' own), category
+
+**Merging**:
+An open pull request set to merge on its own once its requirements pass: GitHub's auto-merge or merge queue, Azure DevOps' auto-complete. Deck settles the user's own merging pull requests, as nothing there needs them. Not the merge Ajour makes from the review page.
+_Avoid_: Auto-merge, auto-complete (except for each code host's own)
 
 **Guide**:
 A pull request's changes split into concerns, in reading order, each with a title and a one-line rationale. Deck always builds one from the code; an agent can regroup it, and Deck keeps the built one to go back to.

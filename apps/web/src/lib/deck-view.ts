@@ -1,10 +1,5 @@
 import { useSyncExternalStore } from "react";
-import {
-  DECK_FILTER_FIELDS,
-  DECK_SECTION_TITLES,
-  type DeckFilter,
-  type DeckSectionId,
-} from "@/domain/deck/deck-list";
+import { DECK_FILTER_FIELDS, type DeckFilter } from "@/domain/deck/deck-list";
 import { recordDeviceSettingChange } from "@/lib/preference-events";
 import { createSearchBoxState } from "@/lib/search-box-state";
 
@@ -15,12 +10,34 @@ import { createSearchBoxState } from "@/lib/search-box-state";
  */
 export interface DeckViewPreferences {
   filters: DeckFilter[];
-  folded: DeckSectionId[];
+  /** The folded sections' ids. */
+  folded: string[];
 }
 
 export const DECK_VIEW_STORAGE_KEY = "ajour.deck-view";
 
 const DEFAULT_VIEW: DeckViewPreferences = { filters: [], folded: [] };
+
+/**
+ * The sections before #1028's and where their fold went: Mentions and
+ * replies joined Needs your review, and Your pull requests split into four,
+ * so its fold drops.
+ */
+const LEGACY_FOLDS: Record<string, string | undefined> = {
+  mentions: "review",
+  yours: undefined,
+};
+
+/** Folded ids, the old sections' moved to their new ones, each once. */
+function parseFolded(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const ids = value.flatMap((id: unknown) => {
+    if (typeof id !== "string" || !id) return [];
+    const moved = Object.hasOwn(LEGACY_FOLDS, id) ? LEGACY_FOLDS[id] : id;
+    return moved ? [moved] : [];
+  });
+  return [...new Set(ids)];
+}
 
 /** Unknown or broken values fall back to the defaults, field by field. */
 export function parseDeckView(value: string | null): DeckViewPreferences {
@@ -36,11 +53,7 @@ export function parseDeckView(value: string | null): DeckViewPreferences {
               Object.hasOwn(DECK_FILTER_FIELDS, filter.field),
           )
         : [],
-      folded: Array.isArray(parsed.folded)
-        ? parsed.folded.filter((id): id is DeckSectionId =>
-            Object.hasOwn(DECK_SECTION_TITLES, id),
-          )
-        : [],
+      folded: parseFolded(parsed.folded),
     };
   } catch {
     return DEFAULT_VIEW;

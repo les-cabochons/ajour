@@ -1,5 +1,9 @@
 import { useCallback, useSyncExternalStore } from "react";
 import type { ActivityBlockRecord } from "@ajour/shared";
+import {
+  DEFAULT_DECK_SECTIONS,
+  type DeckSectionDefinition,
+} from "@/domain/deck/deck-sections";
 import type { ImportedBrowserDraft } from "@/domain/local-state";
 import { localStore } from "@/lib/local-store";
 
@@ -75,6 +79,20 @@ export function useReviewBotState() {
     read("deckReviewPolicy"),
   );
   return { pullRequests, deckDraftReviews, deckReviewBots, deckReviewPolicy };
+}
+
+/**
+ * Deck's sections, top to bottom: the user's, or the defaults while they
+ * changed none (#1033). Re-renders only when they change. Deck's list, its
+ * badge and the sidebar read them through this hook.
+ */
+export function useDeckSections(): readonly DeckSectionDefinition[] {
+  const stored = useSyncExternalStore(
+    localStore.subscribe,
+    () => localStore.snapshot().deckSections,
+    () => localStore.snapshot().deckSections,
+  );
+  return stored ?? DEFAULT_DECK_SECTIONS;
 }
 
 export function useLocalWorkItems() {

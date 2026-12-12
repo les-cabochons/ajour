@@ -1,5 +1,6 @@
 import { applyLoggedTimeToWorkItems } from "@/domain/backlog/work-item-estimates";
 import { completeSourceWrite } from "@/domain/backlog/backlog-item-lifecycle";
+import type { DeckSectionDefinition } from "@/domain/deck/deck-sections";
 import type {
   LocalAppState,
   LocalTimesheetEntry,
@@ -82,7 +83,14 @@ export interface UndoRecordChange<T> {
  */
 export type LocalStateUndo = {
   [K in UndoCollection]: UndoRecordChange<UndoRecord<K>>[];
-} & { workItemOrder?: { before: string[]; after: string[] } };
+} & {
+  workItemOrder?: { before: string[]; after: string[] };
+  /** Deck's sections, whole, when the action changed them; undefined is the defaults. */
+  deckSections?: {
+    before: DeckSectionDefinition[] | undefined;
+    after: DeckSectionDefinition[] | undefined;
+  };
+};
 
 /**
  * `stale` means a record changed again after the action, or restoring would
@@ -229,8 +237,15 @@ export function captureUndo(
   ) {
     undo.workItemOrder = { before: beforeOrder, after: afterOrder };
   }
+  if (!recordsEqual(before.deckSections, after.deckSections)) {
+    undo.deckSections = {
+      before: before.deckSections,
+      after: after.deckSections,
+    };
+  }
 
   return undo.workItemOrder ||
+    undo.deckSections ||
     UNDO_COLLECTIONS.some((collection) => undo[collection].length > 0)
     ? undo
     : null;
@@ -411,6 +426,8 @@ export function restoreUndo(
         state.workItems.map((item) => item._id),
         undo.workItemOrder.after,
       )) ||
+    (undo.deckSections &&
+      !recordsEqual(state.deckSections, undo.deckSections.after)) ||
     !strictCollections.every((collection) =>
       isUnchangedSinceAction(collection, state, undo[collection]),
     )
@@ -460,6 +477,7 @@ export function restoreUndo(
     ),
     calendarDecisions: restoreCollection("calendarDecisions", state, undo),
     calendarEventRules: restoreCollection("calendarEventRules", state, undo),
+    ...(undo.deckSections ? { deckSections: undo.deckSections.before } : {}),
   };
   if (relocksWeekThatCannotSubmit(state, restored)) {
     return { state, result: "stale", staleReason: "would_lock_week" };

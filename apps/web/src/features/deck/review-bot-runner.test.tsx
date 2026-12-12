@@ -52,7 +52,10 @@ vi.mock("@/lib/handoffs", () => ({
 vi.mock("@/lib/code-host-connections", () => ({
   useCodeHostConnections: () => ({ overview: null }),
 }));
-vi.mock("@/domain/pull-requests/pull-request-lifecycle", () => ({
+vi.mock("@/domain/pull-requests/pull-request-lifecycle", async (original) => ({
+  ...(await original<
+    typeof import("@/domain/pull-requests/pull-request-lifecycle")
+  >()),
   selectVisiblePullRequests: (items: unknown[]) => items,
 }));
 vi.mock("./review-start", async (original) => ({

@@ -19,16 +19,56 @@ export type PullRequestReason =
   | "new-comment"
   | "manual";
 
-/** Why a pull request is on the user's plate, as Deck says it. */
-export const PULL_REQUEST_REASON_LABELS: Record<PullRequestReason, string> = {
-  "review-requested": "Review requested",
-  "changes-requested": "New commits after your change request",
-  "new-reply": "New reply",
-  mentioned: "You were mentioned",
-  "new-review": "New review",
-  "new-comment": "New comment",
-  manual: "On your plate",
+/**
+ * How Deck says why a pull request is on the user's plate: its label, the
+ * sidebar's short form (none for "On your plate", which needs none
+ * there), and a row's, with who put it there when known: "Review requested
+ * by bob".
+ */
+export const PULL_REQUEST_REASONS: Record<
+  PullRequestReason,
+  { label: string; short?: string; by: (name?: string) => string }
+> = {
+  "review-requested": {
+    label: "Review requested",
+    short: "Review",
+    by: (name) => (name ? `Review requested by ${name}` : "Review requested"),
+  },
+  "changes-requested": {
+    label: "New commits after your change request",
+    short: "New commits",
+    by: (name) => (name ? `New commits by ${name}` : "New commits"),
+  },
+  "new-reply": {
+    label: "New reply",
+    short: "Reply",
+    by: (name) => (name ? `Reply from ${name}` : "New reply"),
+  },
+  mentioned: {
+    label: "You were mentioned",
+    short: "Mention",
+    by: (name) => (name ? `Mentioned by ${name}` : "You were mentioned"),
+  },
+  "new-review": {
+    label: "New review",
+    short: "New review",
+    by: (name) => (name ? `Review from ${name}` : "New review"),
+  },
+  "new-comment": {
+    label: "New comment",
+    short: "Comment",
+    by: (name) => (name ? `Comment from ${name}` : "New comment"),
+  },
+  manual: { label: "On your plate", by: () => "On your plate" },
 };
+
+/** Why a pull request is on the user's plate, as Deck says it. */
+export const PULL_REQUEST_REASON_LABELS = Object.fromEntries(
+  Object.entries(PULL_REQUEST_REASONS).map(([reason, { label }]) => [
+    reason,
+    label,
+  ]),
+) as Record<PullRequestReason, string>;
 
 /** Sync facts contain no description, patches, or comment bodies. */
 export interface LocalPullRequest {
@@ -119,7 +159,12 @@ export function selectVisiblePullRequests(
   );
 }
 
-export function selectSidebarPullRequests(
+/**
+ * The open pull requests on the user's plate: active and not snoozed,
+ * longest waiting first. Deck's badge follows its sections instead
+ * (`deckBadgeItems`).
+ */
+export function selectPullRequestsOnPlate(
   items: readonly LocalPullRequest[],
   now: number,
 ) {
@@ -139,15 +184,17 @@ const PRELOADS_PER_SYNC = 20;
 
 /**
  * The pull requests of a connection Deck preloads after its sync (#781):
- * those on the user's plate, as the sidebar lists them, at the head the
- * sync saw, so the content cache can answer without the code host.
+ * those on the user's plate, at the head the sync saw, so the content cache
+ * can answer without the code host. It reads the plate, not Deck's
+ * sections: a sync runs outside the window, and what is new for the user
+ * is what they open next.
  */
 export function selectPullRequestsToPreload(
   items: readonly LocalPullRequest[],
   source: { pluginId: string; connectionId: string },
   now: number,
 ) {
-  return selectSidebarPullRequests(
+  return selectPullRequestsOnPlate(
     items.filter(
       (item) =>
         item.pluginId === source.pluginId &&
