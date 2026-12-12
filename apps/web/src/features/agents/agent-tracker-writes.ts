@@ -38,25 +38,56 @@ export function trackerNameOf(item: TrackerItem): string {
   );
 }
 
-/** Says that the write is held for Sync review, so the tracker is unchanged. */
+/**
+ * Says that the write is held for Sync review, so the tracker is unchanged:
+ * for the items `titled`, when only some of a write's items are held.
+ */
 export function heldMessage(
   item: TrackerItem | undefined,
-  { withComment = false } = {},
+  {
+    withComment = false,
+    titled,
+  }: { withComment?: boolean; titled?: string } = {},
 ) {
   const connection = item?.sourceConnectionLabel
     ? `the "${item.sourceConnectionLabel}" connection`
     : "its connection";
-  return `Held for Sync review${withComment ? ", with the comment" : ""}: editing work items is off on ${connection}, so ${item ? trackerNameOf(item) : "its tracker"} is unchanged.`;
+  return `Held for Sync review${withComment ? ", with the comment" : ""}: editing work items is off on ${connection}, so ${item ? trackerNameOf(item) : "its tracker"} is unchanged${titled ? ` for ${titled}` : ""}.`;
+}
+
+/** The items' titles in quotes, for a sentence: "A", "B". */
+const titlesOf = (items: readonly Pick<LocalWorkItem, "title">[]) =>
+  items.map((item) => `"${item.title}"`).join(", ");
+
+/** The items grouped by `keyOf`, in their order. */
+function groupBy<Item>(items: readonly Item[], keyOf: (item: Item) => string) {
+  const groups = new Map<string, Item[]>();
+  for (const item of items) {
+    const key = keyOf(item);
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+  return [...groups.values()];
 }
 
 /**
- * Refuses an agent's tracker write while the item, or a subitem it would
- * carry, holds a write still in its Undo window: going at once would send
- * the user's change before their Undo window closes (ADR 0001).
+ * Refuses an agent's tracker write while one of the items, or a subitem it
+ * would carry, holds a write still in its Undo window: going at once would
+ * send the user's change before their Undo window closes (ADR 0001). The
+ * first item names the tracker.
  */
-export function refuseWhileUserWriteWaits(workItemId: string) {
+export function refuseWhileUserWriteWaits(
+  workItemId: string,
+  ...carriedIds: readonly string[]
+) {
   const state = localStore.snapshot();
-  if (!hasSourceWriteInUndoWindow(state, workItemId, Date.now())) return;
+  const now = Date.now();
+  if (
+    ![workItemId, ...carriedIds].some((id) =>
+      hasSourceWriteInUndoWindow(state, id, now),
+    )
+  ) {
+    return;
+  }
   const item = state.workItems.find(
     (candidate) => candidate._id === workItemId,
   );
@@ -96,12 +127,15 @@ export function recordTrackerWrite(
   });
 }
 
+const ANOTHER_CHANGE_CAME_FIRST =
+  "another change to the item came first. Read the item again with get_work_item.";
+
 /**
  * Sends the source writes an agent's action left on `workItemIds` now, and
  * drops the action's undo, so neither its token, a toast nor Cmd+Z takes it
- * back. Says where they went, by the first item's tracker: failed when one
- * failed, held when one was held, written otherwise; nothing when no write
- * was left to send.
+ * back. Says where they went: written when the tracker took every one, held
+ * or failed when it took none, and partial when it took some, naming the
+ * items written, held and not written. Nothing when no write was left.
  */
 export async function writeToTrackerAtOnce(
   undoToken: string | null,
@@ -113,35 +147,91 @@ export async function writeToTrackerAtOnce(
   const results = await sendSourceWritesNow(workItemIds);
   const first = before.find((item) => item._id === workItemIds[0]);
   const tracker = first ? trackerNameOf(first) : "its tracker";
-  for (const [id, result] of results) {
+  const all = [...results].flatMap(([id, result]) => {
     const item = before.find((candidate) => candidate._id === id);
-    if (item && result.kind === "sent") {
+    return item && result.kind !== "none" ? [{ item, result }] : [];
+  });
+  for (const { item, result } of all) {
+    if (result.kind === "sent") {
       recordTrackerWrite(item, changesOf(item), client);
     }
   }
-  const all = [...results.values()].filter((result) => result.kind !== "none");
   if (all.length === 0) return undefined;
-  const failed = all.find(
-    (result): result is Extract<SourceWriteResult, { kind: "failed" }> =>
-      result.kind === "failed",
+  const written = all.filter(({ result }) => result.kind === "sent");
+  const held = all.filter(({ result }) => result.kind === "held");
+  const failed = all.flatMap(({ item, result }) =>
+    result.kind === "failed" ? [{ item, result }] : [],
   );
-  if (failed) {
+  const waiting = all.filter(
+    ({ result }) => result.kind === "deferred" || result.kind === "superseded",
+  );
+  const listed = (entries: readonly { item: LocalWorkItem }[]) =>
+    entries.map(({ item }) => ({
+      workItemId: item._id,
+      tracker: trackerNameOf(item),
+    }));
+  const lists =
+    all.length > 1
+      ? {
+          ...(written.length > 0 ? { written: listed(written) } : {}),
+          ...(held.length > 0 ? { held: listed(held) } : {}),
+          ...(failed.length + waiting.length > 0
+            ? { notWritten: listed([...failed, ...waiting]) }
+            : {}),
+        }
+      : {};
+  if (written.length === all.length) {
+    return { outcome: "written", message: `Written to ${tracker}.`, ...lists };
+  }
+  if (written.length === 0 && held.length === all.length) {
+    return { outcome: "held", message: heldMessage(first), ...lists };
+  }
+  if (written.length === 0 && failed.length === all.length) {
+    const { result } = failed[0]!;
     return {
       outcome: "failed",
-      message: `Not written to ${tracker}: ${failed.message} ${failed.recovered}`,
+      message: `Not written to ${tracker}: ${result.message} ${result.recovered}`,
+      ...lists,
     };
   }
-  if (all.some((result) => result.kind === "held")) {
-    return { outcome: "held", message: heldMessage(first) };
-  }
-  // A newer change to the item came first and kept it waiting.
-  if (all.some((result) => result.kind !== "sent")) {
+  if (written.length === 0 && waiting.length === all.length) {
     return {
       outcome: "failed",
-      message: `Not written to ${tracker} yet: another change to the item came first. Read the item again with get_work_item.`,
+      message: `Not written to ${tracker} yet: ${ANOTHER_CHANGE_CAME_FIRST}`,
+      ...lists,
     };
   }
-  return { outcome: "written", message: `Written to ${tracker}.` };
+  // Some items went one way and some another: each part says which.
+  const trackerOf = ({ item }: { item: LocalWorkItem }) => trackerNameOf(item);
+  const items = (entries: readonly { item: LocalWorkItem }[]) =>
+    titlesOf(entries.map(({ item }) => item));
+  const message = [
+    ...groupBy(written, trackerOf).map(
+      (group) => `Written to ${trackerOf(group[0]!)}: ${items(group)}.`,
+    ),
+    ...groupBy(
+      held,
+      ({ item }) => `${item.source} ${item.sourceConnectionId ?? ""}`,
+    ).map((group) => heldMessage(group[0]!.item, { titled: items(group) })),
+    ...failed.map(
+      ({ item, result }) =>
+        `Not written to ${trackerNameOf(item)} for "${item.title}": ${result.message} ${result.recovered}`,
+    ),
+    ...groupBy(waiting, trackerOf).map(
+      (group) =>
+        `Not written to ${trackerOf(group[0]!)} yet for ${items(group)}: ${ANOTHER_CHANGE_CAME_FIRST}`,
+    ),
+  ].join(" ");
+  return {
+    outcome:
+      written.length > 0
+        ? "partial"
+        : failed.length > 0 || waiting.length > 0
+          ? "failed"
+          : "held",
+    message,
+    ...lists,
+  };
 }
 
 /**

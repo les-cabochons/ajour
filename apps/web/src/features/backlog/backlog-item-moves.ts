@@ -138,6 +138,12 @@ export interface BacklogMoveChoices {
   includeSubitems: (workItem: LocalWorkItem) => Promise<boolean | null>;
   /** Picks the moved item's source state. "" writes nothing, null cancels. */
   chooseSourceState: (request: SourceStateRequest) => Promise<string | null>;
+  /**
+   * Runs after every answer and load, right before the move is saved, with
+   * the items it moves: the item and the subitems it carries. It may throw
+   * to stop the move, which then saves nothing.
+   */
+  beforeCommit?: (workItemIds: readonly string[]) => void;
 }
 
 const askUserForSourceState: BacklogMoveChoices["chooseSourceState"] = ({
@@ -398,6 +404,10 @@ async function planMove(
     )
       return cancelled;
   }
+  choices.beforeCommit?.([
+    workItem._id,
+    ...subitems.map((subitem) => subitem._id),
+  ]);
   // Save the editor's other fields only after every move prompt succeeds.
   // Undo keeps them, and takes back what their timelog set with the move.
   const undoToken = unit.enter(() =>

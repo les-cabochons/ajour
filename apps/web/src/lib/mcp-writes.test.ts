@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MCP_WRITE_MAX_AGE_MS,
   MCP_WRITES_PER_ITEM,
+  MCP_WRITES_STORAGE_KEY,
   mcpWritesOf,
   recordMcpWrite,
   type McpWrite,
@@ -28,7 +29,14 @@ const write = (itemId: string, at: number): McpWrite => ({
 });
 
 describe("Ajour's record of its MCP writes", () => {
-  beforeEach(installStorage);
+  beforeEach(() => {
+    installStorage();
+    // The clock starts at the first write's time, so nothing has aged yet.
+    vi.useFakeTimers({ now: 0 });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
   it("lists an item's writes newest first, and no other item's", () => {
     recordMcpWrite(write("a", 1_000));
@@ -59,5 +67,14 @@ describe("Ajour's record of its MCP writes", () => {
 
     expect(mcpWritesOf("a")).toEqual([]);
     expect(mcpWritesOf("b")).toHaveLength(1);
+  });
+
+  it("forgets writes past their age when read, with no newer write since", () => {
+    vi.setSystemTime(1_000);
+    recordMcpWrite(write("a", 1_000));
+    vi.setSystemTime(1_000 + MCP_WRITE_MAX_AGE_MS + 1);
+
+    expect(mcpWritesOf("a")).toEqual([]);
+    expect(window.localStorage.getItem(MCP_WRITES_STORAGE_KEY)).toBe("[]");
   });
 });

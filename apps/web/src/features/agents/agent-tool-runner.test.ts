@@ -2097,6 +2097,126 @@ describe("an agent's tracker writes (ADR 0034)", () => {
     ).toMatchObject({ priority: 3, status: "active" });
   });
 
+  /**
+   * Imports the synced item "Synced" (source id 101) with a synced subitem
+   * "Child" (source id 102), both at level High, and returns their ids.
+   */
+  function importSyncedItemWithSubitem(
+    localStore: Awaited<ReturnType<typeof setup>>["localStore"],
+  ) {
+    const candidate = (
+      id: string,
+      sourceId: string,
+      title: string,
+      parentSourceId?: string,
+    ) => ({
+      id,
+      source: "azure_devops",
+      connectionId: "ado-1",
+      connectionLabel: "Main connection",
+      tenantLabel: "Contoso",
+      sourceId,
+      externalId: sourceId,
+      ...(parentSourceId ? { parentSourceId } : {}),
+      sourceUrl: `https://dev.azure.com/contoso/project/_workitems/edit/${sourceId}`,
+      title,
+      projectName: "Mercury",
+      workItemType: "Task",
+      state: "Active",
+      priority: "high" as const,
+      depth: parentSourceId ? (1 as const) : (0 as const),
+      selectable: true,
+      selected: true,
+      childCount: parentSourceId ? 0 : 1,
+      pushedAt: 1,
+    });
+    localStore.importSyncedWorkItems([
+      candidate("connector-1", "101", "Synced"),
+      candidate("connector-2", "102", "Child", "101"),
+    ]);
+    canWriteToSource.mockReturnValue(true);
+    const idOf = (title: string) =>
+      localStore.snapshot().workItems.find((item) => item.title === title)!._id;
+    return { workItemId: idOf("Synced"), childId: idOf("Child") };
+  }
+
+  it.each(["item", "subitem"] as const)(
+    "refuses a move when the user changes the %s it moves while its source states load",
+    async (changed) => {
+      const { call, localStore } = await setup();
+      const { workItemId, childId } = importSyncedItemWithSubitem(localStore);
+      const changedId = changed === "item" ? workItemId : childId;
+      const done = mapClosedToDone(localStore);
+      listBacklogSettleStates.mockImplementationOnce(async () => {
+        // The user's level change, whose write waits for its Undo toast.
+        localStore.updateWorkItemWithUndo(
+          changedId,
+          { priority: 3 },
+          undefined,
+          { writesToSource: true },
+        );
+        return { states: [{ name: "Closed", category: "Done", done: true }] };
+      });
+
+      expect(
+        await call("move_work_item", {
+          workItemId,
+          workflowStateId: done._id,
+          includeSubitems: true,
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "The user's last change to this item is still in its Undo window, so Ajour can't write to Azure DevOps yet. Try again in a few seconds.",
+      });
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+      const after = localStore.snapshot().workItems;
+      expect(after.find((item) => item._id === workItemId)?.status).toBe(
+        "active",
+      );
+      // The user's write still waits for its Undo window.
+      expect(
+        after.find((item) => item._id === changedId)?.pendingSourceWrite,
+      ).toMatchObject({ priority: 3, readyAt: expect.any(Number) });
+    },
+  );
+
+  it("names the items written and the items held when a move writes some and holds others", async () => {
+    const { call, localStore } = await setup();
+    const { workItemId, childId } = importSyncedItemWithSubitem(localStore);
+    const done = mapClosedToDone(localStore);
+    // The user's level change to the subitem, held for Sync review.
+    localStore.updateWorkItemWithUndo(childId, { priority: 3 }, undefined, {
+      writesToSource: true,
+    });
+    localStore.holdSourceWrite(childId);
+
+    const result = await call("move_work_item", {
+      workItemId,
+      workflowStateId: done._id,
+      includeSubitems: true,
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        undoToken: null,
+        trackerWrite: {
+          outcome: "partial",
+          message:
+            'Written to Azure DevOps: "Synced". Held for Sync review: editing work items is off on the "Main connection" connection, so Azure DevOps is unchanged for "Child".',
+          written: [{ workItemId, tracker: "Azure DevOps" }],
+          held: [{ workItemId: childId, tracker: "Azure DevOps" }],
+        },
+      },
+    });
+    expect(writeBacklogSettle).toHaveBeenCalledExactlyOnceWith(
+      "azure_devops",
+      "ado-1",
+      expect.objectContaining({ sourceId: "101", state: "Closed" }),
+    );
+  });
+
   it("keeps the Undo of a move that changes only Ajour", async () => {
     const { call, localStore } = await setup();
     const workItemId = localStore.addWorkItem({ title: "Local" });

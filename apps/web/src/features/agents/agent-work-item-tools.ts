@@ -536,6 +536,10 @@ export async function runWorkItemWriteTool(
                 input.includeSubitems,
               ),
             chooseSourceState: chooseMoveSourceState(input.sourceState),
+            // Checked again once the states loaded: the user may have
+            // changed the item, or a subitem it carries, meanwhile.
+            beforeCommit: (workItemIds) =>
+              refuseWhileUserWriteWaits(item._id, ...workItemIds),
           }),
         );
       } catch (error) {

@@ -775,16 +775,31 @@ const readToolOutputSchemas = {
   get_last_saved_entry: z.object({ entry: agentTimeEntrySchema.nullable() }),
 } as const satisfies Record<ReadToolName, z.AnyZodObject>;
 
+/** One backlog item of a tracker write, and the tracker it was for. */
+const trackerWriteItemSchema = z.object({
+  workItemId: z.string(),
+  /** Such as "Azure DevOps". */
+  tracker: z.string(),
+});
+
 /**
  * Where an agent's tracker write went (ADR 0034). It goes at once, with no
  * Undo: written, held for Sync review because editing work items is off on
- * its connection (the tracker is unchanged), or failed. `message` says it as
- * a sentence, such as "Written to Azure DevOps.". Absent when the write
- * changed only Ajour.
+ * its connection (the tracker is unchanged), or failed. A write to several
+ * items, such as a move that carries subitems, is `partial` when the tracker
+ * took some of them and not others. `message` says it as a sentence, such as
+ * "Written to Azure DevOps.". Absent when the write changed only Ajour.
  */
 export const trackerWriteSchema = z.object({
-  outcome: z.enum(["written", "held", "failed"]),
+  outcome: z.enum(["written", "partial", "held", "failed"]),
   message: z.string(),
+  /**
+   * For a write to several items: those the tracker took, those held for
+   * Sync review, and those it didn't take, each with its tracker.
+   */
+  written: z.array(trackerWriteItemSchema).optional(),
+  held: z.array(trackerWriteItemSchema).optional(),
+  notWritten: z.array(trackerWriteItemSchema).optional(),
 });
 export type TrackerWrite = z.infer<typeof trackerWriteSchema>;
 

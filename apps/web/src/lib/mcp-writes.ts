@@ -58,12 +58,24 @@ const queue = createDeviceQueue(MCP_WRITES_STORAGE_KEY, (value) =>
   isMcpWrite(value) ? value : undefined,
 );
 
+/**
+ * The kept writes, without those past their age by the clock or by the
+ * newest write, which go from storage too: the record holds no write longer
+ * than its age, whether or not another write came since.
+ */
+function load(newest = Date.now()): McpWrite[] {
+  const oldest = Math.max(newest, Date.now()) - MCP_WRITE_MAX_AGE_MS;
+  const stored = queue.read();
+  const kept = stored.filter((entry) => entry.at >= oldest);
+  if (kept.length < stored.length) queue.write(kept);
+  return kept;
+}
+
 /** Keeps the write, and drops writes past their age or their item's count. */
 export function recordMcpWrite(write: McpWrite) {
-  const oldest = write.at - MCP_WRITE_MAX_AGE_MS;
-  const kept = [...queue.read(), write]
-    .filter((entry) => entry.at >= oldest)
-    .sort((left, right) => right.at - left.at);
+  const kept = [...load(write.at), write].sort(
+    (left, right) => right.at - left.at,
+  );
   const perItem = new Map<string, number>();
   queue.write(
     kept
@@ -78,8 +90,7 @@ export function recordMcpWrite(write: McpWrite) {
 
 /** The item's writes through Ajour's MCP server, newest first. */
 export function mcpWritesOf(itemId: string): McpWrite[] {
-  return queue
-    .read()
+  return load()
     .filter((entry) => entry.itemId === itemId)
     .sort((left, right) => right.at - left.at);
 }
