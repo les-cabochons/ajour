@@ -250,6 +250,23 @@ describe("moving within a priority level", () => {
     ).toEqual({ itemId: "high-2", edge: "after" });
   });
 
+  it("drags an item only toward a group it can drop on", () => {
+    // Grouped by spec: an item never moves to another spec.
+    const targets = [
+      { key: "lane/spec-a", itemIds: ["a", "a-sub"] },
+      { key: "lane/spec-b", itemIds: ["b"] },
+    ];
+    const isRoot = (id: string) => !id.endsWith("-sub");
+    const ownSpec = (itemId: string, key: string) =>
+      key === `lane/spec-${itemId[0]}`;
+    expect(canDragBacklogItem(targets, isRoot, "a-sub", "lane/spec-a")).toBe(
+      true,
+    );
+    expect(
+      canDragBacklogItem(targets, isRoot, "a-sub", "lane/spec-a", ownSpec),
+    ).toBe(false);
+  });
+
   it("drags an item only with another item of its level or another group", () => {
     expect(canDragBacklogItem([target], sameLevel, "high-1", "lane/todo")).toBe(
       true,

@@ -1,11 +1,24 @@
 import {
   processProfileSchema,
   type BacklogSpecTrees,
+  type PluginsOverview,
   type ProcessProfile,
   type SpecTreeRule,
   type ProcessWith,
   type ProcessWithChange,
 } from "@ajour/shared";
+import type {
+  ProcessProfileCopy,
+  ProcessSettings,
+} from "@/domain/backlog/process-settings";
+import {
+  getWorkItemHierarchy,
+  isSubitem,
+  type WorkItemHierarchy,
+} from "@/domain/backlog/work-item-hierarchy";
+import type { LocalWorkItem } from "@/domain/local-state";
+
+export type { ProcessProfileCopy, ProcessSettings };
 
 /**
  * The process profile module (ADR 0035, spec #1067). It is the one place
@@ -14,52 +27,16 @@ import {
  * tools all ask `readProcess`, and never apply a profile's rules
  * themselves.
  *
- * This first part answers which profiles are on where, the user's copies
- * of the plugin's profiles included (#1089). The later parts of
- * the spec (levels and specs, With, Needs you, Spec progress, blocking
- * order, With changes and create-as) extend the reading `readProcess`
- * returns.
+ * It answers which profiles are on where, the user's copies of the
+ * plugin's profiles included (#1089), and, from the stored items, which
+ * items are specs, backlog items and subitems and each item's spec at any
+ * depth (#1075). The later parts of the spec (With, Needs you, Spec
+ * progress, blocking order, With changes and create-as) extend the reading
+ * `readProcess` returns.
  */
-
-/**
- * The profiles a connection turns on, by id, in order: the first whose spec
- * rule matches an item makes it a spec. A source project can override the
- * list, the same scope as the workflow-state mappings; an empty override
- * turns every profile off there.
- */
-export interface ProcessSettings {
-  profileIds: string[];
-  /**
-   * Source project name → its own ordered list. A project can be named
-   * like an object's member (`constructor`, `__proto__`): read it with
-   * `projectOverride`, and build it with the functions here, which keep the
-   * record free of a prototype.
-   */
-  projects?: Record<string, string[]>;
-  /**
-   * The user's copies of the plugin's profiles, kept on this computer.
-   * The lists name a copy by its id, `copy:…`, which no plugin profile id
-   * can be.
-   */
-  copies?: ProcessProfileCopy[];
-}
 
 /** Starts every copy's id; a plugin's profile ids can't hold a colon. */
 export const COPY_ID_PREFIX = "copy:";
-
-/**
- * A copy of a plugin's profile (#1089): marked Customized, with Reset. It
- * keeps the plugin's version it started from, so Settings can say when
- * the plugin's version changes.
- */
-export interface ProcessProfileCopy {
-  /** The copied profile's id in the plugin. */
-  from: string;
-  /** The plugin's version when the user copied it, reset it or kept the copy. */
-  base: ProcessProfile;
-  /** The user's profile; its id is the copy's, `copy:…`. */
-  profile: ProcessProfile;
-}
 
 export function isCopyId(profileId: string) {
   return profileId.startsWith(COPY_ID_PREFIX);
@@ -96,21 +73,98 @@ export interface ProcessItemRef {
   sourceProjectName?: string;
 }
 
+/** A spec and the profile that reads it. */
+export interface ProcessSpec {
+  spec: LocalWorkItem;
+  /** The first profile on the spec's list whose spec rule matches it. */
+  profile: ProcessProfile;
+  /** The profile's name for the spec in the list, such as "Map". */
+  label?: string;
+}
+
+/** Spec → Backlog item → Subitem. The UI never says ticket or task. */
+export type ProcessLevel = "spec" | "item" | "subitem";
+
 export interface ProcessReading {
   /** Whether the connection turns any profile on, for any source project. */
   isOn(connectionId: string): boolean;
   /** The profiles on for an item's source project, in the user's order. */
   profilesFor(ref: ProcessItemRef): readonly ProcessProfile[];
+  /**
+   * The item's spec: itself when it is one, else its nearest ancestor that
+   * is one. Undefined for an item outside every spec, and for every item
+   * while no profile is on.
+   */
+  specOf(item: LocalWorkItem): ProcessSpec | undefined;
+  /** Where the item sits in its spec's tree; undefined outside every spec. */
+  levelOf(item: LocalWorkItem): ProcessLevel | undefined;
+  /**
+   * How far below its spec the item sits, through its parent links: 0 for
+   * the spec, 1 for its children. Undefined outside every spec.
+   */
+  depthOf(item: LocalWorkItem): number | undefined;
 }
 
 const NONE: readonly ProcessProfile[] = [];
+const NO_ITEMS: readonly LocalWorkItem[] = [];
 
 function copiesOf(settings: ProcessSettings | undefined) {
   return (settings?.copies ?? []).map((copy) => copy.profile);
 }
 
+/**
+ * Whether a profile's spec rule matches an item: its source type, one of
+ * its labels, or the top of a tree with children in Backlog. An item with a
+ * parent link is never the top, even when its parent isn't in Backlog.
+ */
+function matchesSpecRule(
+  profile: ProcessProfile,
+  item: LocalWorkItem,
+  hierarchy: WorkItemHierarchy,
+) {
+  const { itemTypes, labels, treeTop } = profile.spec;
+  if (itemTypes) {
+    return (
+      item.sourceWorkItemType !== undefined &&
+      itemTypes.includes(item.sourceWorkItemType)
+    );
+  }
+  if (labels) {
+    return (item.labels ?? []).some((label) => labels.includes(label.name));
+  }
+  return (
+    treeTop === true &&
+    !isSubitem(item) &&
+    hierarchy.subitemsOf(item).length > 0
+  );
+}
+
+/**
+ * A level by depth below the spec: its children are items, deeper ones
+ * subitems. A level that lists types and leaves out the item's hands it to
+ * the other level when that one lists it.
+ */
+function levelAtDepth(
+  profile: ProcessProfile,
+  item: LocalWorkItem,
+  depth: number,
+): ProcessLevel {
+  const { itemTypes, subitemTypes } = profile.levels ?? {};
+  const type = item.sourceWorkItemType;
+  const lists = (types: readonly string[] | undefined) =>
+    type !== undefined && types !== undefined && types.includes(type);
+  const leavesOut = (types: readonly string[] | undefined) =>
+    types !== undefined && (type === undefined || !types.includes(type));
+  if (depth === 1) {
+    return leavesOut(itemTypes) && lists(subitemTypes) ? "subitem" : "item";
+  }
+  return leavesOut(subitemTypes) && lists(itemTypes) ? "item" : "subitem";
+}
+
 export function readProcess(input: {
   connections: readonly ProcessConnection[];
+  /** The stored backlog items specs and levels are read from. */
+  items?: readonly LocalWorkItem[];
 }): ProcessReading {
   const connections = new Map(
     input.connections.map((connection) => [
@@ -150,7 +204,88 @@ export function readProcess(input: {
     return profiles;
   }
 
+  const items = input.items ?? NO_ITEMS;
+  const anyOn = input.connections.some((connection) => connection.settings);
+  let hierarchy: WorkItemHierarchy | undefined;
+  const hierarchyOf = () => (hierarchy ??= getWorkItemHierarchy(items));
+  /** The spec an item is by its own profiles, or null when it is none. */
+  const ownSpecs = new Map<LocalWorkItem, ProcessSpec | null>();
+  function ownSpec(item: LocalWorkItem) {
+    const cached = ownSpecs.get(item);
+    if (cached !== undefined) return cached;
+    const profile = profilesFor(item).find((entry) =>
+      matchesSpecRule(entry, item, hierarchyOf()),
+    );
+    const spec: ProcessSpec | null = profile
+      ? {
+          spec: item,
+          profile,
+          ...(profile.spec.showAs ? { label: profile.spec.showAs } : {}),
+        }
+      : null;
+    ownSpecs.set(item, spec);
+    return spec;
+  }
+  type Place = { spec: ProcessSpec; depth: number } | null;
+  const places = new Map<LocalWorkItem, Place>();
+  /**
+   * The item's spec and depth, from its nearest parent already read: one
+   * walk up to a known item, a spec or the top, then each item on the way
+   * takes its parent's place one deeper. Every item is read once, so a deep
+   * tree costs a walk per item, not one per item and ancestor. Manual
+   * subitems read their parents' spec too. A cycle in the parent links
+   * holds no spec.
+   */
+  function placeOf(item: LocalWorkItem): Place {
+    const cached = places.get(item);
+    if (cached !== undefined) return cached;
+    if (!anyOn) {
+      places.set(item, null);
+      return null;
+    }
+    const walked: LocalWorkItem[] = [];
+    const onWalk = new Set<LocalWorkItem>();
+    let above: Place = null;
+    for (
+      let at: LocalWorkItem | undefined = item;
+      at && !onWalk.has(at);
+      at = hierarchyOf().parentOf(at)
+    ) {
+      const known = places.get(at);
+      if (known !== undefined) {
+        above = known;
+        break;
+      }
+      const own = ownSpec(at);
+      if (own) {
+        above = { spec: own, depth: 0 };
+        places.set(at, above);
+        break;
+      }
+      walked.push(at);
+      onWalk.add(at);
+    }
+    for (let index = walked.length - 1; index >= 0; index -= 1) {
+      above = above && { spec: above.spec, depth: above.depth + 1 };
+      places.set(walked[index]!, above);
+    }
+    return places.get(item)!;
+  }
+
   return {
+    specOf(item) {
+      return placeOf(item)?.spec;
+    },
+    levelOf(item) {
+      const place = placeOf(item);
+      if (!place) return undefined;
+      return place.depth === 0
+        ? "spec"
+        : levelAtDepth(place.spec.profile, item, place.depth);
+    },
+    depthOf(item) {
+      return placeOf(item)?.depth;
+    },
     isOn(connectionId) {
       const connection = connections.get(connectionId);
       if (!connection?.settings) return false;
@@ -212,6 +347,52 @@ export function specTreeScopeOf(
         }
       : {}),
   };
+}
+
+/** A connection whose plugin ships process profiles, for a link to its Process section. */
+export interface ProcessOffer {
+  pluginId: string;
+  connectionId: string;
+  connectionLabel: string;
+}
+
+/**
+ * What the reading needs from the plugins overview and the stored settings:
+ * each connection's shipped profiles and its settings. A connection with
+ * settings the overview doesn't list (it isn't loaded yet) still reads its
+ * copies. Also the connections whose plugin ships any profile.
+ */
+export function processConnectionsOf(
+  overview: Pick<PluginsOverview, "connectionGroups"> | null | undefined,
+  settings: Readonly<Record<string, ProcessSettings>> | undefined,
+): { connections: ProcessConnection[]; offers: ProcessOffer[] } {
+  const connections: ProcessConnection[] = [];
+  const offers: ProcessOffer[] = [];
+  const listed = new Set<string>();
+  for (const group of overview?.connectionGroups ?? []) {
+    const available = group.plugin.capabilities.connector?.processProfiles;
+    if (!available?.length) continue;
+    for (const connection of group.connections) {
+      listed.add(connection.id);
+      offers.push({
+        pluginId: group.plugin.id,
+        connectionId: connection.id,
+        connectionLabel: connection.label,
+      });
+      const own = settings?.[connection.id];
+      connections.push({
+        connectionId: connection.id,
+        available,
+        ...(own ? { settings: own } : {}),
+      });
+    }
+  }
+  for (const [connectionId, own] of Object.entries(settings ?? {})) {
+    if (!listed.has(connectionId)) {
+      connections.push({ connectionId, available: [], settings: own });
+    }
+  }
+  return { connections, offers };
 }
 
 /**

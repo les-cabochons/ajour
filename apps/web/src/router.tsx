@@ -10,6 +10,7 @@ import {
 import { parseSyncReviewSearch } from "@/features/backlog/sync-conflicts";
 import { RouteErrorPage } from "@/features/feedback/route-error-page";
 import {
+  connectionSectionOf,
   parsePluginDetailSearch,
   replaceTargetOf,
 } from "@/features/settings/plugin-detail-search";
@@ -344,6 +345,7 @@ const settingsPluginDetailRoute = createRoute({
         <SettingsPluginsPage
           pluginId={pluginId}
           replace={replaceTargetOf(search)}
+          openSection={connectionSectionOf(search)}
         />
       </RouteSuspense>
     );

@@ -789,7 +789,7 @@ Settings > Workflow lists, for each connection and source project, its source st
 The Display popover holds:
 
 - Layout: List or Board.
-- Grouping: workflow state (the default), priority, project, or none. None is list-only.
+- Grouping: workflow state (the default), priority, project, spec, or none. Spec and None are list-only; the board groups by state instead.
 - Swimlanes, on the board only: None (the default) or Project. One collapsible swimlane per project, with "No project" last. Hidden when grouping is Project.
 - Ordering: Custom (the default), Priority, Created, Remaining estimate or Title.
 - Done items: Past week (the default), All or None. It sets what the Done shelf holds, or the done columns on the board grouped by state; None hides them.
@@ -797,6 +797,26 @@ The Display popover holds:
 - Display properties: ID, priority, project, estimate and source state.
 
 The layout, grouping, swimlanes, done window, toggles and properties are saved per device. The ordering stays in local state, because the sidebar shares it.
+
+### Folding groups
+
+- Every list group header leads with a chevron that folds the group to its header and unfolds it. Alt+click folds or unfolds every group of the list at once, for an overview. Folding hides the group's rows from the selection and keyboard moves. It lasts until the page closes. Board columns don't fold: on the board, a group folded in the list shows and selects as any other.
+
+### Group: Spec
+
+Group: Spec (#1075) reads specs from the process profiles turned on in each connection's Process section (ADR 0035). The process profile module decides which items are specs, backlog items and subitems:
+
+- **A spec** is an item that matches the spec rule of the first profile on its source project's list (or its connection's): its source type, one of its labels, or the top of a tree with children. The top of a tree has no parent link and at least one child in Backlog; an item whose parent stays in the tracker is never the top.
+- **Its items** are its children. Subitems are their children and anything deeper. A profile that narrows a level to some types hands a child to the other level when only that level names its type.
+- **An item's spec** is its nearest ancestor that is a spec, at any depth. A spec inside another spec heads its own group. A subitem added in Ajour under a synced item belongs to that item's spec.
+
+The list shows:
+
+- **One group per spec, headed by the spec.** The header shows the chevron (its tooltip says Collapse or Expand and the group's name), the spec's title (a link to its item page), the profile's label such as Map for a Wayfinder map, the spec's source state as "Active in Azure DevOps", and the count of its rows. The spec itself is not one of the rows. A spec header has no "+".
+- **The spec's items under it, each with its subitems below it at any depth, indented by their depth in the tree, up to 8 levels.** A level is 20px (16px in the narrow view) while the list has room for eight of them beside the row's columns; in a narrower list, such as beside the sidebar and the peek at 1024px, the levels share what is left, down to 4px each, so no row runs past the list's edge. Siblings follow the page's ordering. A subitem whose parent is hidden by a filter takes the place of its first shown subitem, and indents only under the rows shown above it, so it never reads as the subitem of another row. An item moves among its spec's items with its subitems: the drop line shows past the last subitem of the item it lands after, and the other specs' groups don't take the drag. A spec shown with none of its items shown keeps its header. Blocking order, Spec progress, With and "n need you" come with later tickets.
+- **Groups in the order of their first row, or of the spec itself.** Items outside every spec come last under **No spec**, as No project does, so nothing disappears.
+- **A drag never moves an item to another spec.** Within a spec's group, the custom order moves the spec's own items among themselves, each with its subitems; under No spec it moves top-level items.
+- **With no profile on for any connection,** the list starts, even when it shows no item, with "Turn on a process for this connection" and a link per connection whose plugin ships profiles, "Process for <connection>". The link opens Settings at that plugin's page with the connection's form open, its Process section scrolled into view and its heading focused. Every item then shows under No spec. With no connection that ships a profile, the line says "None of your connections ships a process profile yet."
 
 ### Search and filters
 
@@ -1941,6 +1961,7 @@ Decided in [What a process profile declares](https://github.com/les-cabochons/aj
 - **A profile can be copied and edited** ([#1089](https://github.com/les-cabochons/ajour/issues/1089)). Each row of the connection's list ends with an actions menu ("Actions for <name>"). On a plugin's profile it offers Copy and edit: the copy takes the profile's place wherever it is on, in the connection's list and each override, the plugin's profile stays listed after it, off there, and the editor opens. The copy is listed right after the plugin's profile, with the "Customized" chip, and its checkbox is named "<name>, customized". Its menu offers Edit, Reset (while the plugin still ships the profile) and Delete copy. Delete copy puts the plugin's profile back wherever the copy was on, unless it is on there already or the plugin no longer ships it. A profile can be copied more than once.
 - **The editor** is a dialog, "Edit <name>", with Name, Description and Rules: everything else in the profile, as JSON in the manifest's shape. Save refuses an edit a plugin couldn't ship and changes nothing. Each problem shows under its field: a rule's names where it is (such as "spec.labels: …"), an empty name says "Give the profile a name.", and JSON that doesn't parse says so. Cancel keeps the copy as it was.
 - **Profiles not copied follow the plugin:** a plugin update changes how they read at once. A copy stays as the user left it. When the plugin changes a profile the user copied, the copy's row says "The plugin's version changed." with Compare and Reset. Compare opens "<name> changed in the plugin", the lines the plugin added (+) and removed (-) since the copy was made, reset or kept, each with three unchanged lines around it and longer runs folded as "⋯ N unchanged lines", with Keep my copy, which stops the notice until the plugin changes it again, and Reset to the plugin's version. Reset makes the copy the plugin's version again, name included, and leaves it on where it was. The connection's row in Settings says it too, under the connection's name: "The plugin changed <name>, which you copied. Edit the connection to compare." (or "The plugin changed N profiles you copied. …"). When the plugin no longer ships a profile the user copied, the copy keeps reading and says "The plugin no longer ships this profile.", without Reset.
+- **Backlog's Group: Spec links here.** Its "Process for <connection>" link opens the plugin's page with `connection` and `section=process` in its address: the connection's form opens, the Process section scrolls into view and its heading takes focus.
 - **The form saves the Process section with the rest.** Update connection keeps it on this computer, copies included; a change to the Process section alone saves without asking the plugin to check the connection. Cancel drops it. Removing the connection forgets its process.
 
 ## Consistency

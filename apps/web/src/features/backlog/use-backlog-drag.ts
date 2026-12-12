@@ -37,22 +37,27 @@ function isInLane(target: BacklogDropTarget, originKey: string) {
  */
 export type BacklogReorderPeer = (itemId: string, draggedId: string) => boolean;
 
-/** A drag needs either another destination in its lane or a peer to move among. */
+/**
+ * A drag needs either another destination in its lane or a peer to move
+ * among. A target `accepts` refuses is no destination.
+ */
 export function canDragBacklogItem(
   targets: readonly BacklogDropTarget[],
   canReorder: BacklogReorderPeer,
   itemId: string,
   originKey: string,
+  accepts: (itemId: string, targetKey: string) => boolean = () => true,
 ) {
   return targets.some(
     (target) =>
       isInLane(target, originKey) &&
-      (target.key !== originKey ||
-        (canReorder(itemId, itemId) &&
+      (target.key !== originKey
+        ? accepts(itemId, target.key)
+        : canReorder(itemId, itemId) &&
           target.itemIds.includes(itemId) &&
           target.itemIds.some(
             (peerId) => peerId !== itemId && canReorder(peerId, itemId),
-          ))),
+          )),
   );
 }
 
@@ -372,6 +377,7 @@ export function useBacklogDrag({
         live.current.canReorder,
         itemId,
         originKey,
+        live.current.accepts,
       ) ||
       event.button !== 0 ||
       // Ctrl or Cmd click opens the item's source instead.
@@ -479,7 +485,8 @@ export function useBacklogDrag({
     groupRefs,
     pointerDown,
     canDrag: (itemId: string, originKey: string) =>
-      !disabled && canDragBacklogItem(targets, canReorder, itemId, originKey),
+      !disabled &&
+      canDragBacklogItem(targets, canReorder, itemId, originKey, accepts),
     clickAllowed: () => performance.now() > suppress.current,
   };
 }

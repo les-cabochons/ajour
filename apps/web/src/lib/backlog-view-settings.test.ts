@@ -39,3 +39,8 @@ it.each(["settledShelfOpen", "doneShelfOpen"] as const)(
     ).toBe(true);
   },
 );
+it("keeps Group: Spec", () => {
+  expect(
+    parseBacklogViewPreferences(JSON.stringify({ grouping: "spec" })).grouping,
+  ).toBe("spec");
+});
