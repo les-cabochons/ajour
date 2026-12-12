@@ -2,7 +2,7 @@
   "id": "azure_devops",
   "name": "Azure DevOps",
   "description": "Sync Azure DevOps work items into Ajour's local backlog and update estimates from Ajour, and bring in your pull requests.",
-  "version": "2.19.0",
+  "version": "2.20.0",
   "pluginApiVersion": 4,
   "capabilities": ["connector", "codeHost"],
   "features": ["work-item-sync", "estimate-update", "pull-requests"],
@@ -17,7 +17,7 @@
   },
   "website": "https://github.com/les-cabochons/ajour-plugins/tree/main/plugins/azure-devops#readme",
   "status": "available",
-  "commit": "fc165d8e203c26510177f8d08668d235207774c6",
+  "commit": "7297ebd294690f114d5b655483c287c4ddf08cda",
   "path": "plugins/azure-devops",
   "files": [
     {
@@ -27,23 +27,23 @@
     },
     {
       "path": "package.json",
-      "sha256": "7b77c58cf9d884d26fa0f716d5a290642f749d4bd055a94e68a9c30622338a77",
+      "sha256": "9ca796405bb6d1248808fe4fb2a193184de096b54f616b25e5c225919d0f4041",
       "size": 1249
     },
     {
       "path": "plugin.json",
-      "sha256": "7d55647e31eeab1c1c67bbcef1ccfaafbdecb95ec65836ecfb2921edb83cb827",
+      "sha256": "45aedf4131a24a8a5b46fa83e6645907be13e9a42dfc96a208befe29f4109309",
       "size": 28636
     },
     {
       "path": "src/azure-devops.ts",
-      "sha256": "a1631709cd76767a72f79c65c58bbcf47ce17666c42dd1dd16553ced36afc557",
-      "size": 53947
+      "sha256": "c4ac7c8ae988bf84ac16b4a8f3fcea868d0a51b73778d24e4e9c74cb8f791242",
+      "size": 53618
     },
     {
       "path": "src/comments.ts",
-      "sha256": "989842e31da0aaf1e5a92b71fa878bbdc0bb1af371ff5be14155b9a9ba1a5438",
-      "size": 32556
+      "sha256": "818ff901f73c2d0f95848816329b2d00ad607875193b0ef420eb1cf4e0ecd42d",
+      "size": 32735
     },
     {
       "path": "src/contract.ts",
@@ -107,8 +107,8 @@
     },
     {
       "path": "src/plugin.ts",
-      "sha256": "618531c50ba08a240e0079110a34cd8c518e6c87f93455e1e86014f6f3deaf0c",
-      "size": 18650
+      "sha256": "bd14fbc6d1fac0c560ee9dbdeef5a25f055476648a83c1b87afa967873a527f0",
+      "size": 18696
     },
     {
       "path": "src/priority-levels.ts",

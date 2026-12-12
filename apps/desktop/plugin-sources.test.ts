@@ -18,7 +18,7 @@ import gitHubLabelsManifest from "./fixtures/ajour-plugins-github-labels-plugin.
 import azureDevOpsLabelsEntry from "./fixtures/ajour-plugins-azure-devops-labels-entry.json";
 import azureDevOpsLabelsManifest from "./fixtures/ajour-plugins-azure-devops-labels-plugin.json";
 // The GitHub and Azure DevOps entries built from ajour-plugins commit
-// fc165d8 (GitHub 0.21.0, Azure DevOps 2.19.0, changed since, ajour#1073) by
+// 7297ebd (GitHub 0.23.0, Azure DevOps 2.20.0, changed since, ajour#1073) by
 // its own `buildSource`, and that commit's plugin.json files.
 import gitHubChangedSinceEntry from "./fixtures/ajour-plugins-github-changed-since-entry.json";
 import gitHubChangedSinceManifest from "./fixtures/ajour-plugins-github-changed-since-plugin.json";
@@ -282,8 +282,8 @@ describe("ajour.json", () => {
       );
       expect(parsed.skippedPluginIds).toEqual([]);
       expect(parsed.plugins).toEqual([
-        expect.objectContaining({ id: "github", version: "0.21.0" }),
-        expect.objectContaining({ id: "azure_devops", version: "2.19.0" }),
+        expect.objectContaining({ id: "github", version: "0.23.0" }),
+        expect.objectContaining({ id: "azure_devops", version: "2.20.0" }),
       ]);
     }
   });

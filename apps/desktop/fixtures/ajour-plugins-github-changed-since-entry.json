@@ -2,7 +2,7 @@
   "id": "github",
   "name": "GitHub",
   "description": "Bring your GitHub issues into Ajour's backlog, and the pull requests you wrote or were asked to review.",
-  "version": "0.21.0",
+  "version": "0.23.0",
   "pluginApiVersion": 4,
   "capabilities": ["connector", "codeHost"],
   "features": ["work-item-sync", "pull-requests", "process-profiles"],
@@ -17,7 +17,7 @@
   },
   "website": "https://github.com/les-cabochons/ajour-plugins/tree/main/plugins/github#readme",
   "status": "available",
-  "commit": "fc165d8e203c26510177f8d08668d235207774c6",
+  "commit": "7297ebd294690f114d5b655483c287c4ddf08cda",
   "path": "plugins/github",
   "files": [
     {
@@ -27,13 +27,18 @@
     },
     {
       "path": "package.json",
-      "sha256": "83709805522319f1473d9ef6d527a56ffb81f58a42e6bf4869501eb1ce3035b3",
+      "sha256": "8a88745c20cf70925c3f75c28e784b6e382e47d93486a1d9fbbe9ed2f18ae694",
       "size": 1205
     },
     {
       "path": "plugin.json",
-      "sha256": "c26c7794ad35299310d92cb95eb8d1429f7d18e008c4e9f8fc17e500215e17c8",
-      "size": 11064
+      "sha256": "e3409e924ac702adac00ec18a931c43aaa43323614d8c63a68713a74b0431cc0",
+      "size": 11118
+    },
+    {
+      "path": "src/comments.ts",
+      "sha256": "d934387425b23a10fdfe97b7628edb807afad0f258362524344e52bf8772d342",
+      "size": 7596
     },
     {
       "path": "src/config.ts",
@@ -42,8 +47,8 @@
     },
     {
       "path": "src/contract.ts",
-      "sha256": "8b83fb529cc894f1539cab0cb6fe6f7822b3d218e9876f892f751b973c2f8bab",
-      "size": 17815
+      "sha256": "ae295930e58d355b334a3829e997b09bf400b26dfd56c725f5f64375ffbda72a",
+      "size": 19908
     },
     {
       "path": "src/description-source.ts",
@@ -57,18 +62,18 @@
     },
     {
       "path": "src/github.ts",
-      "sha256": "a66f7d56976b27cf7f872fc2c204f595f029a0b6b4bf15b2c4bda23b9e17de5e",
-      "size": 32060
+      "sha256": "806eb08f8af9ad3331a191a914a4823dd1ad59e4a8650868fa9b9e6f684e3295",
+      "size": 32115
     },
     {
       "path": "src/issues.ts",
-      "sha256": "fb7e5b406c785adc75bcff9f123af729282094285c355a1a466d353bebab8cf7",
-      "size": 13508
+      "sha256": "314d6dc2c8c6ebc29b07ee8fee426616a7719baa894fed1afafb68f2a74534c9",
+      "size": 22727
     },
     {
       "path": "src/plugin.ts",
-      "sha256": "29875d0156638c409620ceff098a3729980dbbdcebd54f72c3888a7aa354e054",
-      "size": 7953
+      "sha256": "37d2129ad55de4f12e4e293c99643045ade7ce4e4c78ae2a28283dca395ce83b",
+      "size": 8495
     },
     {
       "path": "src/pull-request-author.ts",
