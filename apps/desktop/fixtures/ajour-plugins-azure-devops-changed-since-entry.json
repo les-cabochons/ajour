@@ -2,7 +2,7 @@
   "id": "azure_devops",
   "name": "Azure DevOps",
   "description": "Sync Azure DevOps work items into Ajour's local backlog and update estimates from Ajour, and bring in your pull requests.",
-  "version": "2.20.0",
+  "version": "2.24.0",
   "pluginApiVersion": 4,
   "capabilities": ["connector", "codeHost"],
   "features": ["work-item-sync", "estimate-update", "pull-requests"],
@@ -17,7 +17,7 @@
   },
   "website": "https://github.com/les-cabochons/ajour-plugins/tree/main/plugins/azure-devops#readme",
   "status": "available",
-  "commit": "3c8f797538097723e4bcd6147f57b7c822cf4cba",
+  "commit": "6001c2ef097902c62e3301134b733b1d40c9e8a8",
   "path": "plugins/azure-devops",
   "files": [
     {
@@ -27,28 +27,33 @@
     },
     {
       "path": "package.json",
-      "sha256": "9ca796405bb6d1248808fe4fb2a193184de096b54f616b25e5c225919d0f4041",
+      "sha256": "d8bc0bfb85d27053aacb18d36691d51bf8caa3be82e49905241f4fbcd6b42bd9",
       "size": 1249
     },
     {
       "path": "plugin.json",
-      "sha256": "45aedf4131a24a8a5b46fa83e6645907be13e9a42dfc96a208befe29f4109309",
-      "size": 28636
+      "sha256": "2d40ba6f7b60c85759d58aa3cadc4a555fc4893890115ebc593a4d0ca3023f01",
+      "size": 29072
+    },
+    {
+      "path": "src/activity.ts",
+      "sha256": "23db3a52f6455138988a8b27324d7c4ef1967fd6aa135d7ef2c5fdd19ac123f1",
+      "size": 7484
     },
     {
       "path": "src/azure-devops.ts",
-      "sha256": "987b5b4714da1d81c912c3d2fe4687ecaf2ffff8153f5faffe682d41f2a2b843",
-      "size": 54353
+      "sha256": "0ff25a5c80fcdd21883cfaa5a1fe12849ef8dc7e0fc0000acaed0e1d60bc93ce",
+      "size": 63384
     },
     {
       "path": "src/comments.ts",
-      "sha256": "818ff901f73c2d0f95848816329b2d00ad607875193b0ef420eb1cf4e0ecd42d",
-      "size": 32735
+      "sha256": "1e4c104aaa8d93238b61d43dd76d2066affd0f8eb1dc8ff7be4fd1844c9b7caa",
+      "size": 32756
     },
     {
       "path": "src/contract.ts",
-      "sha256": "1e8a2ad9d7d0a0903840a35ef554400e85f11c8a600275261dc5dd3db3ae555d",
-      "size": 22517
+      "sha256": "a2adf1662f27628fec5c53246d0f533c8977da25684fc8a155791956e4787415",
+      "size": 24455
     },
     {
       "path": "src/description-patch.ts",
@@ -76,6 +81,11 @@
       "size": 2098
     },
     {
+      "path": "src/hidden-types.ts",
+      "sha256": "f9037ff84638a00059800f1adc12d8709f493e279cbe716a765c1aae8e5bc0da",
+      "size": 1823
+    },
+    {
       "path": "src/html-entities.ts",
       "sha256": "82d6c8f2d645e34a0d936740e2b4b31e1c4cb661a162df2bcb8b11c5144d82e8",
       "size": 3050
@@ -87,8 +97,8 @@
     },
     {
       "path": "src/item-types.ts",
-      "sha256": "1f948a8ddca9dfbe239797556bd9e75d8c4014c06f622ea2210d300083f1fba5",
-      "size": 8565
+      "sha256": "66b8704191c49cee488fea2d60e9e0b74e2d5ec91f4410c9beddb59f21ed4faf",
+      "size": 8308
     },
     {
       "path": "src/markdown-code.ts",
@@ -107,8 +117,8 @@
     },
     {
       "path": "src/plugin.ts",
-      "sha256": "23088790c17bf5680ad14a84882ba295ee4417345b376012c7a5d1510c58807d",
-      "size": 18812
+      "sha256": "74af20be82cefc61dfb56c14c5c1ce8d3566c0b09dbcff2d0ab42aa5752b6e7c",
+      "size": 19351
     },
     {
       "path": "src/priority-levels.ts",
@@ -152,8 +162,8 @@
     },
     {
       "path": "src/settle.ts",
-      "sha256": "ac3a2c847cf83365786b282783aaeca4e9fd6ea54e52cee6eb1dfc9368ca8ca7",
-      "size": 4853
+      "sha256": "51d053e6a6bb31915211ec11a180b61ad24d939b693a646e35f45454a5978d5e",
+      "size": 5003
     },
     {
       "path": "src/state-categories.ts",
