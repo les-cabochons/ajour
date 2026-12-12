@@ -22,11 +22,21 @@ export type AgentCliId = z.infer<typeof agentCliIdSchema>;
 export const agentBrowserModeSchema = z.enum(["ajour-chrome", "my-chrome"]);
 export type AgentBrowserMode = z.infer<typeof agentBrowserModeSchema>;
 
+/**
+ * What a chat's agent may do with Ajour's own tools (#1039): read only,
+ * ask the user before each write or task start, or act at once with
+ * receipts and Undo. Outside clients keep their own permission modes.
+ */
+export const chatPermissionSchema = z.enum(["read", "ask", "full"]);
+export type ChatPermission = z.infer<typeof chatPermissionSchema>;
+
 export const agentRunnerSettingsSchema = z.object({
   cli: agentCliIdSchema.nullable(),
   browserMode: agentBrowserModeSchema,
   /** Empty means the CLI's default model. */
   model: z.string().trim().max(120),
+  /** The permission mode a new chat starts in (#1039). */
+  permission: chatPermissionSchema.default("full"),
 });
 export type AgentRunnerSettings = z.infer<typeof agentRunnerSettingsSchema>;
 
@@ -103,6 +113,11 @@ export const agentRunSchema = z.object({
    * a click or from one of Ajour's own chats.
    */
   startedBy: z.object({ clientId: z.string(), name: z.string() }).optional(),
+  /**
+   * Its task chat's permission mode (#1039): the asking chat's when a chat
+   * started it, the default in Settings › Agents otherwise.
+   */
+  permission: chatPermissionSchema.optional(),
 });
 export type AgentRun = z.infer<typeof agentRunSchema>;
 
@@ -289,6 +304,8 @@ export const timesheetChatRequestSchema = z.object({
    * starts over and the turn says so. Absent from an older window.
    */
   continues: z.boolean().optional(),
+  /** The chat's permission mode; Full access from an older window. */
+  permission: chatPermissionSchema.optional(),
   /** Images sent with the message. Absent from an older window. */
   images: z
     .array(timesheetChatImageSchema)

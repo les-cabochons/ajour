@@ -3277,6 +3277,105 @@ describe("a plugin's task a chat starts (#1038)", () => {
   );
 });
 
+describe("a chat's permission mode (#1039)", () => {
+  const call = (name: string, args: Record<string, unknown> = {}) => ({
+    mcp: { method: "tools/call", params: { name, arguments: args } },
+  });
+  const READ_ONLY =
+    "This chat is read only. Switch it to Ask or Full access in the composer to make changes.";
+
+  it(
+    "refuses a Read only chat's writes and task starts with why, before the window sees them, and still reads",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(() => [
+        { readTurn: true },
+        call("list_projects"),
+        call("stop_timer"),
+        call("create_scheduled_task", {
+          name: "Daily commits",
+          prompt: "Turn today's commits into entries.",
+          time: "18:00",
+        }),
+        call("start_agent_task", {
+          pluginId: "ajp-workday-agent",
+          taskId: "enter-week",
+        }),
+        { result: true },
+        { readTurn: true },
+      ]);
+      api.answerToolCalls(() => ({ projects: [] }));
+
+      const turn = (
+        await api.chat("chat-1", {
+          message: "Stop my timer",
+          permission: "read",
+        })
+      ).body;
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === turn.id && event.outcome === "done",
+      );
+
+      const replies = (await api.mcpReplies()).map(
+        (reply) => reply.reply.result,
+      );
+      expect(replies[0].isError).toBeUndefined();
+      for (const refused of replies.slice(1)) {
+        expect(refused.isError).toBe(true);
+        expect(refused.content[0].text).toBe(READ_ONLY);
+      }
+      expect(api.toolCalls().map((toolCall) => toolCall.tool)).toEqual([
+        "list_projects",
+      ]);
+      expect(await api.currentRun()).toBeNull();
+      expect(
+        (await apiRequest(api.baseUrl, "/api/scheduled-tasks")).body,
+      ).toEqual([]);
+      expect(
+        named(api.events, "agent_tool.call")
+          .filter((event) => event.outcome === "refused")
+          .map((event) => event.outcome_reason),
+      ).toEqual(["chat_read_only", "chat_read_only", "chat_read_only"]);
+    },
+  );
+
+  it(
+    "keeps the default in Settings › Agents, Full access at first, and starts a clicked task in it",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(() => [
+        { readTurn: true },
+        call("stop_timer"),
+        { result: true },
+        { readTurn: true },
+      ]);
+      expect(
+        (await apiRequest(api.baseUrl, "/api/agents")).body.settings.permission,
+      ).toBe("full");
+      expect(
+        (
+          await apiRequest(api.baseUrl, "/api/agents/settings", {
+            permission: "read",
+          })
+        ).body.settings.permission,
+      ).toBe("read");
+      await apiRequest(api.baseUrl, "/api/mcp/settings", { enabled: true });
+
+      const run = await api.startTimesheetTask();
+      expect(run.body.permission).toBe("read");
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === run.body.turnId,
+      );
+
+      const [refused] = await api.mcpReplies();
+      expect(refused!.reply.result.content[0].text).toBe(READ_ONLY);
+      expect(api.toolCalls()).toEqual([]);
+    },
+  );
+});
+
 describe("a timesheet chat's scheduled tasks (#1023)", () => {
   it(
     "adds a task from the chat with a receipt whose Undo removes it, and puts back a removed one as it was",

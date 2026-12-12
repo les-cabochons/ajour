@@ -54,6 +54,8 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
     "The request came from a web page, not from a tool, so it was refused.",
   browser_unavailable:
     "Ajour was quitting, so its Chrome window couldn't be used.",
+  chat_read_only:
+    "The chat was Read only, so Ajour refused its agent a change or a task start.",
   chrome_missing:
     "Google Chrome isn't installed, so Ajour couldn't open its Chrome window.",
   call_already_claimed:
@@ -318,7 +320,7 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
     "The plugin stopped 3 times in 10 minutes, so it runs nothing until you turn it back on.",
   system_off: "Plugins are turned off for all of Ajour.",
   task_chat_refused:
-    "A plugin's agent task started this chat, so Ajour refused its agent a scheduled task change.",
+    "A plugin's agent task started this chat, so Ajour refused its agent a scheduled task change or a task start.",
   timeout: "It took longer than its time limit, so Ajour stopped waiting.",
   unknown_session:
     "The agent used a browser session that ended or isn't its own.",

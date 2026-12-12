@@ -6,6 +6,7 @@ import {
   type AgentTaskStatus,
   type AgentTurnAction,
   type AgentTurnEvent,
+  type ChatPermission,
   type PluginTaskRunRequest,
   type TaskChatStarted,
 } from "../../../packages/shared/agent-runs.ts";
@@ -23,7 +24,7 @@ import {
 } from "../../../packages/shared/scheduled-tasks.ts";
 import { AgentRunError } from "./agent-runner/launch.ts";
 import { listCommits, type ListCommitsOptions } from "./commit-log.ts";
-import type { BridgeCallTurn } from "./mcp-bridge.ts";
+import type { BridgeCallTurn, ChatCallTurn } from "./mcp-bridge.ts";
 import { ScheduledTaskRefused } from "./scheduled-tasks.ts";
 import type { AppApiStorage } from "./storage.ts";
 
@@ -71,6 +72,7 @@ export interface AgentTaskStarter {
   start(
     request: PluginTaskRunRequest,
     startedBy?: AgentRun["startedBy"],
+    permission?: ChatPermission,
   ): Promise<AgentRunStarted>;
 }
 
@@ -289,12 +291,13 @@ export function createApiAgentTools(options: ApiAgentToolsOptions) {
      * current one by default, as a new task chat: the window adds it to
      * Recent without opening it. `startedBy` is the client the user added
      * that asked, which the run and its chat name. In a chat's turn, the chat
-     * shows a receipt that opens the task chat.
+     * shows a receipt that opens the task chat, which keeps the chat's
+     * permission mode.
      */
     async startAgentTask(
       input: ApiToolInput<"start_agent_task">,
       startedBy: AgentRun["startedBy"],
-      turn?: BridgeCallTurn,
+      turn?: ChatCallTurn,
     ): Promise<ApiToolOutput<"start_agent_task">> {
       const tasks = (await options.agentTasks?.list()) ?? [];
       const task = tasks.find(
@@ -329,6 +332,7 @@ export function createApiAgentTools(options: ApiAgentToolsOptions) {
         started = await options.agentTasks.start(
           { pluginId: task.pluginId, taskId: task.taskId, weekOf },
           startedBy,
+          turn?.permission,
         );
       } catch (error) {
         if (error instanceof AgentRunError) {

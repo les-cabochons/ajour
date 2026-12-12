@@ -22,7 +22,12 @@ const submitTask = {
 } satisfies AgentTaskStatus;
 
 const overview = (tasks: AgentTaskStatus[]): AgentRunnerOverview => ({
-  settings: { cli: "claude-code", browserMode: "ajour-chrome", model: "" },
+  settings: {
+    cli: "claude-code",
+    browserMode: "ajour-chrome",
+    model: "",
+    permission: "full",
+  },
   clis: [],
   tasks,
   currentRun: null,

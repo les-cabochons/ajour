@@ -87,6 +87,7 @@ import {
 import {
   BridgeCallError,
   type BridgeCallTurn,
+  type ChatCallTurn,
   type BridgeClaim,
   type McpBridge,
 } from "./mcp-bridge.ts";
@@ -158,7 +159,7 @@ export interface McpRequestContext {
    * Without it, as in a test of the endpoint alone, such a client's data
    * tool calls are refused, since no turn runs.
    */
-  chatTurnOf?: (clientId: string) => BridgeCallTurn | undefined;
+  chatTurnOf?: (clientId: string) => ChatCallTurn | undefined;
   /**
    * The tools the local API answers itself (#1023, #1024): scheduled tasks
    * and the user's commits. Without them, as in a test of the endpoint
@@ -773,20 +774,31 @@ async function withToolEvent(
   }
 }
 
+/** What a Read only chat's agent hears of a write or a task start (#1039). */
+const READ_ONLY_CHAT =
+  "This chat is read only. Switch it to Ask or Full access in the composer to make changes.";
+
 /**
  * The turn a timesheet chat's call is part of. Between turns, or once the
  * user stopped it, nothing the user asked for runs now, so the call is
- * refused with the reason. Another client's call has no turn.
+ * refused with the reason. A write, or a task start, in a Read only chat is
+ * refused too, before the window sees it (#1039). Another client's call has
+ * no turn.
  */
 function chatTurnFor(
   tool: string,
+  access: "read" | "write",
   client: AgentClientRef,
   scope: ToolScope,
   context: McpRequestContext,
   call: ToolCall | undefined,
-): { turn: BridgeCallTurn | undefined } | { refused: ToolResult } {
+): { turn: ChatCallTurn | undefined } | { refused: ToolResult } {
   if (!scope.timesheetChat) return { turn: undefined };
   const turn = context.chatTurnOf?.(client.id);
+  if (turn && access === "write" && turn.permission === "read") {
+    call?.unit.refuse("chat_read_only");
+    return { refused: errorResult(READ_ONLY_CHAT) };
+  }
   if (turn) return { turn };
   call?.unit.refuse("chat_turn_ended");
   return {
@@ -812,9 +824,12 @@ function forwardToRenderer(
 ): Promise<ToolResult> {
   const access = Object.hasOwn(writeToolInputSchemas, tool) ? "write" : "read";
   return withToolEvent(tool, access, client, context, call, async () => {
-    const turned = chatTurnFor(tool, client, scope, context, call);
+    const turned = chatTurnFor(tool, access, client, scope, context, call);
     if ("refused" in turned) return turned.refused;
-    const { turn } = turned;
+    const turn: BridgeCallTurn | undefined = turned.turn && {
+      turnId: turned.turn.turnId,
+      conversationId: turned.turn.conversationId,
+    };
     // A chat's write waits in the window's queue behind its other calls:
     // the window claims it right before it acts, and the claim is refused
     // once the turn stopped, so nothing lands after Stop (ADR 0024, 0025).
@@ -1053,7 +1068,7 @@ function registerApiTools(
   const run = (
     name: ApiToolName,
     extra: { requestId: unknown },
-    answer: (turn: BridgeCallTurn | undefined) => Promise<{
+    answer: (turn: ChatCallTurn | undefined) => Promise<{
       output: Record<string, unknown>;
       activity?: { action: string; objectId: string; objectTitle: string };
     }>,
@@ -1063,7 +1078,7 @@ function registerApiTools(
       ? "write"
       : "read";
     return withToolEvent(name, access, client, context, call, async () => {
-      const turned = chatTurnFor(name, client, scope, context, call);
+      const turned = chatTurnFor(name, access, client, scope, context, call);
       if ("refused" in turned) return turned.refused;
       const { turn } = turned;
       try {

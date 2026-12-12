@@ -808,6 +808,7 @@ describe("AppApiStorage", () => {
       cli: null,
       browserMode: "ajour-chrome",
       model: "",
+      permission: "full",
     });
     await storage.updateAgentRunnerSettings({ cli: "claude-code" });
     await storage.setAgentTaskValues("ajp-workday", {
@@ -1181,7 +1182,12 @@ describe("state files from earlier versions", () => {
     pluginOrigins: {},
     mcp: { enabled: false, clients: [] },
     agentRunner: {
-      settings: { cli: null, browserMode: "ajour-chrome", model: "" },
+      settings: {
+        cli: null,
+        browserMode: "ajour-chrome",
+        model: "",
+        permission: "full",
+      },
       pluginValues: {},
       pluginSecrets: {},
       // Added to version 8 without a new version (#791): none.

@@ -196,6 +196,8 @@ it("runs a task at its time as a chat Ajour starts, without opening it, and reco
       kind: "scheduled",
       activeFrom: kept[0]!.activeFrom,
     },
+    // No one is there to answer: the user's own prompt runs in Full access.
+    permission: "full",
   });
   const { chats, openId } = getTimesheetChats();
   expect(openId).toBeNull();

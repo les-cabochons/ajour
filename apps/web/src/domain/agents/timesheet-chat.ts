@@ -1,4 +1,8 @@
-import type { AgentTurnAction, AgentTurnEvent } from "@ajour/shared/agent-runs";
+import type {
+  AgentTurnAction,
+  AgentTurnEvent,
+  ChatPermission,
+} from "@ajour/shared/agent-runs";
 import type { AgentSession, AgentsSnapshot } from "@ajour/shared/agent-tools";
 import {
   applyReplyEvent,
@@ -91,6 +95,11 @@ export interface TimesheetChat {
   conversationId?: string;
   /** Set on a task chat: the run that started it. */
   task?: TaskChatRun;
+  /**
+   * What its agent may do with Ajour's tools (#1039). Absent on a chat kept
+   * from before, which is Full access, as chats were then.
+   */
+  permission?: ChatPermission;
 }
 
 /** The plugin task's run a task chat started with. */

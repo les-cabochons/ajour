@@ -13,6 +13,7 @@ import type {
   AgentRunnerSettings,
   AgentTurn,
   AgentTurnBlocker,
+  ChatPermission,
   AgentTurnEvent,
   CoreAgentTask,
   CoreTaskRunRequest,
@@ -256,6 +257,11 @@ interface Turn {
   /** What the page showed with a timesheet chat message. */
   chatContext?: TimesheetChatContext;
   /**
+   * A timesheet chat turn's permission mode (#1039): its message's, or its
+   * run's. Full access when a message names none.
+   */
+  permission?: ChatPermission;
+  /**
    * The images a timesheet chat message carries, held for the turn only:
    * a resend after a lost history sends them again, and its end drops them.
    */
@@ -340,6 +346,8 @@ export interface TurnOptions {
     /** The browser its agent drives, as the conversation's Playwright MCP. */
     browser: BrowserServerSpec;
     prompt: string;
+    /** Its task chat's permission mode (#1039). */
+    permission: ChatPermission;
     /** The turn took the slot and is sent to its agent. */
     started?: () => void;
     ended: (ending: TaskTurnEnding) => void;
@@ -394,6 +402,8 @@ export type RunningConversationTurn =
       task: "timesheet.chat";
       conversationId: string;
       chat: string;
+      /** What its agent may do with Ajour's own tools (#1039). */
+      permission: ChatPermission;
       pullRequest?: undefined;
       head?: undefined;
     };
@@ -784,6 +794,7 @@ export class AgentConversations {
         task: turn.task,
         conversationId: conversation.id,
         chat: subject.binding.chat,
+        permission: turn.permission ?? "full",
       };
     }
     if (turn.task === "timesheet.chat") return undefined;
@@ -966,6 +977,7 @@ export class AgentConversations {
         ? {
             ...(request.context ? { chatContext: request.context } : {}),
             ...(request.images?.length ? { images: request.images } : {}),
+            permission: taskRun?.permission ?? request.permission ?? "full",
           }
         : { head: request.head }),
       ...(options.readRoot && conversation.protocol.readsFiles

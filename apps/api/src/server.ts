@@ -2953,7 +2953,8 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     agentTasks: {
       list: async () => (await agentRunner.overview()).tasks,
       current: () => agentRunner.currentRun(),
-      start: (request, startedBy) => agentRunner.start(request, { startedBy }),
+      start: (request, startedBy, permission) =>
+        agentRunner.start(request, { startedBy, permission }),
     },
     publishTaskChatStarted: (event) =>
       mcpBridge.publish("task-chat-started", event),
@@ -3008,7 +3009,11 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     chatTurnOf: (clientId: string) => {
       const turn = agentRunner.runningTurnOf(clientId);
       return turn?.task === "timesheet.chat"
-        ? { turnId: turn.id, conversationId: turn.conversationId }
+        ? {
+            turnId: turn.id,
+            conversationId: turn.conversationId,
+            permission: turn.permission,
+          }
         : undefined;
     },
   };

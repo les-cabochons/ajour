@@ -82,6 +82,7 @@ function fakeStorage({
       cli,
       browserMode: "ajour-chrome" as const,
       model: "",
+      permission: "full" as const,
     }),
     getAgentTaskValues: async () => values,
     createMcpClient: async (name: string, scope?: unknown) => {

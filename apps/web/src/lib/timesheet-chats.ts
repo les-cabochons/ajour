@@ -5,7 +5,9 @@ import {
   agentTurnActionSchema,
   agentTurnBlockerSchema,
   chatIdSchema,
+  chatPermissionSchema,
   type AgentRunStarted,
+  type ChatPermission,
   type AgentTaskStatus,
   type TaskChatStarted,
   type ScheduledStart,
@@ -43,6 +45,7 @@ import {
   startAgentRun,
   startTimesheetChat,
 } from "@/lib/app-api";
+import { defaultChatPermission } from "@/lib/agent-runner";
 import { formatShortLocalDate } from "@/domain/time/local-date";
 import { base64Blob, encodeChatImage } from "@/lib/chat-image-encode";
 
@@ -81,6 +84,11 @@ export interface TimesheetChatsState {
    * id. Never stored: a restored chat's message only counts them.
    */
   sentImages: Readonly<Record<string, readonly string[]>>;
+  /**
+   * The permission mode the home's composer set for the next new chat
+   * (#1039), until that chat starts. Settings › Agents' default otherwise.
+   */
+  homePermission?: ChatPermission;
 }
 
 /**
@@ -138,6 +146,7 @@ const storedChatSchema = z.object({
         .optional(),
     })
     .optional(),
+  permission: chatPermissionSchema.optional(),
   entries: z.array(
     z.discriminatedUnion("kind", [
       z.object({
@@ -363,6 +372,36 @@ export function getTimesheetChats(): TimesheetChatsState {
   return getState();
 }
 
+/**
+ * The permission mode the composer shows (#1039): the open chat's, Full
+ * access for one kept from before modes; on the home, the one set for the
+ * next chat, or Settings › Agents' default.
+ */
+export function composerPermission(
+  current: TimesheetChatsState,
+): ChatPermission {
+  const open = current.chats.find((chat) => chat.id === current.openId);
+  if (open) return open.permission ?? "full";
+  return current.homePermission ?? defaultChatPermission();
+}
+
+/**
+ * Sets the open chat's permission mode, kept with it, or on the home the
+ * mode the next new chat starts in. Its next turn goes in it.
+ */
+export function setTimesheetChatPermission(permission: ChatPermission) {
+  const current = getState();
+  const open = current.chats.find((chat) => chat.id === current.openId);
+  if (open) {
+    if (open.permission !== permission) {
+      updateChat(open.id, (chat) => ({ ...chat, permission }));
+    }
+    return;
+  }
+  if (current.homePermission === permission) return;
+  publish({ ...current, homePermission: permission }, { persist: false });
+}
+
 /** Shows a chat, or the home with null, as New chat does. */
 export function openTimesheetChat(id: string | null) {
   const current = getState();
@@ -468,7 +507,10 @@ export async function sendTimesheetMessage(message: TimesheetMessage) {
   const images = current.attachments[draftKey] ?? [];
   const typed = message.text.trim();
   const text = typed || (images.length ? imageOnlyMessage(images.length) : "");
-  const chat = open ?? newChat(crypto.randomUUID(), now);
+  const chat = open ?? {
+    ...newChat(crypto.randomUUID(), now),
+    permission: current.homePermission ?? defaultChatPermission(),
+  };
   const continues = chatContinues(chat);
   const messageId = crypto.randomUUID();
   const sent = sendChatMessage(chat, {
@@ -481,9 +523,11 @@ export async function sendTimesheetMessage(message: TimesheetMessage) {
   if (!sent) return;
   const { [draftKey]: _words, ...drafts } = current.drafts;
   const { [draftKey]: _images, ...attachments } = current.attachments;
+  const { homePermission: _mode, ...rest } = current;
   publish(
     {
-      ...current,
+      // A new chat took the home's mode: the next one starts from Settings.
+      ...(open ? current : rest),
       openId: sent.id,
       drafts,
       attachments,
@@ -511,6 +555,7 @@ export async function sendTimesheetMessage(message: TimesheetMessage) {
       chat: sent.id,
       message: text,
       context: message.context,
+      permission: sent.permission ?? "full",
       ...(continues ? { continues: true } : {}),
       ...(encoded.length ? { images: encoded } : {}),
     });
@@ -581,7 +626,7 @@ function taskChatOf(
   startedBy?: string,
 ) {
   const week = formatShortLocalDate(run.weekOf, new Date(now).getFullYear());
-  return startedTaskChat({
+  const chat = startedTaskChat({
     id: run.chat,
     title: `${label} · Week of ${week}`,
     task: {
@@ -603,6 +648,8 @@ function taskChatOf(
     conversationId: run.conversationId,
     now,
   });
+  // Its run started in this mode; its later turns keep it (#1039).
+  return { ...chat, permission: run.permission ?? defaultChatPermission() };
 }
 
 /**
@@ -691,7 +738,14 @@ export async function startScheduledChat(start: ScheduledChatStart) {
   const messageId = crypto.randomUUID();
   const images = start.images ?? [];
   const sent = sendChatMessage(
-    { ...newChat(start.chatId, now), title: start.title, origin: start.origin },
+    {
+      ...newChat(start.chatId, now),
+      title: start.title,
+      origin: start.origin,
+      // No one is there to answer: the user's own prompt runs in Full
+      // access (#1039).
+      permission: "full",
+    },
     { id: messageId, text: start.text, now, images: images.length },
   );
   if (!sent) throw new Error("The scheduled task has no prompt.");
@@ -704,6 +758,7 @@ export async function startScheduledChat(start: ScheduledChatStart) {
       context: start.context,
       whenIdle: true,
       scheduled: start.scheduled,
+      permission: "full",
       ...(images.length ? { images: [...images] } : {}),
     });
   } catch (error) {

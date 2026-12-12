@@ -478,8 +478,10 @@ export const catalog = defineCatalog({
         "outside_pull_request",
         /** A timesheet chat's client called a session tool: a chat turn has none (ADR 0025). */
         "outside_chat",
-        /** A task chat's client called a scheduled task write: a plugin's prompt started it (#1023). */
+        /** A task chat's client called a scheduled task write or start_agent_task: a plugin's prompt started it (#1023, #1038). */
         "task_chat_refused",
+        /** A Read only chat's client called a write or start_agent_task (#1039). */
+        "chat_read_only",
         /** A pull request conversation's agent asked to merge: Ajour has no such tool (#796). */
         "merge_refused",
         /** In the renderer: the local API refused the window's claim of the call (#796). */

@@ -95,7 +95,12 @@ const workday: AgentTaskStatus = {
 };
 
 const RUNNER: AgentRunnerOverview = {
-  settings: { cli: "claude-code", browserMode: "my-chrome", model: "" },
+  settings: {
+    cli: "claude-code",
+    browserMode: "my-chrome",
+    model: "",
+    permission: "full",
+  },
   clis: [
     {
       id: "claude-code",
@@ -268,6 +273,7 @@ it("sends the page's selection and week with a message, and streams the reply wi
         weekOf: WEEK_OF,
         selectedEntryIds: [first, second],
       },
+      permission: "full",
     }),
   );
   expect(valueOf(composer())).toBe("");
@@ -528,6 +534,78 @@ it("names the client that started a task chat in its first message, and keeps th
   const log = await within(panel).findByRole("log", { name: "Messages" });
   expect(textOf(log)).toContain(
     "Claude Code started Enter in Workday for the week of Nov 23.",
+  );
+});
+
+/** Opens the composer's permission picker and picks `mode`. */
+async function pickPermission(panel: HTMLElement, mode: string) {
+  fireEvent.click(within(panel).getByRole("button", { name: /^Permissions:/ }));
+  const modes = await screen.findByRole("group", { name: "Permissions" });
+  fireEvent.click(within(modes).getByRole("button", { name: mode }));
+}
+
+it("keeps each chat's permission mode from the composer's picker, and starts a new chat in the default (#1039)", async () => {
+  const panel = await renderPanel();
+  const picker = () =>
+    within(panel).getByRole("button", { name: /^Permissions:/ });
+  expect(picker().getAttribute("aria-label")).toBe("Permissions: Full access");
+
+  await pickPermission(panel, "Read only");
+  expect(textOf(document.body)).toContain(
+    "Reads and answers. Changes nothing.",
+  );
+  await waitFor(() =>
+    expect(picker().getAttribute("aria-label")).toBe("Permissions: Read only"),
+  );
+  type("What did I log on Monday?");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  await waitFor(() =>
+    expect(api.startTimesheetChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ permission: "read" }),
+    ),
+  );
+  send({ type: "started", ...ids });
+  send({ type: "ended", ...ids, outcome: "done" });
+  expect(
+    JSON.parse(window.localStorage.getItem(TIMESHEET_CHATS_STORAGE_KEY)!)[0],
+  ).toMatchObject({ permission: "read" });
+
+  // A new chat starts in the default; the first one keeps its own.
+  fireEvent.click(within(panel).getByRole("button", { name: "New chat" }));
+  await waitFor(() =>
+    expect(picker().getAttribute("aria-label")).toBe(
+      "Permissions: Full access",
+    ),
+  );
+  const recent = await within(panel).findByRole("region", { name: "Recent" });
+  fireEvent.click(
+    within(recent).getByRole("button", { name: /What did I log on Monday/ }),
+  );
+  await waitFor(() =>
+    expect(picker().getAttribute("aria-label")).toBe("Permissions: Read only"),
+  );
+});
+
+it("starts a new chat in the mode Settings › Agents sets as the default (#1039)", async () => {
+  vi.mocked(api.getAgentRunner).mockResolvedValue({
+    ...RUNNER,
+    settings: { ...RUNNER.settings, permission: "read" },
+  });
+  await refreshAgentRunner();
+  const panel = await renderPanel();
+  expect(
+    within(panel)
+      .getByRole("button", { name: /^Permissions:/ })
+      .getAttribute("aria-label"),
+  ).toBe("Permissions: Read only");
+
+  type("Rename these to Review");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+
+  await waitFor(() =>
+    expect(api.startTimesheetChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ permission: "read" }),
+    ),
   );
 });
 

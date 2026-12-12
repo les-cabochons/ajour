@@ -10,6 +10,7 @@ import {
   type BridgeClaimResponse,
   type BridgeToolResult,
 } from "../../../packages/shared/agent-tools.ts";
+import type { ChatPermission } from "../../../packages/shared/agent-runs.ts";
 
 /**
  * The event stream from the local API to the Ajour window. The renderer owns
@@ -65,6 +66,11 @@ export interface BridgeClaimRefusal {
 export interface BridgeCallTurn {
   turnId: string;
   conversationId: string;
+}
+
+/** A timesheet chat's running turn, with its permission mode (#1039). */
+export interface ChatCallTurn extends BridgeCallTurn {
+  permission: ChatPermission;
 }
 
 /** What the window must claim before it acts on a call. */

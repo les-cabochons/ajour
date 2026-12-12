@@ -40,11 +40,13 @@ import { localStore } from "@/lib/local-store";
 import {
   HOME_DRAFT,
   attachTimesheetImages,
+  composerPermission,
   editTimesheetDraft,
   removeTimesheetImage,
   markTimesheetReceiptUndo,
   openTimesheetChat,
   sendTimesheetMessage,
+  setTimesheetChatPermission,
   startTaskChat,
   stopTimesheetChat,
   useTimesheetChats,
@@ -214,8 +216,8 @@ function PanelContent({
   onClose(): void;
   renderTitle(children: ReactNode): ReactNode;
 }) {
-  const { chats, openId, drafts, attachments, sentImages } =
-    useTimesheetChats();
+  const chatsState = useTimesheetChats();
+  const { chats, openId, drafts, attachments, sentImages } = chatsState;
   const [notice, setNotice] = useState<string>();
   const [dropping, setDropping] = useState(false);
   const dragDepth = useRef(0);
@@ -397,6 +399,8 @@ function PanelContent({
         {...(tasksBlocked ? { tasksBlocked } : {})}
         onStartTask={(task) => void startTask(task)}
         {...(cli?.installed ? { agentLabel: cli.label } : {})}
+        permission={composerPermission(chatsState)}
+        onPermissionChange={setTimesheetChatPermission}
         placeholder={
           chat ? "Reply, or say what to change…" : "Ask, or say what to change…"
         }
