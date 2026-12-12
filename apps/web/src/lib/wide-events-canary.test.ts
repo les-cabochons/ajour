@@ -1340,10 +1340,7 @@ describe("the privacy canary", () => {
         workItemId: synced._id,
         body: `Agent comment ${MARKER}`,
       });
-      // Its Undo window closes: the comment goes.
-      for (const commentId of app.agentComments.agentCommentIds()) {
-        await app.agentCommentTools.sendAgentComment(commentId);
-      }
+      // The comment went to the tracker at once (ADR 0034).
       await call("edit_work_item", {
         workItemId: synced._id,
         description: `Description ${MARKER}\n\nAgent ${MARKER}`,
@@ -1409,7 +1406,6 @@ describe("the privacy canary", () => {
         "api request agent_client.create",
         "api request agent_tool.call",
         "renderer job agent_tool.call",
-        "renderer job agent_comment.send",
         "api plugin_operation comment.post",
         "renderer command question.answer",
         "api job agent.session",
