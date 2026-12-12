@@ -1,6 +1,6 @@
 # Time sync API
 
-A time sync keeps a live copy of the user's time entries in another system, both ways: Ajour sends the entries the user saves, edits, deletes and runs, and takes the entries logged there, such as a timer started in another tool. Only entries on projects your project source manages take part. A time sync is not a commit: the timesheet tool still gets a week only through Commit and Submit week. This page is the reference for plugin API version 4.
+A time sync keeps a live copy of the user's time entries in another system, both ways: Ajour sends the entries the user saves, edits, deletes and runs, and takes the entries logged there, such as a timer started in another tool. Only entries on projects your project source manages take part, and entries on other projects the user sent there through a time sync target: those arrive exactly as entries on the target task would, with its project's remote id, task name and task remote id, so your plugin needs nothing more for them. A time sync is not a commit: the timesheet tool still gets a week only through Commit and Submit week. This page is the reference for plugin API version 4.
 
 Declare `"timeSync": {}` beside `"projectSource": {}` in the manifest's [capabilities](/developers/manifest#capabilities). Ajour refuses `timeSync` without `projectSource`. Export `validateConnection`, `syncProjects` and `syncTimeEntries`.
 

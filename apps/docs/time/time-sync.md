@@ -17,19 +17,31 @@ From then on, Ajour sends your entries from the week you turned it on. Older wee
 
 Ajour sends a saved or running entry when all of these hold:
 
-- Its project is managed by the same connection.
+- Its project is managed by the same connection, or sends its time there, as [Time from other projects](#time-from-other-projects) says.
 - It has a task, and neither the task nor the project is **Local only**.
 - Its day is in the week you turned **Time entries** on or later, and not after today. An entry for tomorrow waits for its day.
 - It lasts at least 30 seconds, so a mis-click stays in Ajour.
 
 For each entry, the other system gets its day, its time rounded to the nearest minute, its project and its task under the name your [commit](/time/commit) would use. A **Not known yet** task goes under its own name. Your notes never leave Ajour.
 
-| Sent                                       | Stays in Ajour                        |
-| ------------------------------------------ | ------------------------------------- |
-| Day                                        | Notes                                 |
-| Time, in whole minutes                     | Entries under 30 seconds              |
-| Project                                    | Entries on Local only tasks           |
-| Task, under the name your commit would use | Entries on projects it doesn't manage |
+| Sent                                       | Stays in Ajour                                                       |
+| ------------------------------------------ | -------------------------------------------------------------------- |
+| Day                                        | Notes                                                                |
+| Time, in whole minutes                     | Entries under 30 seconds                                             |
+| Project                                    | Entries on Local only tasks                                          |
+| Task, under the name your commit would use | Entries on projects it doesn't manage, unless you pick where they go |
+
+## Time from other projects
+
+A local project, or one another plugin manages, sends nothing by default. To send its time too, open the project and, on its **Properties** card, pick one of the connection's projects and tasks in **Time entries to** _the plugin's name_. The list holds the projects the connection manages and the tasks it can send: not **Local only**, not **Not known yet**. Each change shows an **Undo** toast.
+
+From then on, each entry on the project goes there exactly as an entry on the task you picked would: under that project, and under the name your commit would use for that task. In Ajour, the entry stays on its own project and task, so your project page, budgets and commits don't change.
+
+- An edit there to its hours or day comes back to the entry where it is. A move there to another project or task moves the entry in Ajour to where an entry logged there would land.
+- Pick another task, and Ajour moves the entries there. Pick **Don't send**, and Ajour deletes them there.
+- A **Local only** project or task sends nothing, whatever you picked. If the task you picked is gone, or becomes **Local only** or **Not known yet**, the row says so under its value, nothing is sent, and the entries already sent are deleted there. Pick another task to send them again.
+- An entry logged in another tool still lands on the connection's own project, never on a project that sends its time there.
+- Turning off **Time entries** or the plugin keeps your choice. Removing the connection forgets it.
 
 ## Your running entry
 
