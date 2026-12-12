@@ -357,7 +357,7 @@ describe("work item transitions", () => {
       updateWorkItem(grandchild.state, top.result, {
         parentWorkItemId: grandchild.result,
       }),
-    ).toThrow("A task cannot be nested under one of its own descendants.");
+    ).toThrow("An item cannot be nested under one of its own subitems.");
   });
 
   it("passes a top item's new mapping down to inheriting items three levels deep", () => {

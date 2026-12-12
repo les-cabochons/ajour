@@ -3055,10 +3055,7 @@ Then(
   },
 );
 
-/**
- * Names the new subitem in the Subitems card's field, which Add subitem from
- * the sidebar opens on the item's page, then goes back to the Backlog.
- */
+/** Names a new subitem in the open Subitems card field of its parent's page. */
 async function nameNewSubitem(page: Page, title: string) {
   await expect(
     page.getByRole("heading", { name: "Backlog subitem", level: 1 }),
@@ -3068,17 +3065,18 @@ async function nameNewSubitem(page: Page, title: string) {
   await input.fill(title);
   await input.press("Enter");
   await expect(page.getByRole("link", { name: title })).toBeVisible();
-  await page.goto("/backlog");
 }
 When(
   "I add the subitem {string} to the Backlog subitem from the sidebar",
   async ({ page }, title: string) => {
+    // Add subitem opens the Subitems card's field on the item's page.
     await page
       .getByRole("navigation", { name: "Primary navigation" })
       .locator('[data-backlog-item-id="child"]')
       .click({ button: "right" });
     await page.getByRole("menuitem", { name: /^Add subitem/ }).click();
     await nameNewSubitem(page, title);
+    await page.goto("/backlog");
   },
 );
 When(
@@ -3089,10 +3087,7 @@ When(
       .locator('.backlog-workspace [data-backlog-item-id="child"]')
       .first()
       .focus();
-    const isMac = await page.evaluate(() =>
-      /Mac|iPhone|iPad/.test(navigator.userAgent),
-    );
-    await page.keyboard.press(isMac ? "Meta+k" : "Control+k");
+    await page.keyboard.press("ControlOrMeta+k");
     await page
       .getByRole("dialog", { name: "Command palette" })
       .getByRole("option", { name: /^Add subitem/ })
@@ -3112,16 +3107,10 @@ When(
   "I add the subitem {string} to the Backlog subitem from its page",
   async ({ page }, title: string) => {
     await page.goto("/backlog/child");
-    await expect(
-      page.getByRole("heading", { name: "Backlog subitem", level: 1 }),
-    ).toBeVisible();
     await page
       .getByRole("button", { name: "Add subitem", exact: true })
       .click();
-    const input = page.getByRole("textbox", { name: "New subitem name" });
-    await input.fill(title);
-    await input.press("Enter");
-    await expect(page.getByRole("link", { name: title })).toBeVisible();
+    await nameNewSubitem(page, title);
   },
 );
 Then(
@@ -3155,49 +3144,48 @@ When(
     await page.getByRole("menuitem", { name: label, exact: true }).click();
   },
 );
-/** The ids of the Backlog parent, its subitem and the subitem's subitems. */
-async function parentChainIds(page: Page) {
-  const { workItems } = await readBacklogState(page);
-  const ids = new Set(["parent"]);
-  for (let grew = true; grew;) {
+/**
+ * How many of the Backlog parent, its subitem and the subitem's three
+ * subitems are saved, found by their parent links from the top down.
+ */
+async function countParentChain(page: Page) {
+  const { workItems } = (await readBacklogState(page)) as {
+    workItems: { _id: string; parentWorkItemId?: string }[];
+  };
+  const chain = new Set(
+    workItems.filter((item) => item._id === "parent").map((item) => item._id),
+  );
+  for (let grew = chain.size > 0; grew;) {
     grew = false;
-    for (const item of workItems as {
-      _id: string;
-      parentWorkItemId?: string;
-    }[]) {
+    for (const item of workItems) {
       if (
         item.parentWorkItemId &&
-        ids.has(item.parentWorkItemId) &&
-        !ids.has(item._id)
+        chain.has(item.parentWorkItemId) &&
+        !chain.has(item._id)
       ) {
-        ids.add(item._id);
+        chain.add(item._id);
         grew = true;
       }
     }
   }
-  return ids.size;
+  // A subitem left behind without its parent still counts.
+  const orphans = workItems.filter(
+    (item) =>
+      !chain.has(item._id) &&
+      (item._id === "child" || item.parentWorkItemId === "child"),
+  );
+  return chain.size + orphans.length;
 }
 Then(
   "the Backlog parent and its subitems at every depth are gone",
   async ({ page }) => {
-    await expect
-      .poll(async () => {
-        const { workItems } = await readBacklogState(page);
-        return workItems.filter(
-          (item: { _id: string; parentWorkItemId?: string }) =>
-            item._id === "parent" ||
-            item._id === "child" ||
-            item.parentWorkItemId === "child",
-        ).length;
-      })
-      .toBe(0);
+    await expect.poll(() => countParentChain(page)).toBe(0);
   },
 );
 Then(
   "the Backlog parent and its subitems at every depth are back",
   async ({ page }) => {
-    // The parent, its subitem and the subitem's three subitems.
-    await expect.poll(() => parentChainIds(page)).toBe(5);
+    await expect.poll(() => countParentChain(page)).toBe(5);
     await expect(
       page
         .getByRole("navigation", { name: "Primary navigation" })

@@ -1796,19 +1796,8 @@ function orderSidebarBacklogItems(
     // its own: a subitem sits right after its parent, at any depth, and in
     // the place of a parent that is not listed.
     const hierarchy = getWorkItemHierarchy(state.workItems);
-    const pathOf = (workItem: LocalWorkItem) => {
-      const path = [ownIndex(workItem)];
-      const seen = new Set([workItem._id]);
-      for (
-        let parent = hierarchy.parentOf(workItem);
-        parent && !seen.has(parent._id);
-        parent = hierarchy.parentOf(parent)
-      ) {
-        seen.add(parent._id);
-        path.unshift(ownIndex(parent));
-      }
-      return path;
-    };
+    const pathOf = (workItem: LocalWorkItem) =>
+      [workItem, ...hierarchy.ancestorsOf(workItem)].map(ownIndex).reverse();
     const paths = new Map(listed.map((item) => [item._id, pathOf(item)]));
     const comparePaths = (left: number[], right: number[]) => {
       for (let step = 0; step < Math.min(left.length, right.length); step++) {

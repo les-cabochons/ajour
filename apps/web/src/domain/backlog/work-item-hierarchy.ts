@@ -56,6 +56,11 @@ export interface WorkItemHierarchy {
    * for a draft or a patch: anything that names a parent.
    */
   parentOf(workItem: ParentLinks): LocalWorkItem | undefined;
+  /**
+   * The parents above the item among the items, nearest first. A cycle in
+   * the parent links ends the walk instead of looping.
+   */
+  ancestorsOf(workItem: LocalWorkItem): LocalWorkItem[];
   /** Direct subitems, newest first; those created together keep list order. */
   subitemsOf(workItem: LocalWorkItem): LocalWorkItem[];
   /**
@@ -117,13 +122,28 @@ function buildHierarchy(
     );
   };
 
+  const parentOf = (workItem: ParentLinks) => {
+    if (workItem.parentWorkItemId) {
+      return byId.get(workItem.parentWorkItemId);
+    }
+    const parentSourceKey = getParentSourceKey(workItem);
+    return parentSourceKey ? bySourceKey.get(parentSourceKey) : undefined;
+  };
+
   return {
-    parentOf(workItem) {
-      if (workItem.parentWorkItemId) {
-        return byId.get(workItem.parentWorkItemId);
+    parentOf,
+    ancestorsOf(workItem) {
+      const seen = new Set([workItem._id]);
+      const ancestors: LocalWorkItem[] = [];
+      for (
+        let parent = parentOf(workItem);
+        parent && !seen.has(parent._id);
+        parent = parentOf(parent)
+      ) {
+        seen.add(parent._id);
+        ancestors.push(parent);
       }
-      const parentSourceKey = getParentSourceKey(workItem);
-      return parentSourceKey ? bySourceKey.get(parentSourceKey) : undefined;
+      return ancestors;
     },
     subitemsOf,
     descendantsOf(workItem, through = () => true) {
@@ -206,19 +226,9 @@ export function assertValidParentWorkItem(
   }
 
   // Items nest at any depth (ADR 0037); only a cycle is refused.
-  const hierarchy = getWorkItemHierarchy(workItems);
-  const seen = new Set<string>();
-  for (
-    let ancestor: LocalWorkItem | undefined = parent;
-    ancestor && !seen.has(ancestor._id);
-    ancestor = hierarchy.parentOf(ancestor)
-  ) {
-    if (ancestor._id === workItemId) {
-      throw new Error(
-        "A task cannot be nested under one of its own descendants.",
-      );
-    }
-    seen.add(ancestor._id);
+  const above = getWorkItemHierarchy(workItems).ancestorsOf(parent);
+  if (above.some((ancestor) => ancestor._id === workItemId)) {
+    throw new Error("An item cannot be nested under one of its own subitems.");
   }
 }
 

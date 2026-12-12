@@ -5,6 +5,7 @@ import {
   getDescendantWorkItems,
   getDirectChildWorkItems,
   getParentWorkItem,
+  getWorkItemHierarchy,
   inferInheritedParentMapping,
   isSubitem,
 } from "./work-item-hierarchy";
@@ -137,7 +138,7 @@ describe("work item hierarchy", () => {
     ).not.toThrow();
     expect(() =>
       assertValidParentWorkItem(items, "root", "grandchild"),
-    ).toThrow("A task cannot be nested under one of its own descendants.");
+    ).toThrow("An item cannot be nested under one of its own subitems.");
   });
 
   it("infers inherited mapping only when a subtask follows its parent", () => {
@@ -261,6 +262,24 @@ describe("work item hierarchy", () => {
     expect(getDescendantWorkItems(loopA, list).map((item) => item._id)).toEqual(
       ["loop-b"],
     );
+  });
+
+  it("lists ancestors nearest first and stops at a cycle", () => {
+    const top = workItem({ _id: "top" });
+    const middle = workItem({ _id: "middle", parentWorkItemId: "top" });
+    const bottom = workItem({ _id: "bottom", parentWorkItemId: "middle" });
+    const loopA = workItem({ _id: "loop-a", parentWorkItemId: "loop-b" });
+    const loopB = workItem({ _id: "loop-b", parentWorkItemId: "loop-a" });
+    const hierarchy = getWorkItemHierarchy([bottom, top, middle, loopA, loopB]);
+
+    expect(hierarchy.ancestorsOf(bottom).map((item) => item._id)).toEqual([
+      "middle",
+      "top",
+    ]);
+    expect(hierarchy.ancestorsOf(top)).toEqual([]);
+    expect(hierarchy.ancestorsOf(loopA).map((item) => item._id)).toEqual([
+      "loop-b",
+    ]);
   });
 
   it("counts an item with a parent link as a subitem, whatever its stored level", () => {
