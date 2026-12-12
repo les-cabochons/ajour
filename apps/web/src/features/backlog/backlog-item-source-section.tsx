@@ -159,7 +159,11 @@ export function SourceSection({
         ) : null}
         {/* Absent when the plugin doesn't send labels; empty when it has none. */}
         {item.labels !== undefined ? (
-          <PropertyRow label="Labels">
+          <PropertyRow
+            label="Labels"
+            // On the first line of chips, as the list wraps.
+            className={item.labels.length ? "self-start" : undefined}
+          >
             {item.labels.length ? (
               <ul
                 aria-label="Labels"
