@@ -78,6 +78,7 @@ import {
 } from "@/features/backlog/backlog-spec-group";
 import { useProcessReading } from "@/features/backlog/use-process-reading";
 import { useHandoffMarks } from "@/lib/handoffs";
+import { useWatchBacklog } from "@/lib/backlog-watch";
 import { moveBacklogItemWithUndo } from "@/features/backlog/backlog-item-moves";
 import { runBacklogItemAction } from "@/features/backlog/backlog-item-actions";
 import {
@@ -154,8 +155,13 @@ type EditorRequest =
       parentId?: string;
       preset?: Partial<BacklogTaskEditorFields>;
     };
+/** Rows deeper than this keep its indent, so a deep tree's titles still fit. */
+const MAX_INDENTED_DEPTH = 8;
+
 export function BacklogPage() {
   useBacklogRefreshOnOpen();
+  // While it's on screen, synced items check for changes every minute.
+  useWatchBacklog();
   const state = useLocalState();
   const view = useBacklogView();
   const now = useNow();
@@ -283,7 +289,8 @@ export function BacklogPage() {
       collapsed.has(lane.key)
         ? []
         : groups.flatMap((group) =>
-            collapsed.has(`${lane.key}/${group.key}`)
+            // Only the list folds a group; the board shows every column.
+            !board && collapsed.has(`${lane.key}/${group.key}`)
               ? []
               : group.items.map((item) => item._id),
           ),
@@ -510,9 +517,11 @@ export function BacklogPage() {
         grouping === "priority"
           ? { ...dragged, priority: item.priority }
           : dragged;
-      return isBacklogReorderPeer(state.backlogSortMode, landed, item);
+      return isBacklogReorderPeer(state.backlogSortMode, landed, item, {
+        bySpec: grouping === "spec" ? process : undefined,
+      });
     },
-    [grouping, state.backlogSortMode, workItemById],
+    [grouping, process, state.backlogSortMode, workItemById],
   );
   function reorder(itemId: string, group: BacklogGroup, step: -1 | 1) {
     if (!canReorderItem(itemId, itemId)) return;
@@ -561,7 +570,10 @@ export function BacklogPage() {
     const isPeer = (id: string) => {
       const peer = id === itemId ? landed : currentById.get(id);
       return Boolean(
-        peer && isBacklogReorderPeer(current.backlogSortMode, landed, peer),
+        peer &&
+        isBacklogReorderPeer(current.backlogSortMode, landed, peer, {
+          bySpec: group.kind === "spec" ? process : undefined,
+        }),
       );
     };
     const orderedIds =
@@ -940,7 +952,9 @@ export function BacklogPage() {
         data-depth={depth > 0 ? depth : undefined}
         style={
           depth > 0
-            ? ({ "--backlog-depth": depth } as React.CSSProperties)
+            ? ({
+                "--backlog-depth": Math.min(depth, MAX_INDENTED_DEPTH),
+              } as React.CSSProperties)
             : undefined
         }
         ref={(el) => {
@@ -1081,9 +1095,7 @@ export function BacklogPage() {
               )}
             </Empty>
           )}
-          {processOff && items.length > 0 && (
-            <TurnOnProcessNotice offers={processOffers} />
-          )}
+          {processOff && <TurnOnProcessNotice offers={processOffers} />}
           {groupsByLane.map(({ lane, groups }) => (
             <section
               key={lane.key}

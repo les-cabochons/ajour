@@ -128,6 +128,7 @@ import {
   timeSyncRouteResponseSchema,
   type PluginField,
   type PluginFieldValues,
+  type PluginConnectionSummary,
   type PluginManifest,
   type PluginValidationResult,
   type BacklogImportCandidate,
@@ -157,11 +158,9 @@ import {
   agentAccessSchema,
   connectionAgentAccess,
   type AgentAccess,
+  isSentAsContextParent,
 } from "../../../packages/shared/plugins.ts";
-import {
-  parentSourceIdentityKey,
-  sourceIdentityKey,
-} from "../../../packages/shared/source-identity.ts";
+import { sourceIdentityKey } from "../../../packages/shared/source-identity.ts";
 import { timeSyncRequestSchema } from "../../../packages/shared/time-sync.ts";
 import {
   codeHostOperationSchema,
@@ -260,6 +259,10 @@ import {
   backlogCommentOperationSchema,
   backlogCommentOperations,
 } from "../../../packages/shared/backlog-comments.ts";
+import {
+  backlogItemActivityRequestSchema,
+  backlogItemActivityResultSchema,
+} from "../../../packages/shared/backlog-activity.ts";
 import {
   catalog,
   type AjourCatalog,
@@ -421,6 +424,7 @@ import {
 import {
   AppApiStorage,
   resolveStatePath,
+  toImportCandidate,
   type OperationConnection,
   type RunnablePlugins,
   type StoredConnection,
@@ -623,46 +627,58 @@ const appApiRuntimesByServer = new WeakMap<Server, AppApiRuntime>();
 const MAX_JSON_BODY_BYTES = 16 * 1024 * 1024;
 /** The refusal of an assignee search or write by a plugin without `assign`. */
 const ASSIGNEES_UNSUPPORTED = "This plugin does not support assignees.";
+const TITLES_UNSUPPORTED = "This plugin does not write titles.";
 
-function materializeAutoSyncCandidates(
-  items: BacklogImportCandidateInput[],
-): BacklogImportCandidate[] {
-  const pushedAt = Date.now();
+/**
+ * How far before the last full sync's watermark, in the tracker's time, a
+ * changed-since check reaches, for items changed while that sync ran
+ * (#1073). It also bounds how far the tracker's clock may differ from this
+ * one. It stays the same between full syncs, so a plugin can answer from
+ * its cache, such as GitHub's ETags.
+ */
+const CHANGED_SINCE_OVERLAP_MS = 5 * 60_000;
 
-  return items.map((item) => ({
-    id: `connector_${randomUUID()}`,
-    ...item,
-    selected: item.selectable ? (item.selected ?? true) : false,
-    pushedAt: item.pushedAt ?? pushedAt,
-  }));
+/** The last `Date` a connection's service answered with, and when (#1073). */
+interface ServiceTimeSeen {
+  at: number;
+  serviceTime: number;
 }
 
+/**
+ * A full sync's watermark in the tracker's time (#1073): its start, moved
+ * by how far the tracker's clock was from this one on an answer during the
+ * sync. None when no answer during the sync carried a time, or the clocks
+ * differed by more than the overlap: the connection then gets full syncs.
+ */
+function trackerWatermarkOf(
+  startedAt: number,
+  seen: ServiceTimeSeen | undefined,
+): number | undefined {
+  if (!seen || seen.at < startedAt) return undefined;
+  const skew = seen.serviceTime - seen.at;
+  return Math.abs(skew) <= CHANGED_SINCE_OVERLAP_MS
+    ? startedAt + skew
+    : undefined;
+}
+
+/**
+ * What an auto sync commits: the candidates the plugin leaves checked, and
+ * never their parent (ADR 0037). A parent joins the backlog only as a
+ * candidate of its own.
+ */
 function collectAutoSyncItems(
   items: BacklogImportCandidateInput[],
 ): BacklogImportCandidate[] {
-  const candidates = materializeAutoSyncCandidates(items);
-  const candidatesBySourceKey = new Map(
-    candidates.map((item) => [sourceIdentityKey(item), item] as const),
-  );
-  const committedIds = new Set(
-    candidates
-      .filter((item) => item.selectable && item.selected)
-      .map((item) => item.id),
-  );
-
-  for (const item of candidates) {
-    const parentKey = parentSourceIdentityKey(item);
-    if (!committedIds.has(item.id) || item.depth !== 1 || !parentKey) {
-      continue;
-    }
-
-    const parent = candidatesBySourceKey.get(parentKey);
-    if (parent) {
-      committedIds.add(parent.id);
-    }
-  }
-
-  return candidates.filter((item) => committedIds.has(item.id));
+  const pushedAt = Date.now();
+  return items
+    .filter((item) => item.selected !== false)
+    .map((item) =>
+      toImportCandidate(item, {
+        id: `connector_${randomUUID()}`,
+        selected: true,
+        pushedAt: item.pushedAt ?? pushedAt,
+      }),
+    );
 }
 
 /**
@@ -768,8 +784,11 @@ function readSyncedItems(
   pluginId: string,
   connectionId: string,
   fetched: Pick<BacklogPluginSyncResult, "items" | "contextItems">,
+  scope: { partial: boolean },
 ) {
-  const candidates = fetched.items.filter((item) => item.selectable);
+  const candidates = fetched.items.filter(
+    (item) => !isSentAsContextParent(item),
+  );
   const sourceItems = new Map<string, BacklogSourceItem>();
   const add = (item: BacklogSourceItem) => {
     const key = sourceIdentityKey(item);
@@ -777,7 +796,7 @@ function readSyncedItems(
   };
   const ownCandidates = [
     ...candidates,
-    ...fetched.items.filter((candidate) => !candidate.selectable),
+    ...fetched.items.filter(isSentAsContextParent),
   ].filter(
     (item) => item.source === pluginId && item.connectionId === connectionId,
   );
@@ -789,7 +808,22 @@ function readSyncedItems(
     });
   for (const item of fetched.contextItems)
     add({ source: pluginId, connectionId, ...sourceItemFields(item) });
-  return { candidates, sourceItems: [...sourceItems.values()] };
+  const candidateKeys = new Set(candidates.map(sourceIdentityKey));
+  return {
+    candidates,
+    sourceItems: [...sourceItems.values()],
+    /**
+     * The source items that are not candidates: the context items. Only a
+     * full sync's answer tells them apart. A one-item refresh and a
+     * changed-since check (#1073) leave other candidates out, such as an
+     * unchanged parent a changed child names as context, so they name none.
+     */
+    contextSourceIds: scope.partial
+      ? []
+      : [...sourceItems.values()]
+          .filter((item) => !candidateKeys.has(sourceIdentityKey(item)))
+          .map((item) => item.sourceId),
+  };
 }
 
 /** Done items go back as `doneItems` so Ajour archives them, never to review. */
@@ -1855,6 +1889,10 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     recordStopped: (pluginId, cause, at) =>
       pluginManager.recordStop(pluginId, cause, at),
   });
+  /** By `pluginId` and `connectionId`; in memory, as it changes on each answer. */
+  const serviceTimes = new Map<string, ServiceTimeSeen>();
+  const serviceTimeKey = (pluginId: string, connectionId: string) =>
+    JSON.stringify([pluginId, connectionId]);
   const broker: CredentialBroker = new CredentialBroker({
     ...(options.brokerTransport ? { transport: options.brokerTransport } : {}),
     ...(options.brokerResolver ? { resolver: options.brokerResolver } : {}),
@@ -1888,6 +1926,18 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         storage.recordBrokerActivity(pluginId, connectionId, "request", at),
       recordBlocked: (pluginId, connectionId, at) =>
         storage.recordBrokerActivity(pluginId, connectionId, "blocked", at),
+      recordRateLimited: (pluginId, connectionId, at, retryAfterAt) =>
+        storage.recordBacklogRateLimit(
+          pluginId,
+          connectionId,
+          at,
+          retryAfterAt,
+        ),
+      recordServiceTime: (pluginId, connectionId, at, serviceTime) =>
+        void serviceTimes.set(serviceTimeKey(pluginId, connectionId), {
+          at,
+          serviceTime,
+        }),
     },
   });
   // The data shape host reads the same development directories as the
@@ -5574,6 +5624,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           state_sent: writeRequest.state !== undefined,
           priority_sent: writeRequest.priority !== undefined,
           assignee_sent: writeRequest.assignee !== undefined,
+          title_sent: writeRequest.title !== undefined,
         },
       });
       // The id came from the plugin's own sync or search, so a plugin that
@@ -5584,6 +5635,14 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       ) {
         unit.refuse("not_supported");
         writeJson(response, 409, { error: ASSIGNEES_UNSUPPORTED });
+        return;
+      }
+      if (
+        writeRequest.title !== undefined &&
+        !target.plugin.capabilities.connector?.title?.write
+      ) {
+        unit.refuse("not_supported");
+        writeJson(response, 409, { error: TITLES_UNSUPPORTED });
         return;
       }
       if (
@@ -5698,6 +5757,43 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         await failPluginCall(
           response,
           context.unit,
+          error,
+          target.call,
+          target.connection,
+        );
+      }
+    },
+
+    activityList: async (context) => {
+      const target = await backlogTarget(
+        context,
+        "reading item activity",
+        (plugin) => Boolean(plugin.capabilities.connector?.activity),
+        "This plugin does not read item activity.",
+      );
+      if (!target) return;
+      const { request, response, unit } = context;
+      // A malformed body fails here, outside the try, as a 400.
+      const activityRequest = await readRequest(
+        request,
+        backlogItemActivityRequestSchema,
+      );
+      try {
+        const result = backlogItemActivityResultSchema.parse(
+          await pluginManager.listItemActivity(
+            target.pluginId,
+            pluginConnection(target.connection),
+            activityRequest,
+            target.call.admit,
+          ),
+        );
+        // A count only: states and people stay out of the event (ADR 0008).
+        unit.set({ activity: { change_count: result.changes.length } });
+        writeJson(response, 200, result);
+      } catch (error) {
+        await failPluginCall(
+          response,
+          unit,
           error,
           target.call,
           target.connection,
@@ -5834,6 +5930,44 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         return;
       }
       const isSourceWriteOnly = payload.trigger === "source_write";
+      if (payload.changedSince) {
+        // A check covers the connection's items changed since its last full
+        // sync, and archives nothing (#1073).
+        const refusal =
+          payload.sourceId || isSourceWriteOnly
+            ? ([
+                400,
+                "A check for changes covers the whole connection.",
+              ] as const)
+            : !plugin.capabilities.connector.changedSince
+              ? ([
+                  409,
+                  "This plugin can't list only the items that changed.",
+                ] as const)
+              : !connection.backlogLastFullSyncAt
+                ? ([
+                    409,
+                    "A check for changes needs a full sync first.",
+                  ] as const)
+                : !connection.backlogTrackerWatermark
+                  ? ([
+                      409,
+                      "A check for changes needs the tracker's time.",
+                    ] as const)
+                  : undefined;
+        if (refusal) {
+          unit.refuse(refusal[0] === 400 ? "invalid_request" : "not_supported");
+          writeJson(response, refusal[0], { error: refusal[1] });
+          return;
+        }
+      }
+      // In the tracker's time, so this clock's drift never skips a change.
+      const changedSince =
+        payload.changedSince && connection.backlogTrackerWatermark
+          ? new Date(
+              connection.backlogTrackerWatermark - CHANGED_SINCE_OVERLAP_MS,
+            ).toISOString()
+          : undefined;
       const shouldAutoSyncToBacklog =
         payload.refresh || (connection.autoSync && payload.trigger === "auto");
       unit.set({
@@ -5841,6 +5975,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           trigger: payload.trigger,
           mode: shouldAutoSyncToBacklog ? "backlog" : "review",
           items_sent: payload.workItems.length,
+          ...(changedSince ? { changed_since: true } : {}),
         },
       });
 
@@ -5876,13 +6011,23 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         if (refusal) throw refusal;
         return admitted;
       };
+      const startedAt = Date.now();
+      /** Marks the event when the service rate-limited this sync (#1073). */
+      const noteRateLimit = (summary: PluginConnectionSummary) => {
+        if ((summary.backlogRateLimitedAt ?? 0) >= startedAt)
+          unit.set({ backlog_sync: { rate_limited: true } });
+      };
       try {
         const fetched = await pluginManager.syncConnection(
           pluginId,
           pluginConnection(connection),
           workItems,
           admit,
-          payload.sourceId ? { sourceIds: [payload.sourceId] } : undefined,
+          payload.sourceId
+            ? { sourceIds: [payload.sourceId] }
+            : changedSince
+              ? { changedSince }
+              : undefined,
         );
         fetched.items = withLabels(
           plugin,
@@ -5891,8 +6036,11 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         // Source items are read before the scope below, so a not-selectable
         // parent an older plugin sends among the candidates stays one.
         const received = fetched.items;
-        const synced = readSyncedItems(pluginId, connectionId, fetched);
+        const synced = readSyncedItems(pluginId, connectionId, fetched, {
+          partial: Boolean(payload.sourceId || changedSince),
+        });
         let { sourceItems } = synced;
+        const { contextSourceIds } = synced;
         fetched.items = synced.candidates;
         // Older plugins can ignore the optional scope. The host still applies
         // only the requested item and never treats an absent item as fresh.
@@ -6005,10 +6153,19 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             connectionId,
             Date.now(),
             true,
-            // Like an item's assignee, only from a plugin that assigns.
-            plugin.capabilities.connector?.assign
-              ? fetched.viewerAssignee
-              : undefined,
+            {
+              full: !changedSince,
+              startedAt,
+              trackerWatermark: trackerWatermarkOf(
+                startedAt,
+                serviceTimes.get(serviceTimeKey(pluginId, connectionId)),
+              ),
+              // Like an item's assignee, only from a plugin that assigns.
+              ...(plugin.capabilities.connector?.assign &&
+              fetched.viewerAssignee
+                ? { viewerAssignee: fetched.viewerAssignee }
+                : {}),
+            },
           );
         const { summary } = await findConnectionSummary(
           storage,
@@ -6016,6 +6173,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           pluginId,
           connectionId,
         );
+        noteRateLimit(summary);
 
         writeJson(
           response,
@@ -6043,6 +6201,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             ),
             doneItems,
             sourceItems,
+            contextSourceIds,
             viewer: fetched.viewer,
             commentFacts: fetched.commentFacts,
             heldEstimates,
@@ -6071,6 +6230,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           pluginId,
           connectionId,
         );
+        noteRateLimit(summary);
         // `error` gives the client the reason, as other failed requests do.
         writeJson(response, 502, {
           ...backlogSyncResultSchema.parse({
@@ -7375,6 +7535,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       | "assigneeSearch"
       | "descriptionRead"
       | "descriptionWrite"
+      | "activityList"
     >,
     action: string,
     supported: (plugin: PluginManifest) => boolean,

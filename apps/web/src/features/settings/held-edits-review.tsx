@@ -80,6 +80,7 @@ function HeldEditDetail({
         write?.assignee !== undefined
           ? `Assignee → ${write.assignee?.displayName ?? "Unassigned"}`
           : undefined,
+        write?.title !== undefined ? `Title "${write.title}"` : undefined,
       ].filter(Boolean);
       return (
         <p className="text-xs text-muted-foreground">

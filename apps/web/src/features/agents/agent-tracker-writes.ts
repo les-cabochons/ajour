@@ -1,3 +1,8 @@
+import {
+  agentAccessAllows,
+  connectionAgentAccess,
+  type BacklogSettleWriteResult,
+} from "@ajour/shared";
 import type { TrackerWrite } from "@ajour/shared/agent-tools";
 import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
 import { hasSourceWriteInUndoWindow } from "@/domain/backlog/backlog-item-lifecycle";
@@ -8,10 +13,18 @@ import {
   sendSourceWritesNow,
   type SourceWriteResult,
 } from "@/features/backlog/backlog-source-writes";
-import { getCachedPluginsOverview, postItemComment } from "@/lib/app-api";
+import {
+  fetchPluginsOverview,
+  getCachedPluginsOverview,
+  postItemComment,
+} from "@/lib/app-api";
 import { holdCommentEdit, holdRefusedComment } from "@/lib/held-edits";
 import { localStore } from "@/lib/local-store";
-import { recordMcpWrite, type McpWriteChange } from "@/lib/mcp-writes";
+import {
+  recordMcpWrite,
+  type McpWrite,
+  type McpWriteChange,
+} from "@/lib/mcp-writes";
 
 /**
  * An agent's tracker writes go at once, with no Undo window and no undo
@@ -70,6 +83,52 @@ function groupBy<Item>(items: readonly Item[], keyOf: (item: Item) => string) {
 }
 
 /**
+ * Reads Agent access from the local API now, never a cached overview (ADR
+ * 0004), and gives the check an agent's tracker write makes on each item it
+ * writes: "Read and write" on the item's connection (spec #1067). The check
+ * runs before anything changes, so a refusal changes nothing. On a
+ * connection that allows it, Edit work items then decides whether the write
+ * goes now or waits in Sync review.
+ */
+export async function readAgentTrackerWriteAccess(): Promise<
+  (item: TrackerItem) => void
+> {
+  let overview: Awaited<ReturnType<typeof fetchPluginsOverview>>;
+  try {
+    overview = await fetchPluginsOverview();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "unknown error";
+    return () => {
+      throw new AgentToolRefusal(
+        `Ajour couldn't read its plugin settings: ${message}`,
+      );
+    };
+  }
+  return (item) => {
+    const connection = overview.connectionGroups
+      .find((group) => group.plugin.id === item.source)
+      ?.connections.find(
+        (candidate) => candidate.id === item.sourceConnectionId,
+      );
+    if (
+      connection &&
+      agentAccessAllows(connectionAgentAccess(connection), "readWrite")
+    ) {
+      return;
+    }
+    const name = connection?.label ?? item.sourceConnectionLabel ?? "item's";
+    throw new AgentToolRefusal(
+      `The user hasn't allowed agents to write to ${trackerNameOf(item)} on the "${name}" connection. They can set "Agent access" to "Read and write" on it in Ajour's Settings, under Plugins.`,
+    );
+  };
+}
+
+/** Refuses an agent's tracker write on `item` without "Read and write". */
+export async function requireAgentTrackerWriteAccess(item: TrackerItem) {
+  (await readAgentTrackerWriteAccess())(item);
+}
+
+/**
  * Refuses an agent's tracker write while one of the items, or a subitem it
  * would carry, holds a write still in its Undo window: going at once would
  * send the user's change before their Undo window closes (ADR 0001). The
@@ -104,7 +163,46 @@ function changesOf(item: LocalWorkItem): McpWriteChange[] {
     ...(write.state !== undefined ? (["state"] as const) : []),
     ...(write.priority !== undefined ? (["priority"] as const) : []),
     ...(write.assignee !== undefined ? (["assignee"] as const) : []),
+    ...(write.title !== undefined ? (["title"] as const) : []),
   ];
+}
+
+/**
+ * What a pending write set the fields Activity shows to, as the tracker
+ * names them: the state by the tracker's answer when it gave one, and the
+ * assignee by display name. Activity matches a change by these, at the
+ * revision the tracker answered for the write.
+ */
+function valuesOf(
+  item: LocalWorkItem,
+  written: BacklogSettleWriteResult | undefined,
+): McpWrite["values"] {
+  const write = item.pendingSourceWrite;
+  if (!write) return undefined;
+  const { previous } = write;
+  const state = written?.state || write.state;
+  return {
+    ...(write.state !== undefined && state
+      ? {
+          state: {
+            to: state,
+            ...(previous.sourceStatusLabel
+              ? { from: previous.sourceStatusLabel }
+              : {}),
+          },
+        }
+      : {}),
+    ...(write.assignee !== undefined
+      ? {
+          assignee: {
+            to: write.assignee?.displayName ?? null,
+            ...(previous.assignee !== undefined
+              ? { from: previous.assignee?.displayName ?? null }
+              : {}),
+          },
+        }
+      : {}),
+  };
 }
 
 /** Keeps a write the tracker took in the record of MCP writes. */
@@ -112,6 +210,7 @@ export function recordTrackerWrite(
   item: Pick<LocalWorkItem, "_id"> & TrackerItem,
   changes: McpWriteChange[],
   client: string,
+  { values, revision }: Pick<McpWrite, "values" | "revision"> = {},
 ) {
   if (!item.sourceConnectionId || !item.sourceId || changes.length === 0) {
     return;
@@ -122,6 +221,8 @@ export function recordTrackerWrite(
     connectionId: item.sourceConnectionId,
     sourceId: item.sourceId,
     changes,
+    ...(values && Object.keys(values).length > 0 ? { values } : {}),
+    ...(revision ? { revision } : {}),
     client,
     at: Date.now(),
   });
@@ -153,7 +254,15 @@ export async function writeToTrackerAtOnce(
   });
   for (const { item, result } of all) {
     if (result.kind === "sent") {
-      recordTrackerWrite(item, changesOf(item), client);
+      // An answer without a revision doesn't say the tracker changed
+      // anything: GitHub answers Closed for an issue already closed, maybe
+      // by the user while Ajour still showed it Open. Its values would give
+      // the agent the user's change, so the write keeps none and marks none.
+      const revision = result.written?.revision;
+      recordTrackerWrite(item, changesOf(item), client, {
+        values: revision ? valuesOf(item, result.written) : undefined,
+        revision,
+      });
     }
   }
   if (all.length === 0) return undefined;

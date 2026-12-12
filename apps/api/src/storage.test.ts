@@ -2,7 +2,13 @@ import os from "node:os";
 import path from "node:path";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { backlogPersonSchema } from "../../../packages/shared/backlog-comments.ts";
 import {
+  backlogLabelsSchema,
+  backlogPriorityLevelSchema,
+  backlogSourceSchema,
+  backlogSyncedDescriptionSchema,
   pluginsOverviewSchema,
   type BacklogImportCandidateInput,
   type PluginManifest,
@@ -370,7 +376,7 @@ describe("AppApiStorage", () => {
       connection.id,
       50,
       true,
-      me,
+      { full: true, viewerAssignee: me },
     );
     // Another capability's sync, or a plugin that doesn't say, keeps it.
     await storage.recordConnectionSyncSuccess(
@@ -383,6 +389,14 @@ describe("AppApiStorage", () => {
       connection.id,
       70,
       true,
+    );
+    // So does a changed-since check, which never names the user.
+    await storage.recordConnectionSyncSuccess(
+      "azure_devops",
+      connection.id,
+      75,
+      true,
+      { full: false },
     );
     // Saving the connection again keeps it too.
     await storage.upsertConnection("azure_devops", {
@@ -1349,11 +1363,12 @@ describe("state files from earlier versions", () => {
           externalId: "7",
           title: "Fix login",
           workItemType: "Task",
+          selected: true,
+          pushedAt: 300,
+          // Saved for the release before #369, which requires them.
           depth: 0,
           selectable: true,
-          selected: true,
           childCount: 0,
-          pushedAt: 300,
         },
       ],
     });
@@ -1449,6 +1464,187 @@ describe("state files from earlier versions", () => {
       },
     });
   });
+
+  it("drops staged context parents and their dismissed keys, and the ignored fields of the rest (#369)", async () => {
+    const staged = (sourceId: string, extra: object) => ({
+      id: `staged-${sourceId}`,
+      source: "jira",
+      connectionId: "jira-1",
+      connectionLabel: "Main Jira",
+      tenantLabel: "Acme",
+      sourceId,
+      externalId: sourceId,
+      title: `Title ${sourceId}`,
+      workItemType: "Task",
+      selected: true,
+      pushedAt: 300,
+      ...extra,
+    });
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), "ajour-migrate-"));
+    tempDirs.push(tempDir);
+    const statePath = path.join(tempDir, "app-api-state.json");
+    await writeFile(
+      statePath,
+      JSON.stringify({
+        ...emptyCurrentState,
+        stagedImports: [
+          staged("STORY-1", {
+            workItemType: "Story",
+            depth: 0,
+            selectable: false,
+            selected: false,
+            childCount: 1,
+          }),
+          staged("TASK-1", {
+            parentSourceId: "STORY-1",
+            parentTitle: "Title STORY-1",
+            depth: 1,
+            selectable: true,
+            childCount: 0,
+          }),
+        ],
+        dismissedImportKeys: ["jira:jira-1:STORY-1", "jira:jira-1:TASK-9"],
+      }),
+      "utf8",
+    );
+    const storage = new AppApiStorage(statePath);
+
+    const list = await storage.listStagedImports();
+    const restaged = await storage.stageImportItems([
+      staged("STORY-1", { workItemType: "Story" }),
+      staged("TASK-9", {}),
+    ]);
+
+    expect(list.items).toEqual([
+      staged("TASK-1", { parentSourceId: "STORY-1" }),
+    ]);
+    expect(list.totalCount).toBe(1);
+    expect(list.selectedCount).toBe(1);
+    // STORY-1's dismissed key went with it; TASK-9 stays dismissed.
+    expect(restaged).toEqual({
+      queuedCount: 1,
+      updatedCount: 0,
+      skippedCount: 1,
+    });
+  });
+
+  it("saves staged items the previous release can still list and check (#369)", async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), "ajour-downgrade-"));
+    tempDirs.push(tempDir);
+    const statePath = path.join(tempDir, "app-api-state.json");
+    const storage = new AppApiStorage(statePath);
+    await storage.stageImportItems([
+      buildImportCandidate({ sourceId: "STORY-1", externalId: "1" }),
+      buildImportCandidate({
+        sourceId: "TASK-1",
+        externalId: "2",
+        parentSourceId: "STORY-1",
+        selected: false,
+      }),
+    ]);
+    // An item from a plugin that sends none of the ignored fields.
+    const { depth, selectable, childCount, ...withoutIgnored } =
+      buildImportCandidate({ sourceId: "TASK-2", externalId: "3" });
+    void [depth, selectable, childCount];
+    await storage.stageImportItems([withoutIgnored]);
+
+    const saved = JSON.parse(await readFile(statePath, "utf8")) as {
+      stagedImports: unknown[];
+    };
+    const previous = previousReleaseImportListResponseSchema.parse({
+      items: saved.stagedImports,
+      totalCount: 3,
+      selectedCount: 2,
+    });
+
+    expect(previous.items.map((item) => item.sourceId).sort()).toEqual([
+      "STORY-1",
+      "TASK-1",
+      "TASK-2",
+    ]);
+    // The previous release's API reads the file without that schema: it
+    // checks and commits only an item saved as selectable, and commits a
+    // depth 1 item's staged parent with it, so every item is saved at depth 0.
+    expect(saved.stagedImports).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          sourceId: "STORY-1",
+          depth: 0,
+          selectable: true,
+          childCount: 0,
+          selected: true,
+        }),
+        expect.objectContaining({
+          sourceId: "TASK-1",
+          depth: 0,
+          selectable: true,
+          childCount: 0,
+          selected: false,
+        }),
+        expect.objectContaining({
+          sourceId: "TASK-2",
+          depth: 0,
+          selectable: true,
+          childCount: 0,
+          selected: true,
+        }),
+      ]),
+    );
+    // This release reads past them.
+    const listed = await new AppApiStorage(statePath).listStagedImports();
+    for (const item of listed.items) {
+      expect(item).not.toHaveProperty("depth");
+      expect(item).not.toHaveProperty("selectable");
+      expect(item).not.toHaveProperty("childCount");
+    }
+  });
+});
+
+/*
+ * The previous release's Sync review list answer, copied from
+ * packages/shared/plugins.ts before #369 dropped `depth`, `selectable` and
+ * `childCount` from staged items. A user who goes back to that release opens
+ * the state file this release saves, and its list fails to load when a staged
+ * item lacks `depth`; it refuses to check or commit one without `selectable`.
+ * Kept frozen here so the saved file keeps parsing after the shared schema
+ * moves on. Drop it once that release can no longer open a current file.
+ */
+const previousReleaseImportCandidateSchema = z.object({
+  source: backlogSourceSchema,
+  connectionId: z.string().trim().min(1).max(120),
+  connectionLabel: z.string().trim().min(1).max(120),
+  tenantLabel: z.string().trim().min(1).max(120),
+  sourceId: z.string().trim().min(1).max(400),
+  externalId: z.string().trim().min(1).max(120),
+  sourceUrl: z.string().url().optional(),
+  title: z.string().trim().min(1).max(240),
+  note: z.string().trim().max(4000).optional(),
+  description: backlogSyncedDescriptionSchema.optional(),
+  projectName: z.string().trim().max(120).optional(),
+  workItemType: z.string().trim().min(1).max(120),
+  state: z.string().trim().max(120).optional(),
+  stateCategory: z.string().trim().max(120).optional(),
+  stateDone: z.boolean().optional(),
+  assignedTo: z.string().trim().max(240).optional(),
+  assignee: backlogPersonSchema.nullable().optional(),
+  labels: backlogLabelsSchema.optional(),
+  priority: backlogPriorityLevelSchema.optional(),
+  originalEstimateHours: z.number().finite().nonnegative().optional(),
+  remainingEstimateHours: z.number().finite().nonnegative().optional(),
+  completedEstimateHours: z.number().finite().nonnegative().optional(),
+  parentSourceId: z.string().trim().min(1).max(400).optional(),
+  parentTitle: z.string().trim().max(240).optional(),
+  depth: z.union([z.literal(0), z.literal(1)]),
+  selectable: z.boolean().default(true),
+  childCount: z.number().int().nonnegative().default(0),
+  id: z.string().min(1).max(200),
+  selected: z.boolean(),
+  pushedAt: z.number().int().positive(),
+});
+const previousReleaseImportListResponseSchema = z.object({
+  items: z.array(previousReleaseImportCandidateSchema),
+  totalCount: z.number().int().nonnegative(),
+  selectedCount: z.number().int().nonnegative(),
 });
 
 it("removes only the uninstalled plugin's handoff templates durably", async () => {

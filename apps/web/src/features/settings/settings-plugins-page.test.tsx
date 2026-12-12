@@ -183,4 +183,7 @@ it("opens a connection's form at its Process section when Backlog links there", 
   const heading = await screen.findByRole("heading", { name: "Process" });
   expect(screen.getByText("Edit Work GitHub")).toBeTruthy();
   await waitFor(() => expect(document.activeElement).toBe(heading));
+  // The landing shows: the 2px accent focus ring.
+  expect(heading.className).toContain("focus:ring-2");
+  expect(heading.className).toContain("focus:ring-ring");
 });

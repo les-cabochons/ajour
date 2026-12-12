@@ -643,6 +643,67 @@ describe("grouping by spec", () => {
     ]);
   });
 
+  it("lets Custom move a spec's own items among themselves, not their subitems", () => {
+    const byId = (id: string) =>
+      workItems.find((workItem) => workItem._id === id)!;
+    const options = { bySpec: process };
+    expect(
+      isBacklogReorderPeer("custom", byId("gh-11"), byId("gh-12"), options),
+    ).toBe(true);
+    expect(
+      isBacklogReorderPeer("custom", byId("gh-11"), byId("gh-11"), options),
+    ).toBe(true);
+    expect(
+      isBacklogReorderPeer("custom", byId("gh-111"), byId("gh-12"), options),
+    ).toBe(false);
+    // Outside every spec, top-level items still move.
+    expect(
+      isBacklogReorderPeer("custom", byId("local"), byId("gh-9"), options),
+    ).toBe(true);
+    // Not grouped by spec, a spec's items are subitems.
+    expect(isBacklogReorderPeer("custom", byId("gh-11"), byId("gh-12"))).toBe(
+      false,
+    );
+  });
+
+  it("groups a deep tree in linear time", () => {
+    const count = 20_000;
+    const chain = Array.from({ length: count }, (_, index) =>
+      synced(
+        String(index),
+        index > 0 ? { parentSourceId: String(index - 1) } : {},
+      ),
+    );
+    const startedAt = performance.now();
+    const deepProcess = readProcess({
+      connections: [
+        {
+          connectionId: "github-1",
+          available: [skills],
+          settings: { profileIds: ["matt-pocock-skills"] },
+        },
+      ],
+      items: chain,
+    });
+    // The page's order lists the deepest first.
+    const groups = groupBacklogItems(
+      { workflowStates, projects },
+      [...chain].reverse(),
+      "spec",
+      { keepEmpty: false, specs: { process: deepProcess, workItems: chain } },
+    );
+    const elapsed = performance.now() - startedAt;
+    const [tree] = groups;
+    expect(tree?.kind === "spec" && tree.spec).toBe(chain[0]);
+    expect(tree!.items.map((workItem) => workItem._id)).toEqual(
+      chain.slice(1).map((workItem) => workItem._id),
+    );
+    expect(
+      tree!.kind === "spec" && tree!.depths.get(chain[count - 1]!._id),
+    ).toBe(count - 2);
+    expect(elapsed).toBeLessThan(5000);
+  });
+
   it("puts every item under No spec while no profile is on", () => {
     const groups = groupBacklogItems(
       { workflowStates, projects },

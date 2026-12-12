@@ -16,7 +16,10 @@ import type {
   LocalWorkItemEstimateFieldState,
   LocalWorkItemEstimateSyncState,
 } from "@/domain/local-state";
-import { getPendingSourceWriteItemIds } from "@/domain/local-state";
+import {
+  getPendingSourceWriteItemIds,
+  landedSince,
+} from "@/domain/local-state";
 import {
   applyWorkflowStateLifecycle,
   archiveBacklogItem,
@@ -126,6 +129,7 @@ function mergeSyncedWorkItem(
   factories: SyncedWorkItemFactories,
   changesEndSnoozeEarly: boolean,
   preserveSource: boolean,
+  sinceGeneration: number | undefined,
 ): LocalWorkItem {
   const nextImportedState = createSyncedWorkItem(
     importedWorkItem,
@@ -296,6 +300,12 @@ function mergeSyncedWorkItem(
           settledAssigneeId: existingWorkItem.settledAssigneeId,
         }
       : {}),
+    // A title waiting to be written stays until the source has it, and one
+    // the source took after this sync started stays too.
+    ...(existingWorkItem.pendingSourceWrite?.title !== undefined ||
+    landedSince(existingWorkItem, sinceGeneration)
+      ? { title: existingWorkItem.title }
+      : {}),
     ...(reopened
       ? {
           status: "active" as const,
@@ -463,10 +473,93 @@ function changedSinceSettled(
   );
 }
 
+/**
+ * The synced item archived as missing from sync, or the item itself when it
+ * stays: Keep when missing from sync is on, it is archived already, or a
+ * write to its source is pending, since a pending move may still be absent
+ * from the source's open set.
+ */
+function archiveAsMissingFromSync(
+  workItem: LocalWorkItem,
+  pendingWriteItemIds: ReadonlySet<string>,
+  now: () => number,
+): LocalWorkItem {
+  if (
+    workItem.source === "manual" ||
+    workItem.keepWhenMissingFromSync ||
+    workItem.status === "archived" ||
+    pendingWriteItemIds.has(workItem._id)
+  ) {
+    return workItem;
+  }
+  return {
+    ...workItem,
+    status: "archived",
+    archivedAt: workItem.archivedAt ?? now(),
+    archivedByMissingSync: true,
+  };
+}
+
+/**
+ * Archives as missing from sync the backlog items a full sync of the
+ * connection reported as context items rather than candidates, in every
+ * sync mode (ADR 0037): the source no longer counts them as the user's,
+ * such as a parent that only came in with its subitem. Keep when missing
+ * from sync protects one. Restore brings one back until the next sync, and
+ * a sync that reports it as a candidate brings it back as any missing item.
+ */
+export function archiveSyncedContextItems(
+  state: LocalAppState,
+  context: { source: string; connectionId: string; sourceIds: string[] },
+  factories: Pick<SyncedWorkItemFactories, "now">,
+): { state: LocalAppState; archivedCount: number } {
+  if (context.sourceIds.length === 0) return { state, archivedCount: 0 };
+  const contextKeys = new Set(
+    context.sourceIds.map((sourceId) =>
+      getWorkItemSourceKey({
+        source: context.source,
+        sourceConnectionId: context.connectionId,
+        sourceId,
+      }),
+    ),
+  );
+  const pendingWriteItemIds = getPendingSourceWriteItemIds(state);
+  let archivedCount = 0;
+  const workItems = state.workItems.map((workItem) => {
+    if (
+      !workItem.sourceId ||
+      !contextKeys.has(
+        getWorkItemSourceKey({ ...workItem, sourceId: workItem.sourceId }),
+      )
+    )
+      return workItem;
+    const archived = archiveAsMissingFromSync(
+      workItem,
+      pendingWriteItemIds,
+      factories.now,
+    );
+    if (archived !== workItem) archivedCount += 1;
+    return archived;
+  });
+  return archivedCount === 0
+    ? { state, archivedCount }
+    : { state: { ...state, workItems }, archivedCount };
+}
+
 export function importSyncedWorkItems(
   state: LocalAppState,
   workItems: BacklogImportCandidate[],
-  options: { archiveMissingFromConnectionId?: string } | undefined,
+  options:
+    | {
+        archiveMissingFromConnectionId?: string;
+        /**
+         * The `sourceWriteGeneration` when the sync asked the source. Its
+         * answer keeps the values of a write the source took since, as it
+         * keeps a pending write's.
+         */
+        sinceGeneration?: number;
+      }
+    | undefined,
   factories: SyncedWorkItemFactories,
 ) {
   const uniqueWorkItems = Array.from(
@@ -488,7 +581,10 @@ export function importSyncedWorkItems(
       )
       .map((workItem) => [getWorkItemSourceKey(workItem), workItem] as const),
   );
-  const pendingMoveItemIds = getPendingSourceWriteItemIds(state);
+  const pendingMoveItemIds = getPendingSourceWriteItemIds(
+    state,
+    options?.sinceGeneration,
+  );
   const importedKeysForConnection = new Set<string>();
   const importedItems: LocalWorkItem[] = [];
   /** Settled items this sync brought back, whose carried subitems return with them. */
@@ -520,6 +616,7 @@ export function importSyncedWorkItems(
         factories,
         state.userPreferences.changesEndSnoozeEarly === true,
         pendingMoveItemIds.has(existingWorkItem._id),
+        options?.sinceGeneration,
       );
       if (JSON.stringify(mergedWorkItem) === JSON.stringify(existingWorkItem)) {
         continue;
@@ -592,40 +689,29 @@ export function importSyncedWorkItems(
     nextWorkItems = (
       changedExistingItems ? nextWorkItems : [...state.workItems]
     ).map((workItem) => {
-      const sourceId = workItem.sourceId;
-
-      // Pending moves may still be absent from the source's open set.
       if (
-        workItem.source === "manual" ||
         workItem.sourceConnectionId !== archiveConnectionId ||
-        !sourceId ||
-        workItem.keepWhenMissingFromSync ||
-        pendingMoveItemIds.has(workItem._id)
-      ) {
-        return workItem;
-      }
-
-      if (
+        !workItem.sourceId ||
         importedKeysForConnection.has(
           getWorkItemSourceKey({
             source: workItem.source,
-            sourceId,
+            sourceId: workItem.sourceId,
             sourceConnectionId: workItem.sourceConnectionId,
           }),
-        ) ||
-        workItem.status === "archived"
+        )
       ) {
         return workItem;
       }
-
-      result.archivedCount += 1;
-      changedExistingItems = true;
-      return {
-        ...workItem,
-        status: "archived" as const,
-        archivedAt: workItem.archivedAt ?? factories.now(),
-        archivedByMissingSync: true,
-      };
+      const archived = archiveAsMissingFromSync(
+        workItem,
+        pendingMoveItemIds,
+        factories.now,
+      );
+      if (archived !== workItem) {
+        result.archivedCount += 1;
+        changedExistingItems = true;
+      }
+      return archived;
     });
   }
 
@@ -649,16 +735,23 @@ export function importSyncedWorkItems(
  * DevOps Completed or Removed, or Jira Done. This covers active, snoozed and
  * settled items alike, and the subitems a settle carried go with their parent.
  * Done items Ajour has not imported are ignored. Archived items return only
- * when their changed source state maps to an open workflow state.
+ * when their changed source state maps to an open workflow state. An item
+ * whose write the source took after the sync started (`sinceGeneration`)
+ * keeps its state, as one with a write waiting does, and so does a parent
+ * whose archive would close such a subitem its settle carried.
  */
 export function archiveDoneSyncedWorkItems(
   state: LocalAppState,
   doneItems: BacklogDoneWorkItem[],
   factories: SyncedWorkItemFactories,
+  options: { sinceGeneration?: number } = {},
 ): { state: LocalAppState; archivedCount: number } {
   let nextState = state;
   let archivedCount = 0;
-  const pendingMoveItemIds = getPendingSourceWriteItemIds(state);
+  const pendingMoveItemIds = getPendingSourceWriteItemIds(
+    state,
+    options.sinceGeneration,
+  );
 
   for (const doneItem of doneItems) {
     const key = getWorkItemSourceKey(doneItem);
@@ -696,6 +789,8 @@ export function archiveDoneSyncedWorkItems(
           : workItem,
       ),
     };
+    // A parent whose settle carried a protected subitem is protected too:
+    // the archive would close that subitem with it.
     if (pendingMoveItemIds.has(target._id)) continue;
 
     const stateLabel = doneItem.state?.trim();

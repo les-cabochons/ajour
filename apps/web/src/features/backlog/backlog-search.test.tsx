@@ -36,10 +36,7 @@ function synced(externalId: string, title: string): BacklogImportCandidate {
     title,
     workItemType: "Task",
     state: "Active",
-    depth: 0,
-    selectable: true,
     selected: true,
-    childCount: 0,
     pushedAt: 1,
   };
 }

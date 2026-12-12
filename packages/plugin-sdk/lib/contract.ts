@@ -79,6 +79,9 @@ export type PluginManifest = {
       | undefined;
     connector?:
       | {
+          title?:
+            | { maxLength?: number | undefined; write?: boolean | undefined }
+            | undefined;
           description?:
             | { maxLength?: number | undefined; write?: boolean | undefined }
             | undefined;
@@ -106,6 +109,7 @@ export type PluginManifest = {
           itemTypes?: boolean | undefined;
           settle?: boolean | undefined;
           assign?: boolean | undefined;
+          changedSince?: {} | undefined;
           processProfiles?:
             | {
                 id: string;
@@ -211,6 +215,7 @@ export type PluginManifest = {
                   | undefined;
               }[]
             | undefined;
+          activity?: {} | undefined;
         }
       | undefined;
     codeHost?: {} | undefined;
@@ -754,7 +759,6 @@ export type BacklogSyncResult = {
     connectionLabel: string;
     externalId: string;
     workItemType: string;
-    depth: 0 | 1;
     state?: string | undefined;
     projectName?: string | undefined;
     description?:
@@ -776,9 +780,10 @@ export type BacklogSyncResult = {
     assignedTo?: string | undefined;
     priority?: "urgent" | "high" | "medium" | "low" | undefined;
     parentSourceId?: string | undefined;
-    parentTitle?: string | undefined;
-    selectable?: boolean | undefined;
     selected?: boolean | undefined;
+    parentTitle?: string | undefined;
+    depth?: number | undefined;
+    selectable?: boolean | undefined;
     childCount?: number | undefined;
   }[];
   viewer?:
@@ -862,6 +867,7 @@ export type SettleStatesResult = {
 
 export type SettleWriteRequest = {
   sourceId: string;
+  title?: string | undefined;
   state?: string | undefined;
   assignee?: string | null | undefined;
   priority?: "urgent" | "high" | "medium" | "low" | undefined;
@@ -869,6 +875,7 @@ export type SettleWriteRequest = {
 
 export type SettleWriteResult = {
   state?: string | undefined;
+  revision?: string | undefined;
   stateCategory?: string | undefined;
   stateDone?: boolean | undefined;
   priority?: "urgent" | "high" | "medium" | "low" | undefined;
@@ -923,6 +930,25 @@ export type DescribeItemTypesResult = {
     iconSvg?: string | undefined;
     suggestions?: Record<string, string[]> | undefined;
   }[];
+};
+
+/** Needs `connector.activity`. Answer the newest changes first. */
+export type ItemActivityRequest = { limit: number; sourceId: string };
+
+export type ItemActivityResult = {
+  changes: {
+    at: string;
+    id: string;
+    kind: "state" | "assignee" | "created";
+    from?: string | undefined;
+    actor?:
+      | { id: string; displayName: string; email?: string | undefined }
+      | undefined;
+    to?: string | undefined;
+    revision?: string | undefined;
+  }[];
+  viewer?:
+    { id: string; displayName: string; email?: string | undefined } | undefined;
 };
 
 /** Each code host operation's request and result, by the function name it exports. */
@@ -1326,7 +1352,7 @@ export type CodeHostOperations = {
 /** Each calendar operation's request and result, by the function name it exports. */
 export type CalendarOperations = {
   readonly listCalendarEvents: {
-    request: { from: string; timeZone: string; to: string };
+    request: { from: string; to: string; timeZone: string };
     result: {
       events: {
         title: string;
@@ -1729,8 +1755,8 @@ export type TimeSyncRequest = {
       }
   )[];
   from: string;
-  timeZone: string;
   to: string;
+  timeZone: string;
   cursor?: string | undefined;
 };
 

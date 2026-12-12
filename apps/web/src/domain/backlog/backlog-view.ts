@@ -465,21 +465,34 @@ export function orderBacklogItems(
 }
 
 /**
+ * Whether an item heads its rows: a top-level item, or, grouped by spec, one
+ * of a spec's own items, whose subitems sit below it.
+ */
+function headsItsRows(workItem: LocalWorkItem, bySpec?: ProcessReading) {
+  const depth = bySpec?.depthOf(workItem);
+  return depth === undefined ? !isSubitem(workItem) : depth === 1;
+}
+
+/**
  * Whether a drag or Alt+Up and Alt+Down can move `item` past `peer` in the
  * custom order. Custom moves top-level items, since a subitem sits below its
- * parent. Priority moves an item among the items of its level, subitems
- * included, so a move never changes a priority. The other orderings sort by
- * a field, so nothing moves. Pass the item as its own peer to ask whether it
- * moves at all.
+ * parent; grouped by spec (`bySpec`), it moves a spec's own items too.
+ * Priority moves an item among the items of its level, subitems included,
+ * so a move never changes a priority. The other orderings sort by a field,
+ * so nothing moves. Pass the item as its own peer to ask whether it moves
+ * at all.
  */
 export function isBacklogReorderPeer(
   ordering: BacklogSortMode,
   item: LocalWorkItem,
   peer: LocalWorkItem,
+  options: { bySpec?: ProcessReading } = {},
 ): boolean {
   switch (ordering) {
     case "custom":
-      return !isSubitem(item) && !isSubitem(peer);
+      return (
+        headsItsRows(item, options.bySpec) && headsItsRows(peer, options.bySpec)
+      );
     case "priority_asc":
     case "priority_desc":
       return item.priority === peer.priority;
@@ -541,19 +554,32 @@ const NO_PROCESS: ProcessReading = {
   profilesFor: () => [],
   specOf: () => undefined,
   levelOf: () => undefined,
+  depthOf: () => undefined,
   withOf: () => undefined,
   needYouCount: () => 0,
 };
 
 const NO_DEPTHS: ReadonlyMap<string, number> = new Map();
 
+/** A row of a spec's tree, or a hidden parent that places its subitems. */
+interface SpecTreeNode {
+  workItem: LocalWorkItem;
+  shown: boolean;
+  /** Its place in the list; a hidden parent's is its first shown subitem's. */
+  place: number;
+  children: SpecTreeNode[];
+}
+
 /**
  * Groups by spec (#1075): one group per spec, headed by the spec, in the
  * order its first row or the spec itself comes in the list, then "No spec".
  * The spec's own row leaves the list for its header. Under a spec, each item
  * comes with its subitems below it at any depth, siblings in the list's
- * order; a hidden parent takes the place of its first shown subitem. A spec shown
- * with none of its items shown keeps its header.
+ * order; a hidden parent takes the place of its first shown subitem. A spec
+ * shown with none of its items shown keeps its header.
+ *
+ * Each spec's tree is built once: a row climbs its parent links only until
+ * it meets the tree, so a deep tree costs one step per item.
  */
 function groupBySpec(
   items: readonly LocalWorkItem[],
@@ -561,20 +587,10 @@ function groupBySpec(
 ): BacklogGroup[] {
   const hierarchy = getWorkItemHierarchy(workItems);
   const position = new Map(items.map((workItem, index) => [workItem, index]));
-  // A hidden parent takes the place of its first shown subitem.
-  const hiddenPlace = new Map<LocalWorkItem, number>();
-  const sortKey = (workItem: LocalWorkItem) =>
-    position.get(workItem) ?? hiddenPlace.get(workItem) ?? 0;
+  const nodes = new Map<LocalWorkItem, SpecTreeNode>();
   const bySpec = new Map<
     LocalWorkItem,
-    {
-      showAs?: string;
-      rows: {
-        workItem: LocalWorkItem;
-        above: LocalWorkItem[];
-        path?: number[];
-      }[];
-    }
+    { showAs?: string; roots: SpecTreeNode[] }
   >();
   const noSpec: LocalWorkItem[] = [];
   for (const workItem of items) {
@@ -585,48 +601,83 @@ function groupBySpec(
     }
     let entry = bySpec.get(found.spec);
     if (!entry) {
-      entry = { showAs: found.label, rows: [] };
+      entry = { showAs: found.label, roots: [] };
       bySpec.set(found.spec, entry);
     }
     if (found.spec === workItem) continue;
-    const above: LocalWorkItem[] = [];
-    const own = position.get(workItem)!;
-    for (const ancestor of hierarchy.ancestorsOf(workItem)) {
-      if (ancestor === found.spec) break;
-      above.push(ancestor);
-      if (!position.has(ancestor)) {
-        hiddenPlace.set(
-          ancestor,
-          Math.min(hiddenPlace.get(ancestor) ?? own, own),
-        );
+    let child: SpecTreeNode | undefined;
+    const climbed = new Set<LocalWorkItem>();
+    for (
+      let at: LocalWorkItem | undefined = workItem;
+      ;
+      at = hierarchy.parentOf(at)
+    ) {
+      // The spec, or a broken chain, takes the climbed rows as its own items.
+      if (!at || at === found.spec || climbed.has(at)) {
+        if (child) entry.roots.push(child);
+        break;
+      }
+      climbed.add(at);
+      const met = nodes.get(at);
+      const node: SpecTreeNode = met ?? {
+        workItem: at,
+        shown: position.has(at),
+        place: position.get(at) ?? Infinity,
+        children: [],
+      };
+      if (at === workItem) {
+        node.shown = true;
+        node.place = position.get(workItem)!;
+      }
+      if (child) node.children.push(child);
+      if (met) break;
+      nodes.set(at, node);
+      child = node;
+    }
+  }
+  const groups: BacklogGroup[] = [...bySpec].map(([spec, entry]) => {
+    // A hidden parent's place is its first shown subitem's: children first.
+    const placing: { node: SpecTreeNode; placed: boolean }[] = entry.roots.map(
+      (node) => ({ node, placed: false }),
+    );
+    for (let next = placing.pop(); next; next = placing.pop()) {
+      const { node } = next;
+      if (!next.placed) {
+        placing.push({ node, placed: true });
+        for (const child of node.children) {
+          placing.push({ node: child, placed: false });
+        }
+        continue;
+      }
+      node.children.sort((left, right) => left.place - right.place);
+      if (!node.shown) {
+        node.place = node.children[0]?.place ?? Infinity;
       }
     }
-    entry.rows.push({ workItem, above: above.reverse() });
-  }
-  for (const entry of bySpec.values()) {
-    for (const row of entry.rows) {
-      row.path = [...row.above, row.workItem].map(sortKey);
+    entry.roots.sort((left, right) => left.place - right.place);
+    const rows: LocalWorkItem[] = [];
+    const depths = new Map<string, number>();
+    const walk: { node: SpecTreeNode; depth: number }[] = entry.roots
+      .map((node) => ({ node, depth: 0 }))
+      .reverse();
+    for (let next = walk.pop(); next; next = walk.pop()) {
+      const { node, depth } = next;
+      if (node.shown) {
+        rows.push(node.workItem);
+        depths.set(node.workItem._id, depth);
+      }
+      for (let index = node.children.length - 1; index >= 0; index -= 1) {
+        walk.push({ node: node.children[index]!, depth: depth + 1 });
+      }
     }
-  }
-  const comparePaths = (left: number[], right: number[]) => {
-    for (let index = 0; index < Math.min(left.length, right.length); index++) {
-      const step = left[index]! - right[index]!;
-      if (step !== 0) return step;
-    }
-    return left.length - right.length;
-  };
-  const groups: BacklogGroup[] = [...bySpec].map(([spec, entry]) => {
-    entry.rows.sort((left, right) => comparePaths(left.path!, right.path!));
     return {
       kind: "spec" as const,
       key: `spec:${spec._id}`,
       label: spec.title,
       spec,
       ...(entry.showAs ? { showAs: entry.showAs } : {}),
-      items: entry.rows.map((row) => row.workItem),
-      depths: new Map(
-        entry.rows.map((row) => [row.workItem._id, row.above.length]),
-      ),
+      items: rows,
+      depths,
     };
   });
   groups.push({
