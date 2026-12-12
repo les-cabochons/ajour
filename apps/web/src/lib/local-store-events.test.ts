@@ -1147,10 +1147,7 @@ describe("review round 1", () => {
       externalId: "101",
       title: "Secret imported title",
       projectName: "Project Mercury",
-      depth: 0 as const,
-      selectable: true,
       selected: true,
-      childCount: 0,
       pushedAt: 1,
     };
 

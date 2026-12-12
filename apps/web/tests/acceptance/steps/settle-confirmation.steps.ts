@@ -167,10 +167,7 @@ async function refreshSettleParent(
           workItemType: "Task",
           state,
           priority,
-          depth: "root",
-          selectable: true,
           selected: true,
-          childCount: 0,
           pushedAt: Date.now(),
         },
       ]);

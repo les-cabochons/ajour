@@ -1168,6 +1168,7 @@ channel to read the event each emits.
 | `app.second_launch`                  | lifecycle                               | main process                                     |
 | `assignee.search`                    | command, request, plugin_operation      | route, plugin method, client call                |
 | `backlog.apply_updates`              | command                                 | store command                                    |
+| `backlog.archive_context`            | command                                 | store command                                    |
 | `backlog.archive_done`               | command                                 | store command                                    |
 | `backlog.process_profiles_update`    | command                                 | store command                                    |
 | `backlog.sort`                       | command                                 | store command                                    |

@@ -463,6 +463,79 @@ function changedSinceSettled(
   );
 }
 
+/**
+ * The synced item archived as missing from sync, or the item itself when it
+ * stays: Keep when missing from sync is on, it is archived already, or a
+ * write to its source is pending, since a pending move may still be absent
+ * from the source's open set.
+ */
+function archiveAsMissingFromSync(
+  workItem: LocalWorkItem,
+  pendingWriteItemIds: ReadonlySet<string>,
+  now: () => number,
+): LocalWorkItem {
+  if (
+    workItem.source === "manual" ||
+    workItem.keepWhenMissingFromSync ||
+    workItem.status === "archived" ||
+    pendingWriteItemIds.has(workItem._id)
+  ) {
+    return workItem;
+  }
+  return {
+    ...workItem,
+    status: "archived",
+    archivedAt: workItem.archivedAt ?? now(),
+    archivedByMissingSync: true,
+  };
+}
+
+/**
+ * Archives as missing from sync the backlog items a full sync of the
+ * connection reported as context items rather than candidates, in every
+ * sync mode (ADR 0037): the source no longer counts them as the user's,
+ * such as a parent that only came in with its subitem. Keep when missing
+ * from sync protects one. Restore brings one back until the next sync, and
+ * a sync that reports it as a candidate brings it back as any missing item.
+ */
+export function archiveSyncedContextItems(
+  state: LocalAppState,
+  context: { source: string; connectionId: string; sourceIds: string[] },
+  factories: Pick<SyncedWorkItemFactories, "now">,
+): { state: LocalAppState; archivedCount: number } {
+  if (context.sourceIds.length === 0) return { state, archivedCount: 0 };
+  const contextKeys = new Set(
+    context.sourceIds.map((sourceId) =>
+      getWorkItemSourceKey({
+        source: context.source,
+        sourceConnectionId: context.connectionId,
+        sourceId,
+      }),
+    ),
+  );
+  const pendingWriteItemIds = getPendingSourceWriteItemIds(state);
+  let archivedCount = 0;
+  const workItems = state.workItems.map((workItem) => {
+    if (
+      !workItem.sourceId ||
+      !contextKeys.has(
+        getWorkItemSourceKey({ ...workItem, sourceId: workItem.sourceId }),
+      )
+    )
+      return workItem;
+    const archived = archiveAsMissingFromSync(
+      workItem,
+      pendingWriteItemIds,
+      factories.now,
+    );
+    if (archived !== workItem) archivedCount += 1;
+    return archived;
+  });
+  return archivedCount === 0
+    ? { state, archivedCount }
+    : { state: { ...state, workItems }, archivedCount };
+}
+
 export function importSyncedWorkItems(
   state: LocalAppState,
   workItems: BacklogImportCandidate[],
@@ -592,40 +665,29 @@ export function importSyncedWorkItems(
     nextWorkItems = (
       changedExistingItems ? nextWorkItems : [...state.workItems]
     ).map((workItem) => {
-      const sourceId = workItem.sourceId;
-
-      // Pending moves may still be absent from the source's open set.
       if (
-        workItem.source === "manual" ||
         workItem.sourceConnectionId !== archiveConnectionId ||
-        !sourceId ||
-        workItem.keepWhenMissingFromSync ||
-        pendingMoveItemIds.has(workItem._id)
-      ) {
-        return workItem;
-      }
-
-      if (
+        !workItem.sourceId ||
         importedKeysForConnection.has(
           getWorkItemSourceKey({
             source: workItem.source,
-            sourceId,
+            sourceId: workItem.sourceId,
             sourceConnectionId: workItem.sourceConnectionId,
           }),
-        ) ||
-        workItem.status === "archived"
+        )
       ) {
         return workItem;
       }
-
-      result.archivedCount += 1;
-      changedExistingItems = true;
-      return {
-        ...workItem,
-        status: "archived" as const,
-        archivedAt: workItem.archivedAt ?? factories.now(),
-        archivedByMissingSync: true,
-      };
+      const archived = archiveAsMissingFromSync(
+        workItem,
+        pendingMoveItemIds,
+        factories.now,
+      );
+      if (archived !== workItem) {
+        result.archivedCount += 1;
+        changedExistingItems = true;
+      }
+      return archived;
     });
   }
 

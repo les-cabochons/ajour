@@ -1296,10 +1296,7 @@ describe("state files from earlier versions", () => {
           externalId: "7",
           title: "Fix login",
           workItemType: "Task",
-          depth: 0,
-          selectable: true,
           selected: true,
-          childCount: 0,
           pushedAt: 300,
         },
       ],
@@ -1394,6 +1391,69 @@ describe("state files from earlier versions", () => {
         kept: { start: "alwaysReady", memoryCeilingMb: 512 },
         ceilingOnly: { start: "plugin", memoryCeilingMb: 64 },
       },
+    });
+  });
+
+  it("drops staged context parents and their dismissed keys, and the ignored fields of the rest (#369)", async () => {
+    const staged = (sourceId: string, extra: object) => ({
+      id: `staged-${sourceId}`,
+      source: "jira",
+      connectionId: "jira-1",
+      connectionLabel: "Main Jira",
+      tenantLabel: "Acme",
+      sourceId,
+      externalId: sourceId,
+      title: `Title ${sourceId}`,
+      workItemType: "Task",
+      selected: true,
+      pushedAt: 300,
+      ...extra,
+    });
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), "ajour-migrate-"));
+    tempDirs.push(tempDir);
+    const statePath = path.join(tempDir, "app-api-state.json");
+    await writeFile(
+      statePath,
+      JSON.stringify({
+        ...emptyCurrentState,
+        stagedImports: [
+          staged("STORY-1", {
+            workItemType: "Story",
+            depth: 0,
+            selectable: false,
+            selected: false,
+            childCount: 1,
+          }),
+          staged("TASK-1", {
+            parentSourceId: "STORY-1",
+            parentTitle: "Title STORY-1",
+            depth: 1,
+            selectable: true,
+            childCount: 0,
+          }),
+        ],
+        dismissedImportKeys: ["jira:jira-1:STORY-1", "jira:jira-1:TASK-9"],
+      }),
+      "utf8",
+    );
+    const storage = new AppApiStorage(statePath);
+
+    const list = await storage.listStagedImports();
+    const restaged = await storage.stageImportItems([
+      staged("STORY-1", { workItemType: "Story" }),
+      staged("TASK-9", {}),
+    ]);
+
+    expect(list.items).toEqual([
+      staged("TASK-1", { parentSourceId: "STORY-1" }),
+    ]);
+    expect(list.totalCount).toBe(1);
+    expect(list.selectedCount).toBe(1);
+    // STORY-1's dismissed key went with it; TASK-9 stays dismissed.
+    expect(restaged).toEqual({
+      queuedCount: 1,
+      updatedCount: 0,
+      skippedCount: 1,
     });
   });
 });

@@ -46,10 +46,7 @@ function setUp() {
     title: `Item ${sourceId}`,
     workItemType: "Task",
     state: "Active",
-    depth: 0,
-    selectable: true,
     selected: true,
-    childCount: 0,
     pushedAt: 1,
   });
   localStore.importSyncedWorkItems([candidate("101"), candidate("102")]);

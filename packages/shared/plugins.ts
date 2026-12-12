@@ -106,9 +106,6 @@ export type BacklogTaskIconDisplayMode = z.infer<
 export const DEFAULT_BACKLOG_TASK_ICON_DISPLAY_MODE: BacklogTaskIconDisplayMode =
   "always";
 
-export const backlogImportDepthSchema = z.union([z.literal(0), z.literal(1)]);
-export type BacklogImportDepth = z.infer<typeof backlogImportDepthSchema>;
-
 export const pluginFieldValueSchema = z.union([
   z.string().max(4000),
   z.number().finite(),
@@ -1473,19 +1470,31 @@ export const backlogImportCandidateInputSchema = z.object({
   remainingEstimateHours: z.number().finite().nonnegative().optional(),
   completedEstimateHours: z.number().finite().nonnegative().optional(),
   parentSourceId: z.string().trim().min(1).max(400).optional(),
-  parentTitle: z.string().trim().max(240).optional(),
-  depth: backlogImportDepthSchema,
-  selectable: z.boolean().default(true),
+  /** Whether the candidate starts checked in Sync review. Checked when absent. */
   selected: z.boolean().optional(),
-  childCount: z.number().int().nonnegative().default(0),
   pushedAt: z.number().int().positive().optional(),
+  /*
+   * Plugin API 3 fields Ajour ignores (ADR 0037), until API 4 removes them.
+   * One exception: a candidate marked not selectable is how an older plugin
+   * sends a context parent, so Ajour reads it as a context item and never
+   * stages or commits it.
+   */
+  parentTitle: z.string().trim().max(240).optional(),
+  depth: z.number().int().nonnegative().optional(),
+  selectable: z.boolean().optional(),
+  childCount: z.number().int().nonnegative().optional(),
 });
 export type BacklogImportCandidateInput = z.infer<
   typeof backlogImportCandidateInputSchema
 >;
 
-export const backlogImportCandidateSchema =
-  backlogImportCandidateInputSchema.extend({
+/**
+ * A candidate as Ajour stages and commits it: the plugin's item without the
+ * fields Ajour ignores, each with its own id and whether it is checked.
+ */
+export const backlogImportCandidateSchema = backlogImportCandidateInputSchema
+  .omit({ parentTitle: true, depth: true, selectable: true, childCount: true })
+  .extend({
     id: z.string().min(1).max(200),
     selected: z.boolean(),
     pushedAt: z.number().int().positive(),
@@ -1819,6 +1828,14 @@ export const backlogSyncResultSchema = z.object({
    * refresh's set updates the ones it names.
    */
   sourceItems: z.array(backlogSourceItemSchema).default([]),
+  /**
+   * The source ids of the connection's context items in a full sync's
+   * answer: items it reported that are not candidates. The web archives a
+   * backlog item among them as missing from sync (ADR 0037). Empty for a
+   * one-item refresh, whose answer can't tell a context item from a
+   * candidate it left out.
+   */
+  contextSourceIds: z.array(z.string().trim().min(1).max(400)).default([]),
   viewer: backlogPersonSchema.optional(),
   commentFacts: z.array(backlogItemCommentFactsSchema).max(1000).default([]),
   /**

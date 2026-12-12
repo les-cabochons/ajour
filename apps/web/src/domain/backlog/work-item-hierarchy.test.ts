@@ -76,10 +76,7 @@ describe("work item hierarchy", () => {
         state: "Active",
         assignedTo: "Ada Lovelace",
         priority: "medium",
-        depth: 0,
-        selectable: true,
         selected: true,
-        childCount: 0,
         pushedAt: 1,
       },
     ]);

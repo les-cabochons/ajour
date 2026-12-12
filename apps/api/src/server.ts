@@ -158,10 +158,7 @@ import {
   connectionAgentAccess,
   type AgentAccess,
 } from "../../../packages/shared/plugins.ts";
-import {
-  parentSourceIdentityKey,
-  sourceIdentityKey,
-} from "../../../packages/shared/source-identity.ts";
+import { sourceIdentityKey } from "../../../packages/shared/source-identity.ts";
 import { timeSyncRequestSchema } from "../../../packages/shared/time-sync.ts";
 import {
   codeHostOperationSchema,
@@ -421,6 +418,7 @@ import {
 import {
   AppApiStorage,
   resolveStatePath,
+  toImportCandidate,
   type OperationConnection,
   type RunnablePlugins,
   type StoredConnection,
@@ -624,45 +622,24 @@ const MAX_JSON_BODY_BYTES = 16 * 1024 * 1024;
 /** The refusal of an assignee search or write by a plugin without `assign`. */
 const ASSIGNEES_UNSUPPORTED = "This plugin does not support assignees.";
 
-function materializeAutoSyncCandidates(
-  items: BacklogImportCandidateInput[],
-): BacklogImportCandidate[] {
-  const pushedAt = Date.now();
-
-  return items.map((item) => ({
-    id: `connector_${randomUUID()}`,
-    ...item,
-    selected: item.selectable ? (item.selected ?? true) : false,
-    pushedAt: item.pushedAt ?? pushedAt,
-  }));
-}
-
+/**
+ * What an auto sync commits: the candidates the plugin leaves checked, and
+ * never their parent (ADR 0037). A parent joins the backlog only as a
+ * candidate of its own.
+ */
 function collectAutoSyncItems(
   items: BacklogImportCandidateInput[],
 ): BacklogImportCandidate[] {
-  const candidates = materializeAutoSyncCandidates(items);
-  const candidatesBySourceKey = new Map(
-    candidates.map((item) => [sourceIdentityKey(item), item] as const),
-  );
-  const committedIds = new Set(
-    candidates
-      .filter((item) => item.selectable && item.selected)
-      .map((item) => item.id),
-  );
-
-  for (const item of candidates) {
-    const parentKey = parentSourceIdentityKey(item);
-    if (!committedIds.has(item.id) || item.depth !== 1 || !parentKey) {
-      continue;
-    }
-
-    const parent = candidatesBySourceKey.get(parentKey);
-    if (parent) {
-      committedIds.add(parent.id);
-    }
-  }
-
-  return candidates.filter((item) => committedIds.has(item.id));
+  const pushedAt = Date.now();
+  return items
+    .filter((item) => item.selected !== false)
+    .map((item) =>
+      toImportCandidate(item, {
+        id: `connector_${randomUUID()}`,
+        selected: true,
+        pushedAt: item.pushedAt ?? pushedAt,
+      }),
+    );
 }
 
 /**
@@ -769,7 +746,7 @@ function readSyncedItems(
   connectionId: string,
   fetched: Pick<BacklogPluginSyncResult, "items" | "contextItems">,
 ) {
-  const candidates = fetched.items.filter((item) => item.selectable);
+  const candidates = fetched.items.filter((item) => item.selectable !== false);
   const sourceItems = new Map<string, BacklogSourceItem>();
   const add = (item: BacklogSourceItem) => {
     const key = sourceIdentityKey(item);
@@ -777,7 +754,7 @@ function readSyncedItems(
   };
   const ownCandidates = [
     ...candidates,
-    ...fetched.items.filter((candidate) => !candidate.selectable),
+    ...fetched.items.filter((candidate) => candidate.selectable === false),
   ].filter(
     (item) => item.source === pluginId && item.connectionId === connectionId,
   );
@@ -789,7 +766,15 @@ function readSyncedItems(
     });
   for (const item of fetched.contextItems)
     add({ source: pluginId, connectionId, ...sourceItemFields(item) });
-  return { candidates, sourceItems: [...sourceItems.values()] };
+  const candidateKeys = new Set(candidates.map(sourceIdentityKey));
+  return {
+    candidates,
+    sourceItems: [...sourceItems.values()],
+    /** The source items that are not candidates: the context items. */
+    contextSourceIds: [...sourceItems.values()]
+      .filter((item) => !candidateKeys.has(sourceIdentityKey(item)))
+      .map((item) => item.sourceId),
+  };
 }
 
 /** Done items go back as `doneItems` so Ajour archives them, never to review. */
@@ -5893,6 +5878,11 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         const received = fetched.items;
         const synced = readSyncedItems(pluginId, connectionId, fetched);
         let { sourceItems } = synced;
+        // Only a full sync's answer tells a context item from a candidate:
+        // a one-item refresh leaves the other candidates out.
+        const contextSourceIds = payload.sourceId
+          ? []
+          : synced.contextSourceIds;
         fetched.items = synced.candidates;
         // Older plugins can ignore the optional scope. The host still applies
         // only the requested item and never treats an absent item as fresh.
@@ -6039,6 +6029,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             ),
             doneItems,
             sourceItems,
+            contextSourceIds,
             viewer: fetched.viewer,
             commentFacts: fetched.commentFacts,
             heldEstimates,

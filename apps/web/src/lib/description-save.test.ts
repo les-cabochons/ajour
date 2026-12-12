@@ -38,10 +38,7 @@ const candidate: BacklogImportCandidate = {
   title: "Synced",
   workItemType: "Task",
   state: "Active",
-  depth: 0,
-  selectable: true,
   selected: true,
-  childCount: 0,
   pushedAt: 1,
   description: { text: BASE },
 };

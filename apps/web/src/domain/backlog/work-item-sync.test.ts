@@ -94,10 +94,7 @@ function createCandidate(
     originalEstimateHours: 8,
     remainingEstimateHours: 5,
     completedEstimateHours: 3,
-    depth: 0,
-    selectable: true,
     selected: true,
-    childCount: 0,
     pushedAt: 1,
     ...overrides,
   };
@@ -481,7 +478,6 @@ describe("synced work item imports", () => {
       [
         createCandidate({
           note: "Changed remote note",
-          depth: 1,
           parentSourceId: "parent-1",
         }),
       ],
@@ -748,7 +744,6 @@ describe("backlog sync of settled items", () => {
       id: "candidate-2",
       sourceId: "source-2",
       externalId: "43",
-      depth: 1,
       parentSourceId: "source-1",
       priority: undefined,
     });
@@ -819,7 +814,6 @@ describe("backlog sync of settled items", () => {
       createState(),
       [
         createCandidate({
-          depth: 1,
           parentSourceId: "parent-1",
           priority: "high",
         }),
@@ -1068,7 +1062,6 @@ describe("backlog sync of assignees", () => {
     const child = createCandidate({
       id: "child",
       sourceId: "child",
-      depth: 1,
       parentSourceId: "source-1",
       assignee: ana,
     });
@@ -1419,7 +1412,6 @@ describe("backlog sync of comments on settled items", () => {
           id: "candidate-2",
           sourceId: "source-2",
           externalId: "43",
-          depth: 1,
           parentSourceId: "source-1",
           priority: undefined,
         }),
@@ -1641,7 +1633,6 @@ describe("backlog sync of done items", () => {
           id: "candidate-2",
           sourceId: "source-2",
           externalId: "43",
-          depth: 1,
           parentSourceId: "source-1",
           priority: undefined,
         }),
