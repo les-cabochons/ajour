@@ -18,7 +18,6 @@ import {
   getPriorityRefusal,
   type BacklogSettleChange,
 } from "@/domain/backlog/backlog-item-lifecycle";
-import type { CommentSource } from "@/domain/backlog/comments";
 import type { WorkItemPatch } from "@/domain/backlog/work-item-transitions";
 import type { LocalAppState, LocalWorkItem } from "@/domain/local-state";
 import {
@@ -44,8 +43,9 @@ import {
 } from "@/features/agents/agent-write-tools";
 import {
   heldMessage,
-  postCommentAtOnce,
+  postSettleCommentAtOnce,
   recordTrackerWrite,
+  refuseWhileUserWriteWaits,
   trackerNameOf,
   writeToTrackerAtOnce,
 } from "@/features/agents/agent-tracker-writes";
@@ -326,52 +326,6 @@ async function saveAgentDescription(
 }
 
 /**
- * Posts a settle's comment once its write is in the tracker, and says where
- * both went. After a write that failed, the settle didn't stand, so the
- * comment isn't posted.
- */
-async function postSettleComment(
-  workItemId: string,
-  source: CommentSource,
-  body: string,
-  client: string,
-  settleWrite: TrackerWrite | undefined,
-): Promise<TrackerWrite> {
-  if (settleWrite?.outcome === "failed") {
-    return {
-      outcome: "failed",
-      message: `${settleWrite.message} The comment wasn't posted.`,
-    };
-  }
-  const item = findWorkItemOrRefuse(localStore.snapshot(), workItemId);
-  let posted: TrackerWrite;
-  try {
-    posted = await postCommentAtOnce(item, source, body, client);
-  } catch (error) {
-    return {
-      outcome: "failed",
-      message: [
-        settleWrite?.message,
-        `The comment wasn't posted: ${error instanceof Error ? error.message : "Unknown error"}`,
-      ]
-        .filter(Boolean)
-        .join(" "),
-    };
-  }
-  if (!settleWrite || settleWrite.message === posted.message) return posted;
-  if (settleWrite.outcome === "written" && posted.outcome === "written") {
-    return {
-      outcome: "written",
-      message: `${settleWrite.message.slice(0, -1)}, with the comment.`,
-    };
-  }
-  return {
-    outcome: "held",
-    message: `${settleWrite.message} The comment: ${posted.message}`,
-  };
-}
-
-/**
  * Reads the item back after the write, so the agent sees its new state, and
  * where its tracker write went when it made one.
  */
@@ -403,6 +357,8 @@ export async function runWorkItemWriteTool(
 ): Promise<AgentWriteOutcome> {
   // The tool call's unit: work after an `await` runs in it again, as the agent's.
   const asAgent = reentry({ trigger: "agent" });
+  // A chat's write is named by its agent alone, as in its Undo toast.
+  const clientName = chatAgentName(client);
   const state = localStore.snapshot();
   const now = Date.now();
   const actionsFor = (item: LocalWorkItem) =>
@@ -503,9 +459,10 @@ export async function runWorkItemWriteTool(
       // level the tracker no longer has.
       const writesToSource = "priority" in patch && canWriteToSource(item);
       let trackerWrite: TrackerWrite | undefined;
+      const { priority, ...localPatch } = patch;
+      const keptPatch: WorkItemPatch = writesToSource ? localPatch : patch;
       if (writesToSource) {
-        const { priority } = patch;
-        delete patch.priority;
+        refuseWhileUserWriteWaits(item._id);
         asAgent(() =>
           localStore.saveWorkItemEdits(
             item._id,
@@ -514,13 +471,15 @@ export async function runWorkItemWriteTool(
           ),
         );
         trackerWrite = await asAgent(() =>
-          writeToTrackerAtOnce(null, [item._id], chatAgentName(client)),
+          writeToTrackerAtOnce(null, [item._id], clientName),
         );
       }
       if (!syncedDescription) {
         const undoToken =
-          Object.keys(patch).length > 0
-            ? asAgent(() => localStore.updateWorkItemWithUndo(item._id, patch))
+          Object.keys(keptPatch).length > 0
+            ? asAgent(() =>
+                localStore.updateWorkItemWithUndo(item._id, keptPatch),
+              )
             : null;
         return outcome(
           item._id,
@@ -546,11 +505,11 @@ export async function runWorkItemWriteTool(
           item._id,
           syncedDescription.allowedLoss,
           unchanged,
-          chatAgentName(client),
+          clientName,
         ),
       );
       const undoToken = asAgent(() =>
-        localStore.applyWorkItemEditsSince(item._id, patch, before),
+        localStore.applyWorkItemEditsSince(item._id, keptPatch, before),
       );
       const edited = outcome(
         item._id,
@@ -565,6 +524,7 @@ export async function runWorkItemWriteTool(
       const input = writeToolInputSchemas.move_work_item.parse(rawInput);
       const item = findWorkItemOrRefuse(state, input.workItemId);
       const destination = requireWorkflowState(state, input.workflowStateId);
+      refuseWhileUserWriteWaits(item._id);
       let result;
       try {
         result = await asAgent(() =>
@@ -602,7 +562,7 @@ export async function runWorkItemWriteTool(
             writeToTrackerAtOnce(
               result.undoToken,
               result.sourceWriteIds,
-              chatAgentName(client),
+              clientName,
             ),
           );
           return outcome(item._id, null, result.title, trackerWrite);
@@ -627,6 +587,7 @@ export async function runWorkItemWriteTool(
       const includeSubitems = await asAgent(() =>
         resolveAgentIncludeSubitems(item, "settle", input.includeSubitems),
       );
+      refuseWhileUserWriteWaits(item._id);
       const undoToken = asAgent(() =>
         localStore.settleWorkItem(item._id, change, { includeSubitems }),
       );
@@ -640,27 +601,28 @@ export async function runWorkItemWriteTool(
         settled.status === "archived"
           ? "Archived a backlog item"
           : "Settled a backlog item";
-      // A settle that writes to the tracker, or posts there, goes at once
-      // (ADR 0034); one that stays in Ajour keeps its Undo.
-      if (!settled.pendingSourceWrite && !commentSource) {
-        return outcome(item._id, undoToken, action);
+      // A settle that writes to the tracker goes at once (ADR 0034). One
+      // that stays in Ajour keeps its Undo; its comment still goes at once.
+      const settleWrite = settled.pendingSourceWrite
+        ? await asAgent(() =>
+            writeToTrackerAtOnce(undoToken, [item._id], clientName),
+          )
+        : undefined;
+      const kept = settled.pendingSourceWrite ? null : undoToken;
+      if (!commentSource || !input.comment) {
+        return outcome(item._id, kept, action, settleWrite);
       }
-      const settleWrite = await asAgent(() =>
-        writeToTrackerAtOnce(undoToken, [item._id], chatAgentName(client)),
+      const { comment } = input;
+      const trackerWrite = await asAgent(() =>
+        postSettleCommentAtOnce(
+          findWorkItemOrRefuse(localStore.snapshot(), item._id),
+          commentSource,
+          comment,
+          clientName,
+          settleWrite,
+        ),
       );
-      const trackerWrite =
-        commentSource && input.comment
-          ? await asAgent(() =>
-              postSettleComment(
-                item._id,
-                commentSource,
-                input.comment!,
-                chatAgentName(client),
-                settleWrite,
-              ),
-            )
-          : settleWrite;
-      return outcome(item._id, null, action, trackerWrite);
+      return outcome(item._id, kept, action, trackerWrite);
     }
 
     case "snooze_work_item": {

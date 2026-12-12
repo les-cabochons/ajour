@@ -1116,6 +1116,27 @@ export function hasSameSourceWriteRequest(
 }
 
 /**
+ * Whether the item, or an open subitem a move or settle would carry, holds a
+ * source write still inside its Undo window: the user's change (ADR 0001),
+ * which an agent's write at once would send early, or the agent's write
+ * would join (ADR 0034). A held write waits for review, not for the window.
+ */
+export function hasSourceWriteInUndoWindow(
+  state: LocalAppState,
+  workItemId: string,
+  now: number,
+): boolean {
+  const item = state.workItems.find((workItem) => workItem._id === workItemId);
+  if (!item) return false;
+  return [item, ...getOpenSubitems(state, workItemId, "close")].some(
+    (workItem) =>
+      workItem.pendingSourceWrite !== undefined &&
+      workItem.pendingSourceWrite.heldAt === undefined &&
+      (workItem.pendingSourceWrite.readyAt ?? 0) > now,
+  );
+}
+
+/**
  * Makes the pending source writes of `workItemIds` go now instead of after
  * the Undo window: an agent's tracker write goes at once (ADR 0034). A held
  * write stays held for Sync review.

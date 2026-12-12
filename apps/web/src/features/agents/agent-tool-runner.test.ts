@@ -2071,6 +2071,32 @@ describe("an agent's tracker writes (ADR 0034)", () => {
     ]);
   });
 
+  it("refuses while the user's own change to the item waits in its Undo window, sending nothing", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore, undefined, "high");
+    const done = mapClosedToDone(localStore);
+    // The user's level change, whose write waits for its Undo toast.
+    localStore.updateWorkItemWithUndo(workItemId, { priority: 3 }, undefined, {
+      writesToSource: true,
+    });
+
+    for (const [tool, input] of [
+      ["move_work_item", { workItemId, workflowStateId: done._id }],
+      ["edit_work_item", { workItemId, priority: 2 }],
+      ["settle_work_item", { workItemId, sourceState: "In QA" }],
+    ] as const) {
+      expect(await call(tool, input)).toMatchObject({
+        ok: false,
+        error:
+          "The user's last change to this item is still in its Undo window, so Ajour can't write to Azure DevOps yet. Try again in a few seconds.",
+      });
+    }
+    expect(writeBacklogSettle).not.toHaveBeenCalled();
+    expect(
+      localStore.snapshot().workItems.find((item) => item._id === workItemId),
+    ).toMatchObject({ priority: 3, status: "active" });
+  });
+
   it("keeps the Undo of a move that changes only Ajour", async () => {
     const { call, localStore } = await setup();
     const workItemId = localStore.addWorkItem({ title: "Local" });
@@ -2506,6 +2532,65 @@ describe("agent comment tools", () => {
     expect(mcpWritesOf(workItemId).map((write) => write.changes)).toEqual(
       expect.arrayContaining([["state"], ["comment"]]),
     );
+  });
+
+  it("holds a settle's comment with its held write, posting nothing", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    fetchPluginsOverview.mockResolvedValue(pluginsOverview("readWrite"));
+    const { AppApiError } = await import("@/lib/app-api");
+    writeBacklogSettle.mockRejectedValue(
+      new AppApiError("Editing work items is off.", 403, "editWorkItems"),
+    );
+
+    expect(
+      await call("settle_work_item", {
+        workItemId,
+        sourceState: "In QA",
+        comment: "Waiting on QA",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        trackerWrite: {
+          outcome: "held",
+          message:
+            'Held for Sync review, with the comment: editing work items is off on the "Main connection" connection, so Azure DevOps is unchanged.',
+        },
+      },
+    });
+    expect(postItemComment).not.toHaveBeenCalled();
+    const { heldCommentEdits } = await import("@/lib/held-edits");
+    expect(heldCommentEdits()).toEqual([
+      expect.objectContaining({ itemId: workItemId, body: "Waiting on QA" }),
+    ]);
+  });
+
+  it("keeps the Undo of a settle that stays in Ajour, and posts its comment at once", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    // Its plugin can't write states, so the settle stays in Ajour.
+    canWriteToSource.mockReturnValue(false);
+    fetchPluginsOverview.mockResolvedValue(pluginsOverview("readWrite"));
+    postItemComment.mockResolvedValue({
+      comment: { id: "c9", author: me, body: "Waiting on QA", createdAt: "" },
+    });
+
+    expect(
+      await call("settle_work_item", { workItemId, comment: "Waiting on QA" }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        status: "settled",
+        undoToken: expect.any(String),
+        trackerWrite: {
+          outcome: "written",
+          message: "Posted to Azure DevOps.",
+        },
+      },
+    });
+    expect(writeBacklogSettle).not.toHaveBeenCalled();
+    expect(postItemComment).toHaveBeenCalledOnce();
   });
 
   it("posts no settle comment when the settle's write fails", async () => {
