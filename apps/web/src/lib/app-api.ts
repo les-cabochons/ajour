@@ -2467,12 +2467,14 @@ async function runBacklogSync(
             : undefined,
         }) satisfies BacklogSyncRequestWorkItem,
     );
-  // A check and an upload ask for no tree, since neither archives anything.
-  // Only a connection with process settings waits for them.
-  const processSettings =
-    input?.changedSince || trigger === "source_write"
-      ? undefined
-      : localStore.snapshot().processProfiles?.[connectionId];
+  // A check asks for no tree: it lists only changed items and archives
+  // nothing. Every other sync asks, an upload included, since an answer
+  // without the trees would report their items as context, which leaves
+  // the backlog (ADR 0037). Only a connection with process settings waits
+  // for them.
+  const processSettings = input?.changedSince
+    ? undefined
+    : localStore.snapshot().processProfiles?.[connectionId];
   const specTrees = processSettings
     ? await specTreesOf(pluginId, connectionId, processSettings)
     : undefined;

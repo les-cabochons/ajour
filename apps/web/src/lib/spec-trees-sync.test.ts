@@ -238,4 +238,22 @@ describe("spec trees in a sync (#1076)", () => {
     expect(item("t1")).toMatchObject({ status: "active" });
     expect(item("t2")).toMatchObject({ status: "active" });
   });
+
+  it("asks for the trees on an upload too, whose answer would otherwise turn the tree into context", async () => {
+    const { localStore, syncBacklogConnection, cachePluginsOverview, item } =
+      await load();
+    const { requests } = fakeLocalApi();
+    cachePluginsOverview(gitHubOverview());
+    localStore.setProcessSettings("c1", { profileIds: [skills.id] });
+    await syncBacklogConnection("github", "c1", { trigger: "auto" });
+
+    // Items a sync reports only around the user's items leave the backlog
+    // (ADR 0037), whatever the trigger.
+    await syncBacklogConnection("github", "c1", { trigger: "source_write" });
+
+    expect(requests[1]).toMatchObject({ trigger: "source_write" });
+    expect(requests[1]!.specTrees).toEqual({ rules: [{ treeTop: true }] });
+    expect(item("t1")).toMatchObject({ status: "active" });
+    expect(item("t2")).toMatchObject({ status: "active" });
+  });
 });
