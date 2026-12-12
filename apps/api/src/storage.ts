@@ -93,7 +93,9 @@ import {
   AJOUR_CONNECTION_FIELD_IDS,
   ALLOW_LOSSY_FIELD_ID,
   ON_PREMISES_FIELD_ID,
+  SEND_NOTES_FIELD_ID,
   pluginAllowsOnPremises,
+  pluginSyncsNotes,
   agentAccessSchema,
   connectionAgentAccess,
   pluginOriginSchema,
@@ -225,6 +227,8 @@ interface StoredConnection {
   agentAccess?: AgentAccess;
   /** Absent means off; see `connectionAllowsLossyConversion`. */
   allowLossyConversion?: boolean;
+  /** Absent means off; see `connectionSendsNotes`. */
+  sendNotes?: boolean;
   /**
    * The user marked it on-premises, so the broker may send its requests to
    * private addresses. Only a plugin whose manifest allows it may have it.
@@ -1231,6 +1235,11 @@ function toEditableValues(
   } else {
     delete editableValues[ALLOW_LOSSY_FIELD_ID];
   }
+  if (pluginSyncsNotes(plugin)) {
+    editableValues[SEND_NOTES_FIELD_ID] = connection.sendNotes === true;
+  } else {
+    delete editableValues[SEND_NOTES_FIELD_ID];
+  }
   // So the form opens with it on, and an update doesn't turn it off.
   if (pluginAllowsOnPremises(plugin)) {
     editableValues[ON_PREMISES_FIELD_ID] = connection.onPremises === true;
@@ -1382,6 +1391,7 @@ function buildConnectionSummary(
       : {}),
     ...(connection.agentAccess ? { agentAccess: connection.agentAccess } : {}),
     ...(connection.allowLossyConversion ? { allowLossyConversion: true } : {}),
+    ...(connection.sendNotes ? { sendNotes: true } : {}),
     ...(choices.length > 0
       ? { access: connectionAccessOn(choices, connection.access) }
       : {}),
@@ -1562,6 +1572,7 @@ function normalizeState(migrated: StoredStateRecord): AppApiState {
           pullRequestAutoSync,
           agentAccess,
           allowLossyConversion,
+          sendNotes,
           secrets,
           onPremises,
           access,
@@ -1593,6 +1604,7 @@ function normalizeState(migrated: StoredStateRecord): AppApiState {
             ),
           ),
           ...(allowLossyConversion === true ? { allowLossyConversion } : {}),
+          ...(sendNotes === true ? { sendNotes } : {}),
           ...(typeof pullRequestAutoSync === "boolean"
             ? { pullRequestAutoSync }
             : {}),
@@ -4224,6 +4236,8 @@ export class AppApiStorage {
       /** Undefined keeps the saved value. */
       allowLossyConversion?: boolean;
       /** Undefined keeps the saved value. */
+      sendNotes?: boolean;
+      /** Undefined keeps the saved value. */
       onPremises?: boolean;
       /**
        * The access choices turned on, from Ajour's own form. Undefined keeps
@@ -4269,6 +4283,9 @@ export class AppApiStorage {
           : {}),
         ...((input.allowLossyConversion ?? existing?.allowLossyConversion)
           ? { allowLossyConversion: true }
+          : {}),
+        ...((input.sendNotes ?? existing?.sendNotes)
+          ? { sendNotes: true }
           : {}),
         ...((input.onPremises ?? existing?.onPremises)
           ? { onPremises: true }
