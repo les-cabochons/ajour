@@ -1509,9 +1509,13 @@ function takeListing(
       ) {
         copies[syncKey] = { ...copy, remoteUpdatedAt: remote.updatedAt };
       } else {
+        // A copy made before the connection sent notes records no note, so
+        // the put-back leaves the description there alone: an entry without
+        // a note in Ajour never clears it (#1101).
+        const there = remoteValuesOf(remote, context);
         copies[syncKey] = {
           remoteId: copy.remoteId,
-          agreed: remoteValuesOf(remote, context),
+          agreed: copy.agreed.note === undefined ? withoutNote(there) : there,
           remoteUpdatedAt: remote.updatedAt,
         };
         puttingBack.add(syncKey);

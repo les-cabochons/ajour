@@ -3390,6 +3390,37 @@ describe("notes, while the connection sends them", () => {
       expect(result).toMatchObject({ synced: 1, received: 1 });
       expect(plan(state, NOTES).request.changes).toEqual([]);
     });
+
+    it("never clears the description there when it puts back an edit in a submitted week", () => {
+      const SUBMITTED = "2026-11-02";
+      const state = stateWith([
+        entry("e1", { localDate: SUBMITTED, note: undefined }),
+      ]);
+      state.timeSyncs[CONNECTION.connectionId]!.startWeek = SUBMITTED;
+      const submitted = {
+        ...runUnder(CONTEXT, state).state,
+        lockedWeeks: [{ weekOf: SUBMITTED, lockedAt: 400 }],
+      };
+
+      const seen = runUnder(
+        NOTES,
+        submitted,
+        listing(
+          remoteE1({ localDate: SUBMITTED, minutes: 60, note: "Standup" }),
+        ),
+      );
+
+      expect(entriesOf(seen.state)[0]!.note).toBeUndefined();
+      const [back] = plan(seen.state, NOTES).request.changes;
+      expect(back).toMatchObject({
+        kind: "upsert",
+        syncKey: "e1",
+        agreed: { minutes: 60 },
+        values: { minutes: 90 },
+      });
+      expect(back?.kind === "upsert" && back.values).not.toHaveProperty("note");
+      expect(back?.kind === "upsert" && back.agreed).not.toHaveProperty("note");
+    });
   });
 
   it("sends nothing when Send notes turns off, drops the notes from the copies, and leaves the descriptions there", () => {
