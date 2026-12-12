@@ -3,6 +3,7 @@ import {
   pluginHasCapability,
   pluginHasSwitchableCapabilities,
   pluginSwitchableCapabilities,
+  pluginSyncsNotes,
   switchableCapabilityLabels,
   type PluginOverviewGroup,
   type SwitchableCapability,
@@ -21,6 +22,19 @@ const capabilityDescriptions: Record<SwitchableCapability, string> = {
   timeSync:
     "Keep a live copy of your time entries there, both ways. Notes stay in Ajour.",
 };
+
+/**
+ * What a capability's switch says. A time sync that syncs notes sends them
+ * only from a connection whose Send notes is on (#1101).
+ */
+function capabilityDescription(
+  group: PluginOverviewGroup,
+  capability: SwitchableCapability,
+) {
+  return capability === "timeSync" && pluginSyncsNotes(group.plugin)
+    ? "Keep a live copy of your time entries there, both ways. Notes follow each connection's Send notes switch."
+    : capabilityDescriptions[capability];
+}
 
 /**
  * The Capabilities section of a plugin that declares more than one of a
@@ -60,7 +74,7 @@ export function PluginCapabilitySwitches({
             <SettingRow
               key={capability}
               label={label}
-              description={capabilityDescriptions[capability]}
+              description={capabilityDescription(group, capability)}
             >
               <Switch
                 checked={on}

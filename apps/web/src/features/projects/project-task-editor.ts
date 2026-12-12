@@ -1,8 +1,11 @@
 import type {
   LocalProjectTask,
+  LocalTaskTimeSyncOverrides,
   PinnedTaskSlot,
   TaskCommitAs,
 } from "@/domain/local-state";
+import { normalizeTaskTimeSyncTargets } from "@/domain/projects/project-transitions";
+import { recordsEqual } from "@/domain/records-equal";
 import {
   normalizePluginProperties,
   samePluginProperties,
@@ -35,6 +38,11 @@ export interface ProjectTaskEditorFields {
   /** Not known yet or Local only. Undefined commits under a name. */
   commitAs: TaskCommitAs | undefined;
   /**
+   * Time sync overrides, of every connection, active or not (#1100). No
+   * override for a connection is Same as project.
+   */
+  timeSyncTargets: LocalTaskTimeSyncOverrides | undefined;
+  /**
    * Another task… is picked in Commits as, for this plugin's name field, and
    * waits for a task. Save stays blocked until the field has one, so the
    * draft never saves something other than what Commits as shows.
@@ -54,6 +62,7 @@ export interface ProjectTaskValues {
   pinnedSlot: PinnedTaskSlot | undefined;
   pluginProperties: PluginProperties | undefined;
   commitAs: TaskCommitAs | undefined;
+  timeSyncTargets: LocalTaskTimeSyncOverrides | undefined;
 }
 
 type SavedTask = Pick<
@@ -66,6 +75,7 @@ type SavedTask = Pick<
   | "pinnedSlot"
   | "pluginProperties"
   | "commitAs"
+  | "timeSyncTargets"
 >;
 
 /** What a draft means right now: values to save, field errors, and whether Save is allowed. */
@@ -116,6 +126,7 @@ export function createProjectTaskEditorFields(
     pinnedSlot: task?.pinnedSlot,
     pluginProperties: task?.pluginProperties,
     commitAs: task?.commitAs,
+    timeSyncTargets: task?.timeSyncTargets,
   };
 }
 
@@ -198,6 +209,7 @@ export function evaluateProjectTaskEditor(
           pinnedSlot: fields.pinnedSlot,
           pluginProperties: normalizePluginProperties(fields.pluginProperties),
           commitAs: fields.commitAs,
+          timeSyncTargets: normalizeTaskTimeSyncTargets(fields.timeSyncTargets),
         };
   const hasChanges =
     fields.name.trim() !== seeded.name.trim() ||
@@ -207,6 +219,10 @@ export function evaluateProjectTaskEditor(
     fields.pinnedSlot !== seeded.pinnedSlot ||
     fields.commitAs !== seeded.commitAs ||
     Boolean(commitsAsError) ||
+    !recordsEqual(
+      normalizeTaskTimeSyncTargets(fields.timeSyncTargets),
+      normalizeTaskTimeSyncTargets(seeded.timeSyncTargets),
+    ) ||
     !samePluginProperties(
       normalizePluginProperties(fields.pluginProperties),
       normalizePluginProperties(seeded.pluginProperties),

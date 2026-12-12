@@ -22,5 +22,5 @@
       "defaultValue": "https://planner.example"
     }
   ],
-  "capabilities": { "projectSource": {}, "timeSync": {} }
+  "capabilities": { "projectSource": {}, "timeSync": { "notes": true } }
 }

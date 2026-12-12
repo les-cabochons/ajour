@@ -297,6 +297,7 @@ import {
   createOrRestoreProjectTask,
   createProject,
   createProjectTask,
+  dropTimeSyncTargets,
   normalizeProject,
   reorderProjects as applyReorderProjects,
   reorderProjectTask as applyReorderProjectTask,
@@ -305,10 +306,12 @@ import {
   setProjectFavorite as applySetProjectFavorite,
   setProjectTaskFavorite as applySetProjectTaskFavorite,
   setProjectTaskPinnedSlot as applySetProjectTaskPinnedSlot,
+  setProjectTimeSyncTarget as applySetProjectTimeSyncTarget,
   updateProject as applyUpdateProject,
   updateProjectTask as applyUpdateProjectTask,
   type CreateOrRestoreTaskGiven,
   type ProjectTaskPatch,
+  type TimeSyncTargetConnection,
 } from "@/domain/projects/project-transitions";
 import {
   mergeTask as applyMergeTask,
@@ -377,6 +380,7 @@ import type {
   LocalTeam,
   LocalTimerDraft,
   LocalTimesheetEntry,
+  LocalTimeSyncTarget,
   LocalWorkItem,
   LocalWorkItemDraft,
   LocalWorkItemEstimateFieldConflict,
@@ -2428,9 +2432,10 @@ const store = {
   },
   /**
    * A removed project source connection: its managed projects become local
-   * ones, with their entries.
+   * ones, with their entries. Its time sync targets go, also when it has no
+   * managed projects left (#1099).
    */
-  removeConnectionProjectSource(connectionId: string) {
+  removeConnectionProjectSource(pluginId: string, connectionId: string) {
     return updateState((state) => {
       if (
         !state.projectSources?.[connectionId] &&
@@ -2438,7 +2443,11 @@ const store = {
           (project) => project.source?.connectionId === connectionId,
         )
       ) {
-        return state;
+        const projects = dropTimeSyncTargets(state.projects, {
+          pluginId,
+          connectionId,
+        });
+        return projects === state.projects ? state : { ...state, projects };
       }
       return withSourceSyncState(
         state,
@@ -2544,6 +2553,26 @@ const store = {
       ...state,
       projects: applyUpdateProject(state.projects, projectId, patch),
     }));
+  },
+  /**
+   * Sets where a project's time goes for a time sync connection, or Don't
+   * send with undefined (#1099). Returns an undo token, or null when
+   * nothing changed.
+   */
+  setProjectTimeSyncTarget(
+    projectId: string,
+    connection: TimeSyncTargetConnection,
+    target: LocalTimeSyncTarget | undefined,
+  ) {
+    return updateStateWithUndo((state) => {
+      const projects = applySetProjectTimeSyncTarget(
+        state.projects,
+        projectId,
+        connection,
+        target,
+      );
+      return projects === state.projects ? state : { ...state, projects };
+    });
   },
   /**
    * Gives a project its own rounding, or back the user's with undefined,
@@ -4246,6 +4275,7 @@ export const STORE_COMMANDS = {
           settings?.profileIds.length ?? 0,
         process_override_count: ([, settings]) =>
           Object.keys(settings?.projects ?? {}).length,
+        process_copy_count: ([, settings]) => settings?.copies?.length ?? 0,
       },
     },
   },
@@ -4399,6 +4429,17 @@ export const STORE_COMMANDS = {
         id: ([projectId]) => projectId,
         changed_fields: ([, patch]) => Object.keys(patch),
       },
+    },
+  },
+  setProjectTimeSyncTarget: {
+    name: "project.update",
+    fields: {
+      project: {
+        id: ([projectId]) => projectId,
+        changed_fields: () => ["timeSyncTargets"],
+      },
+      plugin: { id: ([, connection]) => connection.pluginId },
+      connection: { id: ([, connection]) => connection.connectionId },
     },
   },
   setProjectTimeRounding: {

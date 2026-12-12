@@ -192,7 +192,10 @@ export type TimeSyncRequest = Output<typeof timeSyncRequestSchema>;
 export type TimeSyncChange = Output<typeof timeSyncChangeSchema>;
 /**
  * An entry's values: its day, whole minutes, whether it runs and since when
- * its count started, its project and its task. Never a note.
+ * its count started, its project and its task. With `timeSync: { notes:
+ * true }`, also its `note`, at most 4,000 characters, when the user turned
+ * Send notes on: absent means keep the description there, empty means
+ * clear it.
  */
 export type TimeSyncEntryValues = Output<typeof timeSyncEntryValuesSchema>;
 /** What `syncTimeEntries` answers: the full answer, or unchanged to a check round. */
@@ -217,7 +220,11 @@ export type TimeSyncUnchangedResult = Input<
  * with a sentence, to retry next round.
  */
 export type TimeSyncChangeResult = Input<typeof timeSyncChangeResultSchema>;
-/** An entry as your system stores it, with `clientRef` when Ajour created it. */
+/**
+ * An entry as your system stores it, with `clientRef` when Ajour created it.
+ * With `timeSync: { notes: true }`, answer its description as `note` on
+ * every entry.
+ */
 export type TimeSyncRemoteEntry = Input<typeof timeSyncRemoteEntrySchema>;
 
 export type StartHandoffRequest =

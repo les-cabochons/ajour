@@ -38,7 +38,10 @@ const CONNECTION = { pluginId: "example-planner", connectionId: "planner" };
 beforeAll(installDomShims);
 
 beforeEach(() => {
-  localStore.removeConnectionProjectSource(CONNECTION.connectionId);
+  localStore.removeConnectionProjectSource(
+    CONNECTION.pluginId,
+    CONNECTION.connectionId,
+  );
 });
 
 afterEach(cleanup);
