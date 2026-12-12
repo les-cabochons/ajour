@@ -49,7 +49,11 @@ import {
   isBacklogItemSnoozed,
 } from "@/domain/backlog/backlog-item-lifecycle";
 import { findWorkItemTimer } from "@/domain/time/running-entry";
-import { getDirectChildWorkItems } from "@/domain/backlog/work-item-hierarchy";
+import {
+  getDirectChildWorkItems,
+  getParentWorkItem,
+  isSubitem,
+} from "@/domain/backlog/work-item-hierarchy";
 import {
   getPriorityLevelName,
   PRIORITY_LEVELS,
@@ -360,9 +364,7 @@ export function getBacklogSurfaceActions(
 ) {
   return getBacklogItemActions(item, {
     isRunning: Boolean(findWorkItemTimer(state.timers, item._id)),
-    isSubitem: Boolean(
-      item.parentWorkItemId || item.parentSourceId || item.hierarchyLevel,
-    ),
+    isSubitem: isSubitem(item),
     isSnoozed: isBacklogItemSnoozed(item, now),
     subitemCount: getDirectChildWorkItems(item, state.workItems).length,
     otherSourceStateCount: getOtherSourceStates(item).length,
@@ -427,16 +429,7 @@ export function BacklogItemSurface({
   const reveal = useHoverOrFocusWithin();
   const live = alwaysLive || reveal.active;
   const project = state.projects.find((p) => p._id === item.projectId);
-  const parent = item.parentWorkItemId
-    ? state.workItems.find((i) => i._id === item.parentWorkItemId)
-    : item.parentSourceId
-      ? state.workItems.find(
-          (i) =>
-            i.sourceId === item.parentSourceId &&
-            i.source === item.source &&
-            i.sourceConnectionId === item.sourceConnectionId,
-        )
-      : undefined;
+  const parent = getParentWorkItem(item, state.workItems);
   const progress = getSubitemProgress(
     getDirectChildWorkItems(item, state.workItems),
   );

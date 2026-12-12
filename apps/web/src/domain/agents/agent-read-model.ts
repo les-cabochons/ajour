@@ -24,6 +24,7 @@ import {
   type LocalTimesheetEntry,
   type LocalWorkItem,
 } from "@/domain/local-state";
+import { getDirectChildWorkItems } from "@/domain/backlog/work-item-hierarchy";
 import { getCommitTarget } from "@/domain/projects/commit-target";
 import {
   resolvePluginProperties,
@@ -459,7 +460,8 @@ export function getWorkItemForAgent(
     ...toAgentWorkItem(state, item, now),
     ...(item.description ? { description: item.description } : {}),
     ...(item.sourceUrl ? { sourceUrl: item.sourceUrl } : {}),
-    subitems: state.workItems
+    // Manual subitems only, as before; #359 decides whether synced ones join.
+    subitems: getDirectChildWorkItems(item, state.workItems)
       .filter((candidate) => candidate.parentWorkItemId === item._id)
       .map((candidate) => ({
         workItemId: candidate._id,

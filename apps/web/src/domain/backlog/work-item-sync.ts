@@ -8,6 +8,7 @@ import {
   type BacklogSyncRequestWorkItem,
   type BacklogSyncWorkItemUpdate,
 } from "@ajour/shared";
+import { sourceIdentityKey } from "@ajour/shared/source-identity";
 import type {
   LocalAppState,
   LocalWorkItem,
@@ -48,15 +49,18 @@ export interface SyncedWorkItemImportResult {
   archivedCount: number;
 }
 
+/** A synced item's or a sync result's source identity key. */
 function getWorkItemSourceKey(workItem: {
   source: LocalWorkItem["source"];
   sourceId: string;
   sourceConnectionId?: string;
   connectionId?: string;
 }) {
-  const connectionId =
-    workItem.sourceConnectionId ?? workItem.connectionId ?? "";
-  return `${workItem.source}:${connectionId}:${workItem.sourceId}`;
+  return sourceIdentityKey({
+    source: workItem.source,
+    connectionId: workItem.sourceConnectionId ?? workItem.connectionId,
+    sourceId: workItem.sourceId,
+  });
 }
 
 function createSyncedWorkItem(
@@ -84,7 +88,6 @@ function createSyncedWorkItem(
     sourceConnectionLabel: workItem.connectionLabel,
     sourceProjectName: workItem.projectName,
     sourceWorkItemType: workItem.workItemType,
-    hierarchyLevel: workItem.depth,
     parentSourceId: workItem.parentSourceId,
     priority: importedPriority,
     importedPriority,
@@ -239,7 +242,6 @@ function mergeSyncedWorkItem(
     sourceConnectionLabel: nextImportedState.sourceConnectionLabel,
     sourceProjectName: nextImportedState.sourceProjectName,
     sourceWorkItemType: nextImportedState.sourceWorkItemType,
-    hierarchyLevel: nextImportedState.hierarchyLevel,
     parentSourceId: nextImportedState.parentSourceId,
     priority: followsImportedPriority
       ? nextImportedState.priority

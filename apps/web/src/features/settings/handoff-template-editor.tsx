@@ -1,8 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  getWorkItemLookupKeys,
-  getWorkItemParentKey,
-} from "@/domain/backlog/work-item-hierarchy";
+import { getParentWorkItem } from "@/domain/backlog/work-item-hierarchy";
 import {
   HANDOFF_SLOTS,
   REVIEW_SLOTS,
@@ -357,18 +354,11 @@ export function PluginHandoffTemplates({ pluginId }: { pluginId: string }) {
     };
   }, [projectId]);
   const items = useMemo(() => {
-    // A synced subitem names its parent by source id, a local one by its id.
-    const parents = new Map(
-      state.workItems.flatMap((item) =>
-        getWorkItemLookupKeys(item).map((key) => [key, item] as const),
-      ),
-    );
     const projects = new Map(
       state.projects.map((project) => [project._id, project]),
     );
     return state.workItems.map((item) => {
-      const parentKey = getWorkItemParentKey(item);
-      const parent = parentKey ? parents.get(parentKey) : undefined;
+      const parent = getParentWorkItem(item, state.workItems);
       return {
         id: item._id,
         label: `${item.sourceExternalId ?? ""} ${item.title}`.trim(),

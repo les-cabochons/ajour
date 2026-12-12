@@ -385,6 +385,40 @@ describe("backlog item summary", () => {
     expect(summary.subitemCount).toBe(0);
   });
 
+  it("names the parent and counts the subitems of its own connection", () => {
+    const synced = (
+      _id: string,
+      connection: string,
+      patch: Partial<LocalWorkItem>,
+    ) =>
+      item(_id, {
+        source: "azure_devops",
+        sourceConnectionId: connection,
+        ...patch,
+      });
+    const parentA = synced("parent-a", "work", { sourceId: "7" });
+    const parentB = synced("parent-b", "client", { sourceId: "7" });
+    const childA = synced("child-a", "work", {
+      sourceId: "8",
+      parentSourceId: "7",
+    });
+    const childB = synced("child-b", "client", {
+      sourceId: "8",
+      parentSourceId: "7",
+    });
+    const context = {
+      workItems: [parentB, childB, parentA, childA],
+      workflowStates: [],
+      pullRequests: [],
+    };
+
+    expect(summarizeBacklogItem(childA, context).parent).toBe(parentA);
+    expect(summarizeBacklogItem(parentA, context)).toMatchObject({
+      subitemCount: 1,
+      subitems: [expect.objectContaining({ workItem: childA })],
+    });
+  });
+
   it("puts open pull requests first, then the latest", () => {
     const url = "https://github.com/les-cabochons/ajour/pull/1";
     const merged = pullRequest(url, "Old (#288)", {

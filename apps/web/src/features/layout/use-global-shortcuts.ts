@@ -3,7 +3,7 @@ import { useOpenSettings } from "@/features/settings/settings-link";
 import { getBacklogItemActions } from "@/domain/actions/object-actions";
 import {
   getDirectChildWorkItems,
-  isSubtaskWorkItem,
+  isSubitem,
 } from "@/domain/backlog/work-item-hierarchy";
 import { findPinnedTask } from "@/domain/projects/project-transitions";
 import { findWorkItemTimer } from "@/domain/time/running-entry";
@@ -49,7 +49,7 @@ export function useGlobalShortcuts(selectedTimeDate: string) {
         const action = getBacklogItemActions(workItem, {
           subitemCount: getDirectChildWorkItems(workItem, state.workItems)
             .length,
-          isSubitem: isSubtaskWorkItem(workItem),
+          isSubitem: isSubitem(workItem),
           isRunning: Boolean(findWorkItemTimer(state.timers, workItem._id)),
         }).find(
           (candidate) =>

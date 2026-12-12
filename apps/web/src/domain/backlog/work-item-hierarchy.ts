@@ -1,81 +1,171 @@
+import {
+  parentSourceIdentityKey,
+  sourceIdentityKey,
+} from "@ajour/shared/source-identity";
 import type { LocalWorkItem } from "@/domain/local-state";
 
-export function getWorkItemLookupKeys(workItem: LocalWorkItem) {
-  const keys = [`local:${workItem._id}`];
+/**
+ * The structure of the backlog: which item an item is nested under, and what
+ * is nested under it. Every parent lookup and child index goes through here.
+ *
+ * A manual subitem names its parent by the parent's id. A synced subitem
+ * names it by source id, within its own source and connection: the one
+ * source identity (`@ajour/shared/source-identity`).
+ */
 
-  if (workItem.sourceId) {
-    keys.push(`source:${workItem.sourceId}`);
-  }
+type SourceLinks = Pick<
+  LocalWorkItem,
+  "source" | "sourceId" | "sourceConnectionId"
+>;
 
-  return keys;
-}
+/** What names an item's parent: a manual parent's id, or a parent source id. */
+export type ParentLinks = Pick<
+  LocalWorkItem,
+  "source" | "sourceConnectionId" | "parentWorkItemId" | "parentSourceId"
+>;
 
-export function getWorkItemLookupKey(workItem: LocalWorkItem) {
+/** The item's source identity key, or nothing for an item without a source id. */
+export function getWorkItemSourceKey(workItem: SourceLinks) {
   return workItem.sourceId
-    ? `source:${workItem.sourceId}`
-    : `local:${workItem._id}`;
+    ? sourceIdentityKey({
+        source: workItem.source,
+        connectionId: workItem.sourceConnectionId,
+        sourceId: workItem.sourceId,
+      })
+    : undefined;
 }
 
-export function getWorkItemParentKey(workItem: LocalWorkItem) {
-  if (workItem.parentWorkItemId) {
-    return `local:${workItem.parentWorkItemId}`;
-  }
-
-  if (workItem.parentSourceId) {
-    return `source:${workItem.parentSourceId}`;
-  }
-
-  return null;
+function getParentSourceKey(workItem: ParentLinks) {
+  return parentSourceIdentityKey({
+    source: workItem.source,
+    connectionId: workItem.sourceConnectionId,
+    parentSourceId: workItem.parentSourceId,
+  });
 }
 
-export function isSubtaskWorkItem(
-  workItem: Pick<
-    LocalWorkItem,
-    "hierarchyLevel" | "parentWorkItemId" | "parentSourceId"
-  >,
+/** An item with a parent link counts as a subitem, wherever the parent is. */
+export function isSubitem(
+  workItem: Pick<LocalWorkItem, "parentWorkItemId" | "parentSourceId">,
 ) {
-  return Boolean(
-    workItem.parentWorkItemId ||
-    workItem.parentSourceId ||
-    (workItem.hierarchyLevel ?? 0) > 0,
-  );
+  return Boolean(workItem.parentWorkItemId || workItem.parentSourceId);
 }
 
-interface ChildIndex {
-  byParentKey: Map<string, LocalWorkItem[]>;
-  positionById: Map<string, number>;
+export interface WorkItemHierarchy {
+  /**
+   * The direct parent among the items, if it is one of them. It also answers
+   * for a draft or a patch: anything that names a parent.
+   */
+  parentOf(workItem: ParentLinks): LocalWorkItem | undefined;
+  /** Direct subitems, newest first; those created together keep list order. */
+  subitemsOf(workItem: LocalWorkItem): LocalWorkItem[];
+  /**
+   * Subitems at every depth, nearest first. The walk goes on below a subitem
+   * only when `through` accepts it, and a refused subitem is left out. A
+   * cycle in the parent links ends the walk instead of looping.
+   */
+  descendantsOf(
+    workItem: LocalWorkItem,
+    through?: (subitem: LocalWorkItem, parent: LocalWorkItem) => boolean,
+  ): LocalWorkItem[];
+}
+
+function buildHierarchy(
+  workItems: readonly LocalWorkItem[],
+): WorkItemHierarchy {
+  const byId = new Map<string, LocalWorkItem>();
+  const bySourceKey = new Map<string, LocalWorkItem>();
+  const positionById = new Map<string, number>();
+  const childrenByParentId = new Map<string, LocalWorkItem[]>();
+  const childrenByParentSourceKey = new Map<string, LocalWorkItem[]>();
+  const addChild = (
+    index: Map<string, LocalWorkItem[]>,
+    key: string,
+    child: LocalWorkItem,
+  ) => {
+    const siblings = index.get(key);
+    if (siblings) siblings.push(child);
+    else index.set(key, [child]);
+  };
+
+  workItems.forEach((workItem, position) => {
+    // The first of two items with one id or identity wins, as a find would.
+    if (!byId.has(workItem._id)) byId.set(workItem._id, workItem);
+    positionById.set(workItem._id, position);
+    const sourceKey = getWorkItemSourceKey(workItem);
+    if (sourceKey && !bySourceKey.has(sourceKey)) {
+      bySourceKey.set(sourceKey, workItem);
+    }
+    if (workItem.parentWorkItemId) {
+      addChild(childrenByParentId, workItem.parentWorkItemId, workItem);
+      return;
+    }
+    const parentSourceKey = getParentSourceKey(workItem);
+    if (parentSourceKey) {
+      addChild(childrenByParentSourceKey, parentSourceKey, workItem);
+    }
+  });
+
+  const subitemsOf = (workItem: LocalWorkItem) => {
+    const sourceKey = getWorkItemSourceKey(workItem);
+    return [
+      ...(childrenByParentId.get(workItem._id) ?? []),
+      ...(sourceKey ? (childrenByParentSourceKey.get(sourceKey) ?? []) : []),
+    ].sort(
+      (left, right) =>
+        right.createdAt - left.createdAt ||
+        positionById.get(left._id)! - positionById.get(right._id)!,
+    );
+  };
+
+  return {
+    parentOf(workItem) {
+      if (workItem.parentWorkItemId) {
+        return byId.get(workItem.parentWorkItemId);
+      }
+      const parentSourceKey = getParentSourceKey(workItem);
+      return parentSourceKey ? bySourceKey.get(parentSourceKey) : undefined;
+    },
+    subitemsOf,
+    descendantsOf(workItem, through = () => true) {
+      const seen = new Set([workItem._id]);
+      const descendants: LocalWorkItem[] = [];
+      const queue = [workItem];
+      for (let parent = queue.shift(); parent; parent = queue.shift()) {
+        for (const subitem of subitemsOf(parent)) {
+          if (seen.has(subitem._id) || !through(subitem, parent)) continue;
+          seen.add(subitem._id);
+          descendants.push(subitem);
+          queue.push(subitem);
+        }
+      }
+      return descendants;
+    },
+  };
 }
 
 /**
- * Children grouped by the lookup key of their parent, built once per work item
- * list. The store replaces a list instead of editing it, so the list itself is
- * the cache key, and a list no longer held lets its index go.
+ * The store replaces a list instead of editing it, so the list itself is the
+ * cache key, and a list no longer held lets its hierarchy go.
  */
-const childIndexes = new WeakMap<readonly LocalWorkItem[], ChildIndex>();
+const hierarchies = new WeakMap<readonly LocalWorkItem[], WorkItemHierarchy>();
 
-function indexChildren(workItems: readonly LocalWorkItem[]): ChildIndex {
-  const cached = childIndexes.get(workItems);
-  if (cached) {
-    return cached;
+/** The hierarchy of a work item list, built once per list. */
+export function getWorkItemHierarchy(
+  workItems: readonly LocalWorkItem[],
+): WorkItemHierarchy {
+  let hierarchy = hierarchies.get(workItems);
+  if (!hierarchy) {
+    hierarchy = buildHierarchy(workItems);
+    hierarchies.set(workItems, hierarchy);
   }
+  return hierarchy;
+}
 
-  const index: ChildIndex = { byParentKey: new Map(), positionById: new Map() };
-  workItems.forEach((workItem, position) => {
-    index.positionById.set(workItem._id, position);
-    const parentKey = getWorkItemParentKey(workItem);
-    if (!parentKey) {
-      return;
-    }
-
-    const siblings = index.byParentKey.get(parentKey);
-    if (siblings) {
-      siblings.push(workItem);
-    } else {
-      index.byParentKey.set(parentKey, [workItem]);
-    }
-  });
-  childIndexes.set(workItems, index);
-  return index;
+export function getParentWorkItem(
+  workItem: ParentLinks,
+  workItems: readonly LocalWorkItem[],
+) {
+  return getWorkItemHierarchy(workItems).parentOf(workItem);
 }
 
 /** Newest first; children created at the same time keep their list order. */
@@ -83,46 +173,19 @@ export function getDirectChildWorkItems(
   workItem: LocalWorkItem,
   workItems: readonly LocalWorkItem[],
 ) {
-  const index = indexChildren(workItems);
-
-  return getWorkItemLookupKeys(workItem)
-    .flatMap((key) => index.byParentKey.get(key) ?? [])
-    .sort(
-      (left, right) =>
-        right.createdAt - left.createdAt ||
-        index.positionById.get(left._id)! - index.positionById.get(right._id)!,
-    );
+  return getWorkItemHierarchy(workItems).subitemsOf(workItem);
 }
 
-function hasDirectChildWorkItems(
-  workItems: LocalWorkItem[],
-  target: LocalWorkItem,
-) {
-  return workItems.some(
-    (candidate) =>
-      candidate.parentWorkItemId === target._id ||
-      (target.sourceId ? candidate.parentSourceId === target.sourceId : false),
-  );
-}
-
-function resolveParentWorkItemId(
+/** Subitems at every depth, nearest first. */
+export function getDescendantWorkItems(
   workItem: LocalWorkItem,
-  workItemsById: Map<string, LocalWorkItem>,
-  workItemsBySourceId: Map<string, LocalWorkItem>,
+  workItems: readonly LocalWorkItem[],
 ) {
-  if (workItem.parentWorkItemId) {
-    return workItem.parentWorkItemId;
-  }
-
-  if (workItem.parentSourceId) {
-    return workItemsBySourceId.get(workItem.parentSourceId)?._id;
-  }
-
-  return undefined;
+  return getWorkItemHierarchy(workItems).descendantsOf(workItem);
 }
 
 export function assertValidParentWorkItem(
-  workItems: LocalWorkItem[],
+  workItems: readonly LocalWorkItem[],
   workItemId: string,
   parentWorkItemId: string,
 ) {
@@ -142,41 +205,27 @@ export function assertValidParentWorkItem(
     throw new Error("A work item cannot be its own parent.");
   }
 
-  if (isSubtaskWorkItem(parent)) {
+  if (isSubitem(parent)) {
     throw new Error("Subitems cannot have subitems.");
   }
 
-  if (hasDirectChildWorkItems(workItems, target)) {
+  const hierarchy = getWorkItemHierarchy(workItems);
+  if (hierarchy.subitemsOf(target).length > 0) {
     throw new Error("Items with subitems cannot be nested.");
   }
 
-  const workItemsById = new Map(
-    workItems.map((workItem) => [workItem._id, workItem]),
-  );
-  const workItemsBySourceId = new Map(
-    workItems
-      .filter(
-        (workItem): workItem is LocalWorkItem & { sourceId: string } =>
-          typeof workItem.sourceId === "string",
-      )
-      .map((workItem) => [workItem.sourceId, workItem]),
-  );
-
-  let currentParent: LocalWorkItem | undefined = parent;
-
-  while (currentParent) {
-    if (currentParent._id === workItemId) {
+  const seen = new Set<string>();
+  for (
+    let ancestor: LocalWorkItem | undefined = parent;
+    ancestor && !seen.has(ancestor._id);
+    ancestor = hierarchy.parentOf(ancestor)
+  ) {
+    if (ancestor._id === workItemId) {
       throw new Error(
         "A task cannot be nested under one of its own descendants.",
       );
     }
-
-    const nextParentId = resolveParentWorkItemId(
-      currentParent,
-      workItemsById,
-      workItemsBySourceId,
-    );
-    currentParent = nextParentId ? workItemsById.get(nextParentId) : undefined;
+    seen.add(ancestor._id);
   }
 }
 

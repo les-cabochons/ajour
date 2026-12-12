@@ -37,6 +37,8 @@ import {
 } from "@/lib/app-api";
 import { useRetryWhilePluginApiMissing } from "@/lib/use-plugin-api-retry";
 import { useLocalWorkItems } from "@/lib/local-hooks";
+import { sourceIdentityKey } from "@ajour/shared/source-identity";
+import { getWorkItemSourceKey } from "@/domain/backlog/work-item-hierarchy";
 import {
   hasWorkItemEstimateSyncIssue,
   type LocalWorkItem,
@@ -206,8 +208,7 @@ export function SettingsImportReviewPage() {
               Boolean(workItem.sourceId),
           )
           .map(
-            (workItem) =>
-              [`${workItem.source}:${workItem.sourceId}`, workItem] as const,
+            (workItem) => [getWorkItemSourceKey(workItem), workItem] as const,
           ),
       ),
     [localWorkItems],
@@ -634,7 +635,7 @@ export function SettingsImportReviewPage() {
                       ({ item: rootItem, children: childItems }) => {
                         const existingRootItem =
                           existingWorkItemsByImportKey.get(
-                            `${rootItem.source}:${rootItem.sourceId}`,
+                            sourceIdentityKey(rootItem),
                           );
 
                         return (
@@ -714,7 +715,7 @@ export function SettingsImportReviewPage() {
                                 {childItems.map((childItem) => {
                                   const existingChildItem =
                                     existingWorkItemsByImportKey.get(
-                                      `${childItem.source}:${childItem.sourceId}`,
+                                      sourceIdentityKey(childItem),
                                     );
 
                                   return (

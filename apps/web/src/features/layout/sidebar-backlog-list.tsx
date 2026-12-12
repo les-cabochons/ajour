@@ -55,9 +55,8 @@ import {
 } from "@/domain/backlog/priority";
 import {
   getDirectChildWorkItems,
-  getWorkItemLookupKeys,
-  getWorkItemParentKey,
-  isSubtaskWorkItem,
+  getParentWorkItem,
+  isSubitem,
 } from "@/domain/backlog/work-item-hierarchy";
 import type { SidebarMatcher } from "@/domain/backlog/sidebar-filter";
 import {
@@ -268,7 +267,7 @@ function countSubitems(
   workItem: LocalWorkItem,
   workItems: readonly LocalWorkItem[],
 ) {
-  return isSubtaskWorkItem(workItem)
+  return isSubitem(workItem)
     ? 0
     : getDirectChildWorkItems(workItem, workItems).length;
 }
@@ -315,7 +314,7 @@ function useBacklogItemRow(
       const { state, now } = latest.current;
       return getBacklogItemActions(workItem, {
         isRunning: Boolean(findWorkItemTimer(state.timers, workItem._id)),
-        isSubitem: isSubtaskWorkItem(workItem),
+        isSubitem: isSubitem(workItem),
         isSnoozed: isBacklogItemSnoozed(workItem, now),
         subitemCount: subitemCount ?? countSubitems(workItem, state.workItems),
         settleOpensDialog: settleOpensDialog(workItem),
@@ -1182,12 +1181,7 @@ export function SidebarBacklogList({
     : undefined;
   const runningWorkItemId = state.timers[0]?.workItemId;
 
-  const { listed, snoozed, settled, workItemByLookupKey } = useMemo(() => {
-    const byLookupKey = new Map(
-      state.workItems.flatMap((workItem) =>
-        getWorkItemLookupKeys(workItem).map((key) => [key, workItem] as const),
-      ),
-    );
+  const { listed, snoozed, settled } = useMemo(() => {
     return {
       listed: selectSidebarBacklogItems(state, now).filter(matcher.workItem),
       snoozed: state.workItems
@@ -1205,7 +1199,6 @@ export function SidebarBacklogList({
             matcher.workItem(workItem),
         )
         .sort((left, right) => (right.settledAt ?? 0) - (left.settledAt ?? 0)),
-      workItemByLookupKey: byLookupKey,
     };
   }, [state, now, matcher]);
 
@@ -1397,10 +1390,8 @@ export function SidebarBacklogList({
     [state.workflowStates],
   );
 
-  const parentOf = (workItem: LocalWorkItem) => {
-    const key = getWorkItemParentKey(workItem);
-    return key ? workItemByLookupKey.get(key) : undefined;
-  };
+  const parentOf = (workItem: LocalWorkItem) =>
+    getParentWorkItem(workItem, state.workItems);
   const rowProps = (workItem: LocalWorkItem): ItemRowProps => ({
     workItem,
     parent: parentOf(workItem),
