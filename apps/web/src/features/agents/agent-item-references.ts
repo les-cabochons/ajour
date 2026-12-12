@@ -1,33 +1,41 @@
-import { workItemReferenceShape } from "@ajour/shared/agent-tools";
+import {
+  readToolInputSchemas,
+  workItemReferenceShape,
+  writeToolInputSchemas,
+} from "@ajour/shared/agent-tools";
 import { z } from "zod";
 import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
 import {
   resolveItemReference,
   type ItemReferenceInput,
+  type KnownConnection,
 } from "@/domain/agents/item-references";
 import type { LocalWorkItem } from "@/domain/local-state";
-import { syncBacklogConnection } from "@/lib/app-api";
+import { getCachedPluginsOverview, syncBacklogConnection } from "@/lib/app-api";
 import { localStore } from "@/lib/local-store";
 
-/** The tools whose `item` names one backlog item. */
-export const ITEM_REFERENCE_TOOLS: ReadonlySet<string> = new Set([
-  "get_work_item",
-  "list_work_item_comments",
-  "edit_work_item",
-  "move_work_item",
-  "settle_work_item",
-  "post_work_item_comment",
-  "unsettle_work_item",
-  "snooze_work_item",
-  "unsnooze_work_item",
-  "archive_work_item",
-  "restore_work_item",
-]);
+/** The tools whose input names one backlog item with `item`. */
+export const ITEM_REFERENCE_TOOLS: ReadonlySet<string> = new Set(
+  Object.entries({ ...readToolInputSchemas, ...writeToolInputSchemas })
+    .filter(([, schema]) => Object.hasOwn(schema.shape, "item"))
+    .map(([tool]) => tool),
+);
 
 const referenceInputSchema = z.object(workItemReferenceShape).passthrough();
 
 const errorText = (error: unknown) =>
   error instanceof Error && error.message ? error.message : "Unknown error";
+
+/** The connections the window knows, so one with no synced item can be named. */
+function knownConnections(): KnownConnection[] {
+  return (getCachedPluginsOverview()?.connectionGroups ?? []).flatMap((group) =>
+    group.connections.map((connection) => ({
+      pluginId: group.plugin.id,
+      connectionId: connection.id,
+      label: connection.label,
+    })),
+  );
+}
 
 /**
  * The backlog item `input` names. A reference no stored item matches
@@ -37,23 +45,37 @@ const errorText = (error: unknown) =>
 export async function resolveAgentItem(
   input: ItemReferenceInput,
 ): Promise<LocalWorkItem> {
-  const first = resolveItemReference(localStore.snapshot().workItems, input);
-  if (first.kind === "found") return first.item;
-  if (first.kind === "refused") throw new AgentToolRefusal(first.reason);
-  const { refresh } = first;
+  const known = knownConnections();
+  const stored = resolveItemReference(
+    localStore.snapshot().workItems,
+    input,
+    known,
+  );
+  if (stored.kind === "found") return stored.item;
+  if (stored.kind === "refused") throw new AgentToolRefusal(stored.reason);
+  const { refresh } = stored;
   try {
-    await syncBacklogConnection(refresh.pluginId, refresh.connectionId, {
-      refresh: true,
-      sourceId: refresh.sourceId,
-      ...(refresh.externalId ? { externalId: refresh.externalId } : {}),
-    });
+    await syncBacklogConnection(
+      refresh.pluginId,
+      refresh.connectionId,
+      {
+        refresh: true,
+        sourceId: refresh.sourceId,
+        ...(refresh.externalId ? { externalId: refresh.externalId } : {}),
+      },
+      { byAgent: true },
+    );
   } catch (error) {
     throw new AgentToolRefusal(
       `Ajour found no backlog item ${input.item}, and refreshing it from ${refresh.label} failed: ${errorText(error)}`,
     );
   }
-  const second = resolveItemReference(localStore.snapshot().workItems, input);
-  if (second.kind === "found") return second.item;
+  const refreshed = resolveItemReference(
+    localStore.snapshot().workItems,
+    input,
+    known,
+  );
+  if (refreshed.kind === "found") return refreshed.item;
   throw new AgentToolRefusal(
     `Ajour refreshed ${input.item} from ${refresh.label} and still found no open item: it may be closed, or out of that connection's reach.`,
   );

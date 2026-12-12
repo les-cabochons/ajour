@@ -3102,6 +3102,8 @@ describe("agent reads for the terminal", () => {
               id: "workday-agent",
               capabilities: { taskProperties: workdayTask.capability },
             },
+            // The mocked app-api outlives the test, and so does this cache.
+            connections: [],
           },
         ],
       } as unknown as Parameters<typeof cachePluginsOverview>[0]);
@@ -3873,6 +3875,7 @@ describe("tracker references in work item tools (#1068)", () => {
         sourceId: `${ADO_URL}/4200`,
         externalId: "4200",
       },
+      { byAgent: true },
     );
     const created = localStore
       .snapshot()
@@ -3889,26 +3892,97 @@ describe("tracker references in work item tools (#1068)", () => {
 
     const result = await call("get_work_item", { item: "acme/web#3" });
 
-    expect(syncBacklogConnection).toHaveBeenCalledWith("github", "gh-1", {
-      refresh: true,
-      sourceId: "https://github.com/acme/web/issues/3",
-      externalId: "acme/web#3",
-    });
+    expect(syncBacklogConnection).toHaveBeenCalledWith(
+      "github",
+      "gh-1",
+      {
+        refresh: true,
+        sourceId: "https://github.com/acme/web/issues/3",
+        externalId: "acme/web#3",
+      },
+      { byAgent: true },
+    );
     expect(result).toMatchObject({ ok: true });
   });
 
-  it("refreshes an unknown URL on the connection whose items share its address", async () => {
+  it("refreshes an unknown URL on the connection whose items share its address, at its clean address", async () => {
     const { call } = await setupTrackers();
     sourceReturns(adoItem(4300, "From a link"));
 
-    const result = await call("get_work_item", { item: `${ADO_URL}/4300` });
+    const result = await call("get_work_item", {
+      item: `${ADO_URL}/4300/?fullScreen=true#comments`,
+    });
 
     expect(syncBacklogConnection).toHaveBeenCalledWith(
       "azure_devops",
       "ado-1",
-      { refresh: true, sourceId: `${ADO_URL}/4300` },
+      { refresh: true, sourceId: `${ADO_URL}/4300`, externalId: "4300" },
+      { byAgent: true },
     );
     expect(result).toMatchObject({ ok: true });
+  });
+
+  it("reads the reference out of an unknown Jira URL, whose source ids aren't addresses", async () => {
+    const { call } = await setupTrackers();
+    sourceReturns();
+
+    await call("get_work_item", {
+      item: "https://acme.atlassian.net/browse/PAY-99",
+    });
+
+    expect(syncBacklogConnection).toHaveBeenCalledWith(
+      "jira",
+      "jira-1",
+      {
+        refresh: true,
+        sourceId: "https://acme.atlassian.net/browse/PAY-99",
+        externalId: "PAY-99",
+      },
+      { byAgent: true },
+    );
+  });
+
+  it("refreshes on a named connection that has no item in Ajour yet", async () => {
+    const { call } = await setupTrackers();
+    const { cachePluginsOverview } = await import("@/lib/app-api");
+    const overview = pluginsOverview();
+    overview.connectionGroups[0]!.connections[0]!.id = "ado-new";
+    overview.connectionGroups[0]!.connections[0]!.label = "New boards";
+    cachePluginsOverview(overview as never);
+    sourceReturns();
+
+    await call("get_work_item", { item: "AB#7", connection: "new boards" });
+
+    expect(syncBacklogConnection).toHaveBeenCalledWith(
+      "azure_devops",
+      "ado-new",
+      { refresh: true, sourceId: "7", externalId: "7" },
+      { byAgent: true },
+    );
+  });
+
+  it("refuses a connection name Ajour doesn't know, without a refresh", async () => {
+    const { call } = await setupTrackers();
+
+    const result = await call("get_work_item", {
+      item: "4123",
+      connection: "Nowhere",
+    });
+
+    expect(syncBacklogConnection).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("no connection named Nowhere"),
+    });
+  });
+
+  it("never refreshes outside the connection's address for a reference with dot segments", async () => {
+    const { call } = await setupTrackers();
+
+    const result = await call("get_work_item", { item: "acme/..#3" });
+
+    expect(syncBacklogConnection).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ ok: false });
   });
 
   it("refuses after one refresh that doesn't find it, naming the reference", async () => {

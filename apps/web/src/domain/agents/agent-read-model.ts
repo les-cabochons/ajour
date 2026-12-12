@@ -376,6 +376,16 @@ export function listProjectsForAgent(
   };
 }
 
+/** How the item's tracker names it: its external id and its page, when it has them. */
+export function sourceReferenceOf(
+  item: LocalWorkItem,
+): Pick<AgentWorkItem, "externalId" | "sourceUrl"> {
+  return {
+    ...(item.sourceExternalId ? { externalId: item.sourceExternalId } : {}),
+    ...(item.sourceUrl ? { sourceUrl: item.sourceUrl } : {}),
+  };
+}
+
 export function toAgentWorkItem(
   state: LocalAppState,
   item: LocalWorkItem,
@@ -405,8 +415,7 @@ export function toAgentWorkItem(
     ...(item.sourceProjectName
       ? { sourceProjectName: item.sourceProjectName }
       : {}),
-    ...(item.sourceExternalId ? { externalId: item.sourceExternalId } : {}),
-    ...(item.sourceUrl ? { sourceUrl: item.sourceUrl } : {}),
+    ...sourceReferenceOf(item),
     ...(isBacklogItemSnoozed(item, now) && item.snoozedUntil !== undefined
       ? { snoozedUntil: new Date(item.snoozedUntil).toISOString() }
       : {}),

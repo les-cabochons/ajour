@@ -6,7 +6,10 @@ import {
   type DataToolOutput,
 } from "@ajour/shared/agent-tools";
 import { showErrorToast, showUndoToast } from "@/components/ui/toast";
-import { findWorkItemOrRefuse } from "@/domain/agents/agent-read-model";
+import {
+  findWorkItemOrRefuse,
+  sourceReferenceOf,
+} from "@/domain/agents/agent-read-model";
 import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
 import { chatAgentName } from "@/domain/agents/chat-client";
 import {
@@ -184,8 +187,7 @@ export async function postCommentForAgent(
     ok: true,
     output: {
       workItemId: item._id,
-      ...(item.sourceExternalId ? { externalId: item.sourceExternalId } : {}),
-      ...(item.sourceUrl ? { sourceUrl: item.sourceUrl } : {}),
+      ...sourceReferenceOf(item),
       queued: true,
       // Only the toast's Undo drops a queued comment.
       undoToken: null,

@@ -2305,6 +2305,7 @@ const BACKLOG_SYNC_TRIGGERS = {
 /**
  * Syncs a connection's backlog as one `backlog.sync` job: the local API
  * call, then the store commands that apply the answer, which fold into it.
+ * `byAgent` records a sync an agent's tool call asked for as the agent's.
  */
 export function syncBacklogConnection(
   pluginId: string,
@@ -2312,6 +2313,7 @@ export function syncBacklogConnection(
   input?: Partial<
     Pick<BacklogSyncRequest, "trigger" | "refresh" | "sourceId" | "externalId">
   >,
+  options?: { byAgent?: boolean },
 ): Promise<SyncBacklogConnectionResult> {
   const trigger = input?.trigger ?? "manual";
   // An upload of one item's changes shows as that item's running sync, so
@@ -2328,7 +2330,11 @@ export function syncBacklogConnection(
   return wideEvents
     .run(
       "backlog.sync",
-      { kind: "job", trigger: BACKLOG_SYNC_TRIGGERS[trigger], detached: true },
+      {
+        kind: "job",
+        trigger: options?.byAgent ? "agent" : BACKLOG_SYNC_TRIGGERS[trigger],
+        detached: true,
+      },
       (job) => runBacklogSync(job, pluginId, connectionId, trigger, input),
     )
     .then(
