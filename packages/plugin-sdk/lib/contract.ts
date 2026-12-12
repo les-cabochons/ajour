@@ -81,6 +81,7 @@ export type PluginManifest = {
           description?:
             | { maxLength?: number | undefined; write?: boolean | undefined }
             | undefined;
+          itemTypes?: boolean | undefined;
           comments?:
             | {
                 delete?: boolean | undefined;
@@ -103,7 +104,111 @@ export type PluginManifest = {
             | undefined;
           settle?: boolean | undefined;
           assign?: boolean | undefined;
-          itemTypes?: boolean | undefined;
+          processProfiles?:
+            | {
+                id: string;
+                name: string;
+                spec: {
+                  itemTypes?: string[] | undefined;
+                  labels?: string[] | undefined;
+                  treeTop?: true | undefined;
+                  showAs?: string | undefined;
+                };
+                description?: string | undefined;
+                with?:
+                  | {
+                      when: {
+                        done?: boolean | undefined;
+                        itemTypes?: string[] | undefined;
+                        labels?: string[] | undefined;
+                        states?: string[] | undefined;
+                        assignee?:
+                          "agent" | "someoneElse" | "nobody" | "me" | undefined;
+                      };
+                      with: "agent" | "you" | "someoneElse" | "nobody";
+                    }[]
+                  | undefined;
+                levels?:
+                  | {
+                      itemTypes?: string[] | undefined;
+                      subitemTypes?: string[] | undefined;
+                    }
+                  | undefined;
+                withChanges?:
+                  | {
+                      agent: {
+                        state?: string | undefined;
+                        assignee?:
+                          | "agent"
+                          | "me"
+                          | "unassigned"
+                          | "unchanged"
+                          | undefined;
+                        addLabels?: string[] | undefined;
+                        removeLabels?: string[] | undefined;
+                      };
+                      you: {
+                        state?: string | undefined;
+                        assignee?:
+                          | "agent"
+                          | "me"
+                          | "unassigned"
+                          | "unchanged"
+                          | undefined;
+                        addLabels?: string[] | undefined;
+                        removeLabels?: string[] | undefined;
+                      };
+                      nobody: {
+                        state?: string | undefined;
+                        assignee?:
+                          | "agent"
+                          | "me"
+                          | "unassigned"
+                          | "unchanged"
+                          | undefined;
+                        addLabels?: string[] | undefined;
+                        removeLabels?: string[] | undefined;
+                      };
+                    }
+                  | undefined;
+                reasonMarker?: string | undefined;
+                stateBuckets?:
+                  | Record<
+                      string,
+                      | "done"
+                      | "notStarted"
+                      | "inProgress"
+                      | "inReview"
+                      | "dropped"
+                    >
+                  | undefined;
+                createAs?:
+                  | {
+                      item?:
+                        | {
+                            labels?: string[] | undefined;
+                            itemType?: string | undefined;
+                          }
+                        | undefined;
+                      spec?:
+                        | {
+                            labels?: string[] | undefined;
+                            itemType?: string | undefined;
+                          }
+                        | undefined;
+                      subitem?:
+                        | {
+                            labels?: string[] | undefined;
+                            itemType?: string | undefined;
+                          }
+                        | undefined;
+                    }
+                  | undefined;
+                handoffPrompts?:
+                  | { item?: string | undefined; spec?: string | undefined }
+                  | undefined;
+              }[]
+            | undefined;
         }
       | undefined;
     codeHost?: {} | undefined;
@@ -654,6 +759,10 @@ export type BacklogSyncResult = {
     description?:
       | { text: string; lost?: string[] | undefined; cut?: boolean | undefined }
       | undefined;
+    assignee?:
+      | { id: string; displayName: string; email?: string | undefined }
+      | null
+      | undefined;
     sourceUrl?: string | undefined;
     originalEstimateHours?: number | undefined;
     remainingEstimateHours?: number | undefined;
@@ -662,10 +771,6 @@ export type BacklogSyncResult = {
     stateCategory?: string | undefined;
     stateDone?: boolean | undefined;
     assignedTo?: string | undefined;
-    assignee?:
-      | { id: string; displayName: string; email?: string | undefined }
-      | null
-      | undefined;
     priority?: "urgent" | "high" | "medium" | "low" | undefined;
     parentSourceId?: string | undefined;
     parentTitle?: string | undefined;
@@ -864,6 +969,7 @@ export type CodeHostOperations = {
             }
           | undefined;
         headRef?: string | undefined;
+        labels?: { name: string; color?: string | undefined }[] | undefined;
         closedAt?: number | undefined;
         baseRef?: string | undefined;
         baseSha?: string | undefined;
@@ -900,7 +1006,6 @@ export type CodeHostOperations = {
               required?: boolean | undefined;
             }[]
           | undefined;
-        labels?: { name: string; color?: string | undefined }[] | undefined;
         additions?: number | undefined;
         deletions?: number | undefined;
         merging?: boolean | undefined;

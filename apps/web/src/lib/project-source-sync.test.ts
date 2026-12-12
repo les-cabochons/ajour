@@ -343,4 +343,13 @@ describe("a project source sync", () => {
       state.projects.find((project) => project.name === "Acme - Support"),
     ).toMatchObject({ code: "ACME-SUP", status: "active" });
   });
+
+  it("forgets the process profiles a removed connection turned on (#1074)", async () => {
+    const { appApi, localStore, connectionId } = await load();
+    localStore.setProcessSettings(connectionId, { profileIds: ["wayfinder"] });
+
+    await appApi.deletePluginConnection(PLUGIN, connectionId);
+
+    expect(localStore.snapshot().processProfiles).toBeUndefined();
+  });
 });

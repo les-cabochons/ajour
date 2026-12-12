@@ -303,6 +303,13 @@ Last updated: 2026-10-25
 - **The consent panel**, `PluginAccessUpdatePanel`, is a warning `MessagePanel` (`data-access-update`) in the page header's notices: the title "Version N needs more access", a line saying it stays inactive and that connections and settings are kept, the access list of new items only, and the primary Button "Allow and activate". It is disabled while another plugin change runs.
 - **The model** (`describeAccess`) takes the overview's access view and, for an update, its difference. With `onlyNew` it lists only the new items with only their new endpoints, so the panel and the section say the same thing. A plugin API 3 package lists nothing: it never runs now, and its page says "This plugin needs an update".
 
+### Process section
+
+Files: `apps/web/src/features/settings/process-section.tsx`, `connection-form.tsx`; the rules are in `apps/web/src/domain/backlog/process-profiles.ts`, the manifest shape in `packages/shared/process-profiles.ts`
+Last updated: 2026-12-11
+
+**Process section.** `ProcessSection` sits in the connection form, before the Access group, while the user edits a saved connection whose plugin ships process profiles (`connector.processProfiles`) and its Backlog items capability is on. Like the form's titled parts, a `--border-row` rule over a 13px (`text-sm`) semibold `h4` "Process" and a `text-xs` muted line. Each scope's list (`role="group"`, "Profiles for this connection" or "Profiles for <project>") is one `Checkbox` per profile in a horizontal `Field` with its name and `FieldDescription`, the turned-on ones first in order; while more than one is on, each turned-on row ends with ghost `icon-sm` `TooltipButton`s "Move <name> up" and "Move <name> down" (`RiArrowUpLine`, `RiArrowDownLine`). A source project's override is a hairline box with the 6px radius: its name in `text-sm` medium, a ghost small "Use the connection's list", then its list. An outline small `DropdownMenu` trigger "Override for a source project" lists the projects without one. The section is part of the form's draft (`PluginFormState.process`) and saves with it, in the local data (`setProcessSettings`). Patterns used: `Field`, `Checkbox`, `TooltipButton`, `DropdownMenu`; nothing new.
+
 ### Connection access and held edits
 
 Files: `apps/web/src/features/settings/connection-access-ui.tsx`, `held-edits-review.tsx`, `connection-form.tsx`; the actions are in `apps/web/src/features/backlog/held-edit-review.ts`, the store in `apps/web/src/lib/held-edits.ts` and `apps/web/src/domain/backlog/held-edits.ts`, and the choices in `packages/shared/connection-access.ts`
