@@ -62,7 +62,9 @@ Press **Sync** on the connection: open issues assigned to you wait in [Sync revi
 
 An issue's parent and subitems come from GitHub's sub-issues. A parent or sub-issue in your backlog opens in Ajour. Any other one, such as a teammate's sub-issue or a parent assigned to no one, is a source item: it shows with a dashed dot and the external-link icon, and opens on GitHub. Syncing a sub-issue never adds its parent to your backlog. Needs GitHub plugin 0.22.0.
 
-GitHub Enterprise Server added issue types and sub-issues in later versions. On a version without them, the plugin syncs as before: every issue flat, typed **Issue**. It finds this out on the connection's first sync after Ajour starts, without failing it.
+GitHub Enterprise Server added issue types and sub-issues in later versions, each on its own. The plugin keeps every feature your server has. Without issue types, issues show as **Issue**. Without sub-issues, issues sync flat, with no parents or subitems. A server with issue types but no sub-issues still shows **Task** or **Bug**. The plugin finds this out on the connection's first sync after Ajour starts, without failing it.
+
+An issue with many sub-issues never makes a sync fail. When a sync would bring more sub-issues than fit in one sync result, the plugin brings the parents first and leaves out the sub-issues that don't fit. Those still open from their parent on GitHub.
 
 To use only pull requests, turn off **Backlog items** under **Capabilities** on the plugin's page. If you had the plugin before it brought issues, the update added them turned off: turn on **Backlog items** there.
 
