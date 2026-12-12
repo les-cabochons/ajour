@@ -74,6 +74,7 @@ import { useWorkItemIconData } from "@/features/backlog/work-item-icons";
 import {
   GroupFoldButton,
   SpecHeading,
+  SpecProgressHint,
   TurnOnProcessNotice,
 } from "@/features/backlog/backlog-spec-group";
 import { useProcessReading } from "@/features/backlog/use-process-reading";
@@ -1168,6 +1169,12 @@ export function BacklogPage() {
                             <span className="backlog-group-count">
                               {group.items.length}
                             </span>
+                            {group.kind === "spec" && group.spec && (
+                              <SpecProgressHint
+                                spec={group.spec}
+                                progress={process.specProgressOf(group.spec)}
+                              />
+                            )}
                             {doneInColumns &&
                               !inArchive &&
                               group.kind === "state" &&

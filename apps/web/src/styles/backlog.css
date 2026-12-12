@@ -798,11 +798,6 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .backlog-spec-hint {
-    flex: none;
-    color: var(--text-secondary);
-  }
-
   .backlog-spec-notice {
     display: flex;
     flex-wrap: wrap;

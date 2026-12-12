@@ -64,9 +64,7 @@ export function formatSpecProgress({ progress, done, total }: SpecProgress) {
  * A spec header's own parts: the spec's title, opening its item page, the
  * profile's label such as Map, the spec's source state, "Active in Azure
  * DevOps", or the state alone before the plugin's name is known, then its
- * Spec progress (#1078). When the two disagree and the spec can write to
- * its source, a quiet hint moves the spec's state in one click, with the
- * Undo window.
+ * Spec progress (#1078).
  */
 export function SpecHeading({
   spec,
@@ -105,23 +103,39 @@ export function SpecHeading({
           {formatSpecProgress(progress)}
         </span>
       ) : null}
-      {progress?.moveTo && canWriteToSource(spec) ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="backlog-spec-hint"
-          onClick={() =>
-            void moveSpecToSourceStateWithUndo(
-              spec,
-              progress.moveTo!,
-              tool ?? "the source",
-            )
-          }
-        >
-          Move to {progress.moveTo}
-        </Button>
-      ) : null}
     </>
+  );
+}
+
+/**
+ * The quiet hint at a spec header's end when its source state disagrees
+ * with its Spec progress (#1078): it moves the spec's state in one click,
+ * with the Undo window. Nothing while they agree, while the profile names
+ * no state to move to, or while the spec can't write to its source.
+ */
+export function SpecProgressHint({
+  spec,
+  progress,
+}: {
+  spec: LocalWorkItem;
+  progress?: SpecProgress;
+}) {
+  const plugins = useSourceToolPlugins();
+  const moveTo = progress?.moveTo;
+  if (!moveTo || !canWriteToSource(spec)) return null;
+  const tool = plugins?.find(
+    (plugin) => plugin.id === spec.source,
+  )?.displayName;
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      onClick={() =>
+        void moveSpecToSourceStateWithUndo(spec, moveTo, tool ?? "the source")
+      }
+    >
+      Move to {moveTo}
+    </Button>
   );
 }
 
