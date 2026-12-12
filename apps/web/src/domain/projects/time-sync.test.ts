@@ -3229,10 +3229,10 @@ describe("notes, while the connection sends them", () => {
   it("sends the entry's note only while the connection sends notes", () => {
     const state = stateWith([entry("e1")]);
 
-    expect(plan(state).request.changes[0]).toMatchObject({ kind: "upsert" });
+    const [withoutNotes] = plan(state).request.changes;
+    expect(withoutNotes).toMatchObject({ kind: "upsert" });
     expect(
-      plan(state).request.changes[0]!.kind === "upsert" &&
-        plan(state).request.changes[0]!.values,
+      withoutNotes?.kind === "upsert" && withoutNotes.values,
     ).not.toHaveProperty("note");
     expect(plan(state, NOTES).request.changes).toEqual([
       expect.objectContaining({

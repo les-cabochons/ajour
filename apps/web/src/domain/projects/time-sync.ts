@@ -382,9 +382,7 @@ function sentNote(note: string | undefined) {
 }
 
 /** Values without their note, as a connection that doesn't send notes keeps them. */
-function withoutNote<Values extends { note?: string }>(
-  values: Values,
-): Omit<Values, "note"> {
+function withoutNote(values: TimeSyncEntryValues): TimeSyncEntryValues {
   const { note: _note, ...rest } = values;
   return rest;
 }
