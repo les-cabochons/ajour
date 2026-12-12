@@ -2508,12 +2508,16 @@ async function runBacklogSync(
     // A backlog item the source now reports only around the user's items,
     // such as someone else's parent, leaves the backlog (ADR 0037). Not for
     // a connection removed while the sync ran.
-    if (connectionGeneration(pluginId, connectionId) === generation)
+    if (
+      result.contextSourceIds.length > 0 &&
+      connectionGeneration(pluginId, connectionId) === generation
+    ) {
       localStore.archiveSyncedContextItems({
         source: pluginId,
         connectionId,
         sourceIds: result.contextSourceIds,
       });
+    }
     localStore.applyBacklogSyncWorkItemUpdates(
       result.workItemUpdates,
       payload.workItems,

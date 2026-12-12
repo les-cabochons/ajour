@@ -7,6 +7,7 @@ import type { LocalAppState } from "@/domain/local-state";
 import {
   applyBacklogSyncWorkItemUpdates,
   archiveDoneSyncedWorkItems,
+  archiveSyncedContextItems,
   importSyncedWorkItems,
   returnItemsWithNewComments,
 } from "@/domain/backlog/work-item-sync";
@@ -392,6 +393,59 @@ describe("synced work item imports", () => {
     });
     expect(retained.result.archivedCount).toBe(0);
     expect(retained.state.workItems[0]?.status).toBe("active");
+  });
+
+  it("archives as missing from sync the backlog items a sync reports as context items, unless kept (#369)", () => {
+    const imported = importSyncedWorkItems(
+      createState(),
+      [
+        createCandidate(),
+        createCandidate({ id: "candidate-2", sourceId: "source-2" }),
+        createCandidate({
+          id: "candidate-3",
+          sourceId: "source-3",
+          connectionId: "connection-2",
+        }),
+      ],
+      undefined,
+      {
+        ...factories,
+        createId: (() => {
+          let next = 0;
+          return () => `work-item-${++next}`;
+        })(),
+      },
+    ).state;
+    const kept = {
+      ...imported,
+      workItems: imported.workItems.map((item) =>
+        item.sourceId === "source-2"
+          ? { ...item, keepWhenMissingFromSync: true }
+          : item,
+      ),
+    };
+
+    const archived = archiveSyncedContextItems(
+      kept,
+      {
+        source: "azure_devops",
+        connectionId: "connection-1",
+        sourceIds: ["source-1", "source-2", "source-3"],
+      },
+      factories,
+    );
+
+    expect(archived.archivedCount).toBe(1);
+    const statusOf = (sourceId: string) =>
+      archived.state.workItems.find((item) => item.sourceId === sourceId);
+    expect(statusOf("source-1")).toMatchObject({
+      status: "archived",
+      archivedAt: 500,
+      archivedByMissingSync: true,
+    });
+    // Kept when missing from sync, and another connection's item.
+    expect(statusOf("source-2")?.status).toBe("active");
+    expect(statusOf("source-3")?.status).toBe("active");
   });
 
   it("refreshes imported values without overwriting local estimate decisions", () => {

@@ -115,6 +115,9 @@ import {
   type SecretEntrySummary,
   type SecretFieldSummary,
   type SwitchableCapability,
+  IGNORED_CANDIDATE_FIELDS,
+  isSentAsContextParent,
+  type IgnoredCandidateField,
 } from "../../../packages/shared/plugins.ts";
 import {
   parentSourceIdentityKey,
@@ -812,22 +815,15 @@ export function toImportCandidate(
   item: BacklogImportCandidateInput,
   staged: Pick<BacklogImportCandidate, "id" | "selected" | "pushedAt">,
 ): BacklogImportCandidate {
-  const {
-    parentTitle: _parentTitle,
-    depth: _depth,
-    selectable: _selectable,
-    childCount: _childCount,
-    ...candidate
-  } = item;
+  const candidate = Object.fromEntries(
+    Object.entries(item).filter(([key]) => !(key in IGNORED_CANDIDATE_FIELDS)),
+  ) as Omit<BacklogImportCandidateInput, IgnoredCandidateField>;
   return { ...candidate, ...staged };
 }
 
 /** A staged item as an older file may hold it, with the ignored fields. */
 type StoredStagedImport = BacklogImportCandidate &
-  Pick<
-    BacklogImportCandidateInput,
-    "parentTitle" | "depth" | "selectable" | "childCount"
-  >;
+  Pick<BacklogImportCandidateInput, IgnoredCandidateField>;
 
 /**
  * The staged items a file kept, as this version stages them: a context
@@ -849,7 +845,7 @@ function normalizeStagedImports(
     ),
   );
   const contextParentKeys = new Set(
-    valid.filter((item) => item.selectable === false).map(importKey),
+    valid.filter(isSentAsContextParent).map(importKey),
   );
   return {
     stagedImports: valid
@@ -4932,7 +4928,7 @@ export class AppApiStorage {
       let skippedCount = 0;
 
       // A context parent an older plugin sends never stages (#369).
-      for (const item of items.filter((item) => item.selectable !== false)) {
+      for (const item of items.filter((item) => !isSentAsContextParent(item))) {
         const key = importKey(item);
         const pushedAt = item.pushedAt ?? Date.now();
 

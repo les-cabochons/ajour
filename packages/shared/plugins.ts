@@ -1488,12 +1488,32 @@ export type BacklogImportCandidateInput = z.infer<
   typeof backlogImportCandidateInputSchema
 >;
 
+/** The plugin API 3 candidate fields Ajour ignores and never stages. */
+export const IGNORED_CANDIDATE_FIELDS = {
+  parentTitle: true,
+  depth: true,
+  selectable: true,
+  childCount: true,
+} as const;
+export type IgnoredCandidateField = keyof typeof IGNORED_CANDIDATE_FIELDS;
+
+/**
+ * Whether a plugin sent the candidate as a context parent, the way older
+ * plugins did: marked not selectable. Ajour reads it as a context item, and
+ * never stages or commits it.
+ */
+export function isSentAsContextParent(
+  item: Pick<BacklogImportCandidateInput, "selectable">,
+) {
+  return item.selectable === false;
+}
+
 /**
  * A candidate as Ajour stages and commits it: the plugin's item without the
  * fields Ajour ignores, each with its own id and whether it is checked.
  */
 export const backlogImportCandidateSchema = backlogImportCandidateInputSchema
-  .omit({ parentTitle: true, depth: true, selectable: true, childCount: true })
+  .omit(IGNORED_CANDIDATE_FIELDS)
   .extend({
     id: z.string().min(1).max(200),
     selected: z.boolean(),

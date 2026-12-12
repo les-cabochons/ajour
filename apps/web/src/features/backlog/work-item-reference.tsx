@@ -16,6 +16,9 @@ import {
 import { safeSourceUrl } from "@/lib/source-navigation";
 import { cn } from "@/lib/utils";
 
+/** Who shows a source item's tooltip: the link itself, or its list's one. */
+type ReferenceTooltip = "own" | "list";
+
 /**
  * A parent or subitem as `resolveParentReference` resolved it (#362, ADR
  * 0037). A backlog item opens in Ajour and looks as it always has. A source
@@ -35,7 +38,7 @@ export function WorkItemReferenceLink({
 }: {
   reference: WorkItemReference;
   parent?: boolean;
-  tooltip?: "own" | "list";
+  tooltip?: ReferenceTooltip;
   /** Where the item page's back link returns, for a backlog item. */
   from?: string;
   className?: string;
@@ -77,7 +80,7 @@ function SourceItemReference({
 }: {
   item: SourceItem;
   leading: React.ReactNode;
-  tooltip: "own" | "list";
+  tooltip: ReferenceTooltip;
   className?: string;
 }) {
   const toolName = useSourceToolName(item);

@@ -157,6 +157,7 @@ import {
   agentAccessSchema,
   connectionAgentAccess,
   type AgentAccess,
+  isSentAsContextParent,
 } from "../../../packages/shared/plugins.ts";
 import { sourceIdentityKey } from "../../../packages/shared/source-identity.ts";
 import { timeSyncRequestSchema } from "../../../packages/shared/time-sync.ts";
@@ -745,8 +746,11 @@ function readSyncedItems(
   pluginId: string,
   connectionId: string,
   fetched: Pick<BacklogPluginSyncResult, "items" | "contextItems">,
+  scope: { oneItem: boolean },
 ) {
-  const candidates = fetched.items.filter((item) => item.selectable !== false);
+  const candidates = fetched.items.filter(
+    (item) => !isSentAsContextParent(item),
+  );
   const sourceItems = new Map<string, BacklogSourceItem>();
   const add = (item: BacklogSourceItem) => {
     const key = sourceIdentityKey(item);
@@ -754,7 +758,7 @@ function readSyncedItems(
   };
   const ownCandidates = [
     ...candidates,
-    ...fetched.items.filter((candidate) => candidate.selectable === false),
+    ...fetched.items.filter(isSentAsContextParent),
   ].filter(
     (item) => item.source === pluginId && item.connectionId === connectionId,
   );
@@ -770,10 +774,16 @@ function readSyncedItems(
   return {
     candidates,
     sourceItems: [...sourceItems.values()],
-    /** The source items that are not candidates: the context items. */
-    contextSourceIds: [...sourceItems.values()]
-      .filter((item) => !candidateKeys.has(sourceIdentityKey(item)))
-      .map((item) => item.sourceId),
+    /**
+     * The source items that are not candidates: the context items. Only a
+     * full sync's answer tells them apart; a one-item refresh leaves the
+     * other candidates out, so it names none.
+     */
+    contextSourceIds: scope.oneItem
+      ? []
+      : [...sourceItems.values()]
+          .filter((item) => !candidateKeys.has(sourceIdentityKey(item)))
+          .map((item) => item.sourceId),
   };
 }
 
@@ -5876,13 +5886,11 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         // Source items are read before the scope below, so a not-selectable
         // parent an older plugin sends among the candidates stays one.
         const received = fetched.items;
-        const synced = readSyncedItems(pluginId, connectionId, fetched);
+        const synced = readSyncedItems(pluginId, connectionId, fetched, {
+          oneItem: Boolean(payload.sourceId),
+        });
         let { sourceItems } = synced;
-        // Only a full sync's answer tells a context item from a candidate:
-        // a one-item refresh leaves the other candidates out.
-        const contextSourceIds = payload.sourceId
-          ? []
-          : synced.contextSourceIds;
+        const { contextSourceIds } = synced;
         fetched.items = synced.candidates;
         // Older plugins can ignore the optional scope. The host still applies
         // only the requested item and never treats an absent item as fresh.
