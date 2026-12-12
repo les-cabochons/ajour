@@ -4,20 +4,9 @@
   "description": "Bring your GitHub issues into Ajour's backlog, and the pull requests you wrote or were asked to review.",
   "version": "0.21.0",
   "pluginApiVersion": 4,
-  "capabilities": [
-    "connector",
-    "codeHost"
-  ],
-  "features": [
-    "work-item-sync",
-    "pull-requests",
-    "process-profiles"
-  ],
-  "tags": [
-    "github",
-    "code-review",
-    "pull-requests"
-  ],
+  "capabilities": ["connector", "codeHost"],
+  "features": ["work-item-sync", "pull-requests", "process-profiles"],
+  "tags": ["github", "code-review", "pull-requests"],
   "author": {
     "name": "Alex Trépanier",
     "url": "https://github.com/alextrepa"
@@ -28,7 +17,7 @@
   },
   "website": "https://github.com/les-cabochons/ajour-plugins/tree/main/plugins/github#readme",
   "status": "available",
-  "commit": "2b28ae7e9940647a88d80e599322c33124308995",
+  "commit": "16bfd6a4feb3947a701a75401a9e6318072559ea",
   "path": "plugins/github",
   "files": [
     {
@@ -48,8 +37,8 @@
     },
     {
       "path": "src/comments.ts",
-      "sha256": "59d90af68b09b1d69de6e14116876aa38d5b4edd15db6f33284f53918f096f80",
-      "size": 6121
+      "sha256": "3d522f1a57a640616e0f4bfcdb8ce659e86e84df686617b93712b07ffbd028f9",
+      "size": 6395
     },
     {
       "path": "src/config.ts",
@@ -73,8 +62,8 @@
     },
     {
       "path": "src/github.ts",
-      "sha256": "f9b12dacbe3e7588975976951bd8afa34fd3de802025e39c37112c58d553990a",
-      "size": 31099
+      "sha256": "b0c8f5f4ef295f4ca7b3bafd483be261bd2094d1002347c43fbd367851fa1e65",
+      "size": 31154
     },
     {
       "path": "src/issues.ts",
