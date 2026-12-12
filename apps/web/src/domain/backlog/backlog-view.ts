@@ -28,7 +28,7 @@ export type BacklogGrouping =
 export type BacklogSwimlanes = "none" | "project";
 export type BacklogDoneWindow = "week" | "all" | "none";
 export type BacklogProperty =
-  "id" | "priority" | "project" | "estimate" | "sourceState";
+  "id" | "priority" | "project" | "estimate" | "sourceState" | "with";
 
 export interface BacklogViewSettings {
   layout: BacklogLayout;
@@ -53,6 +53,7 @@ export const DEFAULT_BACKLOG_VIEW_SETTINGS: BacklogViewSettings = {
     project: true,
     estimate: true,
     sourceState: false,
+    with: true,
   },
 };
 
@@ -557,6 +558,8 @@ const NO_PROCESS: ProcessReading = {
   specOf: () => undefined,
   levelOf: () => undefined,
   depthOf: () => undefined,
+  withOf: () => undefined,
+  needYouCount: () => 0,
   specProgressOf: () => undefined,
   stateBucketOf: () => undefined,
 };

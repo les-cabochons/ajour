@@ -1,10 +1,12 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import type { ProcessProfile } from "@ajour/shared";
+import type { BacklogPerson, ProcessProfile } from "@ajour/shared";
 import {
   RiArrowDownLine as MoveDownIcon,
   RiArrowUpLine as MoveUpIcon,
+  RiCloseLine as RemoveIcon,
   RiMoreLine as MoreIcon,
 } from "@remixicon/react";
+import { PersonCombobox } from "@/components/person-combobox";
 import { TooltipButton } from "@/components/tooltip-button";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -33,6 +35,7 @@ import {
   moveTurnedOnProfile,
   projectOverride,
   resetCopy,
+  setAgentAccounts,
   setTurnedOnProfiles,
   turnProfile,
   type ProcessScope,
@@ -46,17 +49,24 @@ import { ProcessCopyCompare, ProcessCopyEditor } from "./process-copy-dialogs";
  * plugin's process profiles, the ones turned on in order, and source
  * projects that follow a list of their own. None is on at first. A profile
  * can be copied to edit it (#1089): the copy is marked Customized, with
- * Reset, and says when the plugin's version changes. The form holds the
- * draft; Update connection saves it.
+ * Reset, and says when the plugin's version changes. The connection's
+ * agent accounts (ADR 0033) are picked from the tracker's people. The form
+ * holds the draft; Update connection saves it.
  */
 export function ProcessSection({
   profiles,
   value,
   sourceProjects,
+  agentAccounts,
   focused = false,
   disabled,
   onChange,
 }: {
+  /**
+   * Agent accounts, for a plugin that assigns: `search` finds the
+   * tracker's people, and is absent until a synced item can search from.
+   */
+  agentAccounts?: { search?: (query: string) => Promise<BacklogPerson[]> };
   /** Scrolls the section into view and focuses its heading, as Backlog's link asks. */
   focused?: boolean;
   /** The profiles the connection's plugin ships. */
@@ -291,6 +301,14 @@ export function ProcessSection({
           </DropdownMenu>
         </div>
       ) : null}
+      {agentAccounts ? (
+        <AgentAccounts
+          accounts={value?.agentAccounts ?? []}
+          search={agentAccounts.search}
+          disabled={disabled}
+          onChange={(accounts) => onChange(setAgentAccounts(value, accounts))}
+        />
+      ) : null}
       <ProcessCopyEditor
         profile={copyOf(editing)?.profile}
         onClose={() => setEditing(undefined)}
@@ -317,6 +335,100 @@ export function ProcessSection({
         }}
       />
     </section>
+  );
+}
+
+/**
+ * The tracker accounts that are agents: an item assigned to one can be With
+ * Agent, as the profile's rules say. Each has Remove; Add agent account
+ * searches the tracker's people.
+ */
+function AgentAccounts({
+  accounts,
+  search,
+  disabled,
+  onChange,
+}: {
+  accounts: readonly BacklogPerson[];
+  search?: (query: string) => Promise<BacklogPerson[]>;
+  disabled: boolean;
+  onChange: (accounts: BacklogPerson[]) => void;
+}) {
+  const headingId = useId();
+  return (
+    <div
+      role="group"
+      aria-labelledby={headingId}
+      className="flex flex-col gap-2"
+    >
+      <div className="flex flex-col gap-1">
+        <h5 id={headingId} className="text-sm font-medium text-foreground">
+          Agent accounts
+        </h5>
+        <p className="text-xs text-muted-foreground">
+          Tracker accounts that are agents. A profile can say an item assigned
+          to one is with an agent.
+        </p>
+      </div>
+      {accounts.length > 0 ? (
+        <ul className="flex flex-col gap-1">
+          {accounts.map((account) => (
+            <li
+              key={account.id}
+              className="flex min-w-0 items-center justify-between gap-2"
+            >
+              <span className="flex min-w-0 items-baseline gap-1.5 text-sm">
+                <span className="truncate text-foreground">
+                  {account.displayName || account.id}
+                </span>
+                {account.email ? (
+                  <span className="truncate text-xs text-muted-foreground">
+                    {account.email}
+                  </span>
+                ) : null}
+              </span>
+              <TooltipButton
+                label={`Remove ${account.displayName || account.id}`}
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="text-muted-foreground"
+                  />
+                }
+                disabled={disabled}
+                onClick={() =>
+                  onChange(accounts.filter((other) => other !== account))
+                }
+              >
+                <RemoveIcon />
+              </TooltipButton>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {search ? (
+        <div>
+          <PersonCombobox
+            aria-label="Add agent account"
+            adding={{
+              label: "Add agent account",
+              exclude: accounts.map((account) => account.id),
+            }}
+            value={undefined}
+            disabled={disabled}
+            search={search}
+            onChange={(person) => {
+              if (person) onChange([...accounts, person]);
+            }}
+          />
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          Sync this connection to pick from its people.
+        </p>
+      )}
+    </div>
   );
 }
 

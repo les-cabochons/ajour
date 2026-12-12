@@ -193,10 +193,12 @@ export function BacklogPage() {
     process,
     offers: processOffers,
     anyOn: processOn,
-  } = useProcessReading(state);
+  } = useProcessReading(state, handoffMarks);
   // Group: Spec reads specs from turned-on profiles; with none on, the list
   // says so and links to each connection's Process section.
   const processOff = grouping === "spec" && !processOn;
+  // The With column speaks only where a process does (#1079).
+  const showsWith = processOn && view.properties.with;
   // The page's search narrows the rows on top of the filters (#652).
   const { query } = useBacklogSearch();
   const search = useMemo(
@@ -986,6 +988,12 @@ export function BacklogPage() {
           view={view}
           icons={icons}
           handoffMark={handoffMarks.get(item._id)}
+          withColumn={
+            // A list row's column; board cards carry no properties row of it.
+            showsWith && !asCard ? { reading: process.withOf(item) } : undefined
+          }
+          // The counts read the whole tree: only while With shows.
+          needYou={showsWith ? process.needYouCount(item) : 0}
           board={asCard}
           column={asCard ? place.column : 0}
           now={now}
@@ -1133,6 +1141,8 @@ export function BacklogPage() {
               {!collapsed.has(lane.key) && (
                 <div
                   className={board ? "backlog-board" : "backlog-grouped-list"}
+                  // Its rows' With column narrows the indent step (CSS).
+                  data-with={!board && showsWith ? "" : undefined}
                 >
                   {groups.map((group, column) => {
                     const key = `${lane.key}/${group.key}`;
@@ -1180,6 +1190,16 @@ export function BacklogPage() {
                                 spec={group.spec}
                                 label={group.showAs}
                                 progress={process.specProgressOf(group.spec)}
+                                withReading={
+                                  showsWith
+                                    ? process.withOf(group.spec)
+                                    : undefined
+                                }
+                                needYou={
+                                  showsWith
+                                    ? process.needYouCount(group.spec)
+                                    : 0
+                                }
                               />
                             ) : (
                               <h2>{group.label}</h2>

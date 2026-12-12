@@ -6177,6 +6177,11 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
                 startedAt,
                 serviceTimes.get(serviceTimeKey(pluginId, connectionId)),
               ),
+              // Like an item's assignee, only from a plugin that assigns.
+              ...(plugin.capabilities.connector?.assign &&
+              fetched.viewerAssignee
+                ? { viewerAssignee: fetched.viewerAssignee }
+                : {}),
             },
           );
         const { summary } = await findConnectionSummary(

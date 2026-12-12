@@ -15,6 +15,8 @@ import { formatHours } from "@/features/backlog/backlog-estimates";
 import { PickerChevron } from "@/components/picker-chevron";
 import { RunningDot } from "@/components/running-dot";
 import type { HandoffMark } from "@/domain/handoffs/handoffs";
+import type { ProcessWithReading } from "@/domain/backlog/process-profiles";
+import { NeedYouCount, WithCell } from "@/features/backlog/backlog-with";
 import {
   getHandOffActionTools,
   getHandoffToolsChoiceNow,
@@ -389,8 +391,18 @@ export function BacklogItemSurface({
   beforeChange,
   selectionMenu,
   handoffMark,
+  withColumn,
+  needYou = 0,
 }: {
   item: LocalWorkItem;
+  /**
+   * The With column, from the page's process reading, while a process is
+   * on and Display shows it. `reading` is undefined for an item outside
+   * every spec, whose cell stays empty.
+   */
+  withColumn?: { reading: ProcessWithReading | undefined };
+  /** How many items under this one are with the user. */
+  needYou?: number;
   /**
    * The item's handoff mark from the page's one map: Working or Needs you
    * while a handed-off thread runs or waits. Rows subscribe to nothing.
@@ -503,6 +515,7 @@ export function BacklogItemSurface({
           Needs you
         </span>
       ) : null}
+      <NeedYouCount count={needYou} />
       {hasWorkItemSyncIssue(item) && <SyncConflictButton item={item} />}
     </>
   );
@@ -656,7 +669,9 @@ export function BacklogItemSurface({
       <div
         className="backlog-item-properties"
         data-no-project={view.properties.project ? undefined : ""}
+        data-with={withColumn ? "" : undefined}
       >
+        {withColumn ? <WithCell reading={withColumn.reading} /> : null}
         {board && view.properties.priority && (
           <BacklogPriorityPicker
             item={item}

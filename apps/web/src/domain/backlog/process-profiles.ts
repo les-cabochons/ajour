@@ -1,6 +1,8 @@
 import {
+  backlogPersonSchema,
   normalizeSourceStatusKey,
   processProfileSchema,
+  type BacklogPerson,
   type BacklogSpecTrees,
   type PluginsOverview,
   type ProcessProfile,
@@ -32,9 +34,10 @@ export type { ProcessProfileCopy, ProcessSettings };
  * It answers which profiles are on where, the user's copies of the
  * plugin's profiles included (#1089), and, from the stored items, which
  * items are specs, backlog items and subitems and each item's spec at any
- * depth (#1075), and each spec's Spec progress (#1078). The later parts of
- * the spec (With, Needs you, blocking order, With changes and create-as)
- * extend the reading `readProcess` returns.
+ * depth (#1075), who has each item and how many items under a parent
+ * wait on the user (#1079), and each spec's Spec progress (#1078). The
+ * later parts of the spec (Needs you's reasons, blocking order, With
+ * changes and create-as) extend the reading `readProcess` returns.
  */
 
 /** Starts every copy's id; a plugin's profile ids can't hold a colon. */
@@ -47,6 +50,45 @@ export function isCopyId(profileId: string) {
 /** A record without a prototype, so any project name is a plain key. */
 function emptyRecord<T>(): Record<string, T> {
   return Object.create(null) as Record<string, T>;
+}
+
+/** Tracker ids compare without case: Azure DevOps writes them as typed. */
+function sameAccount(left: string, right: string) {
+  return left.toLowerCase() === right.toLowerCase();
+}
+
+/** Who the item is assigned to, as a With rule reads it. */
+function assigneeFactOf(
+  item: LocalWorkItem,
+  connection: ProcessConnection | undefined,
+): ProcessAssigneeFact {
+  const { assignee } = item;
+  if (assignee === undefined) return "unknown";
+  if (assignee === null) return "nobody";
+  const me = connection?.me;
+  if (me !== undefined && sameAccount(assignee.id, me)) return "me";
+  if (
+    connection?.settings?.agentAccounts?.some((account) =>
+      sameAccount(account.id, assignee.id),
+    )
+  ) {
+    return "agent";
+  }
+  return me === undefined ? "unknown" : "someoneElse";
+}
+
+/**
+ * Done or dropped: by the profile's bucket for the item's source state,
+ * else archived, as a sync archives an item its source calls done.
+ */
+function isDoneUnder(profile: ProcessProfile, item: LocalWorkItem) {
+  const bucket =
+    item.sourceStatusLabel !== undefined
+      ? profile.stateBuckets?.[item.sourceStatusLabel]
+      : undefined;
+  return bucket !== undefined
+    ? bucket === "done" || bucket === "dropped"
+    : item.status === "archived";
 }
 
 /** A source project's own list, or undefined when it follows the connection's. */
@@ -67,6 +109,13 @@ export interface ProcessConnection {
   available: readonly ProcessProfile[];
   /** Undefined until the user turns a profile on: none is on at first. */
   settings?: ProcessSettings;
+  /**
+   * The user's own account, as the plugin's assignee id, from the
+   * connection's last sync. Undefined while the plugin hasn't said: then an
+   * item assigned to a person who isn't an agent account matches neither
+   * `assignee: me` nor `assignee: someoneElse`.
+   */
+  me?: string;
 }
 
 /** Where an item sits: its connection and its source project. */
@@ -92,6 +141,18 @@ export interface ProcessSpec {
 
 /** Spec → Backlog item → Subitem. The UI never says ticket or task. */
 export type ProcessLevel = "spec" | "item" | "subitem";
+
+/** Who has an item in a spec, and what decided it (ADR 0033). */
+export interface ProcessWithReading {
+  with: ProcessWith;
+  /** A live handoff on the item, else the profile's rules. */
+  by: "handoff" | "rules";
+  /**
+   * With someone else: the person the item is assigned to, when that is
+   * neither the user nor an agent account. The list names them.
+   */
+  person?: BacklogPerson;
+}
 
 /** How far along a spec is: a state bucket, never dropped. */
 export type SpecProgressState = Exclude<ProcessStateBucket, "dropped">;
@@ -136,6 +197,18 @@ export interface ProcessReading {
    * the spec, 1 for its children. Undefined outside every spec.
    */
   depthOf(item: LocalWorkItem): number | undefined;
+  /**
+   * Who has the item: a live handoff first (Working is the agent, Needs you
+   * the user), then its spec's profile's With rules, else no one. A spec's
+   * handoff marks only the spec. Undefined outside every spec.
+   */
+  withOf(item: LocalWorkItem): ProcessWithReading | undefined;
+  /**
+   * How many items under the item, at any depth, are with the user: a
+   * parent's "n need you", and a spec's for its whole tree. The item's own
+   * With doesn't count.
+   */
+  needYouCount(item: LocalWorkItem): number;
   /**
    * A spec's Spec progress; undefined for an item that isn't a spec and for
    * a spec with no backlog items.
@@ -266,6 +339,13 @@ export function readProcess(input: {
   /** The stored backlog items specs and levels are read from. */
   items?: readonly LocalWorkItem[];
   /**
+   * Each item's live handoff mark by work item id, as `getHandoffMarks`
+   * reads them.
+   * The type is spelled out: handoffs.ts reaches local-state, which reads
+   * this module.
+   */
+  handoffs?: ReadonlyMap<string, "working" | "needs-you">;
+  /**
    * The workflow, for a source state no profile names, read by the
    * workflow state the source state maps to, else the item's own: an item
    * in a done state (or, without a mapping, closed) is done, one in a later
@@ -379,6 +459,82 @@ export function readProcess(input: {
     return places.get(item)!;
   }
 
+  const withs = new Map<LocalWorkItem, ProcessWithReading | null>();
+  function withOf(item: LocalWorkItem): ProcessWithReading | undefined {
+    const cached = withs.get(item);
+    if (cached !== undefined) return cached ?? undefined;
+    // A manual item in a spec has no process to read: no With, not even
+    // from a handoff, whose row says Needs you itself.
+    const place = item.source === "manual" ? null : placeOf(item);
+    let reading: ProcessWithReading | null = null;
+    if (place) {
+      const mark = input.handoffs?.get(item._id);
+      if (mark) {
+        reading = { with: mark === "working" ? "agent" : "you", by: "handoff" };
+      } else {
+        const connection = connections.get(item.sourceConnectionId ?? "");
+        const assignee = assigneeFactOf(item, connection);
+        const result = withUnderRules(place.spec.profile, {
+          labels: (item.labels ?? []).map((label) => label.name),
+          state: item.sourceStatusLabel ?? "",
+          assignee,
+          ...(item.sourceWorkItemType !== undefined
+            ? { itemType: item.sourceWorkItemType }
+            : {}),
+          done: isDoneUnder(place.spec.profile, item),
+        });
+        reading = {
+          with: result,
+          by: "rules",
+          ...(result === "someoneElse" &&
+          item.assignee &&
+          (assignee === "someoneElse" || assignee === "unknown")
+            ? { person: item.assignee }
+            : {}),
+        };
+      }
+    }
+    withs.set(item, reading);
+    return reading ?? undefined;
+  }
+
+  /**
+   * Open items with the user under each item in a spec, up to the spec, in
+   * one pass over the items: deepest first, each adds its own and what is
+   * under it to its parent while the parent is in the same spec, so a spec
+   * inside another's tree counts for itself only. A done, dropped or
+   * archived item waits on no one, whatever it's With, nor does a manual
+   * one, which has no With.
+   */
+  let needYou: Map<LocalWorkItem, number> | undefined;
+  function needYouCounts() {
+    if (needYou) return needYou;
+    needYou = new Map();
+    if (!anyOn) return needYou;
+    const byDepth: LocalWorkItem[][] = [];
+    for (const item of items) {
+      const place = placeOf(item);
+      if (!place || place.depth === 0) continue;
+      (byDepth[place.depth] ??= []).push(item);
+    }
+    for (let depth = byDepth.length - 1; depth > 0; depth -= 1) {
+      for (const item of byDepth[depth] ?? NO_ITEMS) {
+        const { spec } = placeOf(item)!;
+        const parent = hierarchyOf().parentOf(item);
+        if (!parent || placeOf(parent)?.spec !== spec) continue;
+        const waits =
+          item.status !== "archived" &&
+          item.source !== "manual" &&
+          withOf(item)?.with === "you" &&
+          !isDoneUnder(spec.profile, item);
+        const under = needYou.get(item) ?? 0;
+        const total = under + (waits ? 1 : 0);
+        if (total > 0) needYou.set(parent, (needYou.get(parent) ?? 0) + total);
+      }
+    }
+    return needYou;
+  }
+
   const workflowStates = new Map(
     (input.workflowStates ?? []).map((state) => [state._id, state]),
   );
@@ -456,6 +612,10 @@ export function readProcess(input: {
   }
 
   return {
+    withOf,
+    needYouCount(item) {
+      return placeOf(item) ? (needYouCounts().get(item) ?? 0) : 0;
+    },
     specOf(item) {
       return placeOf(item)?.spec;
     },
@@ -579,10 +739,12 @@ export function processConnectionsOf(
         connectionLabel: connection.label,
       });
       const own = settings?.[connection.id];
+      const me = connection.backlogViewerAssignee?.id;
       connections.push({
         connectionId: connection.id,
         available,
         ...(own ? { settings: own } : {}),
+        ...(me !== undefined ? { me } : {}),
       });
     }
   }
@@ -624,14 +786,40 @@ function compact(settings: ProcessSettings): ProcessSettings | undefined {
   const projects = settings.projects ?? emptyRecord<string[]>();
   const hasProjects = Object.keys(projects).length > 0;
   const copies = settings.copies ?? [];
-  if (settings.profileIds.length === 0 && !hasProjects && copies.length === 0) {
+  const agentAccounts = settings.agentAccounts ?? [];
+  if (
+    settings.profileIds.length === 0 &&
+    !hasProjects &&
+    copies.length === 0 &&
+    agentAccounts.length === 0
+  ) {
     return undefined;
   }
   return {
     profileIds: settings.profileIds,
     ...(hasProjects ? { projects } : {}),
     ...(copies.length > 0 ? { copies } : {}),
+    ...(agentAccounts.length > 0 ? { agentAccounts } : {}),
   };
+}
+
+/**
+ * Sets the connection's agent accounts, each once by id. None left, with
+ * nothing else stored, stores nothing.
+ */
+export function setAgentAccounts(
+  current: ProcessSettings | undefined,
+  accounts: readonly BacklogPerson[],
+): ProcessSettings | undefined {
+  const unique = accounts.filter(
+    (account, index) =>
+      accounts.findIndex((other) => sameAccount(other.id, account.id)) ===
+      index,
+  );
+  return compact({
+    ...(current ?? { profileIds: [] }),
+    agentAccounts: unique.map((account) => ({ ...account })),
+  });
 }
 
 /**
@@ -1147,6 +1335,14 @@ function readCopy(value: unknown): ProcessProfileCopy | undefined {
   };
 }
 
+function readPeople(value: unknown): BacklogPerson[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((raw) => {
+    const person = backlogPersonSchema.safeParse(raw);
+    return person.success ? [person.data] : [];
+  });
+}
+
 function readCopies(value: unknown): ProcessProfileCopy[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
@@ -1180,6 +1376,7 @@ export function normalizeProcessSettings(
       profileIds: readIds(raw.profileIds) ?? [],
       projects,
       copies: readCopies(raw.copies),
+      agentAccounts: readPeople(raw.agentAccounts),
     });
     if (settings) result[connectionId] = settings;
   }
@@ -1189,11 +1386,18 @@ export function normalizeProcessSettings(
 /** Who an item is assigned to, as a With rule reads it. */
 export type ProcessAssignee = "me" | "agent" | "someoneElse" | "nobody";
 
+/**
+ * What the item tells of its assignee: `unknown` when the plugin doesn't
+ * send assignees, or when the item is assigned to a person while the
+ * user's own account isn't known. No rule's assignee matches it.
+ */
+export type ProcessAssigneeFact = ProcessAssignee | "unknown";
+
 /** What a profile's With rules read of an item. */
 export interface ProcessWithFacts {
   labels: readonly string[];
   state: string;
-  assignee: ProcessAssignee;
+  assignee: ProcessAssigneeFact;
   itemType?: string;
   /** Done or dropped, from the state bucket or the plugin's state category. */
   done: boolean;
@@ -1267,7 +1471,7 @@ function applyWithChange(
     ...kept,
     ...(change.addLabels ?? []).filter((label) => !kept.includes(label)),
   ];
-  const assignee: ProcessAssignee =
+  const assignee: ProcessAssigneeFact =
     change.assignee === "unassigned"
       ? "nobody"
       : change.assignee === "unchanged" || change.assignee === undefined

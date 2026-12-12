@@ -58,6 +58,11 @@ import gitHubSpecTreesManifest from "./fixtures/ajour-plugins-github-spec-trees-
 // plugin.json.
 import azureDevOpsSpecTreesEntry from "./fixtures/ajour-plugins-azure-devops-spec-trees-entry.json";
 import azureDevOpsSpecTreesManifest from "./fixtures/ajour-plugins-azure-devops-spec-trees-plugin.json";
+// The Azure DevOps entry built from ajour-plugins commit 29815a1 (Azure DevOps
+// 2.27.0, the user as an assignee, ajour#1079, on top of spec trees) by its
+// own `buildSource`, and that commit's plugin.json.
+import azureDevOpsViewerEntry from "./fixtures/ajour-plugins-azure-devops-viewer-assignee-entry.json";
+import azureDevOpsViewerManifest from "./fixtures/ajour-plugins-azure-devops-viewer-assignee-plugin.json";
 
 const require = createRequire(import.meta.url);
 const sources = require("./electron/plugin-sources.cjs") as {
@@ -650,6 +655,56 @@ describe("ajour.json", () => {
       installRoot: path.join(root, "plugins"),
     });
     expect(installed.manifest.capabilities.connector?.specTrees).toEqual({});
+  });
+
+  it("keeps the Azure DevOps entry whose full sync names the user as an assignee (#1079)", () => {
+    // `viewerAssignee` is a sync result field, not a manifest value: the
+    // entry and its flags are the ones the catalog already knows.
+    for (const skipInvalidPlugins of [false, true]) {
+      const parsed = sources.parseSourceManifest(
+        bytesOf({
+          schemaVersion: 1,
+          name: "Ajour official plugins",
+          plugins: [gitHubSpecTreesEntry, azureDevOpsViewerEntry],
+        }),
+        { skipInvalidPlugins },
+      );
+      expect(parsed.skippedPluginIds).toEqual([]);
+      expect(parsed.plugins).toEqual([
+        expect.objectContaining({ id: "github", version: "0.26.0" }),
+        expect.objectContaining({
+          id: "azure_devops",
+          version: "2.27.0",
+          capabilities: ["connector", "codeHost"],
+          features: ["work-item-sync", "estimate-update", "pull-requests"],
+        }),
+      ]);
+    }
+  });
+
+  it("installs the Azure DevOps plugin that names the user as an assignee, with its assign and spec trees flags (#1079)", async () => {
+    expect(azureDevOpsViewerManifest).toMatchObject({
+      id: azureDevOpsViewerEntry.id,
+      version: azureDevOpsViewerEntry.version,
+    });
+    const root = await mkdtemp(path.join(os.tmpdir(), "ajour-viewer-"));
+    temporaryDirectories.push(root);
+    const installed = await installPluginArchive({
+      archiveBytes: sources.createPluginArchive([
+        { path: "plugin.json", bytes: bytesOf(azureDevOpsViewerManifest) },
+        // A stand-in: the installer only checks that the entrypoint is there.
+        {
+          path: azureDevOpsViewerManifest.entrypoint,
+          bytes: Buffer.from("export {};\n"),
+        },
+      ]),
+      archiveFilename: `azure_devops-${azureDevOpsViewerEntry.version}.ajour-connector`,
+      installRoot: path.join(root, "plugins"),
+    });
+    expect(installed.manifest.capabilities.connector).toMatchObject({
+      assign: true,
+      specTrees: {},
+    });
   });
 
   it.each([

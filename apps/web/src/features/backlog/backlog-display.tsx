@@ -200,6 +200,7 @@ export function BacklogDisplay({
                 project: "Project",
                 estimate: "Estimate",
                 sourceState: "Source state",
+                with: "With",
               }) as [BacklogProperty, string][]
             ).map(([key, label]) => (
               <label key={key} className="flex items-center gap-2 text-sm">

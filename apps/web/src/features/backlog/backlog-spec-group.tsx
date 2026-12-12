@@ -9,12 +9,14 @@ import type {
   ProcessOffer,
   SpecProgress,
   SpecProgressState,
+  ProcessWithReading,
 } from "@/domain/backlog/process-profiles";
 import { findWorkflowStateForSourceState } from "@/domain/backlog/workflow-states";
 import type {
   LocalWorkflowStateMapping,
   LocalWorkItem,
 } from "@/domain/local-state";
+import { NeedYouCount, withSentence } from "@/features/backlog/backlog-with";
 import { SettingsLink } from "@/features/settings/settings-link";
 import { moveSpecToSourceStateWithUndo } from "@/features/backlog/backlog-item-moves";
 import { canWriteToSource } from "@/features/backlog/backlog-source-writes";
@@ -85,17 +87,22 @@ function SpecProgressText({ progress, done, total }: SpecProgress) {
 /**
  * A spec header's own parts: the spec's title, opening its item page, the
  * profile's label such as Map, the spec's source state, "Active in Azure
- * DevOps", or the state alone before the plugin's name is known, then its
- * Spec progress (#1078).
+ * DevOps", or the state alone before the plugin's name is known, its Spec
+ * progress (#1078), its With unless no one has it, and how many of its
+ * items need the user (#1079).
  */
 export function SpecHeading({
   spec,
   label,
   progress,
+  withReading,
+  needYou = 0,
 }: {
   spec: LocalWorkItem;
   label?: string;
   progress?: SpecProgress;
+  withReading?: ProcessWithReading;
+  needYou?: number;
 }) {
   const plugins = useSourceToolPlugins();
   const tool = plugins?.find(
@@ -121,6 +128,10 @@ export function SpecHeading({
         </span>
       ) : null}
       {progress ? <SpecProgressText {...progress} /> : null}
+      {withReading && withReading.with !== "nobody" ? (
+        <span className="backlog-spec-with">{withSentence(withReading)}</span>
+      ) : null}
+      <NeedYouCount count={needYou} />
     </>
   );
 }

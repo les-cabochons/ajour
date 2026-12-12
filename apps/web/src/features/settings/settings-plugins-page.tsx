@@ -59,6 +59,8 @@ import {
 import { useLocalState } from "@/lib/local-hooks";
 import { countSourceItemTypes } from "@/domain/backlog/source-item-types";
 import { overridableSourceProjects } from "@/domain/backlog/process-profiles";
+import { connectionPeopleSource } from "@/domain/backlog/assignees";
+import { assigneeSearch } from "@/features/backlog/assignee-search";
 import type {
   PluginConnectionSummary,
   PluginFieldValues,
@@ -668,6 +670,48 @@ export function SettingsPluginsPage({
     [state.workItems, formState?.editingConnectionId],
   );
 
+  // The edited connection's agent accounts search the tracker's people
+  // through one of its synced items; none while its plugin doesn't assign.
+  const editingPluginId = formState?.pluginId;
+  const editingConnectionId = formState?.editingConnectionId;
+  const peopleSource = useMemo(
+    () =>
+      editingPluginId && editingConnectionId
+        ? connectionPeopleSource(
+            state.workItems,
+            { pluginId: editingPluginId, connectionId: editingConnectionId },
+            overview,
+          )
+        : { assigns: false as const },
+    [state.workItems, editingPluginId, editingConnectionId, overview],
+  );
+  const { pluginId: peoplePluginId, sourceId: peopleSourceId } =
+    (peopleSource.assigns ? peopleSource.source : undefined) ?? {};
+  const peopleSearchOff =
+    peopleSource.assigns && peopleSource.source?.peopleSearchOff;
+  const formAgentAccounts = useMemo(
+    () =>
+      !peopleSource.assigns
+        ? undefined
+        : peoplePluginId && peopleSourceId && editingConnectionId
+          ? {
+              search: assigneeSearch({
+                pluginId: peoplePluginId,
+                connectionId: editingConnectionId,
+                sourceId: peopleSourceId,
+                ...(peopleSearchOff ? { peopleSearchOff: true as const } : {}),
+              }),
+            }
+          : {},
+    [
+      peopleSource.assigns,
+      peoplePluginId,
+      peopleSourceId,
+      editingConnectionId,
+      peopleSearchOff,
+    ],
+  );
+
   // The item types of the edited connection's items, for its fields by type.
   const formItemTypes = useMemo(
     () =>
@@ -972,6 +1016,7 @@ export function SettingsPluginsPage({
         form={groupFormState}
         itemTypes={formItemTypes}
         sourceProjects={formSourceProjects}
+        agentAccounts={formAgentAccounts}
         setForm={setFormState}
         connection={editedConnection}
         focusSection={

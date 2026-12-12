@@ -5,13 +5,16 @@ import { commentsOverview } from "../../fixtures/backlog-comments";
 const { Given, When, Then } = createBdd();
 const cors = { "access-control-allow-origin": "*" };
 
-/** Group: Spec (#1075). */
+/** Group: Spec (#1075), and the With column (#1079). */
 
 const skills = {
   id: "matt-pocock-skills",
   name: "Matt Pocock skills",
   spec: { treeTop: true },
-  with: [],
+  with: [
+    { when: { labels: ["ready-for-human"] }, with: "you" },
+    { when: { labels: ["ready-for-agent"] }, with: "agent" },
+  ],
 };
 const wayfinder = {
   id: "wayfinder",
@@ -67,12 +70,17 @@ Given(
           workItems: [
             issue("1", "Invoice export to PDF"),
             issue("2", "Export one invoice", { parentSourceId: "1" }),
-            issue("3", "Pick the paper size", { parentSourceId: "2" }),
+            issue("3", "Pick the paper size", {
+              parentSourceId: "2",
+              labels: [{ name: "ready-for-human" }],
+            }),
             issue("10", "Agent work in Backlog", {
               labels: [{ name: "wayfinder:map" }],
             }),
             issue("11", "Which surfaces show specs", { parentSourceId: "10" }),
-            issue("20", "Fix the login typo"),
+            issue("20", "Fix the login typo", {
+              labels: [{ name: "ready-for-agent" }],
+            }),
           ],
         }),
       );
@@ -437,6 +445,44 @@ When(
       .click();
     await expect(
       page.getByText(`Moved to ${sourceState} in Example`),
+    ).toBeVisible();
+  },
+);
+
+/** The With column (#1079). */
+
+const row = (page: Page, title: string) =>
+  page.getByRole("listitem").filter({
+    has: page.locator(".backlog-item-title", {
+      hasText: new RegExp(`^${title}$`),
+    }),
+  });
+
+Then(
+  "{string} is with {string}",
+  async ({ page }, title: string, word: string) => {
+    await expect(row(page, title).locator(".backlog-item-with")).toHaveText(
+      new RegExp(`${word}$`),
+    );
+  },
+);
+
+Then("{string} has no With", async ({ page }, title: string) => {
+  await expect(row(page, title).locator(".backlog-item-with")).toBeEmpty();
+});
+
+Then(
+  "the row {string} shows {string}",
+  async ({ page }, title: string, text: string) => {
+    await expect(row(page, title).getByText(text)).toBeVisible();
+  },
+);
+
+Then(
+  "the header of the spec {string} shows {string}",
+  async ({ page }, spec: string, text: string) => {
+    await expect(
+      group(page, spec).locator(".backlog-group-header").getByText(text),
     ).toBeVisible();
   },
 );

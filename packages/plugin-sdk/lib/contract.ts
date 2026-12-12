@@ -841,6 +841,8 @@ export type BacklogSyncResult = {
         sourceId: string;
       }[]
     | undefined;
+  viewerAssignee?:
+    { id: string; displayName: string; email?: string | undefined } | undefined;
   commentFacts?:
     | {
         comments: {

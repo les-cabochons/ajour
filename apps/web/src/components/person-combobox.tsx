@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { BacklogPerson } from "@ajour/shared";
 import { RiArrowDownSLine, RiUserLine as PersonIcon } from "@remixicon/react";
 import { cn } from "@/lib/utils";
+import { buttonVariants } from "@/components/ui/button";
 import {
   Command,
   CommandGroup,
@@ -39,6 +40,12 @@ export interface PersonComboboxProps {
    * one is picked, with no chevron (forms council round 19).
    */
   chip?: boolean;
+  /**
+   * A button that adds a person to a list, such as a connection's agent
+   * accounts: it shows `label`, offers no Unassigned, and leaves out the
+   * people already listed, by id in any case, as tracker accounts match.
+   */
+  adding?: { label: string; exclude?: readonly string[] };
 }
 
 interface Results {
@@ -60,6 +67,7 @@ export function PersonCombobox({
   disabled = false,
   "aria-label": ariaLabel,
   chip = false,
+  adding,
 }: PersonComboboxProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -96,17 +104,21 @@ export function PersonCombobox({
 
   const typed = query.trim() !== "";
   // Unassigned, then who has it and who was picked, then the answer.
-  const pinned = typed
-    ? []
-    : [current, value].filter(
-        (person, index, all): person is BacklogPerson =>
-          Boolean(person) &&
-          all.findIndex((other) => other?.id === person?.id) === index,
-      );
+  const pinned =
+    typed || adding
+      ? []
+      : [current, value].filter(
+          (person, index, all): person is BacklogPerson =>
+            Boolean(person) &&
+            all.findIndex((other) => other?.id === person?.id) === index,
+        );
+  const excluded = new Set(adding?.exclude?.map((id) => id.toLowerCase()));
   const people = [
     ...pinned,
     ...results.people.filter(
-      (person) => !pinned.some((other) => other.id === person.id),
+      (person) =>
+        !pinned.some((other) => other.id === person.id) &&
+        !excluded.has(person.id.toLowerCase()),
     ),
   ];
 
@@ -129,12 +141,16 @@ export function PersonCombobox({
         disabled={disabled}
         aria-label={ariaLabel}
         className={cn(
-          chip
-            ? "composer-pill disabled:opacity-50"
-            : "flex h-[var(--control-height-lg)] w-full items-center justify-between gap-1.5 rounded-[var(--field-radius)] border border-[var(--field-border)] bg-[var(--field-bg)] px-2.5 py-1 text-[length:var(--control-font-size)] leading-[var(--control-line-height)] whitespace-nowrap outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50",
+          adding
+            ? buttonVariants({ variant: "outline", size: "sm" })
+            : chip
+              ? "composer-pill disabled:opacity-50"
+              : "flex h-[var(--control-height-lg)] w-full items-center justify-between gap-1.5 rounded-[var(--field-radius)] border border-[var(--field-border)] bg-[var(--field-bg)] px-2.5 py-1 text-[length:var(--control-font-size)] leading-[var(--control-line-height)] whitespace-nowrap outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50",
         )}
       >
-        {chip ? (
+        {adding ? (
+          adding.label
+        ) : chip ? (
           value ? (
             <>
               <PersonInitials name={value.displayName} />
@@ -161,7 +177,7 @@ export function PersonCombobox({
             {value === null ? "Unassigned" : "Keep assignee"}
           </span>
         )}
-        {chip ? null : (
+        {chip || adding ? null : (
           <RiArrowDownSLine
             aria-hidden="true"
             className="pointer-events-none size-4 shrink-0 text-muted-foreground"
@@ -172,7 +188,7 @@ export function PersonCombobox({
         align="start"
         className={cn(
           "min-w-64 gap-0 rounded-lg p-0",
-          !chip && "w-(--anchor-width)",
+          !chip && !adding && "w-(--anchor-width)",
         )}
       >
         <Command
@@ -188,7 +204,7 @@ export function PersonCombobox({
           />
           <CommandList className="max-h-[min(18rem,45vh)] p-1">
             <CommandGroup className="p-0">
-              {typed ? null : (
+              {typed || adding ? null : (
                 <CommandItem
                   value={UNASSIGNED}
                   data-checked={value === null ? "true" : undefined}

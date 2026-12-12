@@ -1,4 +1,4 @@
-import type { ProcessProfile } from "@ajour/shared";
+import type { BacklogPerson, ProcessProfile } from "@ajour/shared";
 
 /**
  * The stored shape of the process settings (ADR 0035). It lives apart from
@@ -28,6 +28,12 @@ export interface ProcessSettings {
    * can be.
    */
   copies?: ProcessProfileCopy[];
+  /**
+   * The tracker accounts that are agents (ADR 0033), picked from the
+   * tracker's people: an item assigned to one matches a With rule's
+   * `assignee: agent`. Ids are the plugin's assignee ids (ADR 0017).
+   */
+  agentAccounts?: BacklogPerson[];
 }
 
 /**

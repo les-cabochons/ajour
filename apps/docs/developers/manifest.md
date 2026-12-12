@@ -141,7 +141,9 @@ Keep each profile's `id` stable across versions: the user's lists name it. A use
 
 Each With change must give the With it names under the same profile's `with` rules wherever those rules allow it, whatever the item held before: remove the labels that compete with it, and change the assignee when a rule reads it. Ajour applies the change in memory and reads With again before it writes anything, and refuses a change whose result isn't the With it names, with a reason. So where the rules decide by what an item is, as in the example where a research item is an agent's whoever claims it, putting it with you is refused rather than written.
 
-Every key is checked: a misspelt one fails the manifest. Agent accounts are not part of a profile; the user names them per connection. Blocking comes from the tracker's own links, not from a profile. List the catalog feature `process-profiles` in your plugin's `ajour` block so the catalog says the plugin ships them.
+An item outside every spec has no With. A live handoff on an item decides first (Working is the agent, Needs you is the user), then the rules. `assignee: me` needs your sync to name the user as `viewerAssignee` (see [Backlog API](/developers/backlog-api#assignees)); without it, an item assigned to a person matches neither `me` nor `someoneElse`. `assignee: agent` matches the accounts the user picks as agent accounts.
+
+Every key is checked: a misspelt one fails the manifest. Agent accounts are not part of a profile; the user names them per connection, from your `searchAssignees` people. Blocking comes from the tracker's own links, not from a profile. List the catalog feature `process-profiles` in your plugin's `ajour` block so the catalog says the plugin ships them.
 
 ## Agent tasks
 

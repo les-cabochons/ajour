@@ -104,6 +104,7 @@ export async function syncConnection(connection, workItems, syncOptions) {
       workItemType: "Task",
       depth: 0,
     })),
+    viewerAssignee: { id: "ada@acme.test", displayName: "Ada" },
   };
 }
 `;
@@ -692,6 +693,27 @@ export async function syncConnection(connection, workItems) {
     ]);
   });
 
+  it("keeps the user as an assignee from a full sync of a plugin that assigns", async () => {
+    const { server, service } = await setup(PLUGIN_SOURCE, {
+      ...MANIFEST,
+      capabilities: { connector: { assign: true } },
+    });
+    const saved = await saveConnection(server, service.baseUrl);
+    const connectionId = (saved.body as { connection: { id: string } })
+      .connection.id;
+    const synced = await dispatchJsonRequest(server, {
+      method: "POST",
+      path: `/api/plugins/fixture-jira/connections/${connectionId}/sync`,
+      body: JSON.stringify({ refresh: true }),
+    });
+    expect(synced.status).toBe(200);
+    expect(synced.body).toMatchObject({
+      connection: {
+        backlogViewerAssignee: { id: "ada@acme.test", displayName: "Ada" },
+      },
+    });
+  });
+
   it("records backlog freshness separately from other capabilities and retains it on failure", async () => {
     const { server, service } = await setup();
     const saved = await saveConnection(server, service.baseUrl);
@@ -707,6 +729,8 @@ export async function syncConnection(connection, workItems) {
     const last = (success.body as { connection: { backlogLastSyncAt: number } })
       .connection.backlogLastSyncAt;
     expect(last).toBeGreaterThan(0);
+    // A plugin that doesn't assign has no assignee ids to name the user by.
+    expect(success.body).not.toHaveProperty("connection.backlogViewerAssignee");
     service.failSearch = true;
     const failed = await sync();
     expect(failed.status).toBe(502);
@@ -798,8 +822,8 @@ export async function syncConnection(connection, workItems) {
     it("names no context items with a check, whose answer leaves out the unchanged candidates (#369)", async () => {
       // Every item is a child of ENG-0, which the plugin sends as context.
       const withParent = PLUGIN_SOURCE.replace(
-        "depth: 0,\n    })),\n  };",
-        'depth: 1,\n      parentSourceId: "10000",\n    })),\n    contextItems: [{ sourceId: "10000", externalId: "ENG-0", title: "Epic", workItemType: "Epic" }],\n  };',
+        "depth: 0,\n    })),\n",
+        'depth: 1,\n      parentSourceId: "10000",\n    })),\n    contextItems: [{ sourceId: "10000", externalId: "ENG-0", title: "Epic", workItemType: "Epic" }],\n',
       );
       expect(withParent).not.toBe(PLUGIN_SOURCE);
       const { server, service } = await setup(

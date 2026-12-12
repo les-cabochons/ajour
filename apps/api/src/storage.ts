@@ -120,6 +120,7 @@ import {
   isSentAsContextParent,
   type IgnoredCandidateField,
 } from "../../../packages/shared/plugins.ts";
+import type { BacklogPerson } from "../../../packages/shared/backlog-comments.ts";
 import {
   parentSourceIdentityKey,
   sourceIdentityKey,
@@ -277,6 +278,11 @@ interface StoredConnection {
   backlogRateLimitedAt?: number;
   /** When a rate limit said the service takes requests again (#1073). */
   backlogRetryAfterAt?: number;
+  /**
+   * The user's own account as an assignee, from the last full backlog sync
+   * whose plugin sent one. Kept until a sync names another.
+   */
+  backlogViewerAssignee?: BacklogPerson;
   backlogLastErrorAt?: number;
   /** The backlog syncs and checks that failed in a row (#1073). */
   backlogFailureCount?: number;
@@ -1481,6 +1487,9 @@ function buildConnectionSummary(
     backlogTrackerWatermark: connection.backlogTrackerWatermark,
     backlogRateLimitedAt: connection.backlogRateLimitedAt,
     backlogRetryAfterAt: connection.backlogRetryAfterAt,
+    ...(connection.backlogViewerAssignee
+      ? { backlogViewerAssignee: connection.backlogViewerAssignee }
+      : {}),
     backlogLastErrorAt: connection.backlogLastErrorAt,
     backlogFailureCount: connection.backlogFailureCount,
     backlogLastErrorTrigger: connection.backlogLastErrorTrigger,
@@ -4399,6 +4408,9 @@ export class AppApiStorage {
         backlogTrackerWatermark: existing?.backlogTrackerWatermark,
         backlogRateLimitedAt: existing?.backlogRateLimitedAt,
         backlogRetryAfterAt: existing?.backlogRetryAfterAt,
+        ...(existing?.backlogViewerAssignee
+          ? { backlogViewerAssignee: existing.backlogViewerAssignee }
+          : {}),
         backlogLastErrorAt: existing?.backlogLastErrorAt,
         backlogFailureCount: existing?.backlogFailureCount,
         backlogLastErrorTrigger: existing?.backlogLastErrorTrigger,
@@ -4605,11 +4617,14 @@ export class AppApiStorage {
      * only the backlog's own time: pull requests and teams keep their clock.
      * A full sync counts from `startedAt`, and keeps a rate limit met since.
      * Its `trackerWatermark` replaces the last one, absent included.
+     * `viewerAssignee`, the user as an assignee from a plugin that assigns
+     * (#1079), replaces the last one; absent, the last one stays.
      */
     backlogSync: {
       full: boolean;
       startedAt?: number;
       trackerWatermark?: number;
+      viewerAssignee?: BacklogPerson;
     } = { full: true },
   ): Promise<StoredConnection> {
     return this.mutate(async (state) => {
@@ -4634,6 +4649,9 @@ export class AppApiStorage {
                     backlogSync.startedAt ?? timestamp,
                     backlogSync.trackerWatermark,
                   )
+                : {}),
+              ...(backlogSync.viewerAssignee
+                ? { backlogViewerAssignee: backlogSync.viewerAssignee }
                 : {}),
               backlogLastErrorAt: undefined,
               backlogFailureCount: undefined,

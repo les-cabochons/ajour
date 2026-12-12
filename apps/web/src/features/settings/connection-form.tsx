@@ -14,6 +14,7 @@ import { AppPanel } from "@/components/app-surface";
 import { Button } from "@/components/ui/button";
 import { FieldGroup } from "@/components/ui/field";
 import type { SourceItemTypeCount } from "@/domain/backlog/source-item-types";
+import type { BacklogPerson } from "@ajour/shared";
 import { describeBacklogItemTypes } from "@/lib/app-api";
 import {
   areExpiryDraftsValid,
@@ -63,8 +64,11 @@ export function PluginConnectionForm({
   status,
   itemTypes = NO_ITEM_TYPES,
   sourceProjects = NO_SOURCE_PROJECTS,
+  agentAccounts,
   focusSection,
 }: {
+  /** The edited connection's agent accounts search, for its Process section. */
+  agentAccounts?: { search?: (query: string) => Promise<BacklogPerson[]> };
   /** A section to scroll into view and focus as the form opens: `process`. */
   focusSection?: string;
   group: PluginOverviewGroup;
@@ -299,6 +303,7 @@ export function PluginConnectionForm({
             profiles={plugin.capabilities.connector?.processProfiles ?? []}
             value={form.process}
             sourceProjects={sourceProjects}
+            agentAccounts={agentAccounts}
             focused={focusSection === "process"}
             disabled={isMutating}
             onChange={(process) =>

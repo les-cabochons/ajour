@@ -33,11 +33,9 @@ import {
   settleArchivesWorkItem,
   type BacklogSettleChange,
 } from "@/domain/backlog/backlog-item-lifecycle";
-import {
-  assigneeSourceOf,
-  type AssigneeSource,
-} from "@/domain/backlog/assignees";
-import { commentSourceOf, itemPeopleMatching } from "@/domain/backlog/comments";
+import { assigneeSourceOf } from "@/domain/backlog/assignees";
+import { commentSourceOf } from "@/domain/backlog/comments";
+import { assigneeSearch } from "@/features/backlog/assignee-search";
 import { NO_PRIORITY_NAME, PRIORITY_LEVELS } from "@/domain/backlog/priority";
 import type { LocalWorkItem } from "@/domain/local-state";
 import { findSettleRule } from "@/domain/backlog/settle-rules";
@@ -59,7 +57,6 @@ import { offerUndo } from "@/features/feedback/undo-toast";
 import {
   getCachedPluginsOverview,
   listBacklogSettleStates,
-  searchBacklogAssignees,
 } from "@/lib/app-api";
 import { localStore, runStoreCommandWith } from "@/lib/local-store";
 import { queueSettleComment } from "@/lib/settle-comments";
@@ -258,25 +255,6 @@ type StatesLoad =
   | { status: "loading" }
   | { status: "ready"; states: BacklogSettleState[] }
   | { status: "failed"; message: string };
-
-/**
- * The people a settle can assign the item to. With people search off, a
- * typed name filters the likely assignees instead of searching the
- * organisation, as the @ suggestions do.
- */
-function assigneeSearch(source: AssigneeSource) {
-  const search = async (query: string) =>
-    (
-      await searchBacklogAssignees(source.pluginId, source.connectionId, {
-        sourceId: source.sourceId,
-        query,
-        limit: 20,
-      })
-    ).people;
-  return source.peopleSearchOff
-    ? async (query: string) => itemPeopleMatching(await search(""), query)
-    : search;
-}
 
 /** The State and Priority chips, which the dialog moves focus between. */
 const SETTLE_STATE_ID = "settle-state";

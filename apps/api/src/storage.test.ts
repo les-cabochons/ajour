@@ -356,6 +356,67 @@ describe("AppApiStorage", () => {
     });
   });
 
+  it("keeps the user's own assignee account from a full backlog sync until a sync names another", async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), "ajour-storage-"));
+    tempDirs.push(tempDir);
+
+    const storage = new AppApiStorage(path.join(tempDir, "app-api-state.json"));
+    const connection = await storage.upsertConnection("azure_devops", {
+      label: "Main Azure",
+      tenantLabel: "Contoso",
+      autoSync: true,
+      autoSyncIntervalMinutes: 20,
+      config: {},
+      configSummary: {},
+    });
+    const me = { id: "ada@contoso.com", displayName: "Ada" };
+
+    await storage.recordConnectionSyncSuccess(
+      "azure_devops",
+      connection.id,
+      50,
+      true,
+      { full: true, viewerAssignee: me },
+    );
+    // Another capability's sync, or a plugin that doesn't say, keeps it.
+    await storage.recordConnectionSyncSuccess(
+      "azure_devops",
+      connection.id,
+      60,
+    );
+    await storage.recordConnectionSyncSuccess(
+      "azure_devops",
+      connection.id,
+      70,
+      true,
+    );
+    // So does a changed-since check, which never names the user.
+    await storage.recordConnectionSyncSuccess(
+      "azure_devops",
+      connection.id,
+      75,
+      true,
+      { full: false },
+    );
+    // Saving the connection again keeps it too.
+    await storage.upsertConnection("azure_devops", {
+      id: connection.id,
+      label: "Main Azure",
+      tenantLabel: "Contoso",
+      autoSync: true,
+      autoSyncIntervalMinutes: 20,
+      config: {},
+      configSummary: {},
+    });
+
+    const overview = await storage.getPluginsOverview([
+      buildPlugin("azure_devops", "Azure DevOps", []),
+    ]);
+    expect(
+      overview.connectionGroups[0]?.connections[0]?.backlogViewerAssignee,
+    ).toEqual(me);
+  });
+
   it("stores plugin-shaped connections and groups them by plugin in the overview", async () => {
     const tempDir = await mkdtemp(path.join(os.tmpdir(), "ajour-storage-"));
     tempDirs.push(tempDir);
