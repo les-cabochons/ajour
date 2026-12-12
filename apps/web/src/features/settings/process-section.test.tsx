@@ -28,14 +28,20 @@ const profiles: ProcessProfile[] = [
 
 let latest: ProcessSettings | undefined;
 
-function Harness({ initial }: { initial?: ProcessSettings }) {
+function Harness({
+  initial,
+  sourceProjects = ["acme/site", "les-cabochons/ajour"],
+}: {
+  initial?: ProcessSettings;
+  sourceProjects?: string[];
+}) {
   const [value, setValue] = useState(initial);
   latest = value;
   return (
     <ProcessSection
       profiles={profiles}
       value={value}
-      sourceProjects={["acme/site", "les-cabochons/ajour"]}
+      sourceProjects={sourceProjects}
       disabled={false}
       onChange={(next) => {
         latest = next;
@@ -111,4 +117,30 @@ it("lets a source project follow its own list, and go back to the connection's",
     }),
   );
   expect(latest).toEqual({ profileIds: ["matt-pocock-skills"] });
+});
+
+it("offers a source project named like an object's member, and keeps its override", async () => {
+  render(
+    <Harness
+      initial={{
+        profileIds: ["wayfinder"],
+        projects: { "acme/site": ["matt-pocock-skills"] },
+      }}
+      sourceProjects={["__proto__", "acme/site", "constructor", "toString"]}
+    />,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Override for a source project" }),
+  );
+  for (const name of ["__proto__", "constructor", "toString"]) {
+    expect(await screen.findByRole("menuitem", { name })).toBeTruthy();
+  }
+  fireEvent.click(screen.getByRole("menuitem", { name: "__proto__" }));
+  expect(Object.keys(latest?.projects ?? {})).toEqual([
+    "acme/site",
+    "__proto__",
+  ]);
+  expect(
+    screen.getByRole("group", { name: "Profiles for __proto__" }),
+  ).toBeTruthy();
 });

@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/field";
 import {
   moveTurnedOnProfile,
+  projectOverride,
   setTurnedOnProfiles,
   turnProfile,
   type ProcessScope,
@@ -52,7 +53,7 @@ export function ProcessSection({
   if (profiles.length === 0) return null;
   const overrides = Object.entries(value?.projects ?? {});
   const canOverride = sourceProjects.filter(
-    (name) => value?.projects?.[name] === undefined,
+    (name) => projectOverride(value, name) === undefined,
   );
   const change = (scope: ProcessScope, ids: readonly string[] | undefined) =>
     onChange(setTurnedOnProfiles(value, scope, ids));

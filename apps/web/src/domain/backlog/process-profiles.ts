@@ -21,8 +21,29 @@ import type { ProcessProfile } from "@ajour/shared";
  */
 export interface ProcessSettings {
   profileIds: string[];
-  /** Source project name → its own ordered list. */
+  /**
+   * Source project name → its own ordered list. A project can be named
+   * like an object's member (`constructor`, `__proto__`): read it with
+   * `projectOverride`, and build it with the functions here, which keep the
+   * record free of a prototype.
+   */
   projects?: Record<string, string[]>;
+}
+
+/** A record without a prototype, so any project name is a plain key. */
+function emptyRecord<T>(): Record<string, T> {
+  return Object.create(null) as Record<string, T>;
+}
+
+/** A source project's own list, or undefined when it follows the connection's. */
+export function projectOverride(
+  settings: ProcessSettings | undefined,
+  sourceProjectName: string,
+): string[] | undefined {
+  const projects = settings?.projects;
+  return projects && Object.hasOwn(projects, sourceProjectName)
+    ? projects[sourceProjectName]
+    : undefined;
 }
 
 /** What one connection brings to the reading. */
@@ -74,7 +95,7 @@ export function readProcess(input: {
     const { settings } = connection;
     const ids =
       (sourceProjectName !== undefined
-        ? settings.projects?.[sourceProjectName]
+        ? projectOverride(settings, sourceProjectName)
         : undefined) ?? settings.profileIds;
     const byId = new Map(
       connection.available.map((entry) => [entry.id, entry]),
@@ -128,7 +149,7 @@ function uniqueIds(ids: readonly string[]) {
 }
 
 function compact(settings: ProcessSettings): ProcessSettings | undefined {
-  const projects = settings.projects ?? {};
+  const projects = settings.projects ?? emptyRecord<string[]>();
   const hasProjects = Object.keys(projects).length > 0;
   if (settings.profileIds.length === 0 && !hasProjects) return undefined;
   return {
@@ -151,7 +172,7 @@ export function setTurnedOnProfiles(
   if (scope.sourceProjectName === undefined) {
     return compact({ ...current, profileIds: uniqueIds(profileIds ?? []) });
   }
-  const projects = { ...current.projects };
+  const projects = Object.assign(emptyRecord<string[]>(), current.projects);
   if (profileIds === undefined) {
     delete projects[scope.sourceProjectName];
   } else {
@@ -208,10 +229,10 @@ export function normalizeProcessSettings(
   value: unknown,
 ): Record<string, ProcessSettings> | undefined {
   if (!isRecord(value)) return undefined;
-  const result: Record<string, ProcessSettings> = {};
+  const result = emptyRecord<ProcessSettings>();
   for (const [connectionId, raw] of Object.entries(value)) {
     if (!isRecord(raw)) continue;
-    const projects: Record<string, string[]> = {};
+    const projects = emptyRecord<string[]>();
     if (isRecord(raw.projects)) {
       for (const [name, ids] of Object.entries(raw.projects)) {
         const read = readIds(ids);

@@ -4,6 +4,7 @@ import {
   moveTurnedOnProfile,
   normalizeProcessSettings,
   overridableSourceProjects,
+  projectOverride,
   readProcess,
   setTurnedOnProfiles,
   turnProfile,
@@ -218,5 +219,62 @@ describe("editing one scope's ordered list", () => {
         -1,
       ),
     ).toEqual(["wayfinder", "matt-pocock-skills"]);
+  });
+});
+
+describe("source projects named like an object's members", () => {
+  const memberNames = ["constructor", "toString", "__proto__"];
+
+  it.each(memberNames)(
+    "follows the connection's list in %s until it has its own",
+    (name) => {
+      const settings = setTurnedOnProfiles(
+        { profileIds: ["wayfinder"] },
+        { sourceProjectName: "les-cabochons/ajour" },
+        ["matt-pocock-skills"],
+      );
+      const process = readProcess({ connections: [gitHub(settings)] });
+      expect(
+        names(
+          process.profilesFor({
+            sourceConnectionId: "github-1",
+            sourceProjectName: name,
+          }),
+        ),
+      ).toEqual(["Wayfinder"]);
+      expect(projectOverride(settings, name)).toBeUndefined();
+    },
+  );
+
+  it.each(memberNames)("keeps an override saved for %s", (name) => {
+    const saved = setTurnedOnProfiles(
+      { profileIds: ["wayfinder"] },
+      { sourceProjectName: name },
+      ["matt-pocock-skills"],
+    );
+    expect(projectOverride(saved, name)).toEqual(["matt-pocock-skills"]);
+    expect(Object.keys(saved?.projects ?? {})).toEqual([name]);
+
+    const stored = normalizeProcessSettings(
+      JSON.parse(JSON.stringify({ "github-1": saved })),
+    );
+    expect(projectOverride(stored?.["github-1"], name)).toEqual([
+      "matt-pocock-skills",
+    ]);
+    const process = readProcess({
+      connections: [gitHub(stored?.["github-1"])],
+    });
+    expect(
+      names(
+        process.profilesFor({
+          sourceConnectionId: "github-1",
+          sourceProjectName: name,
+        }),
+      ),
+    ).toEqual(["Matt Pocock skills"]);
+
+    expect(
+      setTurnedOnProfiles(saved, { sourceProjectName: name }, undefined),
+    ).toEqual({ profileIds: ["wayfinder"] });
   });
 });
