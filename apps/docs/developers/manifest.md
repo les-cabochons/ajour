@@ -101,15 +101,16 @@ A backlog plugin can ship process profiles under `connector.processProfiles`. A 
     {
       "id": "wayfinder",
       "name": "Wayfinder",
-      "description": "A map is an issue labelled wayfinder:map.",
+      "description": "A map is an issue labelled wayfinder:map. An item is with whoever claimed it.",
       "spec": { "labels": ["wayfinder:map"], "showAs": "Map" },
       "with": [
-        { "when": { "labels": ["wayfinder:grilling"], "assignee": "me" }, "with": "you" },
-        { "when": { "labels": ["wayfinder:research"] }, "with": "agent" }
+        { "when": { "assignee": "agent" }, "with": "agent" },
+        { "when": { "assignee": "me" }, "with": "you" },
+        { "when": { "assignee": "someoneElse" }, "with": "someoneElse" }
       ],
       "withChanges": {
         "you": { "assignee": "me" },
-        "agent": {},
+        "agent": { "assignee": "agent" },
         "nobody": { "assignee": "unassigned" }
       },
       "stateBuckets": { "Open": "notStarted", "Closed": "done" }
@@ -131,6 +132,8 @@ A backlog plugin can ship process profiles under `connector.processProfiles`. A 
 | `stateBuckets`   | Optional. Source state name to `notStarted`, `inProgress`, `inReview`, `done` or `dropped`, for up to 50 states. A state not named falls back to its state category.                                                                                                                                        |
 | `createAs`       | Optional. Per level (`spec`, `item`, `subitem`): the `itemType` and `labels` an item is created as.                                                                                                                                                                                                         |
 | `handoffPrompts` | Optional. The default handoff prompt for a `spec` and an `item`. The user's saved template wins.                                                                                                                                                                                                            |
+
+Each With change must give the With it names under the same profile's `with` rules, whatever the item held before: remove the labels that compete with it, and change the assignee when a rule reads it. A change that leaves an item where it was makes the user's action do nothing.
 
 Every key is checked: a misspelt one fails the manifest. Agent accounts are not part of a profile; the user names them per connection. Blocking comes from the tracker's own links, not from a profile. List the catalog feature `process-profiles` in your plugin's `ajour` block so the catalog says the plugin ships them.
 
