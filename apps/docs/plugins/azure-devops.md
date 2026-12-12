@@ -61,7 +61,7 @@ From plugin 2.2.0, each row shows the type's Azure DevOps icon, and the inputs s
 
 ## What it syncs
 
-The plugin reads the 200 most recently changed work items of every type, and keeps the open ones. A Feature, an Epic or a custom type syncs like a Task. Test cases, test plans and suites, shared steps and parameters, and code review and feedback requests stay out. With **Assigned to me**, only items assigned to you. Before Azure DevOps plugin 2.22.0, only Task, Product Backlog Item, User Story, Requirement, Issue and Bug synced.
+The plugin reads the 200 most recently changed open work items of every type. An item already in your backlog keeps syncing when more are open. A Feature, an Epic or a custom type syncs like a Task. Test cases, test plans and suites, shared steps and parameters, and code review and feedback requests stay out. With **Assigned to me**, only items assigned to you. Before Azure DevOps plugin 2.22.0, only Task, Product Backlog Item, User Story, Requirement, Issue and Bug synced.
 
 Each item brings its title, type, state, priority, estimates and description. A description stored as Markdown in Azure DevOps arrives as written, so it can start with [frontmatter](/backlog/items#frontmatter). An HTML description is converted to Markdown. Descriptions stop at 4,000 characters.
 
