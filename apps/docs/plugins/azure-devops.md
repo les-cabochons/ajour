@@ -61,11 +61,17 @@ From plugin 2.2.0, each row shows the type's Azure DevOps icon, and the inputs s
 
 ## What it syncs
 
-The plugin reads the 200 most recently changed work items of these types, and keeps the open ones: Task, Product Backlog Item, User Story, Requirement, Issue and Bug. With **Assigned to me**, only items assigned to you.
+The plugin reads the 200 most recently changed work items of every type, and keeps the open ones. A Feature, an Epic or a custom type syncs like a Task. Test cases, test plans and suites, shared steps and parameters, and code review and feedback requests stay out. With **Assigned to me**, only items assigned to you. Before Azure DevOps plugin 2.22.0, only Task, Product Backlog Item, User Story, Requirement, Issue and Bug synced.
 
-Each item brings its title, type, state, priority, estimates and description. A description stored as Markdown in Azure DevOps arrives as written, so it can start with [frontmatter](/backlog/items#frontmatter). An HTML description is converted to Markdown. Descriptions stop at 4,000 characters. Parents of your items come along, so subitems keep their context.
+Each item brings its title, type, state, priority, estimates and description. A description stored as Markdown in Azure DevOps arrives as written, so it can start with [frontmatter](/backlog/items#frontmatter). An HTML description is converted to Markdown. Descriptions stop at 4,000 characters.
 
 When an item reaches a done category in Azure DevOps, **Completed** or **Removed**, Ajour archives it, even if it no longer matches the query. **Resolved** counts as open.
+
+### Parents and subitems
+
+Each item brings its parent and all its children in Azure DevOps, whatever their type, state or owner, done ones included. A Task directly under a Feature has the Feature as its parent. A parent or child in your backlog opens in Ajour. Any other one, such as a teammate's Task or a Feature assigned to no one, is a source item: it shows with a dashed dot, the external-link icon and its owner's initials, and opens in Azure DevOps. Syncing an item never adds its parent to your backlog. Needs Azure DevOps plugin 2.22.0.
+
+An item with many children never makes a sync fail. When a sync would bring more children than fit in one sync result, the plugin brings the parents first and leaves out the children that don't fit. Those still open from their parent in Azure DevOps.
 
 ## Comments
 
