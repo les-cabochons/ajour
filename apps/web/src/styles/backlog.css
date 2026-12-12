@@ -732,6 +732,12 @@
 
   /* -- Group: Spec and folding (#1075) ------------------------------ */
 
+  /* The grouped list is the width a subitem's indent step reads (100cqi),
+     so the step shrinks beside the sidebar and the peek. */
+  .backlog-grouped-list {
+    container-type: inline-size;
+  }
+
   /* A list group folds from the chevron that leads its header; the "+"
      keeps the header's far end. */
   .backlog-group-header > button.backlog-group-toggle {
@@ -1682,16 +1688,14 @@
     flex-shrink: 0;
   }
 
-  /* Two lines (#512): the title, then the project, the item's markers and
-     its source state. The content and properties containers step aside
-     (display: contents), so their own children take the row's grid tracks;
-     no element is added. Line 2 has one shrinkable slot per possible item
-     (priority, a source's task icon, project, subitem count, Running,
-     Settled, Snoozed, a sync conflict, source state). Markers keep their width; the project and the source
-     state give way with an ellipsis. The estimate and actions keep fixed
-     tracks, so every title truncates at the same edge. */
+  /* Under a spec, a subitem sits indented below its parent (#1075): a
+     step of 1rem per level, smaller while the list is too narrow for eight
+     of them beside the row's columns. */
   [data-depth] > .backlog-list-row {
-    padding-left: calc(0.75rem + var(--backlog-depth, 0) * 1rem);
+    padding-left: calc(
+      0.75rem + var(--backlog-depth, 0) *
+        clamp(0.25rem, (100cqi - 16rem) / 8, 1rem)
+    );
   }
 
   /* The narrow header's padding is smaller: the chevron still lines up
@@ -1700,6 +1704,14 @@
     margin-left: -0.375rem;
   }
 
+  /* Two lines (#512): the title, then the project, the item's markers and
+     its source state. The content and properties containers step aside
+     (display: contents), so their own children take the row's grid tracks;
+     no element is added. Line 2 has one shrinkable slot per possible item
+     (priority, a source's task icon, project, subitem count, Running,
+     Settled, Snoozed, a sync conflict, source state). Markers keep their width; the project and the source
+     state give way with an ellipsis. The estimate and actions keep fixed
+     tracks, so every title truncates at the same edge. */
   .backlog-list-row {
     display: grid;
     grid-template-columns:
@@ -2032,12 +2044,16 @@
     );
   }
 
-  /* Under a spec, a subitem sits indented below its parent (#1075).
-     Unlayered, as the row's own padding is. */
+  /* Under a spec, a subitem sits indented below its parent (#1075), a
+     step of 1.25rem per level. A row's columns and its title's 6rem take
+     about 21rem besides the indent, so while the list is narrower than
+     22rem plus eight full steps, such as beside the sidebar and the peek,
+     the step shrinks to share what is left, down to 0.25rem. Unlayered, as
+     the row's own padding is. */
   [data-depth] > .backlog-list-row {
     padding-left: calc(
       var(--page-gutter) + var(--app-workspace-content-gutter, 0px) +
-        var(--backlog-depth, 0) * 1.25rem
+        var(--backlog-depth, 0) * clamp(0.25rem, (100cqi - 22rem) / 8, 1.25rem)
     );
   }
 }

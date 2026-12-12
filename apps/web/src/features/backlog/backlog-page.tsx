@@ -670,14 +670,24 @@ export function BacklogPage() {
     targets,
     canReorder: canReorderItem,
     disabled: narrow,
+    // Grouped by spec, a drop never moves an item to another spec, so only
+    // its own spec's group takes it.
+    accepts: (itemId, key) => {
+      const item = grouping === "spec" && workItemById.get(itemId);
+      if (!item) return true;
+      const spec = process.specOf(item)?.spec;
+      return key.slice(key.indexOf("/") + 1) === `spec:${spec?._id ?? "none"}`;
+    },
     onDrop: (itemId, key, order) => void drop(itemId, key, order),
   });
-  // Subitems keep their slots on this page while the moved items trade theirs.
+  // Subitems keep their slots on this page while the moved items trade
+  // theirs. Under a spec, subitems move with their parent instead, so the
+  // line goes past the last peer's subitems.
   const dropMark = getBacklogDropMark(
     drag.drag,
     targets,
     canReorderItem,
-    "keep-slot",
+    grouping === "spec" ? "follow-peer" : "keep-slot",
   );
   async function add(group?: BacklogGroup, lane?: BacklogGroup) {
     if (!(await leaveDraft())) return;
