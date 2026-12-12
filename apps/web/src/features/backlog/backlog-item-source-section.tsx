@@ -7,6 +7,7 @@ import {
 } from "@/components/property-list";
 import { TooltipButton } from "@/components/tooltip-button";
 import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
 import { showToast } from "@/components/ui/toast";
 import { Value } from "@/components/ui/value";
 import { getWorkItemKey } from "@/domain/backlog/backlog-item-summary";
@@ -34,7 +35,7 @@ import { useNow } from "@/lib/use-now";
  * The source's facts on a synced item, as a section at the end of the
  * properties card (#653), on the item page and in the peek: the item's
  * number with Copy, its type, its source state, who the source assigns it
- * to, the connection and the last sync with the refresh control. The section
+ * to, its labels, the connection and the last sync with the refresh control. The section
  * is titled by the source project, else by the plugin, so core never names a
  * product, and the plugin's icon and the item's number open it in the
  * source. It starts open and this device remembers it closed.
@@ -153,6 +154,31 @@ export function SourceSection({
               <span className="truncate">{item.assignee.displayName}</span>
             ) : (
               <span className="text-muted-foreground">No one</span>
+            )}
+          </PropertyRow>
+        ) : null}
+        {/* Absent when the plugin doesn't send labels; empty when it has none. */}
+        {item.labels !== undefined ? (
+          <PropertyRow label="Labels">
+            {item.labels.length ? (
+              <ul
+                aria-label="Labels"
+                className="flex min-w-0 flex-wrap gap-1 py-1"
+              >
+                {item.labels.map((label, index) => (
+                  // Two labels can share a name once trimmed.
+                  <li key={`${index}:${label.name}`} className="min-w-0">
+                    <Chip
+                      color={label.color ? `#${label.color}` : undefined}
+                      title={label.name}
+                    >
+                      <span className="truncate">{label.name}</span>
+                    </Chip>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <span className="text-muted-foreground">None</span>
             )}
           </PropertyRow>
         ) : null}

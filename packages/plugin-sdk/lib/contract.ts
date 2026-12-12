@@ -104,6 +104,7 @@ export type PluginManifest = {
           settle?: boolean | undefined;
           assign?: boolean | undefined;
           itemTypes?: boolean | undefined;
+          labels?: {} | undefined;
         }
       | undefined;
     codeHost?: {} | undefined;
@@ -654,6 +655,7 @@ export type BacklogSyncResult = {
     description?:
       | { text: string; lost?: string[] | undefined; cut?: boolean | undefined }
       | undefined;
+    labels?: { name: string; color?: string | undefined }[] | undefined;
     sourceUrl?: string | undefined;
     originalEstimateHours?: number | undefined;
     remainingEstimateHours?: number | undefined;
@@ -864,6 +866,7 @@ export type CodeHostOperations = {
             }
           | undefined;
         headRef?: string | undefined;
+        labels?: { name: string; color?: string | undefined }[] | undefined;
         closedAt?: number | undefined;
         baseRef?: string | undefined;
         baseSha?: string | undefined;
@@ -900,7 +903,6 @@ export type CodeHostOperations = {
               required?: boolean | undefined;
             }[]
           | undefined;
-        labels?: { name: string; color?: string | undefined }[] | undefined;
         additions?: number | undefined;
         deletions?: number | undefined;
         merging?: boolean | undefined;

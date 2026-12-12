@@ -834,6 +834,58 @@ describe("backlog sync of settled items", () => {
   });
 });
 
+describe("backlog sync of labels", () => {
+  const sync = (state: LocalAppState, candidate: BacklogImportCandidate) =>
+    importSyncedWorkItems(state, [candidate], undefined, factories).state;
+  const agent = { name: "ready-for-agent", color: "0e8a16" };
+  const bug = { name: "bug" };
+
+  it("keeps the labels the source sends across syncs as they are added, changed and removed", () => {
+    const added = sync(createState(), createCandidate({ labels: [agent] }));
+    expect(added.workItems[0]?.labels).toEqual([agent]);
+
+    const changed = sync(
+      added,
+      createCandidate({
+        labels: [{ name: "ready-for-human", color: "d93f0b" }, bug],
+      }),
+    );
+    expect(changed.workItems).toHaveLength(1);
+    expect(changed.workItems[0]?.labels).toEqual([
+      { name: "ready-for-human", color: "d93f0b" },
+      bug,
+    ]);
+
+    const removed = sync(changed, createCandidate({ labels: [] }));
+    expect(removed.workItems[0]?.labels).toEqual([]);
+  });
+
+  it("drops the labels when the plugin stops sending them", () => {
+    const labelled = sync(createState(), createCandidate({ labels: [bug] }));
+    const item = sync(labelled, createCandidate()).workItems[0];
+    expect(item?.labels).toBeUndefined();
+    expect(JSON.parse(JSON.stringify(item))).not.toHaveProperty("labels");
+  });
+
+  it("keeps a done item's labels in step with its source", () => {
+    const imported = sync(createState(), createCandidate({ labels: [agent] }));
+    const archived = archiveDoneSyncedWorkItems(
+      imported,
+      [
+        {
+          source: "azure_devops",
+          connectionId: "connection-1",
+          sourceId: "source-1",
+          state: "Closed",
+          labels: [bug],
+        },
+      ],
+      factories,
+    ).state.workItems[0];
+    expect(archived?.labels).toEqual([bug]);
+  });
+});
+
 describe("backlog sync of assignees", () => {
   const alex = { id: "alex@contoso.com", displayName: "Alex Trépanier" };
   const ana = {

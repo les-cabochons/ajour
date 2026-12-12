@@ -1,0 +1,169 @@
+{
+  "id": "azure_devops",
+  "name": "Azure DevOps",
+  "description": "Sync Azure DevOps work items into Ajour's local backlog and update estimates from Ajour, and bring in your pull requests.",
+  "version": "2.18.0",
+  "pluginApiVersion": 4,
+  "capabilities": ["connector", "codeHost"],
+  "features": ["work-item-sync", "estimate-update", "pull-requests"],
+  "tags": ["azure-devops", "project-management", "synchronization"],
+  "author": {
+    "name": "Alex Trépanier",
+    "url": "https://github.com/alextrepa"
+  },
+  "license": {
+    "name": "MIT License",
+    "spdxId": "MIT"
+  },
+  "website": "https://github.com/les-cabochons/ajour-plugins/tree/main/plugins/azure-devops#readme",
+  "status": "available",
+  "commit": "f05de1a9353f16241289574783e5bfb1f51e83c3",
+  "path": "plugins/azure-devops",
+  "files": [
+    {
+      "path": "LICENSE",
+      "sha256": "892bf43e0544f8be3a6db385b5018be1c7ed83d737fb4855d70a5f5006d184df",
+      "size": 1071
+    },
+    {
+      "path": "package.json",
+      "sha256": "7e45c20d99e894a851e10650fe5145b1d76a06cf7297e3b9c7f17655fab918fe",
+      "size": 1249
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "28618ff4afd3e666560a692c44a8d4770a23a8b22d82cb501954367b949b74e1",
+      "size": 28610
+    },
+    {
+      "path": "src/azure-devops.ts",
+      "sha256": "f0ec49b3f403259680e6193b6e0aa6237c1c92dc6be9131157bd40b91749f945",
+      "size": 52073
+    },
+    {
+      "path": "src/comments.ts",
+      "sha256": "989842e31da0aaf1e5a92b71fa878bbdc0bb1af371ff5be14155b9a9ba1a5438",
+      "size": 32556
+    },
+    {
+      "path": "src/contract.ts",
+      "sha256": "1e8a2ad9d7d0a0903840a35ef554400e85f11c8a600275261dc5dd3db3ae555d",
+      "size": 22517
+    },
+    {
+      "path": "src/description-patch.ts",
+      "sha256": "26c686292c7086a2e43af110d107fcb17fb59f353268e4ca1d2652ce3cccfd14",
+      "size": 9189
+    },
+    {
+      "path": "src/description-source.ts",
+      "sha256": "3c9f7ae4fcea87aed6df2c99a0a481539f0a3b72857f0d6592c3597d5e18a77f",
+      "size": 1535
+    },
+    {
+      "path": "src/description-write.ts",
+      "sha256": "ad4ec0b9d414bc7585c9f5a041af63710f24047ab88b13f5614868236e6565db",
+      "size": 6016
+    },
+    {
+      "path": "src/description.ts",
+      "sha256": "e65e32ad2116012b6ac6c5f407bd0a4095938de7f18e0249fa8f31521a90745b",
+      "size": 4306
+    },
+    {
+      "path": "src/estimate-sync.ts",
+      "sha256": "9fa89c0f6ff1f64d9ea97c04bff5414f5b481df9096045d64deb67b7d271b4d8",
+      "size": 2098
+    },
+    {
+      "path": "src/html-entities.ts",
+      "sha256": "82d6c8f2d645e34a0d936740e2b4b31e1c4cb661a162df2bcb8b11c5144d82e8",
+      "size": 3050
+    },
+    {
+      "path": "src/html-markdown.ts",
+      "sha256": "b52e4eb26713d94b668a8ac6a384e04fec0a3def8feb6b1d2de073097f868049",
+      "size": 46058
+    },
+    {
+      "path": "src/item-types.ts",
+      "sha256": "1f948a8ddca9dfbe239797556bd9e75d8c4014c06f622ea2210d300083f1fba5",
+      "size": 8565
+    },
+    {
+      "path": "src/markdown-code.ts",
+      "sha256": "655f1d7e2408ced645fa6aada98c13adc6c1d683b19d1787a82215d7354eef95",
+      "size": 1883
+    },
+    {
+      "path": "src/markdown-html.ts",
+      "sha256": "763be2543b7e1033e11485146913deb209ecb775c0f73a50e5f10a4325d18ca3",
+      "size": 23056
+    },
+    {
+      "path": "src/merge-methods.ts",
+      "sha256": "99cac674e6afa3e77206e40cc08ff7d54c1e57edfd694106938550d0b45438cb",
+      "size": 4006
+    },
+    {
+      "path": "src/plugin.ts",
+      "sha256": "c83415604eba8c5feba766acea87304f99e15270b079bb3e5748e4411facbf92",
+      "size": 18286
+    },
+    {
+      "path": "src/priority-levels.ts",
+      "sha256": "01e490b9d3c6d8cfe74e788ba77f7c4e22340b3a4cb4fbe0ce179d36614b946e",
+      "size": 3452
+    },
+    {
+      "path": "src/pull-request-author.ts",
+      "sha256": "1e301e84022c909bcebd2fcbb7d3d193b93b7d47f8bcc7f0acb49fcdb463d31c",
+      "size": 7003
+    },
+    {
+      "path": "src/pull-request-config.ts",
+      "sha256": "9f366b50115092a7a5f36df35fb38e51635b2d6fab16276cb8776daeba7b381a",
+      "size": 4704
+    },
+    {
+      "path": "src/pull-request-content.ts",
+      "sha256": "a36beac09afe5238d0a4fea1309785dc859ce305df418ecf9e41050444b7d9f9",
+      "size": 9617
+    },
+    {
+      "path": "src/pull-request-review.ts",
+      "sha256": "b9a29373ade8405f05e94d8c2ae8e8a582a86ca20a3d63444c05ff1b4110166c",
+      "size": 13015
+    },
+    {
+      "path": "src/pull-request-versions.ts",
+      "sha256": "a9e44d195489a257b7617c2722673505006a3ac6e5f1557274862fd0c2657c40",
+      "size": 3508
+    },
+    {
+      "path": "src/pull-request-writes.ts",
+      "sha256": "ccf87965607708f147924c6a5f368ed853f7e5f4ba0ea5a0a4214eb5c8fcd42c",
+      "size": 14259
+    },
+    {
+      "path": "src/pull-requests.ts",
+      "sha256": "1eb3632e01f6ffa0525bc5e59fc2efa45e1b6b8a04a0bbd3dc40119e94df431e",
+      "size": 35623
+    },
+    {
+      "path": "src/settle.ts",
+      "sha256": "ac3a2c847cf83365786b282783aaeca4e9fd6ea54e52cee6eb1dfc9368ca8ca7",
+      "size": 4853
+    },
+    {
+      "path": "src/state-categories.ts",
+      "sha256": "ec81364b0b89bece5ff6404d0978ea459df2b904b6c5a629cc0f5397fff4289b",
+      "size": 3883
+    },
+    {
+      "path": "src/type-overrides.ts",
+      "sha256": "a5d9b5b7193b47a2179902c449b71d4c225e5ad352062c26022c8349ffa7a58a",
+      "size": 3469
+    }
+  ]
+}
