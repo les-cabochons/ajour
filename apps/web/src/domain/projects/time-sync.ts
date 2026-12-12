@@ -1574,7 +1574,18 @@ function takeListing(
     // Both changed: Ajour's change wins when it is the later one.
     const localAt = localChangedAt(syncKey, copy, local);
     if (local && localAt >= Date.parse(remote.updatedAt)) {
-      copies[syncKey] = { ...copy, remoteUpdatedAt: remote.updatedAt };
+      // Ajour's entry wins as a whole, so the copy agrees on the values
+      // there now: the next round sends every value that differs there, a
+      // note edited there included, not only the ones Ajour changed (#1101).
+      // A copy made before the connection sent notes keeps none, so an
+      // entry without a note never clears the description there.
+      const there = remoteValuesOf(remote, context);
+      copies[syncKey] = {
+        ...copy,
+        agreed: copy.agreed.note === undefined ? withoutNote(there) : there,
+        remoteUpdatedAt: remote.updatedAt,
+        changedAt: localAt,
+      };
       continue;
     }
     if (!canTake(remote)) continue;

@@ -3535,6 +3535,54 @@ describe("notes, while the connection sends them", () => {
     });
   });
 
+  it("sends Ajour's note back over a note edited there when Ajour's later change of the hours wins", () => {
+    // The note there changed at 15:00, then Ajour changed only the hours,
+    // first seen at 16:00: Ajour's entry wins as a whole.
+    const synced = runUnder(NOTES, stateWith([entry("e1")])).state;
+    const record = recordIn(synced);
+    const edited: TimeSyncState = {
+      ...synced,
+      timesheetEntries: [entry("e1", { durationMs: 2 * HOUR })],
+      timeSyncs: {
+        [CONNECTION.connectionId]: {
+          ...record,
+          copies: {
+            e1: {
+              ...record.copies.e1!,
+              changedAt: Date.parse("2026-11-12T16:00:00.000Z"),
+            },
+          },
+        },
+      },
+    };
+    const round = plan(synced, NOTES);
+    const { state } = applyTimeSyncRound(
+      edited,
+      round,
+      listing(remoteE1({ note: "Edited there" }))(round),
+      NOTES,
+      factoriesAt(Date.parse("2026-11-12T17:00:00.000Z")),
+    );
+
+    expect(entriesOf(state)[0]).toMatchObject({
+      note: "Fixed the redirect for ACME",
+      durationMs: 2 * HOUR,
+    });
+    // The plugin edits what differs from `agreed`, so the note there must
+    // read as a difference, or only the hours would go and both sides would
+    // keep different notes.
+    const [change] = plan(state, NOTES).request.changes;
+    expect(change).toMatchObject({
+      kind: "upsert",
+      syncKey: "e1",
+      agreed: { minutes: 90, note: "Edited there" },
+      values: { minutes: 120, note: "Fixed the redirect for ACME" },
+    });
+    // Once it synced, both sides agree, and the next round sends nothing.
+    const after = runUnder(NOTES, state).state;
+    expect(plan(after, NOTES).request.changes).toEqual([]);
+  });
+
   it("gives an entry logged there its description as the note", () => {
     const { state } = runUnder(
       NOTES,
