@@ -199,7 +199,7 @@ describe("planning a team sync", () => {
     ).toEqual([]);
   });
 
-  it("leaves personal fields out: pinned slots, adjustments, plugin properties, favorites, rounding", () => {
+  it("leaves personal fields out: pinned slots, adjustments, plugin properties, favorites, rounding, time sync targets", () => {
     const project = syncedProject("p1", {
       tasks: [localTask("t1", { favoritedAt: 7 })],
     });
@@ -208,6 +208,9 @@ describe("planning a team sync", () => {
         pluginProperties: { workday: { code: "CA004" } },
         favoritedAt: 8,
         timeRounding: { mode: "up", stepMinutes: 15, minimumMinutes: 0 },
+        timeSyncTargets: {
+          chronops: { c1: { projectRemoteId: "ACME", taskRemoteId: "1" } },
+        },
       }),
       "p1",
       "t1",
@@ -215,6 +218,7 @@ describe("planning a team sync", () => {
         adjustmentMs: 600_000,
         pinnedSlot: "1",
         pluginProperties: { workday: { task: "07 Run" } },
+        timeSyncTargets: { chronops: { c1: "dontSend" } },
       },
     );
 
@@ -423,6 +427,7 @@ describe("applying a team sync", () => {
       pinnedSlot: "3",
       adjustmentMs: 900_000,
       favoritedAt: 7,
+      timeSyncTargets: { chronops: { c1: "dontSend" } },
     });
     const next = applyTeamSync(
       stateOf([syncedProject("p1", { tasks: [task], favoritedAt: 8 })]),
@@ -443,6 +448,7 @@ describe("applying a team sync", () => {
       pinnedSlot: "3",
       adjustmentMs: 900_000,
       favoritedAt: 7,
+      timeSyncTargets: { chronops: { c1: "dontSend" } },
     });
   });
 

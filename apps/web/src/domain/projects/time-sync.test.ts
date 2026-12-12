@@ -3,6 +3,7 @@ import type { TimeSyncRemoteEntry, TimeSyncResult } from "@ajour/shared";
 import type {
   LocalAppState,
   LocalProject,
+  LocalTaskTimeSyncOverride,
   LocalTimer,
   LocalTimeSync,
   LocalTimesheetEntry,
@@ -3891,6 +3892,195 @@ describe("a project's time sync target", () => {
     ]);
 
     // A send that fails still never takes the same entry as a new one.
+    const failed = runRound(again, (round) => ({
+      results: round.request.changes.map((change) => ({
+        syncKey: change.syncKey,
+        status: "failed" as const,
+        message: "The planner timed out.",
+      })),
+      entries: [logged],
+    })).state;
+
+    expect(entriesOf(failed)).toEqual(entriesOf(again));
+  });
+});
+
+/*
+ * A task's override (#1100): Same as project, Don't send, or another task
+ * the connection manages.
+ */
+describe("a task's time sync override", () => {
+  /** Acme with a second task its source knows, Code review (1004). */
+  function acmeWithReview() {
+    const acme = managedProject();
+    acme.tasks.push({
+      _id: "review",
+      name: "Code review",
+      status: "active",
+      createdAt: 1,
+      source: { remoteId: "1004", assigned: true },
+    });
+    return acme;
+  }
+
+  /**
+   * Home lab with a second task, Writing, and its override for this
+   * connection. Undefined is Same as project.
+   */
+  function homeWithWriting(
+    override: LocalTaskTimeSyncOverride | undefined,
+    overrides: Partial<LocalProject> = {},
+  ) {
+    const home = targetedProject(overrides);
+    home.tasks.push({
+      _id: "writing",
+      name: "Writing",
+      status: "active",
+      createdAt: 1,
+      ...(override
+        ? {
+            timeSyncTargets: {
+              [CONNECTION.pluginId]: { [CONNECTION.connectionId]: override },
+            },
+          }
+        : {}),
+    });
+    return home;
+  }
+
+  /** What each entry's change sends, by sync key: its task's remote id, or a delete. */
+  function sentTasks(round: TimeSyncPlan) {
+    return Object.fromEntries(
+      round.request.changes.map((change) => [
+        change.syncKey,
+        change.kind === "upsert" ? change.values.taskRemoteId : change.kind,
+      ]),
+    );
+  }
+
+  it("sends the task's entries to its override, and the project's other tasks to the project's target", () => {
+    const round = plan(
+      stateWith(
+        [
+          targetedEntry("on-writing", { taskId: "writing" }),
+          targetedEntry("on-tinkering"),
+        ],
+        [
+          acmeWithReview(),
+          homeWithWriting({
+            projectRemoteId: "ACME-SUP",
+            taskRemoteId: "1004",
+          }),
+        ],
+      ),
+    );
+
+    expect(sentTasks(round)).toEqual({
+      "on-writing": "1004",
+      "on-tinkering": "1001",
+    });
+    expect(round.request.changes).toContainEqual(
+      expect.objectContaining({
+        syncKey: "on-writing",
+        values: expect.objectContaining({
+          projectRemoteId: "ACME-SUP",
+          taskName: "Code review",
+        }),
+      }),
+    );
+  });
+
+  it("stops a task's entries on Don't send, deleting the ones already sent, while the project's other tasks send", () => {
+    const entries = [
+      targetedEntry("on-writing", { taskId: "writing" }),
+      targetedEntry("on-tinkering"),
+    ];
+    const synced = runRound(
+      stateWith(entries, [acmeWithReview(), homeWithWriting(undefined)]),
+    ).state;
+    expect(plan(synced).request.changes).toEqual([]);
+
+    const stopped = {
+      ...synced,
+      projects: [acmeWithReview(), homeWithWriting("dontSend")],
+    };
+
+    expect(sentTasks(plan(stopped))).toEqual({ "on-writing": "delete" });
+    expect(
+      sentTasks(
+        plan(
+          stateWith(entries, [acmeWithReview(), homeWithWriting("dontSend")]),
+        ),
+      ),
+    ).toEqual({ "on-tinkering": "1001" });
+  });
+
+  it("sends only the task with an override when the project sends nothing", () => {
+    const round = plan(
+      stateWith(
+        [
+          targetedEntry("on-writing", { taskId: "writing" }),
+          targetedEntry("on-tinkering"),
+        ],
+        [
+          acmeWithReview(),
+          homeWithWriting(
+            { projectRemoteId: "ACME-SUP", taskRemoteId: "1004" },
+            { timeSyncTargets: undefined },
+          ),
+        ],
+      ),
+    );
+
+    expect(sentTasks(round)).toEqual({ "on-writing": "1004" });
+  });
+
+  it("sends nothing for an override whose task is gone", () => {
+    const round = plan(
+      stateWith(
+        [targetedEntry("on-writing", { taskId: "writing" })],
+        [
+          acmeWithReview(),
+          homeWithWriting({
+            projectRemoteId: "ACME-SUP",
+            taskRemoteId: "9999",
+          }),
+        ],
+      ),
+    );
+
+    expect(round.request.changes).toEqual([]);
+  });
+
+  it("ignores an override on a task of a project the connection manages, whose time goes as itself", () => {
+    const acme = acmeWithReview();
+    acme.tasks[0]!.timeSyncTargets = {
+      [CONNECTION.pluginId]: { [CONNECTION.connectionId]: "dontSend" },
+    };
+
+    expect(sentTasks(plan(stateWith([entry("e1")], [acme])))).toEqual({
+      e1: "1001",
+    });
+  });
+
+  it("never takes a listed entry on a task with an override again as new, when its project sends nothing", () => {
+    const logged = remoteEntry("logged", { minutes: 90, taskRemoteId: "1004" });
+    const again = stateWith(
+      [
+        targetedEntry("e1", {
+          taskId: "writing",
+          timeSyncRemoteId: "logged",
+        }),
+      ],
+      [
+        acmeWithReview(),
+        homeWithWriting(
+          { projectRemoteId: "ACME-SUP", taskRemoteId: "1004" },
+          { timeSyncTargets: undefined },
+        ),
+      ],
+    );
+
     const failed = runRound(again, (round) => ({
       results: round.request.changes.map((change) => ({
         syncKey: change.syncKey,

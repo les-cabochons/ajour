@@ -30,6 +30,8 @@ import { recordsEqual } from "@/domain/records-equal";
 import type { PropertyPlugins } from "@/domain/projects/plugin-properties";
 import {
   createProjectTask,
+  getEntryTimeSyncTarget,
+  getTaskTimeSyncOverride,
   getTimeSyncTarget,
 } from "@/domain/projects/project-transitions";
 import {
@@ -433,16 +435,17 @@ function createValuesReader(
   /**
    * The project and task this connection manages that an entry on `project`
    * · `task` goes as, or undefined when it goes nowhere: itself on a project
-   * the connection manages, else the project's time sync target for this
-   * connection (#1099). A target whose project or task is gone, or whose
-   * task is Local only or Not known yet, sends nothing.
+   * the connection manages, else the task's override for this connection
+   * (#1100), else the project's time sync target (#1099). A target whose
+   * project or task is gone, or whose task is Local only or Not known yet,
+   * sends nothing.
    */
   const sentAs = (
     project: LocalProject,
     task: LocalProjectTask,
   ): { project: ManagedProject; task: LocalProjectTask } | undefined => {
     if (isManagedHere(project)) return { project, task };
-    const target = getTimeSyncTarget(project, connection);
+    const target = getEntryTimeSyncTarget(project, task, connection);
     if (!target) return undefined;
     const resolved = resolveTimeSyncTarget(projectList, target, connection);
     return resolved.kind === "sent" ? resolved : undefined;
@@ -450,8 +453,8 @@ function createValuesReader(
 
   /**
    * What the entry sends, or undefined when it doesn't take part: its
-   * project is managed by this connection, or has a time sync target for it
-   * that can be sent (#1099), neither the project nor the task is Local
+   * project is managed by this connection, or its task or project has a
+   * time sync target for it that can be sent (#1099, #1100), neither the project nor the task is Local
    * only, its day is from the start week and not after today, and a saved
    * entry lasts at least 30 seconds. A running entry takes part from its
    * Start, so the other system shows it in the next round (#840). An entry
@@ -1479,14 +1482,18 @@ function takeListing(
   }
 
   // Remote ids are this connection's: another system may use the same. An
-  // entry on a project with a target for this connection went there as
-  // one of its projects' entries would (#1099).
+  // entry on a project with a target for this connection, or with a task
+  // that overrides it, went there as one of its projects' entries would
+  // (#1099, #1100).
   const sendsHere = new Set(
     current.projects
       .filter(
         (project) =>
           values.isManagedHere(project) ||
-          getTimeSyncTarget(project, connection) !== undefined,
+          getTimeSyncTarget(project, connection) !== undefined ||
+          project.tasks.some(
+            (task) => getTaskTimeSyncOverride(task, connection) !== undefined,
+          ),
       )
       .map((project) => project._id),
   );

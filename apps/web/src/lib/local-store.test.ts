@@ -1590,6 +1590,47 @@ describe("localStore workflow state sync", () => {
     });
   });
 
+  it("saves a task's time sync override with the task, and keeps it through a reload (#1100)", async () => {
+    window.localStorage.setItem(
+      "ajour.local-state.v2",
+      JSON.stringify({
+        projects: [
+          {
+            _id: "home",
+            name: "Home lab",
+            color: "#1f7667",
+            icon: { kind: "preset", name: "dot" },
+            status: "active",
+            tasks: [
+              {
+                _id: "writing",
+                name: "Writing",
+                status: "active",
+                createdAt: 1,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const { localStore } = await import("./local-store");
+    const overrides = {
+      chronops: {
+        c1: { projectRemoteId: "ACME-SUP", taskRemoteId: "1004" },
+        c2: "dontSend" as const,
+      },
+    };
+
+    localStore.updateProjectTask("home", "writing", {
+      timeSyncTargets: overrides,
+    });
+    vi.resetModules();
+    const { localStore: reloadedStore } = await import("./local-store");
+    expect(
+      reloadedStore.snapshot().projects[0]!.tasks[0]!.timeSyncTargets,
+    ).toEqual(overrides);
+  });
+
   it("preserves the hide non-working days preference after reloading storage", async () => {
     const { localStore } = await import("./local-store");
     localStore.setUserPreferences({ hideNonWorkingDays: true });

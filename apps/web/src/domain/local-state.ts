@@ -97,6 +97,21 @@ export type LocalTimeSyncTargets = Record<
   Record<string, LocalTimeSyncTarget>
 >;
 
+/**
+ * A task's override of its project's time sync target (#1100): Don't send,
+ * or another project and task the connection manages.
+ */
+export type LocalTaskTimeSyncOverride = LocalTimeSyncTarget | "dontSend";
+
+/**
+ * A task's time sync overrides keyed by plugin ID, then connection ID. No
+ * override for a connection means Same as project.
+ */
+export type LocalTaskTimeSyncOverrides = Record<
+  string,
+  Record<string, LocalTaskTimeSyncOverride>
+>;
+
 /** A managed project's link to its project source. */
 export interface LocalProjectSourceLink {
   pluginId: string;
@@ -371,6 +386,13 @@ export interface LocalProjectTask {
    * a plugin maps it to. Personal, like plugin properties. See commit-target.ts.
    */
   commitAs?: TaskCommitAs;
+  /**
+   * Overrides of the project's time sync target, keyed by plugin ID then
+   * connection ID. No override means Same as project. Personal, like the
+   * project's targets: team sync and source sync never send or change it.
+   * See time-sync.ts and ADR 0037.
+   */
+  timeSyncTargets?: LocalTaskTimeSyncOverrides;
   team?: LocalTaskTeamLink;
   /** Present on a task of a managed project that the source knows. */
   source?: LocalTaskSourceLink;
@@ -487,6 +509,7 @@ export interface LocalProjectTaskDraft {
   pinnedSlot?: PinnedTaskSlot;
   pluginProperties?: Record<string, Record<string, string>>;
   commitAs?: TaskCommitAs;
+  timeSyncTargets?: LocalTaskTimeSyncOverrides;
 }
 
 export interface LocalTeam {
