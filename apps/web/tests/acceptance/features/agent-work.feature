@@ -28,3 +28,19 @@ Feature: Agent work in Backlog
     Then the spec "Invoice export to PDF" lists "Email the invoice, Attach the PDF, Export one invoice, Pick the paper size"
     When I drag the spec row "Export one invoice" into the spec "Agent work in Backlog" without dropping
     Then no group takes the dragged row
+
+  Scenario: A spec header shows its source state beside its Spec progress, and moves a spec that disagrees in one click
+    Given the connection turns on the Wayfinder and Matt Pocock skills profiles
+    And the profiles count Open as not started and Closed as done
+    And the workflow maps Open to "To do" and Closed to "Done"
+    And "Which surfaces show specs" is Closed in the source
+    When I open the Backlog grouped by spec
+    Then the spec "Invoice export to PDF" reads "Open in Example" and "Not started 0 of 1"
+    And the spec "Agent work in Backlog" reads "Open in Example" and "Done 1 of 1"
+    When I move the spec "Agent work in Backlog" to "Closed" from its hint
+    Then the spec "Agent work in Backlog" is closed in "Done"
+    And the spec "Agent work in Backlog" waits to write "Closed" to the source
+    And the list has no group "Agent work in Backlog"
+    When I undo with the toast button
+    Then the spec "Agent work in Backlog" reads "Open in Example" and "Done 1 of 1"
+    And the spec "Agent work in Backlog" is open in "To do"

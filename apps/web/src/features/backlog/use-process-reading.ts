@@ -18,7 +18,10 @@ import {
  * items, so each row asks it instead of applying a profile's rules.
  */
 export function useProcessReading(
-  state: Pick<LocalAppState, "workItems" | "processProfiles">,
+  state: Pick<
+    LocalAppState,
+    "workItems" | "processProfiles" | "workflowStates"
+  >,
 ): {
   process: ProcessReading;
   offers: readonly ProcessOffer[];
@@ -35,8 +38,13 @@ export function useProcessReading(
     [overview, state.processProfiles],
   );
   const process = useMemo(
-    () => readProcess({ connections, items: state.workItems }),
-    [connections, state.workItems],
+    () =>
+      readProcess({
+        connections,
+        items: state.workItems,
+        workflowStates: state.workflowStates,
+      }),
+    [connections, state.workItems, state.workflowStates],
   );
   const anyOn = useMemo(
     () =>
