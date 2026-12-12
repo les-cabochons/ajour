@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  BACKLOG_COMMENT_MAX_LENGTH,
+  backlogCommentBodySchema,
   backlogReactionSchema,
 } from "./backlog-comments.ts";
 
@@ -302,12 +302,12 @@ const priorityInputSchema = z
   .union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)])
   .nullable();
 const workItemIdInput = z.object({ workItemId: z.string() });
-/** Markdown. A mention is `[@Name](mention:<id>)`, with an author id. */
-const commentBodySchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(BACKLOG_COMMENT_MAX_LENGTH);
+/**
+ * Markdown. A mention is `[@Name](mention:<id>)`, with an author id. It reaches
+ * the tracker as written, because leading spaces make a code block: only a
+ * body with no text is refused.
+ */
+const commentBodySchema = backlogCommentBodySchema;
 /** A state name in the item's source, such as "In QA". */
 const sourceStateInputSchema = z.string().trim().min(1).max(120);
 

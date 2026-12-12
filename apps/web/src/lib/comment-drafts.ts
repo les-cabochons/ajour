@@ -103,14 +103,19 @@ export function setCommentDraft(itemId: string, text: string) {
  */
 export function draftAfterSend(draft: string, sent: string) {
   if (draft.trim() === sent.trim()) return "";
-  return draft.startsWith(sent) ? draft.slice(sent.length).trim() : draft;
+  if (!draft.startsWith(sent)) return draft;
+  const rest = draft.slice(sent.length);
+  // Only the blank lines between them go: the first line's indentation stays.
+  return rest.trim() ? rest.replace(/^(?:[ \t]*\r?\n)+/, "") : "";
 }
 
 /** Keeps a comment that wasn't sent as the item's draft, after any draft there. */
 export function keepCommentAsDraft(itemId: string, text: string) {
-  const current = getCommentDraft(itemId)?.trim();
+  const current = getCommentDraft(itemId);
   setCommentDraft(
     itemId,
-    current && current !== text.trim() ? `${current}\n\n${text}` : text,
+    current?.trim() && current.trim() !== text.trim()
+      ? `${current.trimEnd()}\n\n${text}`
+      : text,
   );
 }

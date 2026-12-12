@@ -70,7 +70,7 @@ describe("a snooze with a comment", () => {
       await load();
     const itemId = localStore.addWorkItem({ title: "Hidden canary title" });
 
-    const result = snoozeBacklogItem(itemId, until, " Back canary tomorrow ");
+    const result = snoozeBacklogItem(itemId, until, "Back canary tomorrow");
 
     expect(result).toEqual({ snoozed: true, commentQueued: true });
     expect(snoozeEvents(sink.events)).toMatchObject([
@@ -96,6 +96,19 @@ describe("a snooze with a comment", () => {
         onWindowClosed: expect.any(Function),
       }),
     );
+  });
+
+  it("queues the comment as written, keeping the indentation Markdown reads as a code block", async () => {
+    const { localStore, snoozeBacklogItem, settleCommentsOf } = await load();
+    const itemId = localStore.addWorkItem({ title: "Hidden canary title" });
+    const body =
+      "    const limit = 100;\n    run(limit);\n\nThat is the change.";
+
+    snoozeBacklogItem(itemId, until, body);
+
+    expect(settleCommentsOf(itemId)).toEqual([
+      expect.objectContaining({ body }),
+    ]);
   });
 
   it("snoozes without the comment when the item's comments went away", async () => {
