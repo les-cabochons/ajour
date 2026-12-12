@@ -2,8 +2,10 @@ import {
   backlogPersonSchema,
   processProfileSchema,
   type BacklogPerson,
+  type BacklogSpecTrees,
   type PluginsOverview,
   type ProcessProfile,
+  type SpecTreeRule,
   type ProcessWith,
   type ProcessWithChange,
 } from "@ajour/shared";
@@ -441,6 +443,52 @@ export function readProcess(input: {
         .some((id) => shipped.has(id));
     },
     profilesFor,
+  };
+}
+
+/** A profile's spec rule as the plugin reads it: `showAs` stays here. */
+function specTreeRule({ spec }: ProcessProfile): SpecTreeRule {
+  if (spec.itemTypes) return { itemTypes: [...spec.itemTypes] };
+  if (spec.labels) return { labels: [...spec.labels] };
+  return { treeTop: true };
+}
+
+/**
+ * The spec trees a full sync of the connection asks its plugin for (ADR
+ * 0036): the spec rules of the profiles on, the connection's and each
+ * source project's own, once each in the user's order. Undefined while no
+ * profile is on, so the sync stays the user's own items.
+ */
+export function specTreeScopeOf(
+  connection: ProcessConnection,
+): BacklogSpecTrees | undefined {
+  const process = readProcess({ connections: [connection] });
+  if (!process.isOn(connection.connectionId)) return undefined;
+  const rulesOf = (sourceProjectName?: string) => {
+    const seen = new Set<string>();
+    return process
+      .profilesFor({
+        sourceConnectionId: connection.connectionId,
+        sourceProjectName,
+      })
+      .map(specTreeRule)
+      .filter((rule) => {
+        const key = JSON.stringify(rule);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+  };
+  const names = Object.keys(connection.settings?.projects ?? {});
+  return {
+    rules: rulesOf(),
+    ...(names.length > 0
+      ? {
+          projects: Object.fromEntries(
+            names.map((name) => [name, rulesOf(name)]),
+          ),
+        }
+      : {}),
   };
 }
 

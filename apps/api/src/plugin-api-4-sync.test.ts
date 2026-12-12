@@ -1071,4 +1071,91 @@ export async function syncConnection(connection, workItems) {
       ).toBeUndefined();
     });
   });
+
+  describe("spec trees (ADR 0036, #1076)", () => {
+    const SPEC_TREES = {
+      rules: [{ treeTop: true }],
+      projects: { "acme/legacy": [] },
+    };
+    const sync = (
+      server: ReturnType<typeof createAppApiServer>,
+      connectionId: string,
+      body: object,
+    ) =>
+      dispatchJsonRequest(server, {
+        method: "POST",
+        path: `/api/plugins/fixture-jira/connections/${connectionId}/sync`,
+        body: JSON.stringify(body),
+      });
+    const syncOptionsSeen = (seen: () => unknown[]) =>
+      seen()
+        .filter((entry) => (entry as { sync?: unknown }).sync)
+        .map((entry) => (entry as { syncOptions?: unknown }).syncOptions);
+
+    it("asks a plugin that fetches spec trees for them on full syncs and refreshes, never on a check", async () => {
+      const { server, service, seen } = await setup(PLUGIN_SOURCE, {
+        ...MANIFEST,
+        capabilities: { connector: { changedSince: {}, specTrees: {} } },
+      });
+      const saved = await saveConnection(server, service.baseUrl);
+      const connectionId = (saved.body as { connection: { id: string } })
+        .connection.id;
+
+      const full = await sync(server, connectionId, {
+        trigger: "auto",
+        specTrees: SPEC_TREES,
+      });
+      const refresh = await sync(server, connectionId, {
+        refresh: true,
+        sourceId: "10001",
+        specTrees: SPEC_TREES,
+      });
+      // A check lists only the user's changed items: the trees wait for the
+      // next full sync, and the check archives nothing, so none leaves.
+      const check = await sync(server, connectionId, {
+        trigger: "auto",
+        changedSince: true,
+        specTrees: SPEC_TREES,
+      });
+
+      for (const answer of [full, refresh, check])
+        expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+      const [fullOptions, refreshOptions, checkOptions] = syncOptionsSeen(seen);
+      expect(fullOptions).toEqual({ specTrees: SPEC_TREES });
+      expect(refreshOptions).toEqual({
+        sourceIds: ["10001"],
+        specTrees: SPEC_TREES,
+      });
+      expect(checkOptions).toEqual({ changedSince: expect.any(String) });
+    });
+
+    it("sends no spec trees to a plugin that doesn't declare it fetches them", async () => {
+      const { server, service, seen } = await setup();
+      const saved = await saveConnection(server, service.baseUrl);
+      const connectionId = (saved.body as { connection: { id: string } })
+        .connection.id;
+
+      const full = await sync(server, connectionId, {
+        trigger: "auto",
+        specTrees: SPEC_TREES,
+      });
+
+      expect(full.status).toBe(200);
+      expect(syncOptionsSeen(seen)).toEqual([undefined]);
+    });
+
+    it("refuses spec rules a plugin couldn't read", async () => {
+      const { server, service } = await setup();
+      const saved = await saveConnection(server, service.baseUrl);
+      const connectionId = (saved.body as { connection: { id: string } })
+        .connection.id;
+
+      const refused = await sync(server, connectionId, {
+        trigger: "auto",
+        specTrees: { rules: [{ treeTop: true, showAs: "Spec" }] },
+      });
+
+      expect(refused.status).toBe(400);
+    });
+  });
 });

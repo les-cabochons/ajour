@@ -7,7 +7,10 @@ import {
   fillTemplate,
 } from "./agent-task-templates.ts";
 import { teamCapabilitySchema, teamCreateRequestSchema } from "./team-sync.ts";
-import { processProfilesCapabilitySchema } from "./process-profiles.ts";
+import {
+  backlogSpecTreesSchema,
+  processProfilesCapabilitySchema,
+} from "./process-profiles.ts";
 import { backlogActivityCapabilitySchema } from "./backlog-activity.ts";
 import {
   backlogCommentsCapabilitySchema,
@@ -92,6 +95,16 @@ export type BacklogLabelsCapability = z.infer<
 export const backlogChangedSinceCapabilitySchema = z.object({});
 export type BacklogChangedSinceCapability = z.infer<
   typeof backlogChangedSinceCapabilitySchema
+>;
+
+/**
+ * `connector.specTrees`: with `syncOptions.specTrees`, a full sync also
+ * returns, as candidates, the whole tree of each spec in scope (ADR 0036).
+ * Later options add keys here.
+ */
+export const backlogSpecTreesCapabilitySchema = z.object({});
+export type BacklogSpecTreesCapability = z.infer<
+  typeof backlogSpecTreesCapabilitySchema
 >;
 export const PLUGIN_ARCHIVE_EXTENSION = ".ajour-connector";
 
@@ -453,6 +466,13 @@ export const pluginCapabilitiesObjectSchema = z.object({
        * syncs. Without it, Ajour runs full syncs only.
        */
       changedSince: backlogChangedSinceCapabilitySchema.optional(),
+      /**
+       * Spec trees: given `syncOptions.specTrees`, a full sync also returns
+       * the whole tree of each spec in scope as candidates, at any depth,
+       * whoever has its items (ADR 0036). Without it, the user's own items
+       * are the sync's scope whatever profiles are on.
+       */
+      specTrees: backlogSpecTreesCapabilitySchema.optional(),
       /**
        * Process profiles: how to read a way of working out of synced
        * items. Data, never code; the user turns them on per connection.
@@ -1378,6 +1398,13 @@ export const backlogSyncRequestSchema = z.object({
    * `connector.changedSince` and a full sync before it.
    */
   changedSince: z.boolean().optional(),
+  /**
+   * The spec rules of the process profiles the connection turns on (ADR
+   * 0036). The API passes them to a plugin with `connector.specTrees` on a
+   * full sync or a refresh, never on a check, so a check never asks for a
+   * tree and archives none.
+   */
+  specTrees: backlogSpecTreesSchema.optional(),
   trigger: z.enum(["manual", "auto", "source_write"]).default("manual"),
   workItems: z.array(backlogSyncRequestWorkItemSchema).max(1000).default([]),
 });

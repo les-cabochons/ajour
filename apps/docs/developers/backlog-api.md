@@ -34,7 +34,12 @@ export async function syncConnection(
   connection: PluginConnection,
   workItems: BacklogSyncWorkItem[],
   // `sourceIds`: refresh only these items. `changedSince`: see Changed since.
-  syncOptions?: { sourceIds?: string[]; changedSince?: string },
+  // `specTrees`: see Spec trees.
+  syncOptions?: {
+    sourceIds?: string[];
+    changedSince?: string;
+    specTrees?: BacklogSpecTrees;
+  },
 ): Promise<BacklogPluginSyncResult>;
 
 export async function listSettleStates(
@@ -251,6 +256,29 @@ Declare `capabilities.connector.changedSince` (`{}`) when your tool can list the
 Ajour watches the answers your requests get. A 429, a `Retry-After` header, an `X-RateLimit-Delay` header, or a 403 with `X-RateLimit-Remaining: 0`, on any request of the connection drops it back to its interval until a full sync succeeds without one, and Ajour sends no sync before the time a `Retry-After` or GitHub's `X-RateLimit-Reset` names, so you don't have to report rate limits. After a failed sync, Ajour waits 1, 2, 4, then 8 minutes, up to the connection's interval, before the next.
 
 Without the flag, Ajour runs a full sync every 5 minutes while an agent handoff works, and nothing faster while the user has the backlog on screen.
+
+## Spec trees
+
+Declare `capabilities.connector.specTrees` (`{}`) when your sync can bring a spec's whole tree into the backlog ([ADR 0036](https://github.com/les-cabochons/ajour/blob/main/docs/adr/0036-a-specs-whole-tree-joins-the-backlog.md)). While the user has a [process profile](/developers/manifest#process-profiles) on for the connection, Ajour calls `syncConnection` with `syncOptions.specTrees`: the spec rules of the profiles on, without `showAs`.
+
+```ts
+type SpecRule =
+  { itemTypes: string[] } | { labels: string[] } | { treeTop: true };
+
+interface BacklogSpecTrees {
+  rules: SpecRule[]; // every source project, unless it has its own
+  projects?: Record<string, SpecRule[]>; // a source project's own; [] = no specs there
+}
+```
+
+An item is a spec when any rule of its source project (its `projectName`) matches it: its type is one of `itemTypes`, it has one of `labels`, or, for `treeTop`, it has no parent and has children. Compare names as written.
+
+- **Which specs.** A spec is in scope when it is assigned to the user, is the spec of one of the user's items (the nearest item up its parents that is a spec), or was created by the user, which covers a spec an agent created through Ajour's MCP server with the user's credential. You may leave out specs in a done state.
+- **What to return.** Every item under each spec in scope, at any depth, the spec included, as candidates with their `parentSourceId`, whoever they are assigned to. Your usual cap doesn't apply: read the tree in batches. Return a tree's done items when Ajour tracks them, so it archives them as done. The spec's own parent stays a context item.
+- **Whole trees or nothing.** A full sync's answer replaces the connection's items: an item of a tree you leave out is archived as missing from sync. When a tree is too large to return, throw.
+- **When.** Ajour sends `specTrees` with a full sync and a one-item refresh, never with a check (`changedSince`): a check lists only the user's changed items, Ajour archives nothing after it, and the trees refresh at the next full sync. A sync without `specTrees`, such as after the user turns the profile off, returns the user's own items again, and Ajour archives the trees' items as missing from sync, except those kept when missing from sync. A one-item refresh carries `specTrees` for a plugin that answers `sourceIds` with a full sync, whose answer would otherwise leave out someone else's tree item, so the refresh fails. A plugin that reads just the items `sourceIds` names, as the GitHub plugin does, can ignore `specTrees` there: Ajour archives nothing after a one-item sync.
+
+Without the flag, Ajour sends no `specTrees`, and the user's own items stay the sync's scope whatever profiles are on.
 
 ## listItemActivity
 
