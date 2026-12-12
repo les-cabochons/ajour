@@ -89,7 +89,10 @@ describe("a picker naming a task its project source closed (#637)", () => {
 
   beforeEach(() => {
     showToast.mockClear();
-    localStore.removeConnectionProjectSource(connection.connectionId);
+    localStore.removeConnectionProjectSource(
+      connection.pluginId,
+      connection.connectionId,
+    );
   });
 
   it("says why, naming the source, and doesn't restore it", async () => {

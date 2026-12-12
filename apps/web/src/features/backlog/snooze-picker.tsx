@@ -70,7 +70,7 @@ export function snoozeBacklogItem(
   const workItem = localStore
     .snapshot()
     .workItems.find((candidate) => candidate._id === workItemId);
-  const body = comment?.trim();
+  const body = comment?.trim() ? comment : undefined;
   const commentSource =
     body && workItem
       ? commentSourceOf(workItem, getCachedPluginsOverview())

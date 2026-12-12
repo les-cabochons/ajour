@@ -18,7 +18,7 @@ import {
   type DescriptionAccess,
 } from "@/domain/backlog/description-sync";
 import { confirmLossySave } from "@/features/backlog/lossy-save-dialog";
-import { usePluginsOverview } from "@/features/backlog/plugins-overview";
+import { usePluginsOverview } from "@/lib/use-plugins-overview";
 import { useOpenSyncReview } from "@/features/backlog/sync-conflicts";
 import { offerUndo } from "@/features/feedback/undo-toast";
 import { readBacklogDescription } from "@/lib/app-api";

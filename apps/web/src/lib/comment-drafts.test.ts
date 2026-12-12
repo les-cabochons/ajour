@@ -66,6 +66,25 @@ describe("comments kept as drafts", () => {
   });
 });
 
+describe("a comment kept as a draft", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("goes after the draft there as typed, keeping both indentations", () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (key: string) => values.get(key) ?? null,
+        setItem: (key: string, value: string) => values.set(key, value),
+      },
+    });
+
+    setCommentDraft("item", "    first();\n");
+    keepCommentAsDraft("item", "    second();");
+
+    expect(getCommentDraft("item")).toBe("    first();\n\n    second();");
+  });
+});
+
 describe("the draft after a send", () => {
   it("keeps only what was typed or put back after the sent text", () => {
     expect(draftAfterSend("Sent", "Sent")).toBe("");
@@ -75,6 +94,12 @@ describe("the draft after a send", () => {
     );
     // Changed inside the sent text: nothing is dropped.
     expect(draftAfterSend("Sant, more", "Sent")).toBe("Sant, more");
+  });
+
+  it("keeps the indentation of what follows, which makes a code block", () => {
+    expect(draftAfterSend("Sent\n\n    const limit = 100;\n", "Sent")).toBe(
+      "    const limit = 100;\n",
+    );
   });
 });
 

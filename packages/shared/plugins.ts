@@ -651,6 +651,32 @@ const allowLossyField: PluginField = {
 };
 
 /**
+ * Whether the time sync sends each entry's note as the other system's
+ * description, and takes descriptions written there as notes (#1101, ADR
+ * 0040): only for a plugin whose `timeSync` declares `notes`. Off by
+ * default, so a note leaves Ajour only when the user decides. Ajour owns
+ * the setting, as it does Allow lossy conversion.
+ */
+export const SEND_NOTES_FIELD_ID = "sendNotes";
+
+const sendNotesField: PluginField = {
+  id: SEND_NOTES_FIELD_ID,
+  label: "Send notes",
+  type: "checkbox",
+  helpText:
+    "Send each entry's note there as its description, and take descriptions written there as notes.",
+  required: false,
+  secret: false,
+  defaultValue: false,
+  capability: "timeSync",
+};
+
+/** Whether the plugin's time sync syncs notes, so its connections get Send notes. */
+export function pluginSyncsNotes(plugin: Pick<PluginManifest, "capabilities">) {
+  return plugin.capabilities.timeSync?.notes === true;
+}
+
+/**
  * Whether the user marked the connection on-premises, so Ajour's broker may
  * send its requests to an http:// or private address: only for a plugin API
  * 4 plugin whose manifest allows it (`network.baseAddress.allowOnPremises`).
@@ -696,6 +722,7 @@ export const AJOUR_CONNECTION_FIELD_IDS: ReadonlySet<string> = new Set([
   AGENT_ACCESS_FIELD_ID,
   ALLOW_LOSSY_FIELD_ID,
   ON_PREMISES_FIELD_ID,
+  SEND_NOTES_FIELD_ID,
 ]);
 
 /**
@@ -733,6 +760,7 @@ export function pluginConnectionFormFields(
     ...(plugin.capabilities.connector?.description?.write
       ? [allowLossyField]
       : []),
+    ...(pluginSyncsNotes(plugin) ? [sendNotesField] : []),
   ];
 }
 
@@ -741,6 +769,16 @@ export function connectionAllowsLossyConversion(
   connection: Pick<PluginConnectionSummary, "allowLossyConversion">,
 ) {
   return connection.allowLossyConversion === true;
+}
+
+/**
+ * Whether the user turned Send notes on. The time sync reads it only for a
+ * plugin that syncs notes, while Time entries is on.
+ */
+export function connectionSendsNotes(
+  connection: Pick<PluginConnectionSummary, "sendNotes">,
+) {
+  return connection.sendNotes === true;
 }
 
 /**
@@ -794,6 +832,8 @@ export const pluginConnectionSummarySchema = z.object({
   agentAccess: agentAccessSchema.optional(),
   /** Absent means off. See `connectionAllowsLossyConversion`. */
   allowLossyConversion: z.boolean().optional(),
+  /** Absent means off. See `connectionSendsNotes`. */
+  sendNotes: z.boolean().optional(),
   /**
    * The access choices that are on, those always on included. Absent when
    * the plugin has none.

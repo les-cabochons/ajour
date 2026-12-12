@@ -17,6 +17,7 @@ import {
   pluginConnectionFormFields,
   pluginOverviewGroupSchema,
   connectionAgentAccess,
+  connectionSendsNotes,
   backlogImportCandidateInputSchema,
   backlogSearchAssigneesRequestSchema,
   backlogSearchAssigneesResultSchema,
@@ -24,7 +25,10 @@ import {
   backlogItemTypesResultSchema,
 } from "../plugins";
 import { pluginApi4ManifestSchema } from "../plugin-api-4";
-import { azureDevOpsManifest } from "./fixtures/api-4-manifests";
+import {
+  azureDevOpsManifest,
+  timeSyncManifest,
+} from "./fixtures/api-4-manifests";
 
 const validManifest = {
   id: "example_connector",
@@ -683,5 +687,57 @@ describe("on-premises", () => {
       "onPremises",
     );
     expect(fieldIds(overviewPlugin())).not.toContain("onPremises");
+  });
+});
+
+describe("send notes", () => {
+  /** A time sync plugin as the overview sends it to the web app. */
+  function overviewPlugin(timeSync: Record<string, unknown>) {
+    return pluginOverviewGroupSchema.parse({
+      plugin: {
+        ...timeSyncManifest(),
+        capabilities: { projectSource: {}, timeSync },
+      },
+      enabled: true,
+      connections: [],
+    }).plugin;
+  }
+
+  it("is Ajour's checkbox, off by default and hidden while Time entries is off, for a plugin that syncs notes", () => {
+    const fields = pluginConnectionFormFields(overviewPlugin({ notes: true }));
+
+    expect(fields.at(-1)).toMatchObject({
+      id: "sendNotes",
+      label: "Send notes",
+      type: "checkbox",
+      defaultValue: false,
+      capability: "timeSync",
+      helpText:
+        "Send each entry's note there as its description, and take descriptions written there as notes.",
+    });
+  });
+
+  it("is absent for a time sync plugin that doesn't sync notes, even when it declares the id", () => {
+    const plugin = overviewPlugin({});
+    const ids = pluginConnectionFormFields({
+      ...plugin,
+      connectionFields: [
+        ...plugin.connectionFields,
+        {
+          id: "sendNotes",
+          label: "Notes",
+          type: "checkbox",
+          required: false,
+          secret: false,
+        },
+      ],
+    }).map((field) => field.id);
+
+    expect(ids).not.toContain("sendNotes");
+  });
+
+  it("reads off from a connection saved before the setting", () => {
+    expect(connectionSendsNotes({})).toBe(false);
+    expect(connectionSendsNotes({ sendNotes: true })).toBe(true);
   });
 });

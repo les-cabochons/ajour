@@ -176,13 +176,13 @@ describe("time sync on the local API", () => {
    * plugin of `packages/example` when `exampleDirectory` names it, and one
    * saved connection.
    */
-  async function setup(exampleDirectory?: string) {
+  async function setup(exampleDirectory?: string, plugin = manifest()) {
     const root = await tempDir();
     const pluginId = exampleDirectory
       ? exampleProjectSourceManifest.id
       : "planner";
     const pluginDirectory = exampleDirectory ?? path.join(root, "planner");
-    if (!exampleDirectory) await writePlugin(pluginDirectory);
+    if (!exampleDirectory) await writePlugin(pluginDirectory, plugin);
     const sink = createRecordingSink<AjourEvent>();
     const server = createAppApiServer({
       ...windowServerOptions,
@@ -243,6 +243,8 @@ describe("time sync on the local API", () => {
     const validated = () => fixture.__plannerValidated ?? [];
     const rounds = () => fixture.__plannerRounds ?? [];
     return {
+      root,
+      pluginId,
       server,
       sink,
       connectionId,
@@ -342,6 +344,80 @@ describe("time sync on the local API", () => {
       expect(update.overview.connectionGroups).toEqual([
         expect.objectContaining({ inactiveCapabilities: ["timeSync"] }),
       ]);
+    });
+  });
+
+  describe("the Send notes setting", () => {
+    const withNotes = manifest({
+      projectSource: {},
+      timeSync: { notes: true },
+    });
+
+    async function connectionOf(server: Server) {
+      const overview = await dispatchJsonRequest(server, {
+        method: "GET",
+        path: "/api/plugins",
+      });
+      return (
+        overview.body as {
+          connectionGroups: {
+            connections: {
+              sendNotes?: boolean;
+              editableValues: Record<string, unknown>;
+            }[];
+          }[];
+        }
+      ).connectionGroups[0]!.connections[0]!;
+    }
+
+    it("is Ajour's setting, off until the user turns it on, for a plugin that syncs notes", async () => {
+      const { server, connectionId, root } = await setup(undefined, withNotes);
+      const save = (values: Record<string, unknown>) =>
+        dispatchJsonRequest(server, {
+          method: "POST",
+          path: "/api/plugins/planner/connections",
+          body: JSON.stringify({
+            id: connectionId,
+            values: {
+              label: "Planner",
+              tenantLabel: "Acme",
+              serviceUrl: "https://planner.example",
+              ...values,
+            },
+          }),
+        });
+
+      expect(await connectionOf(server)).toMatchObject({
+        editableValues: { sendNotes: false },
+      });
+      expect((await connectionOf(server)).sendNotes).toBeUndefined();
+
+      expect((await save({ sendNotes: true })).status).toBe(200);
+      expect(await connectionOf(server)).toMatchObject({
+        sendNotes: true,
+        editableValues: { sendNotes: true },
+      });
+
+      // A save without it keeps it; a value that is not a boolean is refused.
+      await save({});
+      expect((await connectionOf(server)).sendNotes).toBe(true);
+      expect((await save({ sendNotes: "yes" })).status).toBe(400);
+      expect((await save({ sendNotes: false })).status).toBe(200);
+      expect((await connectionOf(server)).sendNotes).toBeUndefined();
+
+      // The plugin never receives the setting with its config.
+      const stored = JSON.parse(
+        await readFile(path.join(root, "state.json"), "utf8"),
+      ) as { connections: { config: Record<string, unknown> }[] };
+      expect(stored.connections[0]!.config).not.toHaveProperty("sendNotes");
+    });
+
+    it("is absent for a plugin whose time sync doesn't sync notes", async () => {
+      const { server } = await setup();
+
+      expect((await connectionOf(server)).editableValues).not.toHaveProperty(
+        "sendNotes",
+      );
     });
   });
 
@@ -721,6 +797,62 @@ describe("time sync on the local API", () => {
       });
       expect(edited.body).toHaveProperty("entries");
       expect(cursorOf(edited.body)).not.toBe(second);
+    });
+
+    it("syncs notes: stores the note Ajour sends, keeps the description when none comes, clears it on an empty one", async () => {
+      expect(exampleProjectSourceManifest.capabilities.timeSync).toEqual({
+        notes: true,
+      });
+      const { setTimeEntries, sync, connectionId } = await setup(
+        exampleProjectSourceDirectory,
+      );
+      expect((await setTimeEntries(true)).status).toBe(200);
+      const window = {
+        from: "2026-11-09",
+        to: "2026-11-15",
+        timeZone: "America/Toronto",
+      };
+      const noteOf = (body: unknown) =>
+        (body as { entries: { note?: string }[] }).entries.map(
+          (entry) => entry.note,
+        );
+
+      const sent = await sync({
+        ...window,
+        changes: [
+          {
+            kind: "upsert",
+            syncKey: "a",
+            values: { ...saved("2026-11-10", 60), note: "Login fix" },
+          },
+        ],
+      });
+      expect(noteOf(sent.body)).toEqual(["Login fix"]);
+
+      // Logged elsewhere with a description: the listing answers it as the note.
+      logExampleRemoteEntry(connectionId, {
+        ...saved("2026-11-11", 30),
+        note: "Standup",
+      });
+      const kept = await sync({
+        ...window,
+        changes: [
+          { kind: "upsert", syncKey: "a", values: saved("2026-11-10", 45) },
+        ],
+      });
+      expect(noteOf(kept.body)).toEqual(["Login fix", "Standup"]);
+
+      const cleared = await sync({
+        ...window,
+        changes: [
+          {
+            kind: "upsert",
+            syncKey: "a",
+            values: { ...saved("2026-11-10", 45), note: "" },
+          },
+        ],
+      });
+      expect(noteOf(cleared.body)).toEqual(["", "Standup"]);
     });
   });
 });

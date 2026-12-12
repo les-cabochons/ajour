@@ -1,0 +1,265 @@
+{
+  "id": "github",
+  "version": "0.21.0",
+  "apiVersion": 4,
+  "displayName": "GitHub",
+  "description": "Brings your GitHub issues into the backlog, and the pull requests you wrote or were asked to review.",
+  "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><path fill=\"currentColor\" d=\"M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z\"/></svg>",
+  "entrypoint": "src/plugin.ts",
+  "capabilities": {
+    "connector": {
+      "settle": true,
+      "description": { "write": true, "maxLength": 65536 },
+      "comments": { "maxLength": 65536 },
+      "processProfiles": [
+        {
+          "id": "matt-pocock-skills",
+          "name": "Matt Pocock skills",
+          "description": "A spec from /to-spec sits at the top of a tree, and /to-tickets makes the backlog items under it. The triage labels say who has each one.",
+          "spec": { "treeTop": true },
+          "with": [
+            { "when": { "labels": ["ready-for-human"] }, "with": "you" },
+            { "when": { "labels": ["needs-info"] }, "with": "someoneElse" },
+            { "when": { "labels": ["ready-for-agent"] }, "with": "agent" },
+            { "when": { "assignee": "agent" }, "with": "agent" }
+          ],
+          "withChanges": {
+            "you": {
+              "addLabels": ["ready-for-human"],
+              "removeLabels": ["ready-for-agent", "needs-info"],
+              "assignee": "me"
+            },
+            "agent": {
+              "addLabels": ["ready-for-agent"],
+              "removeLabels": ["ready-for-human", "needs-info"]
+            },
+            "nobody": {
+              "removeLabels": [
+                "ready-for-agent",
+                "ready-for-human",
+                "needs-info"
+              ],
+              "assignee": "unassigned"
+            }
+          },
+          "reasonMarker": "Needs you:",
+          "stateBuckets": {
+            "Open": "notStarted",
+            "Closed": "done",
+            "Closed as not planned": "dropped"
+          },
+          "createAs": {
+            "spec": { "labels": ["ready-for-agent"] },
+            "item": { "labels": ["ready-for-agent"] }
+          },
+          "handoffPrompts": {
+            "spec": "/implement-spec {{item.url}}",
+            "item": "/implement {{item.url}}"
+          }
+        },
+        {
+          "id": "wayfinder",
+          "name": "Wayfinder",
+          "description": "A map labelled wayfinder:map is the spec, with its backlog items under it. A claimed grilling, prototype or wayfinder:task item is yours; a claimed research item is an agent's. Its kind decides who has it.",
+          "spec": { "labels": ["wayfinder:map"], "showAs": "Map" },
+          "with": [
+            {
+              "when": {
+                "labels": [
+                  "wayfinder:grilling",
+                  "wayfinder:prototype",
+                  "wayfinder:task"
+                ],
+                "assignee": "me"
+              },
+              "with": "you"
+            },
+            {
+              "when": { "labels": ["wayfinder:research"], "assignee": "me" },
+              "with": "agent"
+            },
+            {
+              "when": { "labels": ["wayfinder:research"], "assignee": "agent" },
+              "with": "agent"
+            }
+          ],
+          "withChanges": {
+            "you": { "assignee": "me" },
+            "agent": { "assignee": "me" },
+            "nobody": { "assignee": "unassigned" }
+          },
+          "stateBuckets": {
+            "Open": "notStarted",
+            "Closed": "done",
+            "Closed as not planned": "dropped"
+          },
+          "createAs": {
+            "spec": { "labels": ["wayfinder:map"] },
+            "item": { "labels": ["wayfinder:task"] }
+          }
+        }
+      ],
+      "labels": {}
+    },
+    "codeHost": {}
+  },
+  "connectionFields": [
+    {
+      "id": "label",
+      "label": "Connection label",
+      "type": "text",
+      "required": true,
+      "placeholder": "Name this connection"
+    },
+    {
+      "id": "tenantLabel",
+      "label": "Account",
+      "type": "text",
+      "required": true,
+      "placeholder": "Your account or organization name"
+    },
+    {
+      "id": "hostUrl",
+      "label": "GitHub URL",
+      "type": "url",
+      "required": true,
+      "defaultValue": "https://github.com",
+      "helpText": "Change it for GitHub Enterprise Server, for example https://github.acme.com."
+    },
+    {
+      "id": "token",
+      "label": "Personal access token",
+      "type": "password",
+      "required": true,
+      "secret": true,
+      "placeholder": "Paste a personal access token",
+      "helpText": "Issues need the Issues permission set to Read and write, to close and reopen them, write their descriptions back and post comments. Pull requests need read access to pull requests and the repositories, and read:org for team review requests. Reviewing them from Deck needs write access to pull requests."
+    },
+    {
+      "id": "include",
+      "label": "Only these organizations or repositories",
+      "type": "text",
+      "placeholder": "Optional: owners or owner/repository, comma separated",
+      "helpText": "Comma-separated, for issues and pull requests. An entry with a slash is a repository, otherwise an organization or user."
+    },
+    {
+      "id": "exclude",
+      "label": "Never these organizations or repositories",
+      "type": "text",
+      "placeholder": "Optional: owners or owner/repository, comma separated"
+    },
+    {
+      "id": "hideDrafts",
+      "label": "Hide drafts",
+      "capability": "codeHost",
+      "type": "checkbox",
+      "defaultValue": false
+    },
+    {
+      "id": "includeTeamRequests",
+      "label": "Include team review requests",
+      "capability": "codeHost",
+      "type": "checkbox",
+      "defaultValue": true,
+      "helpText": "Show pull requests where one of your teams was asked to review."
+    },
+    {
+      "id": "autoSync",
+      "label": "Auto sync to backlog",
+      "capability": "connector",
+      "type": "checkbox",
+      "defaultValue": false,
+      "helpText": "Add issues straight to the backlog instead of staging them for review."
+    },
+    {
+      "id": "pullRequestAutoSync",
+      "label": "Sync pull requests automatically",
+      "capability": "codeHost",
+      "type": "checkbox",
+      "defaultValue": true,
+      "helpText": "Sync pull requests on the interval while the app is open."
+    },
+    {
+      "id": "autoSyncIntervalMinutes",
+      "label": "Sync interval (minutes)",
+      "type": "number",
+      "defaultValue": 5,
+      "min": 1,
+      "max": 1440,
+      "step": 1
+    }
+  ],
+  "network": {
+    "auth": { "scheme": "bearer", "secretField": "token" },
+    "baseAddress": { "field": "hostUrl", "allowOnPremises": true },
+    "derivedHosts": [
+      {
+        "id": "rest",
+        "label": "GitHub REST API",
+        "forms": [
+          { "whenHost": "github.com", "host": "api.github.com", "keepBasePath": false },
+          { "host": "{host}", "pathPrefix": "/api/v3", "keepBasePath": false }
+        ],
+        "endpoints": [
+          { "method": "GET", "path": "/repos/*/*/activity" },
+          { "method": "GET", "path": "/repos/*/*/compare/*" },
+          { "method": "GET", "path": "/repos/*/*/contents/**" },
+          { "method": "GET", "path": "/repos/*/*/issues/*" },
+          { "method": "PATCH", "path": "/repos/*/*/issues/*" },
+          { "method": "POST", "path": "/repos/*/*/issues/*/comments", "access": "reviewPullRequests" },
+          { "method": "GET", "path": "/repos/*/*/pulls/*" },
+          { "method": "PATCH", "path": "/repos/*/*/pulls/*", "access": "reviewPullRequests" },
+          { "method": "POST", "path": "/repos/*/*/pulls/*/comments", "access": "reviewPullRequests" },
+          { "method": "POST", "path": "/repos/*/*/pulls/*/comments/*/replies", "access": "reviewPullRequests" },
+          { "method": "GET", "path": "/repos/*/*/pulls/*/files" },
+          { "method": "PUT", "path": "/repos/*/*/pulls/*/merge", "access": "reviewPullRequests" },
+          { "method": "POST", "path": "/repos/*/*/pulls/*/reviews", "access": "reviewPullRequests" },
+          { "method": "GET", "path": "/repos/*/*/rules/branches/**" },
+          { "method": "GET", "path": "/repositories/*/activity" },
+          { "method": "GET", "path": "/repositories/*/compare/*" },
+          { "method": "GET", "path": "/repositories/*/contents/**" },
+          { "method": "GET", "path": "/repositories/*/issues/*" },
+          { "method": "PATCH", "path": "/repositories/*/issues/*" },
+          { "method": "POST", "path": "/repositories/*/issues/*/comments", "access": "reviewPullRequests" },
+          { "method": "GET", "path": "/repositories/*/pulls/*" },
+          { "method": "PATCH", "path": "/repositories/*/pulls/*", "access": "reviewPullRequests" },
+          { "method": "POST", "path": "/repositories/*/pulls/*/comments", "access": "reviewPullRequests" },
+          { "method": "POST", "path": "/repositories/*/pulls/*/comments/*/replies", "access": "reviewPullRequests" },
+          { "method": "GET", "path": "/repositories/*/pulls/*/files" },
+          { "method": "PUT", "path": "/repositories/*/pulls/*/merge", "access": "reviewPullRequests" },
+          { "method": "POST", "path": "/repositories/*/pulls/*/reviews", "access": "reviewPullRequests" },
+          { "method": "GET", "path": "/repositories/*/rules/branches/**" }
+        ]
+      },
+      {
+        "id": "graphql",
+        "label": "GitHub GraphQL API",
+        "forms": [
+          { "whenHost": "github.com", "host": "api.github.com", "keepBasePath": false },
+          { "host": "{host}", "pathPrefix": "/api", "keepBasePath": false }
+        ],
+        "endpoints": [{ "method": "POST", "path": "/graphql" }]
+      }
+    ],
+    "requestHeaders": ["Accept", "Content-Type", "User-Agent", "X-GitHub-Api-Version"]
+  },
+  "connectionAccess": [
+    {
+      "id": "reviewPullRequests",
+      "label": "Review pull requests",
+      "description": "Comment on pull requests, submit your reviews, and make Ajour's other pull request changes: replies, resolving, viewed files, titles and merges.",
+      "tokenScope": "Pull requests (Read and write), and Contents (Read and write) to merge",
+      "always": false,
+      "operations": [
+        "submitReview",
+        "postComment",
+        "replyToThread",
+        "setThreadResolved",
+        "setFileViewed",
+        "updatePullRequest",
+        "mergePullRequest"
+      ]
+    }
+  ],
+  "runtime": { "start": "whenNeeded" }
+}

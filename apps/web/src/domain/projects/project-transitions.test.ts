@@ -5,9 +5,12 @@ import {
   addProjectTask,
   createOrRestoreProjectTask,
   createProject,
+  dropTimeSyncTargets,
   findPinnedTask,
   getFavorites,
   getPinnedTasksBySlot,
+  getTaskTimeSyncOverride,
+  getTimeSyncTarget,
   normalizeProject,
   reorderProjects,
   reorderProjectTask,
@@ -15,6 +18,7 @@ import {
   setProjectTaskFavorite,
   setProjectTaskPinnedSlot,
   setProjectTaskStatus,
+  setProjectTimeSyncTarget,
   updateProject,
   updateProjectTask,
   type ProjectFactories,
@@ -834,5 +838,175 @@ describe("a managed project's locked fields", () => {
     );
 
     expect(updated?.tasks[0]?.name).toBe("Renamed");
+  });
+});
+
+describe("a project's time sync target", () => {
+  const chronops = { pluginId: "chronops", connectionId: "c1" };
+  const other = { pluginId: "chronops", connectionId: "c2" };
+  const target = { projectRemoteId: "ACME-SUP", taskRemoteId: "1001" };
+
+  it("sets where the project's time goes for a connection, changes it, and clears it back to Don't send", () => {
+    const projects = [createFixtureProject("home")];
+
+    const set = setProjectTimeSyncTarget(projects, "home", chronops, target);
+    expect(set[0]?.timeSyncTargets).toEqual({ chronops: { c1: target } });
+    expect(getTimeSyncTarget(set[0]!, chronops)).toEqual(target);
+    expect(getTimeSyncTarget(set[0]!, other)).toBeUndefined();
+
+    // The same target again changes nothing.
+    expect(setProjectTimeSyncTarget(set, "home", chronops, { ...target })).toBe(
+      set,
+    );
+
+    const both = setProjectTimeSyncTarget(set, "home", other, {
+      projectRemoteId: "GLOBEX",
+      taskRemoteId: "7",
+    });
+    const cleared = setProjectTimeSyncTarget(both, "home", chronops, undefined);
+    expect(cleared[0]?.timeSyncTargets).toEqual({
+      chronops: { c2: { projectRemoteId: "GLOBEX", taskRemoteId: "7" } },
+    });
+    expect(
+      setProjectTimeSyncTarget(cleared, "home", other, undefined)[0],
+    ).not.toHaveProperty("timeSyncTargets");
+  });
+
+  it("gives no target to a project the connection manages", () => {
+    const managed: LocalProject = {
+      ...createFixtureProject("acme"),
+      source: { ...chronops, remoteId: "ACME-SUP", syncedAt: 1 },
+    };
+    const projects = [managed];
+
+    expect(setProjectTimeSyncTarget(projects, "acme", chronops, target)).toBe(
+      projects,
+    );
+  });
+
+  it("drops a connection's targets from every project, and keeps the others", () => {
+    const projects = setProjectTimeSyncTarget(
+      setProjectTimeSyncTarget(
+        [createFixtureProject("home"), createFixtureProject("garden")],
+        "home",
+        chronops,
+        target,
+      ),
+      "garden",
+      other,
+      target,
+    );
+
+    const dropped = dropTimeSyncTargets(projects, chronops);
+    expect(dropped[0]).not.toHaveProperty("timeSyncTargets");
+    expect(dropped[1]?.timeSyncTargets).toEqual({ chronops: { c2: target } });
+    expect(dropTimeSyncTargets(dropped, chronops)).toBe(dropped);
+  });
+
+  it("keeps well-formed targets on load and drops broken ones", () => {
+    const normalized = normalizeProject(
+      {
+        ...createFixtureProject("home"),
+        timeSyncTargets: {
+          chronops: {
+            c1: target,
+            c2: { projectRemoteId: "ACME-SUP" },
+            c3: { projectRemoteId: " ", taskRemoteId: "1" },
+          },
+          broken: "yes",
+        } as never,
+      },
+      () => 1,
+    );
+    expect(normalized.timeSyncTargets).toEqual({ chronops: { c1: target } });
+
+    expect(
+      normalizeProject(
+        {
+          ...createFixtureProject("home"),
+          timeSyncTargets: { chronops: { c2: {} } } as never,
+        },
+        () => 1,
+      ).timeSyncTargets,
+    ).toBeUndefined();
+  });
+});
+
+describe("a task's time sync override", () => {
+  const chronops = { pluginId: "chronops", connectionId: "c1" };
+  const other = { pluginId: "chronops", connectionId: "c2" };
+  const target = { projectRemoteId: "ACME-SUP", taskRemoteId: "1001" };
+
+  it("saves an override with the task, reads it per connection, and Same as project drops it", () => {
+    const projects = [createFixtureProject("home")];
+
+    const set = updateProjectTask(projects, "home", "home-task-1", {
+      timeSyncTargets: { chronops: { c1: target, c2: "dontSend" } },
+    });
+    const task = set[0]!.tasks[0]!;
+    expect(getTaskTimeSyncOverride(task, chronops)).toEqual(target);
+    expect(getTaskTimeSyncOverride(task, other)).toBe("dontSend");
+    expect(
+      getTaskTimeSyncOverride(task, { pluginId: "jira", connectionId: "c1" }),
+    ).toBeUndefined();
+
+    // A patch without the field keeps the override.
+    expect(
+      updateProjectTask(set, "home", "home-task-1", { name: "Renamed" })[0]!
+        .tasks[0]!.timeSyncTargets,
+    ).toEqual({ chronops: { c1: target, c2: "dontSend" } });
+
+    const same = updateProjectTask(set, "home", "home-task-1", {
+      timeSyncTargets: undefined,
+    });
+    expect(same[0]!.tasks[0]!.timeSyncTargets).toBeUndefined();
+  });
+
+  it("creates a task with its override", () => {
+    const projects = addProjectTask(
+      [createFixtureProject("home", [])],
+      "home",
+      { name: "Tinkering", timeSyncTargets: { chronops: { c1: "dontSend" } } },
+      createFactories(),
+    );
+
+    expect(projects[0]!.tasks[0]!.timeSyncTargets).toEqual({
+      chronops: { c1: "dontSend" },
+    });
+  });
+
+  it("keeps well-formed overrides on load and drops broken ones", () => {
+    const project = createFixtureProject("home");
+    project.tasks[0]!.timeSyncTargets = {
+      chronops: {
+        c1: target,
+        c2: "dontSend",
+        c3: "sameAsProject",
+        c4: { projectRemoteId: "ACME-SUP" },
+      },
+      broken: "yes",
+    } as never;
+
+    expect(
+      normalizeProject(project, () => 1).tasks[0]!.timeSyncTargets,
+    ).toEqual({ chronops: { c1: target, c2: "dontSend" } });
+  });
+
+  it("drops a connection's overrides from every task with its targets, and keeps the others", () => {
+    const project = createFixtureProject("home");
+    project.tasks[0]!.timeSyncTargets = {
+      chronops: { c1: target, c2: "dontSend" },
+    };
+    const projects = [project, createFixtureProject("garden")];
+
+    const dropped = dropTimeSyncTargets(projects, chronops);
+    expect(dropped[0]!.tasks[0]!.timeSyncTargets).toEqual({
+      chronops: { c2: "dontSend" },
+    });
+    expect(dropped[1]).toBe(projects[1]);
+    expect(dropTimeSyncTargets(dropped, chronops)).toBe(dropped);
+    expect(dropTimeSyncTargets(dropped, other)[0]!.tasks[0]).not.toHaveProperty(
+      "timeSyncTargets",
+    );
   });
 });

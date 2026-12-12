@@ -1990,7 +1990,7 @@ export async function deletePluginConnection(
       localStore.removeConnectionPullRequests(pluginId, connectionId);
       localStore.removeConnectionCalendarData(pluginId, connectionId);
       localStore.removeConnectionTeamData(connectionId);
-      localStore.removeConnectionProjectSource(connectionId);
+      localStore.removeConnectionProjectSource(pluginId, connectionId);
       localStore.removeConnectionTimeSync(connectionId);
       localStore.setProcessSettings(connectionId, undefined);
       removeConnectionSourceItems(pluginId, connectionId);
