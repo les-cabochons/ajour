@@ -94,6 +94,8 @@ When a plugin declares more than one of `connector`, `codeHost`, `calendar`, `te
 
 A backlog plugin can ship process profiles under `connector.processProfiles`. A profile tells Ajour which synced items are specs, backlog items and subitems, who each item is **with** (you, an agent, someone else or nobody), what change puts an item with each, and how source states count towards a spec's progress. Ajour applies the rules itself: it never calls into the plugin to read them. No profile is on until the user turns it on in the connection's **Process** section, in an order they choose, and a source project can follow its own list. When several are on, a spec follows the first profile whose spec rule matches it.
 
+Keep each profile's `id` stable across versions: the user's lists name it. A user can copy a profile and edit the copy, which Ajour keeps on their computer. A copy doesn't follow your updates: when you change a profile someone copied, its connection's Process section says your version changed and offers Compare and Reset. Profiles nobody copied follow your plugin at once.
+
 ```json
 "connector": {
   "settle": true,

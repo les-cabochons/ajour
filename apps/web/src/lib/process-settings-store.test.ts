@@ -83,4 +83,34 @@ describe("process settings in the local data", { timeout: 20_000 }, () => {
       "github-1": { profileIds: ["wayfinder"] },
     });
   });
+
+  it("keeps the user's edited copy of a profile after a restart", async () => {
+    const { localStore } = await import("./local-store");
+    const { copyProfile } = await import("@/domain/backlog/process-profiles");
+    const wayfinder = {
+      id: "wayfinder",
+      name: "Wayfinder",
+      spec: { labels: ["wayfinder:map"] },
+      with: [],
+    };
+    const { settings } = copyProfile(
+      { profileIds: ["wayfinder"] },
+      [wayfinder],
+      "wayfinder",
+    );
+    const edited = {
+      ...settings,
+      copies: settings.copies!.map((copy) => ({
+        ...copy,
+        profile: { ...copy.profile, name: "Our Wayfinder" },
+      })),
+    };
+    localStore.setProcessSettings("github-1", edited);
+
+    vi.resetModules();
+    const reloaded = (await import("./local-store")).localStore;
+    expect(reloaded.snapshot().processProfiles).toEqual({
+      "github-1": edited,
+    });
+  });
 });

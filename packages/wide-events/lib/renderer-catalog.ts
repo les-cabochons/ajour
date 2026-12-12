@@ -767,12 +767,13 @@ export const rendererEvents = {
   "deck.review_bots_update": command({}),
   /** The user changed Deck's sections, or reset them (#1033). */
   "deck.sections_update": command({}),
-  /** The user changed the process profiles a connection turns on (#1074). */
+  /** The user changed the process profiles a connection turns on (#1074), or its copies (#1089). */
   "backlog.process_profiles_update": command({
     connection: { id: operational() },
     backlog: {
       process_profile_count: operational<number>(),
       process_override_count: operational<number>(),
+      process_copy_count: operational<number>(),
     },
   }),
 

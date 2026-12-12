@@ -4233,6 +4233,7 @@ export const STORE_COMMANDS = {
           settings?.profileIds.length ?? 0,
         process_override_count: ([, settings]) =>
           Object.keys(settings?.projects ?? {}).length,
+        process_copy_count: ([, settings]) => settings?.copies?.length ?? 0,
       },
     },
   },

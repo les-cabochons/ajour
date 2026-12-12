@@ -1,12 +1,14 @@
-import { useId } from "react";
+import { useId, useState, type ReactNode } from "react";
 import type { ProcessProfile } from "@ajour/shared";
 import {
   RiArrowDownLine as MoveDownIcon,
   RiArrowUpLine as MoveUpIcon,
+  RiMoreLine as MoreIcon,
 } from "@remixicon/react";
 import { TooltipButton } from "@/components/tooltip-button";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Chip } from "@/components/ui/chip";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -20,19 +22,30 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import {
+  copyProfile,
+  copyStatus,
+  deleteCopy,
+  editCopy,
+  isCopyId,
+  keepCopy,
+  listedProfiles,
   moveTurnedOnProfile,
   projectOverride,
+  resetCopy,
   setTurnedOnProfiles,
   turnProfile,
   type ProcessScope,
   type ProcessSettings,
 } from "@/domain/backlog/process-profiles";
+import { ProcessCopyCompare, ProcessCopyEditor } from "./process-copy-dialogs";
 
 /**
  * The Process section of a backlog connection's form (ADR 0035): the
  * plugin's process profiles, the ones turned on in order, and source
- * projects that follow a list of their own. None is on at first. The form
- * holds the draft; Update connection saves it.
+ * projects that follow a list of their own. None is on at first. A profile
+ * can be copied to edit it (#1089): the copy is marked Customized, with
+ * Reset, and says when the plugin's version changes. The form holds the
+ * draft; Update connection saves it.
  */
 export function ProcessSection({
   profiles,
@@ -50,7 +63,115 @@ export function ProcessSection({
   onChange: (next: ProcessSettings | undefined) => void;
 }) {
   const headingId = useId();
+  const [editing, setEditing] = useState<string>();
+  const [comparing, setComparing] = useState<string>();
   if (profiles.length === 0) return null;
+  const listed = listedProfiles(profiles, value);
+  const copyOf = (id: string | undefined) =>
+    id === undefined
+      ? undefined
+      : value?.copies?.find((copy) => copy.profile.id === id);
+  const statusOf = (id: string) =>
+    value && copyOf(id) ? copyStatus(value, id, profiles) : undefined;
+  const compared = comparing ? statusOf(comparing) : undefined;
+
+  const copyAndEdit = (from: string) => {
+    const copied = copyProfile(value, profiles, from);
+    onChange(copied.settings);
+    setEditing(copied.copyId);
+  };
+  const reset = (copyId: string) => {
+    if (value) onChange(resetCopy(value, copyId, profiles));
+  };
+
+  const actions = (profile: ProcessProfile) => {
+    const copy = isCopyId(profile.id);
+    const name = rowName(profile);
+    return (
+      <DropdownMenu>
+        <TooltipButton
+          label={`Actions for ${name}`}
+          disabled={disabled}
+          render={
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="text-muted-foreground"
+                />
+              }
+            />
+          }
+        >
+          <MoreIcon />
+        </TooltipButton>
+        <DropdownMenuContent align="end" className="min-w-40">
+          {copy ? (
+            <>
+              <DropdownMenuItem onClick={() => setEditing(profile.id)}>
+                Edit
+              </DropdownMenuItem>
+              {statusOf(profile.id)?.kind !== "gone" ? (
+                <DropdownMenuItem onClick={() => reset(profile.id)}>
+                  Reset
+                </DropdownMenuItem>
+              ) : null}
+              <DropdownMenuItem
+                variant="destructive"
+                onClick={() => value && onChange(deleteCopy(value, profile.id))}
+              >
+                Delete copy
+              </DropdownMenuItem>
+            </>
+          ) : (
+            <DropdownMenuItem onClick={() => copyAndEdit(profile.id)}>
+              Copy and edit
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+  };
+
+  const notice = (profile: ProcessProfile) => {
+    const status = statusOf(profile.id);
+    if (status?.kind === "gone") {
+      return (
+        <p className="text-xs text-muted-foreground">
+          The plugin no longer ships this profile.
+        </p>
+      );
+    }
+    if (status?.kind !== "pluginChanged") return null;
+    return (
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="text-xs text-muted-foreground">
+          The plugin's version changed.
+        </span>
+        <Button
+          variant="link"
+          size="xs"
+          className="h-auto p-0"
+          disabled={disabled}
+          aria-label={`Compare ${profile.name}`}
+          onClick={() => setComparing(profile.id)}
+        >
+          Compare
+        </Button>
+        <Button
+          variant="link"
+          size="xs"
+          className="h-auto p-0"
+          disabled={disabled}
+          aria-label={`Reset ${profile.name}`}
+          onClick={() => reset(profile.id)}
+        >
+          Reset
+        </Button>
+      </div>
+    );
+  };
   const overrides = Object.entries(value?.projects ?? {});
   const canOverride = sourceProjects.filter(
     (name) => projectOverride(value, name) === undefined,
@@ -75,10 +196,12 @@ export function ProcessSection({
       </div>
       <ProfileList
         label="Profiles for this connection"
-        profiles={profiles}
+        profiles={listed}
         turnedOn={value?.profileIds ?? []}
         disabled={disabled}
         onChange={(ids) => change({}, ids)}
+        actions={actions}
+        notice={notice}
       />
       {overrides.map(([name, ids]) => (
         <div
@@ -101,7 +224,7 @@ export function ProcessSection({
           </div>
           <ProfileList
             label={`Profiles for ${name}`}
-            profiles={profiles}
+            profiles={listed}
             turnedOn={ids}
             disabled={disabled}
             onChange={(next) => change({ sourceProjectName: name }, next)}
@@ -133,8 +256,38 @@ export function ProcessSection({
           </DropdownMenu>
         </div>
       ) : null}
+      <ProcessCopyEditor
+        profile={copyOf(editing)?.profile}
+        onClose={() => setEditing(undefined)}
+        onSave={(edit) => {
+          if (!value || !editing) return [];
+          const result = editCopy(value, editing, edit);
+          if (result.kind === "invalid") return result.problems;
+          onChange(result.settings);
+          setEditing(undefined);
+          return [];
+        }}
+      />
+      <ProcessCopyCompare
+        change={compared?.kind === "pluginChanged" ? compared : undefined}
+        onClose={() => setComparing(undefined)}
+        onKeep={() => {
+          if (value && comparing)
+            onChange(keepCopy(value, comparing, profiles));
+          setComparing(undefined);
+        }}
+        onReset={() => {
+          if (comparing) reset(comparing);
+          setComparing(undefined);
+        }}
+      />
     </section>
   );
+}
+
+/** A row's accessible name: a copy says it's customized. */
+function rowName(profile: ProcessProfile) {
+  return isCopyId(profile.id) ? `${profile.name}, customized` : profile.name;
 }
 
 /**
@@ -147,12 +300,18 @@ function ProfileList({
   turnedOn,
   disabled,
   onChange,
+  actions,
+  notice,
 }: {
   label: string;
   profiles: readonly ProcessProfile[];
   turnedOn: readonly string[];
   disabled: boolean;
   onChange: (ids: string[]) => void;
+  /** The row's trailing menu: Copy and edit, or a copy's Edit, Reset, Delete. */
+  actions?: (profile: ProcessProfile) => ReactNode;
+  /** A line under the description, such as a copy's plugin changes. */
+  notice?: (profile: ProcessProfile) => ReactNode;
 }) {
   const idBase = useId();
   const on = turnedOn.flatMap((id) => {
@@ -174,7 +333,7 @@ function ProfileList({
           <Field key={profile.id} orientation="horizontal">
             <Checkbox
               id={inputId}
-              aria-label={profile.name}
+              aria-label={rowName(profile)}
               checked={checked}
               disabled={disabled}
               onCheckedChange={(next) =>
@@ -183,31 +342,44 @@ function ProfileList({
               className="mt-0.5"
             />
             <FieldContent>
-              <FieldLabel htmlFor={inputId}>{profile.name}</FieldLabel>
+              <FieldLabel htmlFor={inputId}>
+                {profile.name}
+                {isCopyId(profile.id) ? (
+                  <>
+                    {/* The label names the checkbox: "<name>, customized". */}
+                    <span className="sr-only">, customized</span>
+                    <Chip aria-hidden>Customized</Chip>
+                  </>
+                ) : null}
+              </FieldLabel>
               {profile.description ? (
                 <FieldDescription>{profile.description}</FieldDescription>
               ) : null}
+              {notice?.(profile)}
             </FieldContent>
-            {checked && on.length > 1 ? (
-              <div className="flex shrink-0 items-center">
-                <TooltipButton
-                  label={`Move ${profile.name} up`}
-                  render={<Button variant="ghost" size="icon-sm" />}
-                  disabled={disabled || position === 0}
-                  onClick={() => move(profile.id, -1)}
-                >
-                  <MoveUpIcon />
-                </TooltipButton>
-                <TooltipButton
-                  label={`Move ${profile.name} down`}
-                  render={<Button variant="ghost" size="icon-sm" />}
-                  disabled={disabled || position === on.length - 1}
-                  onClick={() => move(profile.id, 1)}
-                >
-                  <MoveDownIcon />
-                </TooltipButton>
-              </div>
-            ) : null}
+            <div className="flex shrink-0 items-center">
+              {checked && on.length > 1 ? (
+                <>
+                  <TooltipButton
+                    label={`Move ${rowName(profile)} up`}
+                    render={<Button variant="ghost" size="icon-sm" />}
+                    disabled={disabled || position === 0}
+                    onClick={() => move(profile.id, -1)}
+                  >
+                    <MoveUpIcon />
+                  </TooltipButton>
+                  <TooltipButton
+                    label={`Move ${rowName(profile)} down`}
+                    render={<Button variant="ghost" size="icon-sm" />}
+                    disabled={disabled || position === on.length - 1}
+                    onClick={() => move(profile.id, 1)}
+                  >
+                    <MoveDownIcon />
+                  </TooltipButton>
+                </>
+              ) : null}
+              {actions?.(profile)}
+            </div>
           </Field>
         );
       })}
