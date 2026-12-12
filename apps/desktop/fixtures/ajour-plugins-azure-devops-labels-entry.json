@@ -4,9 +4,20 @@
   "description": "Sync Azure DevOps work items into Ajour's local backlog and update estimates from Ajour, and bring in your pull requests.",
   "version": "2.18.0",
   "pluginApiVersion": 4,
-  "capabilities": ["connector", "codeHost"],
-  "features": ["work-item-sync", "estimate-update", "pull-requests"],
-  "tags": ["azure-devops", "project-management", "synchronization"],
+  "capabilities": [
+    "connector",
+    "codeHost"
+  ],
+  "features": [
+    "work-item-sync",
+    "estimate-update",
+    "pull-requests"
+  ],
+  "tags": [
+    "azure-devops",
+    "project-management",
+    "synchronization"
+  ],
   "author": {
     "name": "Alex Trépanier",
     "url": "https://github.com/alextrepa"
@@ -17,7 +28,7 @@
   },
   "website": "https://github.com/les-cabochons/ajour-plugins/tree/main/plugins/azure-devops#readme",
   "status": "available",
-  "commit": "f6dd32c9fb4fdfe969f8ecb89a80fe1038864e9c",
+  "commit": "0c8d7f580d100bfee0b3713d232305a6b07c3306",
   "path": "plugins/azure-devops",
   "files": [
     {

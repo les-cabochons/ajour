@@ -90,6 +90,30 @@ _Avoid_: Downgrade, simplification
 An item nested directly under a backlog item, at any depth. A subitem is a backlog item when it is in the user's backlog, and a source item otherwise.
 _Avoid_: Subtask, child item
 
+**Spec**:
+A backlog item that a process profile places at the top of a tree of planned work, such as an Azure DevOps Feature. It stays a backlog item, with its own source state, and also shows the progress of the backlog items under it. Its whole tree is in the user's backlog, including items that aren't theirs. A spec's own parent, such as an Epic, is context only.
+_Avoid_: Feature, epic, PRD (as Ajour's term)
+
+**Spec progress**:
+The state Ajour works out for a spec from the states of the backlog items under it: not started, in progress, in review or done. It sits beside the spec's own source state and never replaces it.
+_Avoid_: Rolled-up state, computed status
+
+**With**:
+Who a backlog item in a spec is waiting on now: you, an agent, someone else, or no one. A handoff that is working or waiting on the user decides it first, then the process profile's rules.
+_Avoid_: Who has it, owner, holder, assignee (the assignee can be the user while an agent works on the item)
+
+**Needs you**:
+A backlog item in a spec that is with the user, usually with the agent's reason for handing it over. It stops needing the user as soon as it is with someone else, and settling it hands it back. A handoff waiting on the user is also Needs you.
+_Avoid_: Your move, action required, assigned to me
+
+**Process profile**:
+How Ajour reads one way of working out of synced backlog items: which items are specs, backlog items and subitems, who each item is with, and what change puts an item with the user, an agent or no one. A backlog plugin supplies it, and the user turns it on for a connection, or copies and edits it.
+_Avoid_: Methodology, template, process (alone)
+
+**Agent account**:
+A person in a tracker that the user marks as an agent for one connection, such as a bot user agents sign in as. An item assigned to an agent account is with an agent.
+_Avoid_: Bot, service account, agent identity
+
 **Parent**:
 The item a backlog item is nested directly under: a backlog item or a source item. Ajour shows the direct parent only, never the chain above it.
 _Avoid_: Ancestor, container, epic (that is one item type)

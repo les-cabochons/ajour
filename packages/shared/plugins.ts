@@ -7,6 +7,7 @@ import {
   fillTemplate,
 } from "./agent-task-templates.ts";
 import { teamCapabilitySchema, teamCreateRequestSchema } from "./team-sync.ts";
+import { processProfilesCapabilitySchema } from "./process-profiles.ts";
 import {
   backlogCommentsCapabilitySchema,
   backlogItemCommentFactsSchema,
@@ -416,6 +417,12 @@ export const pluginCapabilitiesObjectSchema = z.object({
        * tags). An item without `labels` from such a plugin has none.
        */
       labels: backlogLabelsCapabilitySchema.optional(),
+      /**
+       * Process profiles: how to read a way of working out of synced
+       * items. Data, never code; the user turns them on per connection.
+       * See ADR 0035 and `process-profiles.ts`.
+       */
+      processProfiles: processProfilesCapabilitySchema.optional(),
     })
     .optional(),
   codeHost: z.object({}).optional(),

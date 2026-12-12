@@ -101,6 +101,10 @@ import {
 } from "@/domain/deck/viewed-marks";
 import type { DeckSectionDefinition } from "@/domain/deck/deck-sections";
 import { normalizeDeckSections } from "@/domain/deck/deck-section-edits";
+import {
+  normalizeProcessSettings,
+  type ProcessSettings,
+} from "@/domain/backlog/process-profiles";
 import type { DeckPullRequestDiff } from "@ajour/shared/deck";
 import {
   changePullRequest,
@@ -709,6 +713,7 @@ function normalizeState(state: Partial<LocalAppState>): LocalAppState {
       teamConnections: normalizeTeamConnections(persistedState.teamConnections),
       projectSources: normalizeProjectSources(persistedState.projectSources),
       timeSyncs: normalizeTimeSyncs(persistedState.timeSyncs),
+      processProfiles: normalizeProcessSettings(persistedState.processProfiles),
       teamPushHold: normalizeTeamPushHold(
         persistedState.teamPushHold,
         Date.now(),
@@ -2018,6 +2023,24 @@ const store = {
       return recordsEqual(state.deckSections, next)
         ? state
         : { ...state, deckSections: next };
+    });
+  },
+  /**
+   * Sets the process profiles a connection turns on (ADR 0035); undefined
+   * turns them all off. Saved with the connection form, so no Undo.
+   */
+  setProcessSettings(
+    connectionId: string,
+    settings: ProcessSettings | undefined,
+  ) {
+    return updateState((state) => {
+      const next = { ...state.processProfiles };
+      if (settings) next[connectionId] = settings;
+      else delete next[connectionId];
+      return {
+        ...state,
+        processProfiles: normalizeProcessSettings(next),
+      };
     });
   },
   /** Replaces the repositories the review bot runs in (#987). */
@@ -4201,6 +4224,18 @@ export const STORE_COMMANDS = {
   setReviewPolicy: "deck.review_policy_update",
   setReviewBots: "deck.review_bots_update",
   setDeckSections: "deck.sections_update",
+  setProcessSettings: {
+    name: "backlog.process_profiles_update",
+    fields: {
+      connection: { id: ([connectionId]) => connectionId },
+      backlog: {
+        process_profile_count: ([, settings]) =>
+          settings?.profileIds.length ?? 0,
+        process_override_count: ([, settings]) =>
+          Object.keys(settings?.projects ?? {}).length,
+      },
+    },
+  },
   editDraftComment: "deck.draft_comment_edit",
   removeDraftComment: "deck.draft_comment_remove",
   refreshDraftReview: {

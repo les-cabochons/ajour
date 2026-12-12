@@ -852,7 +852,10 @@
         ]
       }
     ],
-    "requestHeaders": ["Accept", "Content-Type"]
+    "requestHeaders": [
+      "Accept",
+      "Content-Type"
+    ]
   },
   "connectionAccess": [
     {
@@ -917,7 +920,10 @@
       "description": "Suggest anyone in the organisation for @mentions and assignments, not only the people on your items.",
       "tokenScope": "Identity (Read)",
       "always": false,
-      "operations": ["searchItemPeople", "searchAssignees"]
+      "operations": [
+        "searchItemPeople",
+        "searchAssignees"
+      ]
     }
   ],
   "runtime": {

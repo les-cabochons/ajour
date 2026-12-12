@@ -103,9 +103,114 @@ export type PluginManifest = {
               }
             | undefined;
           labels?: {} | undefined;
+          itemTypes?: boolean | undefined;
           settle?: boolean | undefined;
           assign?: boolean | undefined;
-          itemTypes?: boolean | undefined;
+          processProfiles?:
+            | {
+                id: string;
+                name: string;
+                spec: {
+                  labels?: string[] | undefined;
+                  itemTypes?: string[] | undefined;
+                  treeTop?: true | undefined;
+                  showAs?: string | undefined;
+                };
+                description?: string | undefined;
+                with?:
+                  | {
+                      when: {
+                        done?: boolean | undefined;
+                        labels?: string[] | undefined;
+                        itemTypes?: string[] | undefined;
+                        states?: string[] | undefined;
+                        assignee?:
+                          "agent" | "someoneElse" | "nobody" | "me" | undefined;
+                      };
+                      with: "agent" | "you" | "someoneElse" | "nobody";
+                    }[]
+                  | undefined;
+                levels?:
+                  | {
+                      itemTypes?: string[] | undefined;
+                      subitemTypes?: string[] | undefined;
+                    }
+                  | undefined;
+                withChanges?:
+                  | {
+                      agent: {
+                        state?: string | undefined;
+                        assignee?:
+                          | "agent"
+                          | "me"
+                          | "unassigned"
+                          | "unchanged"
+                          | undefined;
+                        addLabels?: string[] | undefined;
+                        removeLabels?: string[] | undefined;
+                      };
+                      you: {
+                        state?: string | undefined;
+                        assignee?:
+                          | "agent"
+                          | "me"
+                          | "unassigned"
+                          | "unchanged"
+                          | undefined;
+                        addLabels?: string[] | undefined;
+                        removeLabels?: string[] | undefined;
+                      };
+                      nobody: {
+                        state?: string | undefined;
+                        assignee?:
+                          | "agent"
+                          | "me"
+                          | "unassigned"
+                          | "unchanged"
+                          | undefined;
+                        addLabels?: string[] | undefined;
+                        removeLabels?: string[] | undefined;
+                      };
+                    }
+                  | undefined;
+                reasonMarker?: string | undefined;
+                stateBuckets?:
+                  | Record<
+                      string,
+                      | "done"
+                      | "notStarted"
+                      | "inProgress"
+                      | "inReview"
+                      | "dropped"
+                    >
+                  | undefined;
+                createAs?:
+                  | {
+                      item?:
+                        | {
+                            labels?: string[] | undefined;
+                            itemType?: string | undefined;
+                          }
+                        | undefined;
+                      spec?:
+                        | {
+                            labels?: string[] | undefined;
+                            itemType?: string | undefined;
+                          }
+                        | undefined;
+                      subitem?:
+                        | {
+                            labels?: string[] | undefined;
+                            itemType?: string | undefined;
+                          }
+                        | undefined;
+                    }
+                  | undefined;
+                handoffPrompts?:
+                  | { item?: string | undefined; spec?: string | undefined }
+                  | undefined;
+              }[]
+            | undefined;
         }
       | undefined;
     codeHost?: {} | undefined;
@@ -657,6 +762,10 @@ export type BacklogSyncResult = {
       | undefined;
     labels?: { name: string; color?: string | undefined }[] | undefined;
     pushedAt?: number | undefined;
+    assignee?:
+      | { id: string; displayName: string; email?: string | undefined }
+      | null
+      | undefined;
     sourceUrl?: string | undefined;
     originalEstimateHours?: number | undefined;
     remainingEstimateHours?: number | undefined;
@@ -665,10 +774,6 @@ export type BacklogSyncResult = {
     stateCategory?: string | undefined;
     stateDone?: boolean | undefined;
     assignedTo?: string | undefined;
-    assignee?:
-      | { id: string; displayName: string; email?: string | undefined }
-      | null
-      | undefined;
     priority?: "urgent" | "high" | "medium" | "low" | undefined;
     parentSourceId?: string | undefined;
     parentTitle?: string | undefined;
