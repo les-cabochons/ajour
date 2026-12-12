@@ -17,6 +17,7 @@ import type {
   pluginProcessesSchema,
   declaredCommandSchema,
 } from "../../shared/plugin-api-4.ts";
+import type { backlogSpecTreesSchema } from "../../shared/process-profiles.ts";
 import type {
   backlogItemTypesRequestSchema,
   backlogItemTypesResultSchema,
@@ -106,6 +107,8 @@ export type ValidationResult = Input<typeof pluginValidationResultSchema>;
 
 export type BacklogSyncWorkItem = Output<typeof backlogSyncWorkItemSchema>;
 export type BacklogSyncResult = Input<typeof backlogPluginSyncResultSchema>;
+/** The spec rules a full sync receives as `syncOptions.specTrees` (#1076). */
+export type BacklogSpecTrees = Output<typeof backlogSpecTreesSchema>;
 export type SettleStatesRequest = Output<
   typeof backlogSettleStatesRequestSchema
 >;

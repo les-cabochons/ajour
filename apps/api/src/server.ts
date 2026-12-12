@@ -135,6 +135,7 @@ import {
   type BacklogImportCandidateInput,
   type BacklogContextItem,
   type BacklogPluginSyncResult,
+  type BacklogSyncRequest,
   type BacklogSourceItem,
   type BacklogSyncWorkItemUpdate,
   backlogImportCommitResponseSchema,
@@ -824,6 +825,26 @@ function readSyncedItems(
           .filter((item) => !candidateKeys.has(sourceIdentityKey(item)))
           .map((item) => item.sourceId),
   };
+}
+
+/**
+ * What a sync asks the plugin for: one item, the changes since a time, or
+ * the whole scope. Spec trees (ADR 0036) go with a full sync or a refresh to
+ * a plugin that fetches them, never with a check: a check lists only the
+ * user's changed items and archives nothing, so it can't remove a tree.
+ */
+function syncOptionsOf(
+  plugin: PluginManifest,
+  payload: BacklogSyncRequest,
+  changedSince: string | undefined,
+) {
+  if (changedSince) return { changedSince };
+  const specTrees = plugin.capabilities.connector?.specTrees
+    ? payload.specTrees
+    : undefined;
+  if (payload.sourceId)
+    return { sourceIds: [payload.sourceId], ...(specTrees && { specTrees }) };
+  return specTrees && { specTrees };
 }
 
 /** Done items go back as `doneItems` so Ajour archives them, never to review. */
@@ -6023,11 +6044,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           pluginConnection(connection),
           workItems,
           admit,
-          payload.sourceId
-            ? { sourceIds: [payload.sourceId] }
-            : changedSince
-              ? { changedSince }
-              : undefined,
+          syncOptionsOf(plugin, payload, changedSince),
         );
         fetched.items = withLabels(
           plugin,
