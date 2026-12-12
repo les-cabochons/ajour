@@ -53,7 +53,7 @@ import azureDevOpsTitlesManifest from "./fixtures/ajour-plugins-azure-devops-tit
 // trees, ajour#1076) by its own `buildSource`, and that commit's plugin.json.
 import gitHubSpecTreesEntry from "./fixtures/ajour-plugins-github-spec-trees-entry.json";
 import gitHubSpecTreesManifest from "./fixtures/ajour-plugins-github-spec-trees-plugin.json";
-// The Azure DevOps entry built from ajour-plugins commit cc24e46 (Azure DevOps
+// The Azure DevOps entry built from ajour-plugins commit a734ab9 (Azure DevOps
 // 2.26.0, spec trees, ajour#1077) by its own `buildSource`, and that commit's
 // plugin.json.
 import azureDevOpsSpecTreesEntry from "./fixtures/ajour-plugins-azure-devops-spec-trees-entry.json";
