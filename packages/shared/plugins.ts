@@ -8,6 +8,7 @@ import {
 } from "./agent-task-templates.ts";
 import { teamCapabilitySchema, teamCreateRequestSchema } from "./team-sync.ts";
 import { processProfilesCapabilitySchema } from "./process-profiles.ts";
+import { backlogActivityCapabilitySchema } from "./backlog-activity.ts";
 import {
   backlogCommentsCapabilitySchema,
   backlogItemCommentFactsSchema,
@@ -423,6 +424,12 @@ export const pluginCapabilitiesObjectSchema = z.object({
        * See ADR 0035 and `process-profiles.ts`.
        */
       processProfiles: processProfilesCapabilitySchema.optional(),
+      /**
+       * `listItemActivity`: an item's creation and its state and assignee
+       * changes, for the backlog peek's Activity. Read when it opens and
+       * never stored (ADR 0008). A read: no access choice gates it.
+       */
+      activity: backlogActivityCapabilitySchema.optional(),
     })
     .optional(),
   codeHost: z.object({}).optional(),
@@ -1626,6 +1633,12 @@ export const backlogSettleWriteResultSchema = z.object({
   stateCategory: z.string().trim().max(120).optional(),
   stateDone: z.boolean().optional(),
   priority: backlogPriorityLevelSchema.optional(),
+  /**
+   * The tracker's id for the change the write made, when it gives one, such
+   * as the item's Azure DevOps revision after it. Activity names the change
+   * by the same `revision`.
+   */
+  revision: z.string().trim().min(1).max(100).optional(),
 });
 export type BacklogSettleWriteResult = z.infer<
   typeof backlogSettleWriteResultSchema

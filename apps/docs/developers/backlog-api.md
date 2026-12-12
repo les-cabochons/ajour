@@ -22,6 +22,7 @@ Export these as named functions from your entry point. Each can be `async`.
 | `setItemCommentReaction` | `capabilities.connector.comments.reactions` | The user adds or removes their reaction.                                                                                               |
 | `searchItemPeople`       | `capabilities.connector.comments.mentions`  | The user types `@` in a comment, and each name after it.                                                                               |
 | `describeItemTypes`      | `capabilities.connector.itemTypes`          | The user opens a saved connection's form, when it has a `typeOverrides` field.                                                         |
+| `listItemActivity`       | `capabilities.connector.activity`           | The backlog peek opens on one of your items.                                                                                           |
 
 ```ts
 export async function validateConnection(
@@ -93,6 +94,11 @@ export async function searchItemPeople(
   connection: PluginConnection,
   request: BacklogSearchItemPeopleRequest,
 ): Promise<BacklogSearchItemPeopleResult>;
+
+export async function listItemActivity(
+  connection: PluginConnection,
+  request: BacklogItemActivityRequest,
+): Promise<BacklogItemActivityResult>;
 ```
 
 To fail, throw an `Error`. Its message reaches the user, with secret connection values replaced by `[secret]`. See [Errors](#errors).
@@ -188,6 +194,8 @@ Ajour sends only what changed: `state`, `priority`, `assignee`, or several of th
 
 With `connector.assign`, `assignee` is the id of a person from your sync or `searchAssignees`, and `null` unassigns the item. See [Assignees](#assignees).
 
+If your tool gives the change an id, such as a revision number, return it as `revision`, and return the same `revision` on the changes of [`listItemActivity`](#listitemactivity) that the write made. Ajour then marks an agent's write in Activity for certain, rather than by its values and time.
+
 Ajour sends the write once the Undo toast closes, about 8 seconds after the user acts, or at the next launch if Ajour quit first. If you throw, Ajour restores the item's previous values and shows your message until the user dismisses it.
 
 ::: tip Check the target
@@ -214,6 +222,17 @@ Declare `capabilities.connector.labels` (`{}`) when your tool puts labels or tag
 - `color`: six hex digits, without `#`, when your tool gives the label a color.
 
 Send at most 100 per item. Leave `labels` out, or send `[]`, for an item without any: Ajour records an empty list. Ajour keeps the labels of the last sync, so one you removed in your tool leaves Ajour's item at the next sync. Without the flag, Ajour drops any `labels` you send.
+
+## listItemActivity
+
+Declare `capabilities.connector.activity` (`{}`) to list an item's activity in the backlog peek: its creation and its state and assignee changes. Ajour asks when the peek opens, with the item's `sourceId` and a `limit` of up to 100, and never stores the answer. See [ADR 0008](https://github.com/les-cabochons/ajour/blob/main/docs/adr/0008-backlog-comments-are-fetched-and-written-at-once.md).
+
+- Return at most `limit` changes, newest first. Each has an `id` unique within the item, a `kind` (`created`, `state` or `assignee`), and `at`, when your tool recorded it, in ISO 8601.
+- For a state change, `from` and `to` are the state names your sync sends. For an assignee change, they are the people's display names. Leave one out for none, such as `from` on a first assignment.
+- Return `actor`, who made the change, in the same id space as comment authors, and the user as `viewer`. Ajour's MCP server writes with the user's credentials, so your tool names the user for those changes: Ajour marks them "via Ajour MCP" from its own record of the writes it made, and only on changes whose `actor` is the `viewer`.
+- Ajour marks a change only when it is sure. The change must have the values the write set: the state name your `writeSettle` returned, or the assignee's display name. When `writeSettle` returned a `revision`, the change must carry the same `revision`. Otherwise it must come within two minutes of the write. When more than one change could be the write's, Ajour marks none. Leave `from` out when you don't know the previous value, rather than guess it.
+- Include the `created` change only when it is among the newest `limit`.
+- A read needs no access choice. If you call an endpoint the sync doesn't, declare it under the access choice that reads the backlog.
 
 ## describeItemTypes
 
@@ -301,6 +320,29 @@ This block lists the shapes of the contract. `@ajour/plugin-sdk` ships the same 
 
 ```ts
 export type BacklogPriorityLevel = "urgent" | "high" | "medium" | "low";
+
+export interface BacklogItemActivityRequest {
+  sourceId: string;
+  /** 1 to 100. */
+  limit: number;
+}
+
+export interface BacklogItemActivityResult {
+  viewer?: BacklogPerson;
+  /** Newest first, at most `limit`. */
+  changes: {
+    id: string;
+    kind: "created" | "state" | "assignee";
+    /** ISO 8601. */
+    at: string;
+    actor?: BacklogPerson;
+    /** States, or people by display name. Absent means none. */
+    from?: string;
+    to?: string;
+    /** The `revision` your `writeSettle` returned for the write that made it. */
+    revision?: string;
+  }[];
+}
 export type PluginFieldValue = string | number | boolean;
 export type PluginFieldValues = Record<string, PluginFieldValue>;
 export type PluginSummaryValues = Record<string, string | number | boolean>;
@@ -568,6 +610,8 @@ export interface BacklogSettleWriteResult {
   stateCategory?: string;
   stateDone?: boolean;
   priority?: BacklogPriorityLevel;
+  /** Your tool's id for the change, also sent on its activity changes. */
+  revision?: string;
 }
 
 export type BacklogReaction =

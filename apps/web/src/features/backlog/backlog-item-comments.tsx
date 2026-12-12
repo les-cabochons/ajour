@@ -34,6 +34,7 @@ import { showErrorToast, showUndoToast } from "@/components/ui/toast";
 import { Value } from "@/components/ui/value";
 import {
   commentSourceOf,
+  formatCommentTime,
   firstNewCommentIndex,
   isEditedComment,
   isOwnComment,
@@ -161,23 +162,6 @@ type Thread =
       loadingEarlier: boolean;
       earlierError?: string;
     };
-
-/** "10:42" today, "Oct 13" this year, else with the year. */
-export function formatCommentTime(iso: string, now = new Date()) {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  if (date.toDateString() === now.toDateString()) {
-    return date.toLocaleTimeString(undefined, {
-      hour: "numeric",
-      minute: "2-digit",
-    });
-  }
-  return date.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
-  });
-}
 
 /** Where the item's comments come from, kept current as plugins and connections change. */
 export function useCommentSource(

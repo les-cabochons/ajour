@@ -19,6 +19,8 @@ import type {
   DataShapeSheet,
   DescribeItemTypesRequest,
   DescribeItemTypesResult,
+  ItemActivityRequest,
+  ItemActivityResult,
   PluginConnection,
   PluginHttpMethod,
   ProjectSourceSyncRequest,
@@ -263,6 +265,15 @@ export type PluginModule = {
     connection: PluginConnection,
     request: DescribeItemTypesRequest,
   ) => Awaitable<DescribeItemTypesResult>;
+  /**
+   * An item's creation and its state and assignee changes, newest first,
+   * for `connector.activity`. Ajour reads them when the backlog peek opens
+   * and never stores them.
+   */
+  listItemActivity?: (
+    connection: PluginConnection,
+    request: ItemActivityRequest,
+  ) => Awaitable<ItemActivityResult>;
   syncProjects?: (
     connection: PluginConnection,
     request: ProjectSourceSyncRequest,
