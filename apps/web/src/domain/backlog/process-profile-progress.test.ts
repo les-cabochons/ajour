@@ -164,6 +164,31 @@ describe("Spec progress", () => {
     ).toMatchObject({ progress: "notStarted", total: 1 });
   });
 
+  it("counts only synced items: one added in Ajour under the spec isn't in the source", () => {
+    const spec = feature("Active");
+    const manual = {
+      _id: "manual-1",
+      title: "Write the release note",
+      status: "active",
+      source: "manual",
+      parentWorkItemId: spec._id,
+      workflowStateId: "doing",
+      createdAt: 0,
+    } as LocalWorkItem;
+    const reading = readProcess({
+      connections,
+      items: [spec, manual, child("Done")],
+      workflowStates: workflow,
+    });
+    expect(reading.levelOf(manual)).toBe("item");
+    expect(reading.specProgressOf(spec)).toMatchObject({
+      progress: "done",
+      done: 1,
+      total: 1,
+    });
+    expect(progressOf(spec, [manual])).toBeUndefined();
+  });
+
   it("reads a state the profile doesn't name by its workflow state: done, first open state, or a later one", () => {
     expect(
       progressOf(feature("New"), [

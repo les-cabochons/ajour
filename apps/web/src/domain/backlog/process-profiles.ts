@@ -388,12 +388,17 @@ export function readProcess(input: {
       : "notStarted";
   }
   let itemsBySpec: Map<LocalWorkItem, LocalWorkItem[]> | undefined;
-  /** Each spec's backlog items, those gone from the sync left out. */
+  /**
+   * Each spec's synced backlog items, those gone from the sync left out.
+   * Spec progress compares with the spec's state in the source, so an item
+   * added in Ajour under the spec, which the source doesn't have, never
+   * counts.
+   */
   function specItems(spec: LocalWorkItem) {
     if (!itemsBySpec) {
       itemsBySpec = new Map();
       for (const item of items) {
-        if (item.archivedByMissingSync) continue;
+        if (item.source === "manual" || item.archivedByMissingSync) continue;
         const place = placeOf(item);
         if (!place || place.depth === 0) continue;
         if (levelAtDepth(place.spec.profile, item, place.depth) !== "item") {
