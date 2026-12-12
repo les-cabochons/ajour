@@ -6,6 +6,8 @@ import {
   type LocalProjectSource,
   type LocalProjectTask,
   type LocalProjectTaskDraft,
+  type LocalTimeSyncTarget,
+  type LocalTimeSyncTargets,
   type PinnedTaskSlot,
 } from "@/domain/local-state";
 import {
@@ -124,6 +126,7 @@ export function normalizeProject(
     icon: normalizeProjectIcon(project.icon),
     pluginProperties: normalizePluginProperties(project.pluginProperties),
     localOnly: normalizeLocalOnly(project.localOnly),
+    timeSyncTargets: normalizeTimeSyncTargets(project.timeSyncTargets),
     timeRounding:
       project.timeRounding === undefined
         ? undefined
@@ -740,6 +743,150 @@ export function setProjectTaskPinnedSlot(
       }),
     };
   });
+}
+
+/** A time sync connection, as a project's targets key it. */
+export interface TimeSyncTargetConnection {
+  pluginId: string;
+  connectionId: string;
+}
+
+/**
+ * The project's time sync target for the connection: where its time goes,
+ * or undefined for Don't send (#1099).
+ */
+export function getTimeSyncTarget(
+  project: Pick<LocalProject, "timeSyncTargets">,
+  connection: TimeSyncTargetConnection,
+): LocalTimeSyncTarget | undefined {
+  const byConnection = ownValue(project.timeSyncTargets, connection.pluginId);
+  return ownValue(byConnection, connection.connectionId);
+}
+
+function ownValue<T>(record: Record<string, T> | undefined, key: string) {
+  return record && Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+/**
+ * The targets with the connection's set to `target`, or dropped for
+ * undefined. Undefined when none is left.
+ */
+function withTimeSyncTarget(
+  targets: LocalTimeSyncTargets | undefined,
+  connection: TimeSyncTargetConnection,
+  target: LocalTimeSyncTarget | undefined,
+): LocalTimeSyncTargets | undefined {
+  const { [connection.pluginId]: byConnection = {}, ...otherPlugins } =
+    targets ?? {};
+  const { [connection.connectionId]: _previous, ...otherConnections } =
+    byConnection;
+  const nextByConnection = target
+    ? { ...otherConnections, [connection.connectionId]: { ...target } }
+    : otherConnections;
+  const next = Object.keys(nextByConnection).length
+    ? { ...otherPlugins, [connection.pluginId]: nextByConnection }
+    : otherPlugins;
+  return Object.keys(next).length ? next : undefined;
+}
+
+/**
+ * Sets where the project's time goes for a time sync connection, or Don't
+ * send with undefined (#1099). A project the connection manages has no
+ * target: its own time goes as itself. Returns the projects unchanged when
+ * nothing changes.
+ */
+export function setProjectTimeSyncTarget(
+  projects: LocalProject[],
+  projectId: string,
+  connection: TimeSyncTargetConnection,
+  target: LocalTimeSyncTarget | undefined,
+): LocalProject[] {
+  const project = projects.find((candidate) => candidate._id === projectId);
+  if (!project) return projects;
+  if (
+    target &&
+    project.source?.pluginId === connection.pluginId &&
+    project.source.connectionId === connection.connectionId
+  ) {
+    return projects;
+  }
+  const current = getTimeSyncTarget(project, connection);
+  if (
+    current?.projectRemoteId === target?.projectRemoteId &&
+    current?.taskRemoteId === target?.taskRemoteId
+  ) {
+    return projects;
+  }
+  const timeSyncTargets = withTimeSyncTarget(
+    project.timeSyncTargets,
+    connection,
+    target,
+  );
+  return projects.map((candidate) => {
+    if (candidate !== project) return candidate;
+    const { timeSyncTargets: _previous, ...rest } = candidate;
+    return timeSyncTargets ? { ...rest, timeSyncTargets } : rest;
+  });
+}
+
+/**
+ * Drops every project's target for a connection, such as one just removed,
+ * whose projects are no longer managed so its targets never resolve again.
+ */
+export function dropTimeSyncTargets(
+  projects: LocalProject[],
+  connection: TimeSyncTargetConnection,
+): LocalProject[] {
+  let changed = false;
+  const next = projects.map((project) => {
+    if (!getTimeSyncTarget(project, connection)) return project;
+    changed = true;
+    const timeSyncTargets = withTimeSyncTarget(
+      project.timeSyncTargets,
+      connection,
+      undefined,
+    );
+    const { timeSyncTargets: _previous, ...rest } = project;
+    return timeSyncTargets ? { ...rest, timeSyncTargets } : rest;
+  });
+  return changed ? next : projects;
+}
+
+/** Stored targets, keeping only well-formed ones. Undefined when none. */
+export function normalizeTimeSyncTargets(
+  value: unknown,
+): LocalTimeSyncTargets | undefined {
+  if (!isPlainRecord(value)) return undefined;
+  let targets: LocalTimeSyncTargets | undefined;
+  for (const [pluginId, byConnection] of Object.entries(value)) {
+    if (!pluginId || !isPlainRecord(byConnection)) continue;
+    for (const [connectionId, target] of Object.entries(byConnection)) {
+      if (
+        connectionId &&
+        isPlainRecord(target) &&
+        isNonEmptyString(target.projectRemoteId) &&
+        isNonEmptyString(target.taskRemoteId)
+      ) {
+        targets = withTimeSyncTarget(
+          targets,
+          { pluginId, connectionId },
+          {
+            projectRemoteId: target.projectRemoteId,
+            taskRemoteId: target.taskRemoteId,
+          },
+        );
+      }
+    }
+  }
+  return targets;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "";
 }
 
 /**

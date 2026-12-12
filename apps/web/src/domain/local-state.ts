@@ -47,6 +47,13 @@ export interface LocalProject {
    * See domain/time/time-rounding.ts.
    */
   timeRounding?: TimeRoundingRule;
+  /**
+   * Where the project's time goes for each time sync connection that
+   * doesn't manage it, keyed by plugin ID then connection ID. No target
+   * means Don't send. Personal, like `localOnly`: team sync and source sync
+   * never send or change it. See time-sync.ts and ADR 0037.
+   */
+  timeSyncTargets?: LocalTimeSyncTargets;
   color: string;
   icon: LocalProjectIcon;
   status: "active" | "archived";
@@ -73,6 +80,22 @@ export interface LocalProject {
   /** A project source sync archived it because the source marked it complete. */
   archivedBySource?: true;
 }
+
+/**
+ * A time sync target: a project the connection manages and one of its
+ * tasks, both by their remote ids, so it survives a source sync of either
+ * project.
+ */
+export interface LocalTimeSyncTarget {
+  projectRemoteId: string;
+  taskRemoteId: string;
+}
+
+/** Time sync targets keyed by plugin ID, then connection ID. */
+export type LocalTimeSyncTargets = Record<
+  string,
+  Record<string, LocalTimeSyncTarget>
+>;
 
 /** A managed project's link to its project source. */
 export interface LocalProjectSourceLink {

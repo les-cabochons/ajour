@@ -1548,6 +1548,48 @@ describe("localStore workflow state sync", () => {
     expect(reloadedStore.snapshot().projects[0]!.timeRounding).toEqual(rule);
   });
 
+  it("sets a project's time sync target with Undo, and keeps it through a reload (#1099)", async () => {
+    window.localStorage.setItem(
+      "ajour.local-state.v2",
+      JSON.stringify({
+        projects: [
+          {
+            _id: "home",
+            name: "Home lab",
+            color: "#1f7667",
+            icon: { kind: "preset", name: "dot" },
+            status: "active",
+            tasks: [],
+          },
+        ],
+      }),
+    );
+    const { localStore } = await import("./local-store");
+    const connection = { pluginId: "chronops", connectionId: "c1" };
+    const target = { projectRemoteId: "ACME-SUP", taskRemoteId: "1001" };
+
+    const token = localStore.setProjectTimeSyncTarget(
+      "home",
+      connection,
+      target,
+    );
+    expect(localStore.snapshot().projects[0]!.timeSyncTargets).toEqual({
+      chronops: { c1: target },
+    });
+    expect(
+      localStore.setProjectTimeSyncTarget("home", connection, target),
+    ).toBeNull();
+    expect(localStore.undo(token!)).toBe("restored");
+    expect(localStore.snapshot().projects[0]!.timeSyncTargets).toBeUndefined();
+
+    localStore.setProjectTimeSyncTarget("home", connection, target);
+    vi.resetModules();
+    const { localStore: reloadedStore } = await import("./local-store");
+    expect(reloadedStore.snapshot().projects[0]!.timeSyncTargets).toEqual({
+      chronops: { c1: target },
+    });
+  });
+
   it("preserves the hide non-working days preference after reloading storage", async () => {
     const { localStore } = await import("./local-store");
     localStore.setUserPreferences({ hideNonWorkingDays: true });

@@ -13,6 +13,7 @@ import {
 import type {
   LocalAppState,
   LocalProject,
+  LocalProjectSourceLink,
   LocalProjectTask,
   LocalSyncedCopy,
   LocalTimer,
@@ -25,7 +26,10 @@ import type {
 import { getCommitTarget } from "@/domain/projects/commit-target";
 import { recordsEqual } from "@/domain/records-equal";
 import type { PropertyPlugins } from "@/domain/projects/plugin-properties";
-import { createProjectTask } from "@/domain/projects/project-transitions";
+import {
+  createProjectTask,
+  getTimeSyncTarget,
+} from "@/domain/projects/project-transitions";
 import {
   formatTaskImportName,
   normalizeTaskImportName,
@@ -301,7 +305,9 @@ function createValuesReader(
   );
 
   /** Whether the project is managed by this connection's project source. */
-  const isManagedHere = (project: LocalProject) =>
+  const isManagedHere = (
+    project: LocalProject,
+  ): project is LocalProject & { source: LocalProjectSourceLink } =>
     project.source?.pluginId === connection.pluginId &&
     project.source.connectionId === connection.connectionId;
 
@@ -322,21 +328,57 @@ function createValuesReader(
       .slice(0, TASK_NAME_MAX_LENGTH);
 
   /**
+   * The project and task this connection manages that an entry on `project`
+   * · `task` goes as, or undefined when it goes nowhere: itself on a project
+   * the connection manages, else the project's time sync target for this
+   * connection (#1099). A target whose project or task is gone, or whose
+   * task is Local only or Not known yet, sends nothing.
+   */
+  const sentAs = (
+    project: LocalProject,
+    task: LocalProjectTask,
+  ):
+    | {
+        project: LocalProject & { source: LocalProjectSourceLink };
+        task: LocalProjectTask;
+      }
+    | undefined => {
+    if (isManagedHere(project)) return { project, task };
+    const target = getTimeSyncTarget(project, connection);
+    if (!target) return undefined;
+    const targetProject = projectList
+      .filter(isManagedHere)
+      .find(
+        (candidate) => candidate.source.remoteId === target.projectRemoteId,
+      );
+    const targetTask = targetProject?.tasks.find(
+      (candidate) => candidate.source?.remoteId === target.taskRemoteId,
+    );
+    if (!targetProject || !targetTask) return undefined;
+    if (getCommitTarget(targetProject, targetTask) !== "sent") return undefined;
+    return { project: targetProject, task: targetTask };
+  };
+
+  /**
    * What the entry sends, or undefined when it doesn't take part: its
-   * project is managed by this connection, neither the project nor the task
-   * is Local only, its day is from the start week and not after today, and
-   * a saved entry lasts at least 30 seconds. A running entry takes part
-   * from its Start, so the other system shows it in the next round (#840).
+   * project is managed by this connection, or has a time sync target for it
+   * that can be sent (#1099), neither the project nor the task is Local
+   * only, its day is from the start week and not after today, and a saved
+   * entry lasts at least 30 seconds. A running entry takes part from its
+   * Start, so the other system shows it in the next round (#840). An entry
+   * on a project with a target goes as an entry on the target task would.
    * The note never leaves Ajour.
    */
   const valuesOf = (entry: SyncSource): TimeSyncEntryValues | undefined => {
-    const project = entry.projectId ? projects.get(entry.projectId) : undefined;
-    if (!project?.source || !isManagedHere(project)) return undefined;
-    const task = entry.taskId
-      ? project.tasks.find((candidate) => candidate._id === entry.taskId)
+    const own = entry.projectId ? projects.get(entry.projectId) : undefined;
+    const ownTask = entry.taskId
+      ? own?.tasks.find((candidate) => candidate._id === entry.taskId)
       : undefined;
-    if (!task) return undefined;
-    if (getCommitTarget(project, task) === "local") return undefined;
+    if (!own || !ownTask) return undefined;
+    if (getCommitTarget(own, ownTask) === "local") return undefined;
+    const sent = sentAs(own, ownTask);
+    if (!sent) return undefined;
+    const { project, task } = sent;
     if (entry.localDate < record.startWeek || entry.localDate > context.today) {
       return undefined;
     }
@@ -428,7 +470,8 @@ function createReader(
     if (values) {
       // An entry taken from there, whose copy went with Time entries off,
       // still names its remote entry, so Ajour's values go to it. It takes
-      // part, so its project is this connection's. The id is this
+      // part, so its project is this connection's or has a target for it
+      // (#1099). The id is this
       // connection's too, unless the entry moved here from a project
       // another time sync manages. That id then names nothing here when
       // ids are unique, such as UUIDs, and the plugin handles it as it
@@ -1258,17 +1301,23 @@ function takeListing(
     }
   }
 
-  // Remote ids are this connection's: another system may use the same.
-  const managedHere = new Set(
+  // Remote ids are this connection's: another system may use the same. An
+  // entry on a project with a target for this connection went there as
+  // one of its projects' entries would (#1099).
+  const sendsHere = new Set(
     current.projects
-      .filter((project) => values.isManagedHere(project))
+      .filter(
+        (project) =>
+          values.isManagedHere(project) ||
+          getTimeSyncTarget(project, connection) !== undefined,
+      )
       .map((project) => project._id),
   );
   const known = new Set([
     ...Object.values(copies).map((copy) => copy.remoteId),
     // Taken before, by a time sync since turned off and on.
     ...[...current.timesheetEntries, ...current.timers].flatMap((item) =>
-      item.timeSyncRemoteId && item.projectId && managedHere.has(item.projectId)
+      item.timeSyncRemoteId && item.projectId && sendsHere.has(item.projectId)
         ? [item.timeSyncRemoteId]
         : [],
     ),

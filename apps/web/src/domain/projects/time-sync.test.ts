@@ -3252,3 +3252,317 @@ describe("reading stored time syncs back", () => {
     ).toEqual(stored.c1);
   });
 });
+
+/*
+ * Time sync targets (#1099): a project the connection doesn't manage sends
+ * its time as a project and task the connection manages.
+ */
+
+/** Home lab, a local project whose time goes to Acme - Support's login task. */
+function targetedProject(overrides: Partial<LocalProject> = {}): LocalProject {
+  return {
+    _id: "home",
+    name: "Home lab",
+    color: "#654321",
+    icon: { kind: "preset", name: "dot" },
+    status: "active",
+    tasks: [
+      { _id: "tinkering", name: "Tinkering", status: "active", createdAt: 1 },
+      {
+        _id: "diary",
+        name: "Diary",
+        status: "active",
+        createdAt: 1,
+        commitAs: "local",
+      },
+    ],
+    timeSyncTargets: targetTo("ACME-SUP", "1001"),
+    ...overrides,
+  };
+}
+
+/** A project's targets: this connection's time goes to the project and task. */
+function targetTo(projectRemoteId: string, taskRemoteId: string) {
+  return {
+    [CONNECTION.pluginId]: {
+      [CONNECTION.connectionId]: { projectRemoteId, taskRemoteId },
+    },
+  };
+}
+
+/** An entry on Home lab · Tinkering. */
+function targetedEntry(
+  id: string,
+  overrides: Partial<LocalTimesheetEntry> = {},
+): LocalTimesheetEntry {
+  return entry(id, { projectId: "home", taskId: "tinkering", ...overrides });
+}
+
+describe("a project's time sync target", () => {
+  it("sends an entry on a local project with a target as an entry on the target task would go", () => {
+    const round = plan(
+      stateWith([targetedEntry("e1")], [managedProject(), targetedProject()]),
+    );
+
+    expect(round.request.changes).toEqual([
+      {
+        kind: "upsert",
+        syncKey: "e1",
+        values: {
+          localDate: TODAY,
+          minutes: 90,
+          running: false,
+          projectRemoteId: "ACME-SUP",
+          taskName: "Ticket #101 - Login",
+          taskRemoteId: "1001",
+        },
+      },
+    ]);
+    expect(JSON.stringify(round.request)).not.toContain("redirect");
+  });
+
+  it("sends an entry on a project another connection manages, by its target for this one", () => {
+    const jira = targetedProject({
+      source: {
+        pluginId: "jira",
+        connectionId: "j1",
+        remoteId: "HOME",
+        syncedAt: 1,
+      },
+    });
+    const round = plan(
+      stateWith([targetedEntry("e1")], [managedProject(), jira]),
+    );
+
+    expect(round.request.changes).toEqual([
+      expect.objectContaining({
+        syncKey: "e1",
+        values: expect.objectContaining({
+          projectRemoteId: "ACME-SUP",
+          taskRemoteId: "1001",
+        }),
+      }),
+    ]);
+  });
+
+  it("sends nothing for Don't send, a Local only project or task, or a target task that is gone, Local only or Not known yet", () => {
+    const acme = managedProject();
+    acme.tasks.push(
+      {
+        _id: "secret",
+        name: "Secret task",
+        status: "active",
+        createdAt: 1,
+        commitAs: "local",
+        source: { remoteId: "1002", assigned: true },
+      },
+      {
+        _id: "unsure",
+        name: "Unsure task",
+        status: "active",
+        createdAt: 1,
+        commitAs: "waiting",
+        source: { remoteId: "1003", assigned: true },
+      },
+    );
+    const projects = [
+      acme,
+      targetedProject({ _id: "dont-send", timeSyncTargets: undefined }),
+      targetedProject({ _id: "local-only", localOnly: true }),
+      targetedProject({
+        _id: "gone-task",
+        timeSyncTargets: targetTo("ACME-SUP", "9999"),
+      }),
+      targetedProject({
+        _id: "gone-project",
+        timeSyncTargets: targetTo("GONE", "1001"),
+      }),
+      targetedProject({
+        _id: "local-target",
+        timeSyncTargets: targetTo("ACME-SUP", "1002"),
+      }),
+      targetedProject({
+        _id: "waiting-target",
+        timeSyncTargets: targetTo("ACME-SUP", "1003"),
+      }),
+      targetedProject({
+        _id: "other-connection",
+        timeSyncTargets: {
+          [CONNECTION.pluginId]: {
+            "another-connection": {
+              projectRemoteId: "ACME-SUP",
+              taskRemoteId: "1001",
+            },
+          },
+        },
+      }),
+      targetedProject(),
+    ];
+    const round = plan(
+      stateWith(
+        [
+          ...projects
+            .filter((project) => project._id !== "acme")
+            .map((project) =>
+              targetedEntry(`on-${project._id}`, { projectId: project._id }),
+            ),
+          targetedEntry("on-a-local-only-task", { taskId: "diary" }),
+        ],
+        projects,
+      ),
+    );
+
+    expect(round.request.changes.map((change) => change.syncKey)).toEqual([
+      "on-home",
+    ]);
+  });
+
+  it("deletes an entry already sent there once its project sends nothing", () => {
+    const synced = runRound(
+      stateWith([targetedEntry("e1")], [managedProject(), targetedProject()]),
+    ).state;
+    const dontSend = {
+      ...synced,
+      projects: [
+        managedProject(),
+        targetedProject({ timeSyncTargets: undefined }),
+      ],
+    };
+
+    expect(plan(dontSend).request.changes).toEqual([
+      expect.objectContaining({
+        kind: "delete",
+        syncKey: "e1",
+        remoteId: "remote-1",
+      }),
+    ]);
+  });
+
+  it("sends the entries to the new target when the target changes", () => {
+    const acme = managedProject();
+    acme.tasks.push({
+      _id: "review",
+      name: "Code review",
+      status: "active",
+      createdAt: 1,
+      source: { remoteId: "1004", assigned: true },
+    });
+    const synced = runRound(
+      stateWith([targetedEntry("e1")], [acme, targetedProject()]),
+    ).state;
+    const moved = {
+      ...synced,
+      projects: [
+        acme,
+        targetedProject({ timeSyncTargets: targetTo("ACME-SUP", "1004") }),
+      ],
+    };
+
+    expect(plan(moved).request.changes).toEqual([
+      expect.objectContaining({
+        kind: "upsert",
+        syncKey: "e1",
+        remoteId: "remote-1",
+        values: expect.objectContaining({
+          projectRemoteId: "ACME-SUP",
+          taskName: "Code review",
+          taskRemoteId: "1004",
+        }),
+      }),
+    ]);
+  });
+
+  it("sends the running entry on a project with a target, running", () => {
+    const state = {
+      ...stateWith([], [managedProject(), targetedProject()]),
+      timers: [
+        {
+          _id: "timer",
+          localDate: TODAY,
+          projectId: "home",
+          taskId: "tinkering",
+          startedAt: 150,
+          accumulatedDurationMs: 0,
+        } satisfies LocalTimer,
+      ],
+    };
+
+    expect(plan(state).request.changes).toEqual([
+      expect.objectContaining({
+        values: expect.objectContaining({
+          running: true,
+          projectRemoteId: "ACME-SUP",
+          taskRemoteId: "1001",
+        }),
+      }),
+    ]);
+  });
+
+  /** e1 on Home lab, synced as remote-1 on Acme - Support's login task. */
+  function syncedTargeted() {
+    return runRound(
+      stateWith([targetedEntry("e1")], [managedProject(), targetedProject()]),
+    ).state;
+  }
+
+  it("keeps the entry on its own project and task after a round, and takes the hours and day edited there onto it", () => {
+    const synced = syncedTargeted();
+    expect(entriesOf(synced)).toEqual([
+      expect.objectContaining({ projectId: "home", taskId: "tinkering" }),
+    ]);
+    expect(plan(synced).request.changes).toEqual([]);
+
+    const { state, result } = runRound(
+      synced,
+      listing(remoteE1({ minutes: 60, localDate: "2026-11-11" })),
+    );
+
+    expect(entriesOf(state)).toEqual([
+      expect.objectContaining({
+        projectId: "home",
+        taskId: "tinkering",
+        localDate: "2026-11-11",
+        durationMs: HOUR,
+      }),
+    ]);
+    expect(result).toMatchObject({ received: 1, held: 0 });
+    expect(plan(state).request.changes).toEqual([]);
+  });
+
+  it("moves the entry to where an entry logged there would land when it moved to another task there", () => {
+    const { state } = runRound(
+      syncedTargeted(),
+      listing(
+        remoteE1({ taskName: "Ad hoc support", taskRemoteId: undefined }),
+      ),
+    );
+
+    expect(entriesOf(state)).toEqual([
+      expect.objectContaining({ projectId: "acme", taskId: "ad-hoc" }),
+    ]);
+    expect(plan(state).request.changes).toEqual([]);
+  });
+
+  it("never takes a listed entry on a project with a target again as new, after Time entries off and on", () => {
+    const logged = remoteEntry("logged", { minutes: 90, taskRemoteId: "1001" });
+    const again = stateWith(
+      [targetedEntry("e1", { timeSyncRemoteId: "logged" })],
+      [managedProject(), targetedProject()],
+    );
+    expect(plan(again).request.changes).toEqual([
+      expect.objectContaining({ kind: "upsert", remoteId: "logged" }),
+    ]);
+
+    // A send that fails still never takes the same entry as a new one.
+    const failed = runRound(again, (round) => ({
+      results: round.request.changes.map((change) => ({
+        syncKey: change.syncKey,
+        status: "failed" as const,
+        message: "The planner timed out.",
+      })),
+      entries: [logged],
+    })).state;
+
+    expect(entriesOf(failed)).toEqual(entriesOf(again));
+  });
+});

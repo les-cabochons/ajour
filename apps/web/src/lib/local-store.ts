@@ -300,10 +300,12 @@ import {
   setProjectFavorite as applySetProjectFavorite,
   setProjectTaskFavorite as applySetProjectTaskFavorite,
   setProjectTaskPinnedSlot as applySetProjectTaskPinnedSlot,
+  setProjectTimeSyncTarget as applySetProjectTimeSyncTarget,
   updateProject as applyUpdateProject,
   updateProjectTask as applyUpdateProjectTask,
   type CreateOrRestoreTaskGiven,
   type ProjectTaskPatch,
+  type TimeSyncTargetConnection,
 } from "@/domain/projects/project-transitions";
 import {
   mergeTask as applyMergeTask,
@@ -372,6 +374,7 @@ import type {
   LocalTeam,
   LocalTimerDraft,
   LocalTimesheetEntry,
+  LocalTimeSyncTarget,
   LocalWorkItem,
   LocalWorkItemDraft,
   LocalWorkItemEstimateFieldConflict,
@@ -2522,6 +2525,26 @@ const store = {
     }));
   },
   /**
+   * Sets where a project's time goes for a time sync connection, or Don't
+   * send with undefined (#1099). Returns an undo token, or null when
+   * nothing changed.
+   */
+  setProjectTimeSyncTarget(
+    projectId: string,
+    connection: TimeSyncTargetConnection,
+    target: LocalTimeSyncTarget | undefined,
+  ) {
+    return updateStateWithUndo((state) => {
+      const projects = applySetProjectTimeSyncTarget(
+        state.projects,
+        projectId,
+        connection,
+        target,
+      );
+      return projects === state.projects ? state : { ...state, projects };
+    });
+  },
+  /**
    * Gives a project its own rounding, or back the user's with undefined,
    * and re-rounds its entries of the weeks not submitted. Returns an undo
    * token, or null when nothing changed.
@@ -4351,6 +4374,17 @@ export const STORE_COMMANDS = {
         id: ([projectId]) => projectId,
         changed_fields: ([, patch]) => Object.keys(patch),
       },
+    },
+  },
+  setProjectTimeSyncTarget: {
+    name: "project.update",
+    fields: {
+      project: {
+        id: ([projectId]) => projectId,
+        changed_fields: () => ["timeSyncTargets"],
+      },
+      plugin: { id: ([, connection]) => connection.pluginId },
+      connection: { id: ([, connection]) => connection.connectionId },
     },
   },
   setProjectTimeRounding: {
