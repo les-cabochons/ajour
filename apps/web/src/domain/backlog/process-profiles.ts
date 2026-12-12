@@ -444,8 +444,19 @@ function canonicalJson(value: unknown): string {
   );
 }
 
+/**
+ * A profile with the manifest's defaults filled in, as a stored copy reads
+ * after a restart, so a default alone never counts as a change.
+ */
+function withDefaults(profile: ProcessProfile): ProcessProfile {
+  const parsed = processProfileSchema.safeParse(profile);
+  return parsed.success ? parsed.data : profile;
+}
+
 function sameProfile(left: ProcessProfile, right: ProcessProfile) {
-  return canonicalJson(left) === canonicalJson(right);
+  return (
+    canonicalJson(withDefaults(left)) === canonicalJson(withDefaults(right))
+  );
 }
 
 /** Where a copy stands against the plugin's profile it came from. */
@@ -552,8 +563,8 @@ export function compareProfiles(
   before: ProcessProfile,
   after: ProcessProfile,
 ): ProcessCompareLine[] {
-  const left = compareText(before);
-  const right = compareText(after);
+  const left = compareText(withDefaults(before));
+  const right = compareText(withDefaults(after));
   const key = (line: string) => line.replace(/,$/, "");
   // common[i][j]: the longest common run of left[i..] and right[j..].
   const common = Array.from({ length: left.length + 1 }, () =>
@@ -591,6 +602,42 @@ export function compareProfiles(
     }
   }
   return lines;
+}
+
+/** A comparison line, or a run of unchanged lines folded away. */
+export type ProcessCompareRow =
+  ProcessCompareLine | { kind: "folded"; count: number };
+
+/**
+ * A comparison with only `context` unchanged lines kept on each side of a
+ * change, so a change deep in a long profile shows at once.
+ */
+export function foldUnchanged(
+  lines: readonly ProcessCompareLine[],
+  context = 3,
+): ProcessCompareRow[] {
+  const near = lines.map(() => false);
+  lines.forEach((line, index) => {
+    if (line.kind === "same") return;
+    for (
+      let at = Math.max(0, index - context);
+      at <= Math.min(lines.length - 1, index + context);
+      at += 1
+    ) {
+      near[at] = true;
+    }
+  });
+  const rows: ProcessCompareRow[] = [];
+  lines.forEach((line, index) => {
+    if (near[index]) {
+      rows.push(line);
+      return;
+    }
+    const last = rows.at(-1);
+    if (last?.kind === "folded") last.count += 1;
+    else rows.push({ kind: "folded", count: 1 });
+  });
+  return rows;
 }
 
 function readIds(value: unknown): string[] | undefined {

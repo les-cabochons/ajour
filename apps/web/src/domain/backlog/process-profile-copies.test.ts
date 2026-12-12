@@ -5,6 +5,7 @@ import {
   copyStatus,
   deleteCopy,
   editCopy,
+  foldUnchanged,
   compareProfiles,
   keepCopy,
   listedProfiles,
@@ -170,6 +171,32 @@ describe("when the plugin changes a profile the user copied", () => {
       kind: "unchanged",
       plugin: wayfinder,
     });
+  });
+
+  it("says nothing changed after a restart fills in the manifest's defaults", () => {
+    const bare = {
+      id: "wayfinder",
+      name: "Wayfinder",
+      spec: { labels: ["wayfinder:map"] },
+      withChanges: {
+        agent: { addLabels: ["ready-for-agent"] },
+        you: { addLabels: ["ready-for-human"] },
+        nobody: {},
+      },
+    } as ProcessProfile;
+    const { settings, copyId } = copyProfile(
+      { profileIds: ["wayfinder"] },
+      [bare],
+      "wayfinder",
+    );
+    const restored = normalizeProcessSettings(
+      JSON.parse(JSON.stringify({ c: settings })),
+    )!.c!;
+    expect(restored.copies![0]!.base).toMatchObject({
+      with: [],
+      withChanges: { nobody: { assignee: "unchanged" } },
+    });
+    expect(copyStatus(restored, copyId, [bare]).kind).toBe("unchanged");
   });
 
   it("says the plugin's version changed, and the copy keeps reading", () => {
@@ -354,5 +381,26 @@ describe("the profiles the Process section lists", () => {
       "copy:wayfinder-2",
       "copy:matt-pocock-skills",
     ]);
+  });
+});
+
+describe("folding a comparison", () => {
+  it("keeps three lines around each change and counts the rest", () => {
+    const same = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        kind: "same" as const,
+        text: `line ${i}`,
+      }));
+    const lines = [
+      ...same(10),
+      { kind: "added" as const, text: "new" },
+      ...same(5),
+    ];
+    expect(foldUnchanged(lines)).toEqual([
+      { kind: "folded", count: 7 },
+      ...lines.slice(7, 14),
+      { kind: "folded", count: 2 },
+    ]);
+    expect(foldUnchanged(same(4))).toEqual([{ kind: "folded", count: 4 }]);
   });
 });

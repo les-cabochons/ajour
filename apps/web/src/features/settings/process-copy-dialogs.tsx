@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
   compareProfiles,
+  foldUnchanged,
   profileRulesText,
   type ProcessCopyEdit,
 } from "@/domain/backlog/process-profiles";
@@ -144,7 +145,8 @@ const TONE = {
 
 /**
  * Compare: what the plugin changed in a profile since the user copied it,
- * line by line, with Keep my copy and Reset.
+ * line by line with three unchanged lines around each change, with Keep my
+ * copy and Reset.
  */
 export function ProcessCopyCompare({
   change,
@@ -158,7 +160,9 @@ export function ProcessCopyCompare({
   onReset: () => void;
   onClose: () => void;
 }) {
-  const lines = change ? compareProfiles(change.was, change.plugin) : [];
+  const rows = change
+    ? foldUnchanged(compareProfiles(change.was, change.plugin))
+    : [];
   return (
     <Dialog
       open={change !== undefined}
@@ -176,11 +180,17 @@ export function ProcessCopyCompare({
           aria-label="The plugin's changes"
           className="max-h-[50vh] overflow-auto rounded-md bg-muted p-3 font-mono text-xs break-words whitespace-pre-wrap"
         >
-          {lines.map((line, index) => (
-            <div key={index} className={TONE[line.kind]}>
-              {`${SIGN[line.kind]}${line.text}`}
-            </div>
-          ))}
+          {rows.map((row, index) =>
+            row.kind === "folded" ? (
+              <div key={index} className="text-muted-foreground">
+                {`  ⋯ ${row.count} unchanged ${row.count === 1 ? "line" : "lines"}`}
+              </div>
+            ) : (
+              <div key={index} className={TONE[row.kind]}>
+                {`${SIGN[row.kind]}${row.text}`}
+              </div>
+            ),
+          )}
         </pre>
         <DialogFooter>
           <Button variant="outline" onClick={onKeep}>
