@@ -3124,7 +3124,7 @@ describe("an agent's change to a synced description", () => {
     const mine = "---\ntimelog:\n  project: Acme\n  task: Build\n---\nMine";
     const result = await call("edit_work_item", {
       workItemId,
-      title: "Renamed",
+      remainingEstimateHours: 3,
       description: mine,
     });
     expect(result).toMatchObject({
@@ -3133,11 +3133,17 @@ describe("an agent's change to a synced description", () => {
     });
     const find = () =>
       localStore.snapshot().workItems.find((item) => item._id === workItemId)!;
-    expect(find()).toMatchObject({ title: "Renamed", description: mine });
+    expect(find()).toMatchObject({
+      remainingEstimateHours: 3,
+      description: mine,
+    });
     expect(find().projectId).toBeDefined();
 
     expect(localStore.undo(offerUndo.mock.calls.at(-1)![0])).toBe("restored");
-    expect(find()).toMatchObject({ title: "Synced", description: mine });
+    expect(find()).toMatchObject({
+      remainingEstimateHours: undefined,
+      description: mine,
+    });
     expect(find().projectId).toBeUndefined();
   });
 
@@ -3239,7 +3245,7 @@ describe("an agent's change to a synced description", () => {
       expect(
         await call("edit_work_item", {
           workItemId,
-          title: "Renamed",
+          remainingEstimateHours: 3,
           description: "Mine",
         }),
       ).toMatchObject({
@@ -3252,7 +3258,10 @@ describe("an agent's change to a synced description", () => {
     const item = localStore
       .snapshot()
       .workItems.find((entry) => entry._id === workItemId);
-    expect(item).toMatchObject({ title: "Synced", description: BASE });
+    expect(item).toMatchObject({
+      remainingEstimateHours: undefined,
+      description: BASE,
+    });
     expect(readBacklogDescription).not.toHaveBeenCalled();
   });
 
@@ -3328,7 +3337,7 @@ describe("an agent's change to a synced description", () => {
     expect(
       await call("edit_work_item", {
         workItemId,
-        title: "Renamed",
+        remainingEstimateHours: 3,
         description: "Goal\n\nMy steps\n\nDone when",
       }),
     ).toMatchObject({
@@ -3339,7 +3348,7 @@ describe("an agent's change to a synced description", () => {
     });
     expect(
       localStore.snapshot().workItems.find((item) => item._id === workItemId),
-    ).toMatchObject({ title: "Synced", description: theirs });
+    ).toMatchObject({ remainingEstimateHours: undefined, description: theirs });
     expect(writeBacklogDescription).not.toHaveBeenCalled();
   });
 

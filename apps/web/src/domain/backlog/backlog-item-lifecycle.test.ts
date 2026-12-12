@@ -738,6 +738,35 @@ describe("renaming a synced item in its source (#1094)", () => {
     });
   });
 
+  it("keeps a waiting title when a settle takes the level back to the source's", () => {
+    const reprioritized = changeBacklogItemPriority(
+      rename(state(), "Agent title"),
+      "a",
+      1,
+      { writesToSource: true, now: 2_000 },
+    );
+    const settled = settleBacklogItem(reprioritized, "a", factories, {
+      priority: 2,
+    });
+
+    expect(find(settled, "a")).toMatchObject({
+      status: "settled",
+      title: "Agent title",
+      pendingSourceWrite: { title: "Agent title" },
+    });
+  });
+
+  it("goes again once an agent renames a write held for its title alone", () => {
+    const held = holdSourceWrite(rename(state(), "First"), "a", 1_500);
+    const again = rename(held, "Second");
+
+    expect(find(again, "a")?.pendingSourceWrite).toMatchObject({
+      title: "Second",
+      previous: { title: "Source title" },
+    });
+    expect(find(again, "a")?.pendingSourceWrite?.heldAt).toBeUndefined();
+  });
+
   it("joins a priority write still waiting, and a patch writes both", () => {
     const patched = patchBacklogItem(
       state(),

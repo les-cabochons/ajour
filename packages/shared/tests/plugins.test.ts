@@ -333,7 +333,7 @@ describe("assignees", () => {
     ).toEqual({ sourceId: "42", assignee: null });
     expect(() =>
       backlogSettleWriteRequestSchema.parse({ sourceId: "42" }),
-    ).toThrow(/state, a priority or an assignee/);
+    ).toThrow(/state, a priority, an assignee or a title/);
   });
 
   it("searches assignees with an optional query and returns at most 20 people", () => {

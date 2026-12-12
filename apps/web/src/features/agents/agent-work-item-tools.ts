@@ -55,12 +55,14 @@ import {
   listBacklogSettleStates,
 } from "@/lib/app-api";
 import {
-  BACKLOG_TITLE_MAX_LENGTH,
   agentAccessAllows,
   connectionAgentAccess,
   connectionAllowsLossyConversion,
-  isCapabilityActive,
 } from "@ajour/shared";
+import {
+  titleFollowsSource,
+  titleWriteLimitOf,
+} from "@/domain/backlog/title-write";
 import {
   descriptionAccess,
   descriptionCapabilityOf,
@@ -277,8 +279,8 @@ async function prepareAgentDescription(
 /**
  * Whether an agent's new title for a synced item can go to its tracker, which
  * it does at once (ADR 0034), or refuses: the plugin must write titles, and
- * the title fit the tracker's limit. A title that stayed in Ajour would be
- * replaced by the source's at the next sync.
+ * the title fit its limit. A title kept in Ajour alone would be replaced by
+ * the source's at the next sync.
  */
 async function assertAgentTitleWrites(item: LocalWorkItem, title: string) {
   let overview = getCachedPluginsOverview();
@@ -290,37 +292,19 @@ async function assertAgentTitleWrites(item: LocalWorkItem, title: string) {
       `Ajour couldn't read its plugin settings: ${error instanceof Error ? error.message : "unknown error"}`,
     );
   }
-  const group = overview?.connectionGroups.find(
-    (candidate) => candidate.plugin.id === item.source,
-  );
-  const connector = group?.plugin.capabilities.connector;
   const tracker = trackerNameOf(item);
-  if (
-    !group ||
-    !isCapabilityActive(group, "connector") ||
-    !connector?.settle ||
-    !connector.title?.write
-  ) {
+  const limit = titleWriteLimitOf(item, overview);
+  if (limit === undefined) {
     throw new AgentToolRefusal(
       `${tracker} doesn't take title changes from Ajour, so this item's title follows ${tracker}. Change it there.`,
     );
   }
-  const limit = Math.min(
-    BACKLOG_TITLE_MAX_LENGTH,
-    connector.title.maxLength ?? BACKLOG_TITLE_MAX_LENGTH,
-  );
   if (title.length > limit) {
     throw new AgentToolRefusal(
       `${tracker} takes titles of at most ${limit} characters. This one has ${title.length}.`,
     );
   }
 }
-
-/** Whether the item is synced, so its title follows its tracker. */
-const isSyncedItem = (item: LocalWorkItem) =>
-  item.source !== "manual" &&
-  Boolean(item.sourceId) &&
-  Boolean(item.sourceConnectionId);
 
 /**
  * Writes the agent's description, saved in Ajour, to the source as the user's
@@ -467,11 +451,12 @@ export async function runWorkItemWriteTool(
       assertAllowed(actionsFor(item), "edit");
       // A synced item's new title goes to its tracker, checked first so a
       // refusal changes nothing.
-      const writesTitle =
-        input.title !== undefined &&
-        input.title !== item.title &&
-        isSyncedItem(item);
-      if (writesTitle) await assertAgentTitleWrites(item, input.title!);
+      const newTitle =
+        input.title !== undefined && input.title !== item.title
+          ? input.title
+          : undefined;
+      const writesTitle = newTitle !== undefined && titleFollowsSource(item);
+      if (writesTitle) await assertAgentTitleWrites(item, newTitle);
 
       const patch: WorkItemPatch = {};
       if (input.title !== undefined) patch.title = input.title;

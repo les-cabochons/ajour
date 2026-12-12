@@ -281,25 +281,26 @@ export function renameBacklogItemInSource(
     if (title === sourceTitle && pending) {
       const { title: _dropped, ...rest } = pending;
       const { title: _previous, ...previous } = rest.previous;
-      const stillWrites =
-        rest.state !== undefined ||
-        rest.priority !== undefined ||
-        rest.assignee !== undefined;
       return {
         ...workItem,
         title,
-        pendingSourceWrite: stillWrites ? { ...rest, previous } : undefined,
+        pendingSourceWrite: writesAnything(rest)
+          ? { ...rest, previous }
+          : undefined,
       };
     }
     return {
       ...workItem,
       title,
       pendingSourceWrite: {
-        ...pending,
         readyAt: undoWindow
           ? now + UNDO_WINDOW_MS
           : Math.max(now, pending?.readyAt ?? now),
+        state: pending?.state,
+        priority: pending?.priority,
+        ...withWrittenAssignee(pending?.assignee),
         title,
+        // A held write stays held while it carries another held value.
         ...keptMarks(pending, { title: true }),
         previous: {
           ...(pending?.previous ?? {
@@ -327,41 +328,34 @@ export function patchBacklogItem(
   patch: WorkItemPatch,
   options: ChangePriorityOptions,
 ): LocalAppState {
-  if (patch.title !== undefined && options.writesTitleToSource) {
-    const { title, ...rest } = patch;
-    const target = state.workItems.find((item) => item._id === workItemId);
-    if (
-      !target ||
-      ("priority" in rest &&
-        getPriorityRefusal(target, normalizePriorityLevel(rest.priority)) !==
-          undefined)
-    ) {
-      return state;
-    }
-    const renamed = renameBacklogItemInSource(
-      state,
-      workItemId,
-      title,
-      options,
-    );
-    return Object.keys(rest).length > 0
-      ? patchBacklogItem(renamed, workItemId, rest, options)
-      : renamed;
-  }
-  if (!("priority" in patch)) return updateWorkItem(state, workItemId, patch);
-  const { priority: input, ...rest } = patch;
-  const priority = normalizePriorityLevel(input);
   const target = state.workItems.find(
     (workItem) => workItem._id === workItemId,
   );
-  if (!target || getPriorityRefusal(target, priority) !== undefined) {
+  if (!target) return state;
+  const priority =
+    "priority" in patch ? normalizePriorityLevel(patch.priority) : undefined;
+  if (
+    "priority" in patch &&
+    getPriorityRefusal(target, priority) !== undefined
+  ) {
     return state;
   }
-  const updated =
-    Object.keys(rest).length > 0
-      ? updateWorkItem(state, workItemId, rest)
+  const { priority: _priority, title, ...fields } = patch;
+  const renamed =
+    title !== undefined && options.writesTitleToSource
+      ? renameBacklogItemInSource(state, workItemId, title, options)
       : state;
-  return changeBacklogItemPriority(updated, workItemId, priority, options);
+  const local =
+    title !== undefined && !options.writesTitleToSource
+      ? { ...fields, title }
+      : fields;
+  const updated =
+    Object.keys(local).length > 0
+      ? updateWorkItem(renamed, workItemId, local)
+      : renamed;
+  return "priority" in patch
+    ? changeBacklogItemPriority(updated, workItemId, priority, options)
+    : updated;
 }
 
 function withPriorityWrite(
@@ -382,10 +376,12 @@ function withPriorityWrite(
       : {}),
   };
   if (
-    writtenPriority === undefined &&
-    pending?.state === undefined &&
-    pending?.assignee === undefined &&
-    pending?.title === undefined
+    !writesAnything({
+      state: pending?.state,
+      priority: writtenPriority,
+      assignee: pending?.assignee,
+      title: pending?.title,
+    })
   ) {
     return { ...shown, pendingSourceWrite: undefined };
   }
@@ -875,6 +871,21 @@ function withWrittenAssignee(
   return assignee === undefined ? {} : { assignee };
 }
 
+/** Whether a write still has a value to send. */
+function writesAnything(
+  write: Pick<
+    LocalPendingSourceWrite,
+    "state" | "priority" | "assignee" | "title"
+  >,
+) {
+  return (
+    write.state !== undefined ||
+    write.priority !== undefined ||
+    write.assignee !== undefined ||
+    write.title !== undefined
+  );
+}
+
 /** A write's title, when it renames the item. */
 function withWrittenTitle(
   title: string | undefined,
@@ -963,9 +974,12 @@ function getSourceWrite(
       : getWrittenPriority(workItem, priority);
   const writtenAssignee = assignee !== undefined ? assignee : pending?.assignee;
   if (
-    writtenState === undefined &&
-    writtenPriority === undefined &&
-    writtenAssignee === undefined
+    !writesAnything({
+      state: writtenState,
+      priority: writtenPriority,
+      assignee: writtenAssignee,
+      title: pending?.title,
+    })
   ) {
     return { state, priority };
   }
@@ -1475,7 +1489,8 @@ export function failSourceWrite(
     ...(sourceWrite.assignee !== undefined
       ? { assignee: sourceWrite.previous.assignee }
       : {}),
-    ...(sourceWrite.title !== undefined && sourceWrite.previous.title
+    ...(sourceWrite.title !== undefined &&
+    sourceWrite.previous.title !== undefined
       ? { title: sourceWrite.previous.title }
       : {}),
   }));
