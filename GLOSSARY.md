@@ -87,7 +87,7 @@ Turning a description or comment from its source tool's format into Markdown in 
 _Avoid_: Downgrade, simplification
 
 **Subitem**:
-A backlog item nested one level under another backlog item.
+An item nested directly under a backlog item, at any depth. A subitem is a backlog item when it is in the user's backlog, and a source item otherwise.
 _Avoid_: Subtask, child item
 
 **Spec**:
@@ -114,6 +114,14 @@ _Avoid_: Methodology, template, process (alone)
 A person in a tracker that the user marks as an agent for one connection, such as a bot user agents sign in as. An item assigned to an agent account is with an agent.
 _Avoid_: Bot, service account, agent identity
 
+**Parent**:
+The item a backlog item is nested directly under: a backlog item or a source item. Ajour shows the direct parent only, never the chain above it.
+_Avoid_: Ancestor, container, epic (that is one item type)
+
+**Source item**:
+An item in a source tool, as the last sync saw it, with its title, type, state, owner, parent and remaining estimate. A source item in the user's backlog opens as its backlog item. Any other source item opens in its source tool, and Ajour never changes it.
+_Avoid_: Context item, external item, linked item
+
 **Workflow**:
 The ordered set of workflow states the user defines for their backlog.
 _Avoid_: Board, process, pipeline
@@ -127,7 +135,7 @@ A workflow state that closes the backlog items moved into it: they become archiv
 _Avoid_: Completed, closed column, final state
 
 **Source state**:
-The state a synced backlog item has in its source tool. Each source state maps to one workflow state.
+The state an item has in its source tool, whether it is a synced backlog item or any other source item. Each source state of a backlog item maps to one workflow state, and a source item in a done source state counts as done.
 _Avoid_: Remote status, source status
 
 **Item type**:
