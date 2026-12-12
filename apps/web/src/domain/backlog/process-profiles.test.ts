@@ -381,4 +381,37 @@ describe("putting an item with agent, you or nobody", () => {
       planWithChange(closing, { ...open, state: "Closed", done: true }, "you"),
     ).toMatchObject({ kind: "write", after: { state: "Open", done: false } });
   });
+
+  it("falls back to the plugin's state category for a state the profile doesn't bucket", () => {
+    const closing: ProcessProfile = {
+      ...profile("closing", "Closing"),
+      with: [
+        { when: { done: true }, with: "nobody" },
+        { when: {}, with: "you" },
+      ],
+      withChanges: {
+        you: { state: "Open", assignee: "unchanged" },
+        agent: { assignee: "unchanged" },
+        nobody: { state: "Closed", assignee: "unchanged" },
+      },
+    };
+    const stateDone = (state: string) =>
+      state === "Closed" ? true : state === "Open" ? false : undefined;
+
+    expect(planWithChange(closing, open, "nobody", stateDone)).toMatchObject({
+      kind: "write",
+      after: { state: "Closed", done: true },
+    });
+    expect(
+      planWithChange(
+        closing,
+        { ...open, state: "Closed", done: true },
+        "you",
+        stateDone,
+      ),
+    ).toMatchObject({ kind: "write", after: { state: "Open", done: false } });
+    expect(planWithChange(closing, open, "nobody")).toMatchObject({
+      kind: "refused",
+    });
+  });
 });

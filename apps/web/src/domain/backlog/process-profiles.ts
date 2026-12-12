@@ -314,10 +314,17 @@ const WITH_WORDS: Record<ProcessWith, string> = {
   nobody: "nobody",
 };
 
+/**
+ * Whether a source state is done or dropped by the plugin's state category,
+ * or undefined when the plugin doesn't say.
+ */
+export type ProcessStateDone = (state: string) => boolean | undefined;
+
 function applyWithChange(
   profile: ProcessProfile,
   item: ProcessWithFacts,
   change: ProcessWithChange,
+  stateDone: ProcessStateDone | undefined,
 ): ProcessWithFacts {
   const kept = item.labels.filter(
     (label) => !change.removeLabels?.includes(label),
@@ -335,9 +342,9 @@ function applyWithChange(
   if (change.state === undefined) return { ...item, labels, assignee };
   const bucket = profile.stateBuckets?.[change.state];
   const done =
-    bucket === undefined
-      ? item.done
-      : bucket === "done" || bucket === "dropped";
+    bucket !== undefined
+      ? bucket === "done" || bucket === "dropped"
+      : (stateDone?.(change.state) ?? item.done);
   return { ...item, labels, assignee, state: change.state, done };
 }
 
@@ -347,13 +354,15 @@ function applyWithChange(
  * profile's rules: when it gives the asked With, the change comes back to
  * write; otherwise the change is refused with a reason, because a profile
  * can decide who has an item by what it is (a Wayfinder research item is
- * an agent's whoever claims it). A state the profile doesn't bucket keeps
- * the item's done-ness.
+ * an agent's whoever claims it). A state the profile doesn't bucket falls
+ * back to the plugin's state category, through `stateDone`; only a state
+ * neither knows keeps the item's done-ness.
  */
 export function planWithChange(
   profile: ProcessProfile,
   item: ProcessWithFacts,
   target: ProcessWithTarget,
+  stateDone?: ProcessStateDone,
 ): ProcessWithPlan {
   const change = profile.withChanges?.[target];
   if (!change) {
@@ -362,7 +371,7 @@ export function planWithChange(
       reason: `${profile.name} doesn't say how to put an item with ${WITH_WORDS[target]}.`,
     };
   }
-  const after = applyWithChange(profile, item, change);
+  const after = applyWithChange(profile, item, change, stateDone);
   const result = withUnderRules(profile, after);
   if (result !== target) {
     return {
