@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PluginsOverview } from "@ajour/shared";
 import {
   appApiErrorStatus,
+  buildImportHierarchy,
   cachePluginsOverview,
   describeBacklogItemTypes,
   getPluginsOverview,
@@ -165,5 +166,40 @@ describe("claiming a bridge call", () => {
     await vi.runAllTimersAsync();
     expect(await claim).toBeInstanceOf(Error);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Sync review's import hierarchy", () => {
+  it("nests a staged subitem only under the parent of its own connection", () => {
+    const candidate = (
+      id: string,
+      connectionId: string,
+      sourceId: string,
+      parentSourceId?: string,
+    ) =>
+      ({
+        id,
+        source: "azure_devops",
+        connectionId,
+        sourceId,
+        parentSourceId,
+        title: id,
+      }) as Parameters<typeof buildImportHierarchy>[0][number];
+
+    const hierarchy = buildImportHierarchy([
+      candidate("parent-a", "ado-a", "7"),
+      candidate("child-a", "ado-a", "8", "7"),
+      candidate("child-b", "ado-b", "8", "7"),
+    ]);
+
+    expect(
+      hierarchy.map(({ item, children }) => [
+        item.id,
+        children.map((child) => child.id),
+      ]),
+    ).toEqual([
+      ["parent-a", ["child-a"]],
+      ["child-b", []],
+    ]);
   });
 });
