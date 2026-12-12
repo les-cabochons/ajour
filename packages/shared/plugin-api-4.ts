@@ -859,23 +859,30 @@ export type PluginRuntime = z.infer<typeof pluginRuntimeSchema>;
  * and the two reads the local API answers itself (#1023, #1024). Never
  * create_scheduled_task or delete_scheduled_task: a plugin's task could plant
  * a lasting prompt that later runs with every tool, or delete the user's.
+ * Nor the agent task tools (#1038): a task never starts another one.
  */
+type DeclarableApiRead = Exclude<
+  keyof typeof apiReadToolInputSchemas,
+  "list_agent_tasks"
+>;
 export const agentTaskMcpToolNames = [
   ...Object.keys(readToolInputSchemas),
   ...Object.keys(writeToolInputSchemas),
-  ...Object.keys(apiReadToolInputSchemas),
+  ...Object.keys(apiReadToolInputSchemas).filter(
+    (name) => name !== "list_agent_tasks",
+  ),
 ] as [string, ...string[]];
 const agentTaskMcpToolSchema = z.enum(
   agentTaskMcpToolNames as [
     (
       | keyof typeof readToolInputSchemas
       | keyof typeof writeToolInputSchemas
-      | keyof typeof apiReadToolInputSchemas
+      | DeclarableApiRead
     ),
     ...(
       | keyof typeof readToolInputSchemas
       | keyof typeof writeToolInputSchemas
-      | keyof typeof apiReadToolInputSchemas
+      | DeclarableApiRead
     )[],
   ],
 );

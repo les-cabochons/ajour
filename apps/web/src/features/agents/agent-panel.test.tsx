@@ -25,6 +25,7 @@ import { ShortcutProvider } from "@/lib/shortcut-handlers";
 import { publishShownEntrySelection } from "@/lib/shown-entry-selection";
 import {
   TIMESHEET_CHATS_STORAGE_KEY,
+  adoptTaskChat,
   resetTimesheetChatsForTests,
 } from "@/lib/timesheet-chats";
 import {
@@ -59,6 +60,7 @@ vi.mock("@/lib/app-api", async (importOriginal) => ({
   stopAgentRun: vi.fn(),
   markAgentsSeen: vi.fn(),
   undoScheduledTaskWrite: vi.fn(),
+  answerToolApproval: vi.fn(),
 }));
 
 vi.mock("@/lib/chat-image-encode", () => ({
@@ -94,7 +96,12 @@ const workday: AgentTaskStatus = {
 };
 
 const RUNNER: AgentRunnerOverview = {
-  settings: { cli: "claude-code", browserMode: "my-chrome", model: "" },
+  settings: {
+    cli: "claude-code",
+    browserMode: "my-chrome",
+    model: "",
+    permission: "full",
+  },
   clis: [
     {
       id: "claude-code",
@@ -267,6 +274,7 @@ it("sends the page's selection and week with a message, and streams the reply wi
         weekOf: WEEK_OF,
         selectedEntryIds: [first, second],
       },
+      permission: "full",
     }),
   );
   expect(valueOf(composer())).toBe("");
@@ -430,6 +438,272 @@ it("shows a scheduled task the chat added as a line whose Undo the local API ans
     ),
   );
   expect(api.undoScheduledTaskWrite).toHaveBeenLastCalledWith("token-2");
+});
+
+/** A run an agent started with start_agent_task, as the window hears of it. */
+const agentStartedRun = (chat: string) => ({
+  id: "run-7",
+  pluginId: "workday",
+  taskId: "enter",
+  weekOf: WEEK_OF,
+  sessionId: "s7",
+  startedAt: 0,
+  chat,
+  turnId: `${ids.turnId}-task`,
+  conversationId: "conv-task",
+});
+
+it("adds a task chat the chat started to Recent without leaving the chat, and its receipt opens it (#1038)", async () => {
+  const panel = await renderPanel();
+  type("Submit this week to Workday");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  await waitFor(() => expect(api.startTimesheetChat).toHaveBeenCalled());
+  send({ type: "started", ...ids });
+
+  act(() =>
+    adoptTaskChat({
+      run: agentStartedRun("task-chat-7"),
+      label: "Enter in Workday",
+    }),
+  );
+  send({
+    type: "action",
+    ...ids,
+    action: {
+      id: "receipt-7",
+      kind: "task_started",
+      text: "Started Enter in Workday · Week of Nov 23",
+      taskChat: {
+        chat: "task-chat-7",
+        label: "Enter in Workday",
+        weekOf: WEEK_OF,
+      },
+    },
+  });
+
+  // The asking chat stays open, with the receipt in its reply.
+  const log = within(panel).getByRole("log", { name: "Messages" });
+  expect(textOf(log)).toContain("Submit this week to Workday");
+  const receipt = within(log)
+    .getByText("Started Enter in Workday · Week of Nov 23")
+    .closest("li")!;
+  // The run streams into its own chat, which the window follows already.
+  send({
+    type: "text",
+    turnId: `${ids.turnId}-task`,
+    conversationId: "conv-task",
+    index: 0,
+    text: "Opening Workday.",
+  });
+  expect(textOf(log)).not.toContain("Opening Workday.");
+
+  fireEvent.click(
+    within(receipt).getByRole("button", { name: "Open Enter in Workday" }),
+  );
+  const opened = await within(panel).findByRole("log", { name: "Messages" });
+  expect(textOf(opened)).toContain("Enter in Workday for the week of Nov 23.");
+  expect(textOf(opened)).toContain("Opening Workday.");
+  expect(textOf(panel)).toContain("Enter in Workday · Week of Nov 23");
+});
+
+it("names the client that started a task chat in its first message, and keeps the open chat (#1038)", async () => {
+  const panel = await renderPanel();
+
+  act(() =>
+    adoptTaskChat({
+      run: agentStartedRun("task-chat-8"),
+      label: "Enter in Workday",
+      startedBy: "Claude Code",
+    }),
+  );
+  // A second word of the same chat changes nothing.
+  act(() =>
+    adoptTaskChat({
+      run: agentStartedRun("task-chat-8"),
+      label: "Enter in Workday",
+      startedBy: "Claude Code",
+    }),
+  );
+
+  // The home stays, and lists it in Recent.
+  const recent = await within(panel).findByRole("region", { name: "Recent" });
+  expect(within(recent).getAllByRole("button")).toHaveLength(1);
+  expect(textOf(recent)).toContain("Enter in Workday · Week of Nov 23");
+  fireEvent.click(
+    within(recent).getByRole("button", { name: /Enter in Workday/ }),
+  );
+  const log = await within(panel).findByRole("log", { name: "Messages" });
+  expect(textOf(log)).toContain(
+    "Claude Code started Enter in Workday for the week of Nov 23.",
+  );
+});
+
+/** Opens the composer's permission picker and picks `mode`. */
+async function pickPermission(panel: HTMLElement, mode: string) {
+  fireEvent.click(within(panel).getByRole("button", { name: /^Permissions:/ }));
+  const modes = await screen.findByRole("group", { name: "Permissions" });
+  fireEvent.click(within(modes).getByRole("button", { name: mode }));
+}
+
+it("keeps each chat's permission mode from the composer's picker, and starts a new chat in the default (#1039)", async () => {
+  const panel = await renderPanel();
+  const picker = () =>
+    within(panel).getByRole("button", { name: /^Permissions:/ });
+  expect(picker().getAttribute("aria-label")).toBe("Permissions: Full access");
+
+  await pickPermission(panel, "Read only");
+  expect(textOf(document.body)).toContain(
+    "Reads and answers. Changes nothing.",
+  );
+  await waitFor(() =>
+    expect(picker().getAttribute("aria-label")).toBe("Permissions: Read only"),
+  );
+  type("What did I log on Monday?");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  await waitFor(() =>
+    expect(api.startTimesheetChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ permission: "read" }),
+    ),
+  );
+  send({ type: "started", ...ids });
+  send({ type: "ended", ...ids, outcome: "done" });
+  expect(
+    JSON.parse(window.localStorage.getItem(TIMESHEET_CHATS_STORAGE_KEY)!)[0],
+  ).toMatchObject({ permission: "read" });
+
+  // A new chat starts in the default; the first one keeps its own.
+  fireEvent.click(within(panel).getByRole("button", { name: "New chat" }));
+  await waitFor(() =>
+    expect(picker().getAttribute("aria-label")).toBe(
+      "Permissions: Full access",
+    ),
+  );
+  const recent = await within(panel).findByRole("region", { name: "Recent" });
+  fireEvent.click(
+    within(recent).getByRole("button", { name: /What did I log on Monday/ }),
+  );
+  await waitFor(() =>
+    expect(picker().getAttribute("aria-label")).toBe("Permissions: Read only"),
+  );
+});
+
+it("starts a new chat in the mode Settings › Agents sets as the default (#1039)", async () => {
+  vi.mocked(api.getAgentRunner).mockResolvedValue({
+    ...RUNNER,
+    settings: { ...RUNNER.settings, permission: "read" },
+  });
+  await refreshAgentRunner();
+  const panel = await renderPanel();
+  expect(
+    within(panel)
+      .getByRole("button", { name: /^Permissions:/ })
+      .getAttribute("aria-label"),
+  ).toBe("Permissions: Read only");
+
+  type("Rename these to Review");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+
+  await waitFor(() =>
+    expect(api.startTimesheetChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ permission: "read" }),
+    ),
+  );
+});
+
+/** A write an Ask chat's agent asked for, as the window hears of it. */
+function askFor(id: string, tool: string, input: Record<string, unknown>) {
+  send({
+    type: "approval",
+    ...ids,
+    approval: { id, tool, input, expiresAt: Date.now() + 50_000 },
+  });
+}
+
+it("asks before an Ask chat's write, and Allow sends the answer until the local API settles it (#1040)", async () => {
+  vi.mocked(api.answerToolApproval).mockResolvedValue({ answered: true });
+  const panel = await renderPanel();
+  await pickPermission(panel, "Ask");
+  type("Submit this week to Workday");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  await waitFor(() =>
+    expect(api.startTimesheetChat).toHaveBeenLastCalledWith(
+      expect.objectContaining({ permission: "ask" }),
+    ),
+  );
+  send({ type: "started", ...ids });
+  askFor("a1", "start_agent_task", {
+    pluginId: "workday",
+    taskId: "enter",
+  });
+
+  const card = within(panel).getByRole("group", {
+    name: "Start Enter in Workday for this week?",
+  });
+  const allow = within(card).getByRole("button", { name: "Allow" });
+  // Nothing was being typed, so Allow takes the focus.
+  expect(document.activeElement).toBe(allow);
+  fireEvent.click(allow);
+  expect(api.answerToolApproval).toHaveBeenCalledWith(
+    ids.turnId,
+    "a1",
+    "allow",
+  );
+  await waitFor(() => expect(allow.hasAttribute("disabled")).toBe(true));
+  send({
+    type: "approval-settled",
+    ...ids,
+    id: "a1",
+    outcome: "allowed",
+  });
+  expect(within(card).queryByRole("button")).toBeNull();
+  expect(textOf(card)).toContain("Allowed");
+  send({ type: "ended", ...ids, outcome: "done" });
+  // A settled card is kept with the chat.
+  expect(
+    JSON.parse(window.localStorage.getItem(TIMESHEET_CHATS_STORAGE_KEY)!)[0]
+      .entries[1],
+  ).toMatchObject({ kind: "approval", state: "allowed" });
+});
+
+it("waits again when an answer doesn't arrive, and says a card ran out or was withdrawn (#1040)", async () => {
+  vi.mocked(api.answerToolApproval).mockRejectedValue(new Error("offline"));
+  const [entry] = twoEntries();
+  const panel = await renderPanel();
+  await pickPermission(panel, "Ask");
+  type("Delete Monday's standup");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  await waitFor(() => expect(api.startTimesheetChat).toHaveBeenCalled());
+  send({ type: "started", ...ids });
+  askFor("a2", "delete_entries", { entryIds: [entry] });
+
+  const card = within(panel).getByRole("group", {
+    name: "Delete the Atlas · Dev entry of Nov 23?",
+  });
+  fireEvent.click(within(card).getByRole("button", { name: "Deny" }));
+  expect(api.answerToolApproval).toHaveBeenCalledWith(ids.turnId, "a2", "deny");
+  // The answer didn't arrive: the card takes one again.
+  await waitFor(() =>
+    expect(
+      within(card)
+        .getByRole("button", { name: "Deny" })
+        .hasAttribute("disabled"),
+    ).toBe(false),
+  );
+  send({
+    type: "approval-settled",
+    ...ids,
+    id: "a2",
+    outcome: "expired",
+  });
+  expect(textOf(card)).toContain("Not answered in time");
+
+  askFor("a3", "stop_timer", {});
+  fireEvent.click(within(panel).getByRole("button", { name: "Stop" }));
+  send({ type: "ended", ...ids, outcome: "cancelled" });
+  const stopped = within(panel).getByRole("group", {
+    name: "Stop the running timer?",
+  });
+  expect(textOf(stopped)).toContain("Withdrawn");
 });
 
 it("stops a reply, and shows the API's refusal as the reply's failure", async () => {

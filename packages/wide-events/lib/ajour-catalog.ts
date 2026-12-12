@@ -478,8 +478,14 @@ export const catalog = defineCatalog({
         "outside_pull_request",
         /** A timesheet chat's client called a session tool: a chat turn has none (ADR 0025). */
         "outside_chat",
-        /** A task chat's client called a scheduled task write: a plugin's prompt started it (#1023). */
+        /** A task chat's client called a scheduled task write or start_agent_task: a plugin's prompt started it (#1023, #1038). */
         "task_chat_refused",
+        /** A Read only chat's client called a write or start_agent_task (#1039). */
+        "chat_read_only",
+        /** The user denied an Ask chat's write or task start on its card (#1040). */
+        "user_denied",
+        /** An Ask chat's write or task start waited for its card past the wait (#1040). */
+        "approval_expired",
         /** A pull request conversation's agent asked to merge: Ajour has no such tool (#796). */
         "merge_refused",
         /** In the renderer: the local API refused the window's claim of the call (#796). */
@@ -877,6 +883,12 @@ export const catalog = defineCatalog({
     "agent_turn.cancel": {
       kinds: ["command", "request"],
       reasons: ["not_running", ...requestReasons],
+      fields: { ...requestFields, agent: { turn_id: operational() } },
+    },
+    /** The user's Allow or Deny on an Ask chat's card (#1040). */
+    "agent_turn.approval": {
+      kinds: ["command", "request"],
+      reasons: ["not_waiting", ...requestReasons],
       fields: { ...requestFields, agent: { turn_id: operational() } },
     },
     /** Whether a timesheet chat's turn is still going (#1022). */

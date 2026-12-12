@@ -17,6 +17,7 @@ import {
   AGENT_TURN_MESSAGE_MAX,
   TIMESHEET_CHAT_SELECTION_MAX,
   type AgentTaskStatus,
+  type ChatPermission,
   type TimesheetChatContext,
 } from "@ajour/shared/agent-runs";
 import { TooltipButton } from "@/components/tooltip-button";
@@ -35,11 +36,13 @@ import { CHAT_IMAGE_ACCEPT, calendarPrompt } from "@/domain/agents/chat-images";
 import type { ChatAttachment } from "@/lib/timesheet-chats";
 import { formatShortLocalDate } from "@/domain/time/local-date";
 import { useShownEntrySelection } from "@/lib/shown-entry-selection";
+import { AgentPermissionPicker } from "./agent-permission-picker";
 import { cn, todayIsoDate } from "@/lib/utils";
 
 /*
  * The agent panel's composer, quick and headerless: the page's context as
- * chips, the field, the agent's name and Send. The entries selected on the
+ * chips, the field, Attach image and the permission picker, the agent's
+ * name and Send. The entries selected on the
  * page are an accent chip, "5 selected", and the week the page shows a
  * quiet one, "Week of Nov 24"; each goes with the next message unless its ×
  * removed it, until the selection or the week changes. "/" at the start
@@ -67,6 +70,9 @@ export interface AgentComposerProps {
   onStartTask(task: AgentTaskStatus): void;
   /** The agent Settings › Agents picks, as the composer names it. */
   agentLabel?: string;
+  /** The chat's permission mode, which the picker beside Attach sets. */
+  permission: ChatPermission;
+  onPermissionChange(permission: ChatPermission): void;
   placeholder: string;
   /** The images the message takes, shown as tiles above the words. */
   attachments: readonly ChatAttachment[];
@@ -95,6 +101,8 @@ export const AgentComposer = forwardRef<ComposerHandle, AgentComposerProps>(
       tasksBlocked,
       onStartTask,
       agentLabel,
+      permission,
+      onPermissionChange,
       placeholder,
       attachments,
       onAttach,
@@ -347,6 +355,10 @@ export const AgentComposer = forwardRef<ComposerHandle, AgentComposerProps>(
             >
               <RiImageAddLine />
             </TooltipButton>
+            <AgentPermissionPicker
+              value={permission}
+              onChange={onPermissionChange}
+            />
             {agentLabel ? (
               <span className="agent-composer-agent">{agentLabel}</span>
             ) : null}

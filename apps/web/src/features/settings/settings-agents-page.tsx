@@ -1,5 +1,9 @@
 import { useEffect, useState } from "react";
-import type { AgentBrowserMode, AgentCliId } from "@ajour/shared/agent-runs";
+import type {
+  AgentBrowserMode,
+  AgentCliId,
+  ChatPermission,
+} from "@ajour/shared/agent-runs";
 import { AppPanel, SettingRow } from "@/components/app-surface";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,6 +14,10 @@ import { DeckConsentsSetting } from "./deck-consents-setting";
 import { ReviewBotSetting } from "./review-bot-setting";
 import { ReviewPolicySetting } from "./review-policy-setting";
 import { openAjourChrome, updateAgentRunnerSettings } from "@/lib/app-api";
+import {
+  OFFERED_PERMISSIONS,
+  PERMISSION_MODES,
+} from "@/domain/agents/chat-permission";
 import {
   refreshAgentRunner,
   setAgentRunner,
@@ -200,6 +208,28 @@ function AgentRunnerSetting() {
               </Button>
             </SettingRow>
           ) : null}
+          <SettingRow
+            label="Permissions"
+            labelFor="agent-permission"
+            description={`What a new chat's agent may do with Ajour's tools: ${PERMISSION_MODES[settings.permission].line} Each chat can change its own from the composer.`}
+            stacked
+          >
+            <OptionSelect<ChatPermission>
+              id="agent-permission"
+              value={settings.permission}
+              options={OFFERED_PERMISSIONS.map((value) => ({
+                value,
+                label: PERMISSION_MODES[value].label,
+              }))}
+              onChange={(permission) =>
+                void run(async () =>
+                  setAgentRunner(
+                    await updateAgentRunnerSettings({ permission }),
+                  ),
+                )
+              }
+            />
+          </SettingRow>
           <SettingRow
             label="Model"
             labelFor="agent-model"

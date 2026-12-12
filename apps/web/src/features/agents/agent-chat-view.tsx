@@ -1,4 +1,7 @@
-import type { AgentTurnAction } from "@ajour/shared/agent-runs";
+import type {
+  AgentTurnAction,
+  ToolApprovalAnswer,
+} from "@ajour/shared/agent-runs";
 import type { AgentsSnapshot } from "@ajour/shared/agent-tools";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Chip } from "@/components/ui/chip";
@@ -13,6 +16,7 @@ import {
 import { replyText, type TurnReply } from "@/domain/agents/turn-reply";
 import { formatShortLocalDate } from "@/domain/time/local-date";
 import { todayIsoDate } from "@/lib/utils";
+import { ApprovalCard } from "./agent-approval-card";
 import { ChatAction } from "./agent-receipt";
 import {
   NowCards,
@@ -78,7 +82,11 @@ function useStickToEnd(entryCount: number) {
 }
 
 const entryKey = (entry: TimesheetChatEntry) =>
-  entry.kind === "action" ? `action:${entry.action.id}` : entry.id;
+  entry.kind === "action"
+    ? `action:${entry.action.id}`
+    : entry.kind === "approval"
+      ? `approval:${entry.approval.id}`
+      : entry.id;
 
 function waitingText(reply: Extract<TurnReply, { kind: "waiting" }>) {
   return reply.waitingFor === "agent-run"
@@ -214,6 +222,7 @@ export function AgentChatView({
   sentImages,
   onFollowUp,
   onUndo,
+  onApproval,
 }: {
   chat: TimesheetChat;
   snapshot: AgentsSnapshot | null;
@@ -229,15 +238,28 @@ export function AgentChatView({
     undoToken: string,
     kind: AgentTurnAction["kind"],
   ): void;
+  /** The user's answer to an Ask card (#1040). */
+  onApproval(turnId: string, id: string, answer: ToolApprovalAnswer): void;
 }) {
   const year = Number(todayIsoDate().slice(0, 4));
   const end = useStickToEnd(chat.entries.length);
   // The caller's handlers change with each render; the rows get one that
   // doesn't, so a memoized row stays as it is.
-  const handlers = useRef({ onFollowUp, onUndo });
+  const handlers = useRef({ onFollowUp, onUndo, onApproval, chat });
   useEffect(() => {
-    handlers.current = { onFollowUp, onUndo };
+    handlers.current = { onFollowUp, onUndo, onApproval, chat };
   });
+  const answerApproval = useCallback(
+    (id: string, answer: ToolApprovalAnswer) => {
+      const card = handlers.current.chat.entries.find(
+        (entry) => entry.kind === "approval" && entry.approval.id === id,
+      );
+      if (card?.kind === "approval") {
+        handlers.current.onApproval(card.turnId, id, answer);
+      }
+    },
+    [],
+  );
   const followUp = useCallback(
     (text: string) => handlers.current.onFollowUp(text),
     [],
@@ -321,6 +343,17 @@ export function AgentChatView({
                   </span>
                 ) : null}
               </li>
+            );
+          }
+          if (entry.kind === "approval") {
+            return (
+              <ApprovalCard
+                key={entryKey(entry)}
+                id={entry.approval.id}
+                question={entry.question}
+                state={entry.state}
+                onAnswer={answerApproval}
+              />
             );
           }
           if (entry.kind === "action") {

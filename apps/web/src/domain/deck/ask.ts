@@ -147,6 +147,8 @@ export function applyTurnEvent(
       return failAsk(state, event.error ?? "The answer couldn't be finished.");
     // An ask's turn makes no writes; a chat's are its own (#796).
     case "action":
+    case "approval":
+    case "approval-settled":
     case "conversation-closed":
       return state;
   }

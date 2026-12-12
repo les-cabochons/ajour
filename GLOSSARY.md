@@ -543,8 +543,12 @@ _Avoid_: Lock, queue, turn slot (in user-facing text)
 One chat in the agent panel where the user talks to their agent about their timesheet. Each is its own agent conversation, and each message an agent turn, which may carry images, such as a calendar to fill a week from; Ajour keeps them for that turn only. Its agent has the tools a client the user creates has, without agent sessions, and works with MCP off. A change it makes applies at once, as one action with one Undo. See ADR 0025.
 _Avoid_: Assistant, copilot, Deck chat (that is a pull request's)
 
+**Permission mode**:
+What a timesheet chat's agent may do with Ajour's own tools: Read only, Ask, or Full access. It belongs to the chat, set from the composer's picker, and a new chat takes the default from Settings › Agents. Ajour's MCP server applies it to the chat's calls: in Ask, each write waits for an Ask card in the chat, which the user allows or denies. An outside client uses its own mode instead. See ADR 0041.
+_Avoid_: Approval mode, sandbox, trust level
+
 **Task chat**:
-The timesheet chat Ajour starts for an agent run, which lists with the user's own chats. Ajour's message names the task, and the run streams in as its first reply. Its agent has a timesheet chat's tools, except the local log tools, the session tools for the run and the browser. See ADR 0038.
+The timesheet chat Ajour starts for an agent run, which lists with the user's own chats. Its button starts one, and so can an agent the user asks, from a chat or a client the user added (`start_agent_task`); that client is named in the chat's first message. Ajour's message names the task, and the run streams in as its first reply. Its agent has a timesheet chat's tools, except the local log tools, the scheduled task writes and the task tools, the session tools for the run and the browser. See ADR 0038.
 _Avoid_: Run log, activity
 
 **Scheduled task**:

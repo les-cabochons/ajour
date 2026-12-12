@@ -29,6 +29,8 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
     "Settings › Agents picked another agent than the one the dialog named, so nothing was allowed.",
   already_claimed:
     "That time of the scheduled task already had a run, or a run of it was still going, so it didn't run again.",
+  approval_expired:
+    "Nobody answered the agent's change in time, so Ajour didn't make it.",
   already_running: "An agent run is already going, so a new one didn't start.",
   api_stop_failed: "Ajour quit, but stopping the local API failed first.",
   api_stop_timed_out: "Ajour quit, but the local API took too long to stop.",
@@ -54,6 +56,8 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
     "The request came from a web page, not from a tool, so it was refused.",
   browser_unavailable:
     "Ajour was quitting, so its Chrome window couldn't be used.",
+  chat_read_only:
+    "The chat was Read only, so Ajour refused its agent a change or a task start.",
   chrome_missing:
     "Google Chrome isn't installed, so Ajour couldn't open its Chrome window.",
   call_already_claimed:
@@ -225,6 +229,7 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
   not_managed: "The task isn't in a project its source manages.",
   not_repository:
     "The repository folder isn't the top folder of a git checkout, so the hand off started in the main folder, or the worktree wasn't deleted.",
+  not_waiting: "That change no longer waited for an answer.",
   not_running: "No agent run was going, so there was nothing to stop.",
   not_sandboxed:
     "A plugin's process didn't report Ajour's sandbox, so every plugin was turned off.",
@@ -318,7 +323,7 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
     "The plugin stopped 3 times in 10 minutes, so it runs nothing until you turn it back on.",
   system_off: "Plugins are turned off for all of Ajour.",
   task_chat_refused:
-    "A plugin's agent task started this chat, so Ajour refused its agent a scheduled task change.",
+    "A plugin's agent task started this chat, so Ajour refused its agent a scheduled task change or a task start.",
   timeout: "It took longer than its time limit, so Ajour stopped waiting.",
   unknown_session:
     "The agent used a browser session that ended or isn't its own.",
@@ -369,7 +374,8 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
     "Ajour couldn't tell whether the screen was locked, or which app owned a window, so the scheduled task's window wasn't captured.",
   update_cancelled: "Installing the update was cancelled during the quit.",
   url_not_allowed: "That address isn't one Ajour allows here.",
-  user_denied: "You said no when asked whether the command may run.",
+  user_denied:
+    "You said no when asked whether the command or the agent's change may run.",
   vault_unavailable:
     "The vault can't encrypt or remove secrets on this computer right now.",
   version_changed:

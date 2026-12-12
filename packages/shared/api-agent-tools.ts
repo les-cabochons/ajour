@@ -10,7 +10,8 @@ import {
 /*
  * Ajour's agent tools that the local API answers itself, not the window
  * (#1023, #1024): scheduled tasks, whose records the API keeps (ADR 0030),
- * and the day's git commits, which only the API can read (ADR 0022). They
+ * the day's git commits, which only the API can read (ADR 0022), and the
+ * user's plugin agent tasks, which the API's runner starts (#1038). They
  * sit beside `agent-tools.ts` rather than in it because the scheduled task
  * schemas already depend on that file. A client gets them as it gets the
  * window's: a client the user created and a timesheet chat's have every
@@ -46,6 +47,7 @@ export const LIST_COMMITS_RANGE_DAYS = 62;
 export const apiReadToolInputSchemas = {
   list_scheduled_tasks: z.object({}),
   list_commits: z.object({ from: isoDateSchema, to: isoDateSchema }),
+  list_agent_tasks: z.object({}),
 } as const;
 export type ApiReadToolName = keyof typeof apiReadToolInputSchemas;
 
@@ -70,6 +72,15 @@ export const apiWriteToolInputSchemas = {
     browser: z.boolean().optional(),
   }),
   delete_scheduled_task: z.object({ id: z.string().min(1).max(64) }),
+  /**
+   * Starts a plugin's agent task as a new task chat (#1038), as its button
+   * does. `weekOf` is any day of the week; the current week when left out.
+   */
+  start_agent_task: z.object({
+    pluginId: z.string().min(1).max(200),
+    taskId: z.string().min(1).max(200),
+    weekOf: isoDateSchema.optional(),
+  }),
 } as const;
 export type ApiWriteToolName = keyof typeof apiWriteToolInputSchemas;
 
@@ -138,6 +149,18 @@ export const agentCommitFolderErrorSchema = z.object({
   reason: z.string(),
 });
 
+/** A plugin's agent task as list_agent_tasks answers it (#1038). */
+export const agentStartableTaskSchema = z.object({
+  pluginId: z.string(),
+  pluginName: z.string(),
+  taskId: z.string(),
+  label: z.string(),
+  estimateMinutes: z.number().int(),
+  /** Why it can't start now, each as the user fixes it. Empty when ready. */
+  blockers: z.array(z.string()),
+});
+export type AgentStartableTask = z.infer<typeof agentStartableTaskSchema>;
+
 export const apiToolOutputSchemas = {
   list_scheduled_tasks: z.object({ tasks: z.array(agentScheduledTaskSchema) }),
   list_commits: z.object({
@@ -150,6 +173,14 @@ export const apiToolOutputSchemas = {
   create_scheduled_task: z.object({ task: agentScheduledTaskSchema }),
   delete_scheduled_task: z.object({
     deleted: z.object({ id: z.string(), name: z.string() }),
+  }),
+  list_agent_tasks: z.object({ tasks: z.array(agentStartableTaskSchema) }),
+  start_agent_task: z.object({
+    /** The task chat's id. */
+    chat: z.string(),
+    label: z.string(),
+    /** The Monday of the week it runs for. */
+    weekOf: z.string(),
   }),
 } as const satisfies Record<ApiToolName, z.AnyZodObject>;
 export type ApiToolOutput<Name extends ApiToolName> = z.infer<

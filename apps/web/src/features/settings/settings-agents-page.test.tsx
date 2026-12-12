@@ -50,7 +50,12 @@ it("keeps the instructions tree and dialog mounted when the runner loads without
   await act(async () =>
     pending.get("/api/agents")!(
       Response.json({
-        settings: { cli: null, browserMode: "ajour-chrome", model: "" },
+        settings: {
+          cli: null,
+          browserMode: "ajour-chrome",
+          model: "",
+          permission: "full",
+        },
         clis: [],
         tasks: [],
         currentRun: null,
@@ -70,7 +75,12 @@ it("shows the selected agent's launcher refusal and recovery instructions beside
   const refusalReason =
     "Ajour can't start Claude Code from C:\\tools\\claude.cmd because it doesn't recognise that launcher. Reinstall it with npm, pnpm or Yarn, or use its Windows .exe file.";
   const overview: AgentRunnerOverview = {
-    settings: { cli: "claude-code", browserMode: "ajour-chrome", model: "" },
+    settings: {
+      cli: "claude-code",
+      browserMode: "ajour-chrome",
+      model: "",
+      permission: "full",
+    },
     clis: [
       {
         id: "claude-code",
@@ -105,7 +115,12 @@ it("shows the selected agent's launcher refusal and recovery instructions beside
 it("lists the repositories Deck may ask about, and revokes one", async () => {
   installDomShims();
   const overview: AgentRunnerOverview = {
-    settings: { cli: "claude-code", browserMode: "ajour-chrome", model: "" },
+    settings: {
+      cli: "claude-code",
+      browserMode: "ajour-chrome",
+      model: "",
+      permission: "full",
+    },
     clis: [
       {
         id: "claude-code",
@@ -169,7 +184,12 @@ it("lists the repositories Deck may ask about, and revokes one", async () => {
 it("lists the local clones Deck's answers read, and forgets one", async () => {
   installDomShims();
   const overview: AgentRunnerOverview = {
-    settings: { cli: "claude-code", browserMode: "ajour-chrome", model: "" },
+    settings: {
+      cli: "claude-code",
+      browserMode: "ajour-chrome",
+      model: "",
+      permission: "full",
+    },
     clis: [],
     tasks: [],
     currentRun: null,
@@ -228,7 +248,12 @@ it("opens Ajour's Chrome window to sign in, only when Ajour owns the browser", a
   const overview = (
     browserMode: "ajour-chrome" | "my-chrome",
   ): AgentRunnerOverview => ({
-    settings: { cli: "claude-code", browserMode, model: "" },
+    settings: {
+      cli: "claude-code",
+      browserMode,
+      model: "",
+      permission: "full",
+    },
     clis: [],
     tasks: [],
     currentRun: null,

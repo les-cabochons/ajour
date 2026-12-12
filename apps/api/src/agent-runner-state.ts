@@ -68,7 +68,12 @@ export interface StoredAgentRunnerState {
 }
 
 export function defaultAgentRunnerSettings(): AgentRunnerSettings {
-  return { cli: null, browserMode: "ajour-chrome", model: "" };
+  return {
+    cli: null,
+    browserMode: "ajour-chrome",
+    model: "",
+    permission: "full",
+  };
 }
 
 /** Keys that would reach Object.prototype if a stored name were used as a key. */

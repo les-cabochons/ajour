@@ -10,6 +10,7 @@ import type { ReceiptUndo } from "@/domain/agents/timesheet-chat";
 import { formatClockDuration } from "@/domain/time/duration";
 import type { LocalProject } from "@/domain/local-state";
 import { useLocalState } from "@/lib/local-hooks";
+import { openTimesheetChat } from "@/lib/timesheet-chats";
 import { ProjectIcon } from "@/lib/project-icons";
 import { cn } from "@/lib/utils";
 
@@ -19,7 +20,8 @@ import { cn } from "@/lib/utils";
  * the Day view draws them, the changed parts tinted with the accent and
  * the old value read out to assistive technology and in a tooltip. The
  * first three show; the rest open under "N more". Any other write is a
- * quiet line.
+ * quiet line. A plugin task the chat started (#1038) is a line whose Open
+ * opens its task chat.
  */
 
 /** How many of a receipt's entries show before "N more". */
@@ -183,6 +185,24 @@ export const ChatAction = memo(function ChatAction({
       }
     />
   ) : null;
+
+  if (action.kind === "task_started" && action.taskChat) {
+    const { chat, label } = action.taskChat;
+    return (
+      <li className="agent-chat-line">
+        <RiCheckLine aria-hidden="true" className="agent-receipt-check" />
+        <span>{action.text}</span>
+        <button
+          type="button"
+          className="agent-link-button"
+          aria-label={`Open ${label}`}
+          onClick={() => openTimesheetChat(chat)}
+        >
+          Open
+        </button>
+      </li>
+    );
+  }
 
   if (entries.length === 0) {
     return (

@@ -1,5 +1,8 @@
 import { useSyncExternalStore } from "react";
-import type { AgentRunnerOverview } from "@ajour/shared/agent-runs";
+import type {
+  AgentRunnerOverview,
+  ChatPermission,
+} from "@ajour/shared/agent-runs";
 import { getAgentRunner, isPluginApiMissing } from "@/lib/app-api";
 
 /**
@@ -48,6 +51,21 @@ function subscribe(listener: () => void) {
     void refreshAgentRunner();
   }
   return () => listeners.delete(listener);
+}
+
+/**
+ * The permission mode a new chat starts in, from Settings › Agents (#1039):
+ * Full access until the overview loads.
+ */
+export function defaultChatPermission(): ChatPermission {
+  return current.kind === "ready"
+    ? current.overview.settings.permission
+    : "full";
+}
+
+/** The agent tasks Ajour offers, which an Ask card names (#1040). */
+export function agentTasksOffered() {
+  return current.kind === "ready" ? current.overview.tasks : [];
 }
 
 export function useAgentRunner(): AgentRunnerState {

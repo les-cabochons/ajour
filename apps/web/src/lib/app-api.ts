@@ -156,6 +156,7 @@ import {
   type AgentRunnerSettings,
   type PluginTaskRunRequest,
   type TimesheetChatRequest,
+  type ToolApprovalAnswer,
 } from "@ajour/shared/agent-runs";
 import {
   APP_API_CLIENT,
@@ -584,6 +585,20 @@ export function startReviewHandoff(request: DeckReviewHandoffStart) {
       body: JSON.stringify(request),
     },
     handoffRecordSchema,
+  );
+}
+
+/** Answers an Ask chat's card for a write its agent asked for (#1040). */
+export function answerToolApproval(
+  turnId: string,
+  approvalId: string,
+  answer: ToolApprovalAnswer,
+) {
+  return appApiRequest(
+    "answerToolApproval",
+    `/api/agent-turns/${encodeURIComponent(turnId)}/approvals/${encodeURIComponent(approvalId)}`,
+    { method: "POST", body: JSON.stringify({ answer }) },
+    z.object({ answered: z.literal(true) }),
   );
 }
 

@@ -12,7 +12,10 @@ interface ChatMockState {
     chat: string;
     message: string;
     context?: { selectedEntryIds?: string[]; weekOf?: string };
+    permission?: string;
   }[];
+  /** Bodies of the Ask cards' answers, by their approval id (#1040). */
+  approvals: { id: string; answer: string }[];
   /** What the next connection of the window's stream sends. */
   queued: { event: string; data: unknown }[];
   postedResults: { requestId: string; ok: boolean }[];
@@ -37,6 +40,7 @@ async function mockChat(page: Page) {
     chatRequests: [],
     queued: [],
     postedResults: [],
+    approvals: [],
   };
   await page.route(`${apiUrl}/api/mcp/settings`, (route) =>
     route.fulfill({ json: { enabled: false, clients: [] }, headers: cors }),
@@ -86,6 +90,12 @@ async function mockChat(page: Page) {
     state.postedResults.push(route.request().postDataJSON());
     await route.fulfill({ json: { ok: true }, headers: cors });
   });
+  await page.route(`${apiUrl}/api/agent-turns/*/approvals/*`, async (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").pop()!;
+    const { answer } = route.request().postDataJSON() as { answer: string };
+    state.approvals.push({ id, answer });
+    await route.fulfill({ json: { answered: true }, headers: cors });
+  });
   await page.route(`${apiUrl}/api/mcp/seen`, (route) =>
     route.fulfill({ json: snapshot(), headers: cors }),
   );
@@ -111,8 +121,16 @@ async function mockChat(page: Page) {
 
 let chat: ChatMockState;
 
+/**
+ * The docked panel, or in a narrow window the sheet it opens as, which an
+ * open chat names by its title.
+ */
 const panel = (page: Page) =>
-  page.getByRole("complementary", { name: "Agent" });
+  page.getByRole("complementary", { name: "Agent" }).or(
+    page.getByRole("dialog").filter({
+      has: page.getByRole("combobox", { name: "Message" }),
+    }),
+  );
 
 Given("MCP is off and Claude Code is picked for the chat", async ({ page }) => {
   chat = await mockChat(page);
@@ -327,3 +345,115 @@ Then(
     await expect(card.locator(".agent-receipt-row")).toHaveCount(count);
   },
 );
+
+// An Ask chat (#1040): the agent's write waits for the card's answer.
+const askTurn = { turnId: "turn-1", conversationId: "conv-1" };
+const askCard = (page: Page) =>
+  panel(page)
+    .getByRole("group")
+    .filter({ has: page.getByText(/\?$/) });
+
+Given("my window is {int} pixels wide", async ({ page }, width: number) => {
+  await page.setViewportSize({ width, height: 740 });
+});
+
+When(
+  "I set the chat's permissions to {string}",
+  async ({ page }, mode: string) => {
+    await panel(page)
+      .getByRole("button", { name: /^Permissions:/ })
+      .click();
+    const modes = page.getByRole("group", { name: "Permissions" });
+    await modes.getByRole("button", { name: mode, exact: true }).click();
+    await expect(
+      panel(page).getByRole("button", { name: `Permissions: ${mode}` }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+  },
+);
+
+Then("the chat's turn runs in {string}", async ({}, permission: string) => {
+  await expect.poll(() => chat.chatRequests.length).toBe(1);
+  expect(chat.chatRequests[0]).toMatchObject({ permission });
+});
+
+When(
+  "the agent asks to delete the {string} entry",
+  async ({}, entryId: string) => {
+    chat.queued.push(
+      { event: "agent-turn", data: { type: "started", ...askTurn } },
+      {
+        event: "agent-turn",
+        data: {
+          type: "approval",
+          ...askTurn,
+          approval: {
+            id: "approval-1",
+            tool: "delete_entries",
+            input: { entryIds: [entryId] },
+            expiresAt: Date.now() + 50_000,
+          },
+        },
+      },
+    );
+  },
+);
+
+Then(
+  "the chat asks {string} inside the window",
+  async ({ page }, question: string) => {
+    const card = panel(page).getByRole("group", { name: question });
+    await expect(card).toBeVisible();
+    const width = page.viewportSize()!.width;
+    for (const name of ["Allow", "Deny"]) {
+      const box = (await card.getByRole("button", { name }).boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    }
+  },
+);
+
+When("I allow the agent's change", async ({ page }) => {
+  await askCard(page).getByRole("button", { name: "Allow" }).click();
+});
+
+Then("Ajour answers {string} for that change", async ({}, answer: string) => {
+  await expect
+    .poll(() => chat.approvals)
+    .toEqual([{ id: "approval-1", answer }]);
+});
+
+When("the local API allows it and the agent deletes the entry", async ({}) => {
+  chat.queued.push(
+    {
+      event: "agent-turn",
+      data: {
+        type: "approval-settled",
+        ...askTurn,
+        id: "approval-1",
+        outcome: "allowed",
+      },
+    },
+    {
+      event: "tool-call",
+      data: {
+        requestId: "call-3",
+        tool: "delete_entries",
+        input: { entryIds: ["mon-dev-2"] },
+        client: { id: "chat-client", name: "Claude Code, timesheet chat" },
+        turn: askTurn,
+      },
+    },
+    {
+      event: "agent-turn",
+      data: { type: "ended", ...askTurn, outcome: "done" },
+    },
+  );
+  await expect
+    .poll(() => chat.postedResults)
+    .toEqual([expect.objectContaining({ requestId: "call-3", ok: true })]);
+});
+
+Then("the agent's change says {string}", async ({ page }, text: string) => {
+  await expect(askCard(page)).toContainText(text);
+});

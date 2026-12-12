@@ -324,6 +324,11 @@ export const ROUTES = {
     path: "/api/agent-turns/:turnId/cancel",
     name: "agent_turn.cancel",
   },
+  agentTurnApproval: {
+    method: "POST",
+    path: "/api/agent-turns/:turnId/approvals/:approvalId",
+    name: "agent_turn.approval",
+  },
   agentChatTurn: {
     method: "GET",
     path: "/api/agent-chats/:chat/turn",

@@ -1150,9 +1150,9 @@ describe("MCP endpoint", () => {
 
     const { tools } = await agent.listTools();
     // 41 data, session and log tools, Deck's eight for a client the user
-    // created (#981, #982, #988), and the four the API answers itself
-    // (#1023, #1024).
-    expect(tools).toHaveLength(53);
+    // created (#981, #982, #988), and the six the API answers itself
+    // (#1023, #1024, #1038).
+    expect(tools).toHaveLength(55);
     expect(tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         "list_pull_requests",
@@ -1898,6 +1898,53 @@ describe("wide events on stdout", () => {
   });
 });
 
+const ICON = "<svg viewBox='0 0 16 16'><path d='M0 0h16v16H0z' /></svg>";
+
+/**
+ * A development plugin with one agent task, "Enter in Workday". On plugin
+ * API 4 the task declares `tools`; on API 3 it declares none.
+ */
+async function createAgentTaskPlugin(
+  root: string,
+  task: { apiVersion: 3 | 4; tools?: string[] },
+) {
+  const directory = path.join(root, "plugins", "ajp-workday-agent");
+  await mkdir(path.join(directory, "prompts"), { recursive: true });
+  await writeFile(
+    path.join(directory, "plugin.json"),
+    JSON.stringify({
+      id: "ajp-workday-agent",
+      version: `${task.apiVersion}.0.0`,
+      apiVersion: task.apiVersion,
+      displayName: "Workday tasks",
+      description: "Test agent tasks.",
+      iconSvg: ICON,
+      capabilities: {
+        agentTask: {
+          tasks: [
+            {
+              id: "enter-week",
+              label: "Enter in Workday",
+              placement: "commit-week",
+              prompt: "prompts/enter-week.md",
+              estimateMinutes: 5,
+              tools: [],
+              ...(task.tools ? { tools: task.tools } : {}),
+            },
+          ],
+        },
+      },
+    }),
+    "utf8",
+  );
+  await writeFile(
+    path.join(directory, "prompts", "enter-week.md"),
+    "Enter the week of {{weekOf}}.",
+    "utf8",
+  );
+  return directory;
+}
+
 describe("a task chat's tools (#1015)", () => {
   type McpMessage = { method: string; params?: unknown };
   /** A JSON-RPC result as the fake CLI reports it, or the replies of a batch. */
@@ -1911,53 +1958,6 @@ describe("a task chat's tools (#1015)", () => {
     };
   };
   type McpReply = McpResult | McpResult[];
-  const ICON = "<svg viewBox='0 0 16 16'><path d='M0 0h16v16H0z' /></svg>";
-
-  /**
-   * A development plugin with one agent task, "Enter in Workday". On plugin
-   * API 4 the task declares `tools`; on API 3 it declares none.
-   */
-  async function createAgentTaskPlugin(
-    root: string,
-    task: { apiVersion: 3 | 4; tools?: string[] },
-  ) {
-    const directory = path.join(root, "plugins", "ajp-workday-agent");
-    await mkdir(path.join(directory, "prompts"), { recursive: true });
-    await writeFile(
-      path.join(directory, "plugin.json"),
-      JSON.stringify({
-        id: "ajp-workday-agent",
-        version: `${task.apiVersion}.0.0`,
-        apiVersion: task.apiVersion,
-        displayName: "Workday tasks",
-        description: "Test agent tasks.",
-        iconSvg: ICON,
-        capabilities: {
-          agentTask: {
-            tasks: [
-              {
-                id: "enter-week",
-                label: "Enter in Workday",
-                placement: "commit-week",
-                prompt: "prompts/enter-week.md",
-                estimateMinutes: 5,
-                tools: [],
-                ...(task.tools ? { tools: task.tools } : {}),
-              },
-            ],
-          },
-        },
-      }),
-      "utf8",
-    );
-    await writeFile(
-      path.join(directory, "prompts", "enter-week.md"),
-      "Enter the week of {{weekOf}}.",
-      "utf8",
-    );
-    return directory;
-  }
-
   /**
    * Starts the API with the plugin and the fake CLI as Claude Code, turns MCP
    * on with a fake window that answers `list_projects`, and runs the task,
@@ -2619,5 +2619,224 @@ describe("list_commits (#1024)", () => {
 
     expect(resultText(backwards)).toBe("`to` must be on or after `from`.");
     expect(resultText(long)).toBe("Ask for at most 62 days at a time.");
+  });
+});
+
+describe("starting a plugin's agent task over MCP (#1038)", () => {
+  /**
+   * The API with the Workday task plugin and the fake CLI as Claude Code,
+   * whose task chat runs until Stop, MCP on, a client named `name`, and a
+   * fake window. The agent isn't picked yet: `pickAgent` picks it.
+   */
+  async function startTaskApi(name = "Claude Code") {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ajour-start-task-"));
+    running.push(() =>
+      rm(root, { recursive: true, force: true, maxRetries: 5 }),
+    );
+    const pluginDirectory = await createAgentTaskPlugin(root, {
+      apiVersion: 4,
+    });
+    const bin = path.join(root, "bin");
+    await mkdir(bin);
+    await writeFile(path.join(bin, "claude"), "#!/bin/sh\nexit 0\n", {
+      mode: 0o755,
+    });
+    let mcpUrl = "";
+    const { baseUrl, logged } = await startTestApi({
+      developmentPluginDirectories: [pluginDirectory],
+      allowDevelopmentPlugins: true,
+      agentCliPath: bin,
+      agentCliAdapters: [
+        fakeCliAdapter(
+          path.join(root, "report.jsonl"),
+          () => mcpUrl,
+          () => [
+            { readTurn: true },
+            { stream: ["Opening Workday"] },
+            { waitForInterrupt: true },
+            { readTurn: true },
+          ],
+        ),
+      ],
+    });
+    mcpUrl = `${baseUrl}/mcp/ajour`;
+    const { client, token } = await enableMcpWithClient(baseUrl, name);
+    const renderer = await openFakeRenderer(baseUrl);
+    running.push(async () => renderer.close());
+    const agent = await connectAgent(baseUrl, token);
+    return {
+      baseUrl,
+      logged,
+      client,
+      renderer,
+      agent,
+      pickAgent: () =>
+        apiRequest(baseUrl, "/api/agents/settings", {
+          cli: "claude-code",
+          browserMode: "my-chrome",
+        }),
+      currentRun: async () =>
+        (await apiRequest(baseUrl, "/api/agent-runs/current")).body.run,
+    };
+  }
+
+  const START = {
+    pluginId: "ajp-workday-agent",
+    taskId: "enter-week",
+  };
+
+  it("lists the tasks an agent can start, each with what blocks it, and refuses a blocked start with the blocker", async () => {
+    const { agent } = await startTaskApi();
+
+    const listed = await agent.callTool({
+      name: "list_agent_tasks",
+      arguments: {},
+    });
+    const started = await agent.callTool({
+      name: "start_agent_task",
+      arguments: { ...START, weekOf: "2026-10-12" },
+    });
+
+    expect(listed.isError).toBeFalsy();
+    expect(listed.structuredContent).toEqual({
+      tasks: [
+        {
+          pluginId: "ajp-workday-agent",
+          pluginName: "Workday tasks",
+          taskId: "enter-week",
+          label: "Enter in Workday",
+          estimateMinutes: 5,
+          blockers: ["Pick an installed agent in Settings › Agents"],
+        },
+      ],
+    });
+    expect(started.isError).toBe(true);
+    expect(resultText(started)).toBe(
+      "Pick an installed agent in Settings › Agents.",
+    );
+  });
+
+  it(
+    "starts the task as a task chat named after the client, for the week's Monday, and refuses a second start while it runs",
+    { timeout: 20_000 },
+    async () => {
+      const api = await startTaskApi("Claude Code");
+      await api.pickAgent();
+
+      const started = await api.agent.callTool({
+        name: "start_agent_task",
+        // A Wednesday: the run is for its week.
+        arguments: { ...START, weekOf: "2026-10-14" },
+      });
+
+      expect(started.isError).toBeFalsy();
+      const { chat } = started.structuredContent as { chat: string };
+      expect(started.structuredContent).toEqual({
+        chat: expect.any(String),
+        label: "Enter in Workday",
+        weekOf: "2026-10-12",
+      });
+      const run = await api.currentRun();
+      expect(run).toMatchObject({
+        chat,
+        weekOf: "2026-10-12",
+        startedBy: { clientId: api.client.id, name: "Claude Code" },
+      });
+      // The window adopts the chat it didn't start, named by the client.
+      expect((await api.renderer.waitFor("task-chat-started")).data).toEqual({
+        run: expect.objectContaining({ id: run.id, chat }),
+        label: "Enter in Workday",
+        startedBy: "Claude Code",
+      });
+
+      const again = await api.agent.callTool({
+        name: "start_agent_task",
+        arguments: START,
+      });
+      expect(again.isError).toBe(true);
+      expect(resultText(again)).toBe(
+        "Enter in Workday is already running. Stop it first.",
+      );
+
+      await apiRequest(api.baseUrl, `/api/agent-runs/${run.id}/stop`, {});
+      await vi.waitFor(async () => expect(await api.currentRun()).toBeNull(), {
+        timeout: 10_000,
+      });
+    },
+  );
+
+  it(
+    "starts the current week's task when the agent names no week",
+    { timeout: 20_000 },
+    async () => {
+      const api = await startTaskApi();
+      await api.pickAgent();
+      // The Monday of this week, on the computer's calendar.
+      const today = new Date();
+      const monday = new Date(
+        today.getFullYear(),
+        today.getMonth(),
+        today.getDate() - ((today.getDay() + 6) % 7),
+      );
+      const weekOf = [
+        monday.getFullYear(),
+        String(monday.getMonth() + 1).padStart(2, "0"),
+        String(monday.getDate()).padStart(2, "0"),
+      ].join("-");
+
+      const started = await api.agent.callTool({
+        name: "start_agent_task",
+        arguments: START,
+      });
+
+      expect(started.structuredContent).toMatchObject({ weekOf });
+      const run = await api.currentRun();
+      await apiRequest(api.baseUrl, `/api/agent-runs/${run.id}/stop`, {});
+      await vi.waitFor(async () => expect(await api.currentRun()).toBeNull(), {
+        timeout: 10_000,
+      });
+    },
+  );
+
+  it("gives every tool hints, so an outside client asks or runs it by its own permission mode", async () => {
+    const { agent } = await startTaskApi();
+
+    const { tools } = await agent.listTools();
+    const hints = Object.fromEntries(
+      tools.map((tool) => [tool.name, tool.annotations]),
+    );
+
+    for (const tool of tools) {
+      expect(typeof tool.annotations?.readOnlyHint, tool.name).toBe("boolean");
+    }
+    expect(hints.list_projects).toEqual({
+      readOnlyHint: true,
+      openWorldHint: false,
+    });
+    expect(hints.list_agent_tasks).toEqual({
+      readOnlyHint: true,
+      openWorldHint: false,
+    });
+    expect(hints.create_entries).toEqual({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    });
+    expect(hints.delete_entries).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: true,
+    });
+    expect(hints.start_agent_task).toEqual({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    });
+    expect(hints.begin_session).toMatchObject({ readOnlyHint: false });
+    expect(hints.list_pull_requests).toMatchObject({
+      readOnlyHint: true,
+      openWorldHint: true,
+    });
   });
 });

@@ -128,7 +128,12 @@ const DIFF: DeckOpenedPullRequest = {
 };
 
 const RUNNER: AgentRunnerOverview = {
-  settings: { cli: "claude-code", browserMode: "my-chrome", model: "" },
+  settings: {
+    cli: "claude-code",
+    browserMode: "my-chrome",
+    model: "",
+    permission: "full",
+  },
   clis: [
     {
       id: "claude-code",

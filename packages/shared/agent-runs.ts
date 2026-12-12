@@ -22,11 +22,21 @@ export type AgentCliId = z.infer<typeof agentCliIdSchema>;
 export const agentBrowserModeSchema = z.enum(["ajour-chrome", "my-chrome"]);
 export type AgentBrowserMode = z.infer<typeof agentBrowserModeSchema>;
 
+/**
+ * What a chat's agent may do with Ajour's own tools (#1039): read only,
+ * ask the user before each write or task start, or act at once with
+ * receipts and Undo. Outside clients keep their own permission modes.
+ */
+export const chatPermissionSchema = z.enum(["read", "ask", "full"]);
+export type ChatPermission = z.infer<typeof chatPermissionSchema>;
+
 export const agentRunnerSettingsSchema = z.object({
   cli: agentCliIdSchema.nullable(),
   browserMode: agentBrowserModeSchema,
   /** Empty means the CLI's default model. */
   model: z.string().trim().max(120),
+  /** The permission mode a new chat starts in (#1039). */
+  permission: chatPermissionSchema.default("full"),
 });
 export type AgentRunnerSettings = z.infer<typeof agentRunnerSettingsSchema>;
 
@@ -97,6 +107,17 @@ export const agentRunSchema = z.object({
   chat: chatIdSchema,
   turnId: z.string(),
   conversationId: z.string(),
+  /**
+   * The MCP client the user added that started it with start_agent_task
+   * (#1038), which its task chat names. Absent when the user started it, by
+   * a click or from one of Ajour's own chats.
+   */
+  startedBy: z.object({ clientId: z.string(), name: z.string() }).optional(),
+  /**
+   * Its task chat's permission mode (#1039): the asking chat's when a chat
+   * started it, the default in Settings › Agents otherwise.
+   */
+  permission: chatPermissionSchema.optional(),
 });
 export type AgentRun = z.infer<typeof agentRunSchema>;
 
@@ -105,6 +126,20 @@ export const agentRunStartedSchema = agentRunSchema.extend({
   mcpTurnedOn: z.boolean().optional(),
 });
 export type AgentRunStarted = z.infer<typeof agentRunStartedSchema>;
+
+/**
+ * A task chat an agent started with start_agent_task (#1038), on the
+ * window's event stream: the window adds it to Recent without opening it,
+ * and follows its turn. `startedBy` names the client that started it, when
+ * it isn't one of Ajour's own chats.
+ */
+export const taskChatStartedSchema = z.object({
+  run: agentRunSchema,
+  label: z.string(),
+  startedBy: z.string().optional(),
+  mcpTurnedOn: z.boolean().optional(),
+});
+export type TaskChatStarted = z.infer<typeof taskChatStartedSchema>;
 
 export const agentRunnerOverviewSchema = z.object({
   settings: agentRunnerSettingsSchema,
@@ -269,6 +304,8 @@ export const timesheetChatRequestSchema = z.object({
    * starts over and the turn says so. Absent from an older window.
    */
   continues: z.boolean().optional(),
+  /** The chat's permission mode; Full access from an older window. */
+  permission: chatPermissionSchema.optional(),
   /** Images sent with the message. Absent from an older window. */
   images: z
     .array(timesheetChatImageSchema)
@@ -368,6 +405,11 @@ export const agentTurnActionSchema = z.object({
      * made and answers Undo for, by `undoToken`.
      */
     "scheduled_task",
+    /**
+     * A plugin's agent task the chat started with start_agent_task
+     * (#1038), whose task chat `taskChat` names: the line opens it.
+     */
+    "task_started",
   ]),
   /** The line as the chat shows it, such as "Commented on src/api.ts:12". */
   text: z.string().min(1).max(AGENT_TURN_ACTION_TEXT_MAX),
@@ -397,6 +439,10 @@ export const agentTurnActionSchema = z.object({
   /** How many entries the write changed in all, when `entries` holds fewer. */
   entryCount: z.number().int().nonnegative().optional(),
   undoToken: z.string().min(1).optional(),
+  /** The task chat a `task_started` line opens. */
+  taskChat: z
+    .object({ chat: chatIdSchema, label: z.string(), weekOf: isoDateSchema })
+    .optional(),
   /** What Delete removes: a comment or reply it posted, or a draft comment it added. */
   posted: z
     .discriminatedUnion("kind", [
@@ -409,6 +455,37 @@ export const agentTurnActionSchema = z.object({
     .optional(),
 });
 export type AgentTurnAction = z.infer<typeof agentTurnActionSchema>;
+
+/**
+ * A chat's call that waits for the user in Ask (#1040): the tool and its
+ * input, which the window turns into the card's question, and when it
+ * stops waiting.
+ */
+export const toolApprovalSchema = z.object({
+  id: z.string().min(1),
+  tool: z.string().min(1),
+  input: z.record(z.string(), z.unknown()),
+  /** Epoch ms after which the call is refused as unanswered. */
+  expiresAt: z.number(),
+});
+export type ToolApproval = z.infer<typeof toolApprovalSchema>;
+
+/** How a held call ended: the user's answer, the wait running out, or Stop. */
+export const toolApprovalOutcomeSchema = z.enum([
+  "allowed",
+  "denied",
+  "expired",
+  "withdrawn",
+]);
+export type ToolApprovalOutcome = z.infer<typeof toolApprovalOutcomeSchema>;
+
+/** The card's answer to a held call (#1040). */
+export const toolApprovalAnswerSchema = z.object({
+  answer: z.enum(["allow", "deny"]),
+});
+export type ToolApprovalAnswer = z.infer<
+  typeof toolApprovalAnswerSchema
+>["answer"];
 
 /**
  * The `agent-turn` events on the window's event stream, in order for each
@@ -442,6 +519,20 @@ export const agentTurnEventSchema = z.discriminatedUnion("type", [
     turnId: z.string(),
     conversationId: z.string(),
     action: agentTurnActionSchema,
+  }),
+  /** A chat's call in Ask waits for the user's Allow or Deny (#1040). */
+  z.object({
+    type: z.literal("approval"),
+    turnId: z.string(),
+    conversationId: z.string(),
+    approval: toolApprovalSchema,
+  }),
+  z.object({
+    type: z.literal("approval-settled"),
+    turnId: z.string(),
+    conversationId: z.string(),
+    id: z.string(),
+    outcome: toolApprovalOutcomeSchema,
   }),
   z.object({
     type: z.literal("ended"),

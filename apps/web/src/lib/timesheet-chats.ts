@@ -5,11 +5,18 @@ import {
   agentTurnActionSchema,
   agentTurnBlockerSchema,
   chatIdSchema,
+  chatPermissionSchema,
+  toolApprovalOutcomeSchema,
+  toolApprovalSchema,
   type AgentRunStarted,
+  type ChatPermission,
   type AgentTaskStatus,
+  type TaskChatStarted,
   type ScheduledStart,
   type TimesheetChatContext,
   type TimesheetChatImage,
+  type ToolApproval,
+  type ToolApprovalAnswer,
 } from "@ajour/shared/agent-runs";
 import {
   admitImages,
@@ -24,6 +31,8 @@ import {
   chatReplyStarted,
   failChatReply,
   goingTurnId,
+  approvalGone,
+  markApproval,
   markReceiptUndo,
   newChat,
   rememberTaskState,
@@ -38,10 +47,15 @@ import {
 import { watchAgentTurn, watchClosedConversations } from "@/lib/agent-turns";
 import {
   appApiErrorStatus,
+  answerToolApproval,
   cancelAgentTurn,
   startAgentRun,
   startTimesheetChat,
 } from "@/lib/app-api";
+import { agentTasksOffered, defaultChatPermission } from "@/lib/agent-runner";
+import { describeToolApproval } from "@/domain/agents/tool-approval";
+import { localStore } from "@/lib/local-store";
+import { todayIsoDate } from "@/lib/utils";
 import { formatShortLocalDate } from "@/domain/time/local-date";
 import { base64Blob, encodeChatImage } from "@/lib/chat-image-encode";
 
@@ -80,6 +94,11 @@ export interface TimesheetChatsState {
    * id. Never stored: a restored chat's message only counts them.
    */
   sentImages: Readonly<Record<string, readonly string[]>>;
+  /**
+   * The permission mode the home's composer set for the next new chat
+   * (#1039), until that chat starts. Settings › Agents' default otherwise.
+   */
+  homePermission?: ChatPermission;
 }
 
 /**
@@ -137,6 +156,7 @@ const storedChatSchema = z.object({
         .optional(),
     })
     .optional(),
+  permission: chatPermissionSchema.optional(),
   entries: z.array(
     z.discriminatedUnion("kind", [
       z.object({
@@ -168,6 +188,15 @@ const storedChatSchema = z.object({
         undo: z
           .union([z.literal("undone"), z.object({ refused: z.string() })])
           .optional(),
+      }),
+      // Kept settled: a card still open is withdrawn when stored (#1040).
+      z.object({
+        kind: z.literal("approval"),
+        at: z.number(),
+        turnId: z.string(),
+        approval: toolApprovalSchema,
+        question: z.string(),
+        state: toolApprovalOutcomeSchema,
       }),
     ]),
   ),
@@ -330,7 +359,7 @@ function watch(chatId: string, turnId: string) {
     watchAgentTurn(turnId, (event) => {
       updateChat(
         chatId,
-        (chat) => applyChatTurnEvent(chat, event, Date.now()),
+        (chat) => applyChatTurnEvent(chat, event, Date.now(), describeForCard),
         // The text streams in many pieces: the chat is kept once it ends.
         { persist: event.type !== "text" },
       );
@@ -360,6 +389,36 @@ export function useTimesheetChats(): TimesheetChatsState {
 
 export function getTimesheetChats(): TimesheetChatsState {
   return getState();
+}
+
+/**
+ * The permission mode the composer shows (#1039): the open chat's, Full
+ * access for one kept from before modes; on the home, the one set for the
+ * next chat, or Settings › Agents' default.
+ */
+export function composerPermission(
+  current: TimesheetChatsState,
+): ChatPermission {
+  const open = current.chats.find((chat) => chat.id === current.openId);
+  if (open) return open.permission ?? "full";
+  return current.homePermission ?? defaultChatPermission();
+}
+
+/**
+ * Sets the open chat's permission mode, kept with it, or on the home the
+ * mode the next new chat starts in. Its next turn goes in it.
+ */
+export function setTimesheetChatPermission(permission: ChatPermission) {
+  const current = getState();
+  const open = current.chats.find((chat) => chat.id === current.openId);
+  if (open) {
+    if (open.permission !== permission) {
+      updateChat(open.id, (chat) => ({ ...chat, permission }));
+    }
+    return;
+  }
+  if (current.homePermission === permission) return;
+  publish({ ...current, homePermission: permission }, { persist: false });
 }
 
 /** Shows a chat, or the home with null, as New chat does. */
@@ -467,7 +526,10 @@ export async function sendTimesheetMessage(message: TimesheetMessage) {
   const images = current.attachments[draftKey] ?? [];
   const typed = message.text.trim();
   const text = typed || (images.length ? imageOnlyMessage(images.length) : "");
-  const chat = open ?? newChat(crypto.randomUUID(), now);
+  const chat = open ?? {
+    ...newChat(crypto.randomUUID(), now),
+    permission: current.homePermission ?? defaultChatPermission(),
+  };
   const continues = chatContinues(chat);
   const messageId = crypto.randomUUID();
   const sent = sendChatMessage(chat, {
@@ -480,9 +542,11 @@ export async function sendTimesheetMessage(message: TimesheetMessage) {
   if (!sent) return;
   const { [draftKey]: _words, ...drafts } = current.drafts;
   const { [draftKey]: _images, ...attachments } = current.attachments;
+  const { homePermission: _mode, ...rest } = current;
   publish(
     {
-      ...current,
+      // A new chat took the home's mode: the next one starts from Settings.
+      ...(open ? current : rest),
       openId: sent.id,
       drafts,
       attachments,
@@ -510,6 +574,7 @@ export async function sendTimesheetMessage(message: TimesheetMessage) {
       chat: sent.id,
       message: text,
       context: message.context,
+      permission: sent.permission ?? "full",
       ...(continues ? { continues: true } : {}),
       ...(encoded.length ? { images: encoded } : {}),
     });
@@ -570,6 +635,43 @@ export function rememberTaskSessions(
 }
 
 /**
+ * A plugin task's run as its task chat: Ajour's message names the task, or
+ * the client that started it, and the run streams in as the first reply.
+ */
+function taskChatOf(
+  run: AgentRunStarted,
+  label: string,
+  now: number,
+  startedBy?: string,
+) {
+  const week = formatShortLocalDate(run.weekOf, new Date(now).getFullYear());
+  const chat = startedTaskChat({
+    id: run.chat,
+    title: `${label} · Week of ${week}`,
+    task: {
+      pluginId: run.pluginId,
+      taskId: run.taskId,
+      label,
+      weekOf: run.weekOf,
+      runId: run.id,
+      sessionId: run.sessionId,
+    },
+    opener: {
+      id: crypto.randomUUID(),
+      text: startedBy
+        ? `${startedBy} started ${label} for the week of ${week}.`
+        : `${label} for the week of ${week}.`,
+      ...(run.mcpTurnedOn ? { note: mcpTurnedOnNote(label) } : {}),
+    },
+    turnId: run.turnId,
+    conversationId: run.conversationId,
+    now,
+  });
+  // Its run started in this mode; its later turns keep it (#1039).
+  return { ...chat, permission: run.permission ?? defaultChatPermission() };
+}
+
+/**
  * Starts a plugin's agent task for the week of `weekOf` as a task chat,
  * and opens it: Ajour's message names the task, and the run streams in as
  * the first reply. A refused start, such as another task running, makes no
@@ -586,32 +688,31 @@ export async function startTaskChat(
     weekOf,
     chat: id,
   });
-  const now = Date.now();
-  const week = formatShortLocalDate(weekOf, new Date(now).getFullYear());
-  const chat = startedTaskChat({
-    id,
-    title: `${task.label} · Week of ${week}`,
-    task: {
-      pluginId: task.pluginId,
-      taskId: task.taskId,
-      label: task.label,
-      weekOf,
-      runId: run.id,
-      sessionId: run.sessionId,
-    },
-    opener: {
-      id: crypto.randomUUID(),
-      text: `${task.label} for the week of ${week}.`,
-      ...(run.mcpTurnedOn ? { note: mcpTurnedOnNote(task.label) } : {}),
-    },
-    turnId: run.turnId,
-    conversationId: run.conversationId,
-    now,
-  });
-  putChat(chat);
+  putChat(taskChatOf(run, task.label, Date.now()));
   publish({ ...getState(), openId: id }, { persist: false });
   watch(id, run.turnId);
   return run;
+}
+
+/**
+ * Adds a task chat an agent started with start_agent_task (#1038) to
+ * Recent, without opening it, and follows its run: its turn's events so
+ * far replay to it. Its first message names the client that started it,
+ * when that isn't one of Ajour's own chats. A chat the window already has
+ * stays as it is.
+ */
+export function adoptTaskChat(started: TaskChatStarted) {
+  const { run, label } = started;
+  if (getState().chats.some((chat) => chat.id === run.chat)) return;
+  putChat(
+    taskChatOf(
+      { ...run, ...(started.mcpTurnedOn ? { mcpTurnedOn: true } : {}) },
+      label,
+      Date.now(),
+      started.startedBy,
+    ),
+  );
+  watch(run.chat, run.turnId);
 }
 
 /** Calls `listener` on each change of the chats, until the returned stop. */
@@ -656,7 +757,14 @@ export async function startScheduledChat(start: ScheduledChatStart) {
   const messageId = crypto.randomUUID();
   const images = start.images ?? [];
   const sent = sendChatMessage(
-    { ...newChat(start.chatId, now), title: start.title, origin: start.origin },
+    {
+      ...newChat(start.chatId, now),
+      title: start.title,
+      origin: start.origin,
+      // No one is there to answer: the user's own prompt runs in Full
+      // access (#1039).
+      permission: "full",
+    },
     { id: messageId, text: start.text, now, images: images.length },
   );
   if (!sent) throw new Error("The scheduled task has no prompt.");
@@ -669,6 +777,7 @@ export async function startScheduledChat(start: ScheduledChatStart) {
       context: start.context,
       whenIdle: true,
       scheduled: start.scheduled,
+      permission: "full",
       ...(images.length ? { images: [...images] } : {}),
     });
   } catch (error) {
@@ -740,6 +849,45 @@ export function markTimesheetReceiptUndo(
 ) {
   updateChat(chatId, (chat) => markReceiptUndo(chat, actionId, undo), {
     persist: undo !== "undoing",
+  });
+}
+
+/** An Ask card's question, from what this window knows now (#1040). */
+function describeForCard(approval: ToolApproval) {
+  const { projects, timesheetEntries, workItems } = localStore.snapshot();
+  return describeToolApproval(approval, {
+    projects,
+    timesheetEntries,
+    workItems,
+    agentTasks: agentTasksOffered(),
+    year: Number(todayIsoDate().slice(0, 4)),
+  });
+}
+
+/**
+ * Sends the user's answer to an Ask card (#1040). The card shows it as
+ * sent until the local API settles it. An answer that didn't arrive leaves
+ * it waiting again; one the API refused, since the call stopped waiting,
+ * settles it.
+ */
+export function answerTimesheetApproval(
+  chatId: string,
+  turnId: string,
+  approvalId: string,
+  answer: ToolApprovalAnswer,
+) {
+  updateChat(chatId, (chat) => markApproval(chat, approvalId, "answering"), {
+    persist: false,
+  });
+  void answerToolApproval(turnId, approvalId, answer).catch((error) => {
+    // 409: the call no longer waits, and its settle may have been missed.
+    if (appApiErrorStatus(error) === 409) {
+      updateChat(chatId, (chat) => approvalGone(chat, approvalId, Date.now()));
+      return;
+    }
+    updateChat(chatId, (chat) => markApproval(chat, approvalId, "waiting"), {
+      persist: false,
+    });
   });
 }
 
