@@ -87,12 +87,26 @@ export function ProcessSection({
     if (value) onChange(resetCopy(value, copyId, profiles));
   };
 
-  const actions = (profile: ProcessProfile, live: boolean) => {
+  const actions = (
+    profile: ProcessProfile,
+    live: boolean,
+    activate: () => void,
+    opened: boolean,
+  ) => {
     const copy = isCopyId(profile.id);
     const name = rowName(profile);
-    if (!live) return <PlaceholderButton label={`Actions for ${name}`} menu />;
+    if (!live) {
+      return (
+        <PlaceholderButton
+          label={`Actions for ${name}`}
+          menu
+          onActivate={activate}
+        />
+      );
+    }
     return (
-      <DropdownMenu>
+      // `opened` is a click on the placeholder: the menu opens as it mounts.
+      <DropdownMenu defaultOpen={opened}>
         <TooltipButton
           label={`Actions for ${name}`}
           disabled={disabled}
@@ -317,9 +331,16 @@ function ProfileList({
   /**
    * The row's trailing menu: Copy and edit, or a copy's Edit, Reset, Delete.
    * `live` is false until the pointer or focus reaches the row, when a plain
-   * button stands in for the menu and its tooltip.
+   * button stands in for the menu and its tooltip. Activating that button
+   * calls `activate`, which makes the row live with `opened` true, so the
+   * menu opens on mount.
    */
-  actions?: (profile: ProcessProfile, live: boolean) => ReactNode;
+  actions?: (
+    profile: ProcessProfile,
+    live: boolean,
+    activate: () => void,
+    opened: boolean,
+  ) => ReactNode;
   /** A line under the description, such as a copy's plugin changes. */
   notice?: (profile: ProcessProfile) => ReactNode;
 }) {
@@ -381,11 +402,19 @@ function ProfileRow({
   disabled: boolean;
   onTurn: (on: boolean) => void;
   onMove: (step: -1 | 1) => void;
-  actions?: (profile: ProcessProfile, live: boolean) => ReactNode;
+  actions?: (
+    profile: ProcessProfile,
+    live: boolean,
+    activate: () => void,
+    opened: boolean,
+  ) => ReactNode;
   notice?: (profile: ProcessProfile) => ReactNode;
 }) {
   const reveal = useHoverOrFocusWithin();
-  const live = reveal.active;
+  // A button activated before any hover or focus, as a screen reader's
+  // virtual cursor does, mounts the row's live controls itself.
+  const [activated, setActivated] = useState(false);
+  const live = reveal.active || activated;
   const name = rowName(profile);
   const moves = [
     { step: -1, label: `Move ${name} up`, icon: <MoveUpIcon /> },
@@ -434,17 +463,20 @@ function ProfileRow({
                   {icon}
                 </TooltipButton>
               ) : (
+                // A real button that moves from the first render; only its
+                // tooltip waits for the pointer or focus.
                 <PlaceholderButton
                   key={step}
                   label={label}
                   disabled={unavailable}
+                  onActivate={() => onMove(step)}
                 >
                   {icon}
                 </PlaceholderButton>
               );
             })
           : null}
-        {actions?.(profile, live)}
+        {actions?.(profile, live, () => setActivated(true), activated)}
       </div>
     </Field>
   );
@@ -453,18 +485,21 @@ function ProfileRow({
 /**
  * What a row shows before the pointer or focus reaches it: the button alone,
  * with the same name and look as the live one, and no tooltip or menu behind
- * it. The row mounts the live one on hover or focus.
+ * it. The row mounts the live one on hover or focus. It works on its own:
+ * `onActivate` runs on a click that arrives with neither.
  */
 function PlaceholderButton({
   label,
   menu = false,
   disabled = false,
+  onActivate,
   children,
 }: {
   label: string;
   /** The live button opens a menu. */
   menu?: boolean;
   disabled?: boolean;
+  onActivate: () => void;
   children?: ReactNode;
 }) {
   return (
@@ -476,6 +511,7 @@ function PlaceholderButton({
       aria-haspopup={menu ? "menu" : undefined}
       disabled={disabled}
       tabIndex={-1}
+      onClick={onActivate}
     >
       {menu ? <MoreIcon /> : children}
     </Button>

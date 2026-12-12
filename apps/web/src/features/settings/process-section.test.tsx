@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import type { ProcessProfile } from "@ajour/shared";
@@ -355,28 +356,32 @@ it("shows nothing when the plugin ships no profile and none is copied", () => {
   expect(screen.queryByRole("heading", { name: "Process" })).toBeNull();
 });
 
-it("mounts a row's menu when the pointer or focus reaches the row", async () => {
+it("opens a row's menu when its button is activated with no hover or focus", async () => {
+  // A screen reader's virtual cursor activates the button without either.
   render(<Harness initial={{ profileIds: ["wayfinder"] }} />);
-  const actions = screen.getByRole("button", { name: "Actions for Wayfinder" });
-  fireEvent.click(actions);
   expect(screen.queryByRole("menu")).toBeNull();
-
-  // Focus alone mounts it, for a keyboard user.
-  fireEvent.focus(screen.getByRole("checkbox", { name: "Wayfinder" }));
   fireEvent.click(
     screen.getByRole("button", { name: "Actions for Wayfinder" }),
   );
-  expect(await screen.findByRole("menu")).toBeTruthy();
+  const menu = await screen.findByRole("menu");
+  expect(
+    within(menu).getByRole("menuitem", { name: "Copy and edit" }),
+  ).toBeTruthy();
+  await waitFor(() => expect(menu.contains(document.activeElement)).toBe(true));
 });
 
-it("mounts the move buttons' tooltips when the pointer reaches the row", () => {
+it("moves a profile when its Move button is activated with no hover or focus", () => {
   render(
     <Harness initial={{ profileIds: ["matt-pocock-skills", "wayfinder"] }} />,
   );
   fireEvent.click(screen.getByRole("button", { name: "Move Wayfinder up" }));
-  expect(latest).toEqual({
-    profileIds: ["matt-pocock-skills", "wayfinder"],
-  });
+  expect(latest).toEqual({ profileIds: ["wayfinder", "matt-pocock-skills"] });
+});
+
+it("still moves a profile after the row mounts its tooltips", () => {
+  render(
+    <Harness initial={{ profileIds: ["matt-pocock-skills", "wayfinder"] }} />,
+  );
   reveal("Wayfinder");
   fireEvent.click(screen.getByRole("button", { name: "Move Wayfinder up" }));
   expect(latest).toEqual({ profileIds: ["wayfinder", "matt-pocock-skills"] });
