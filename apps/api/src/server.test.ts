@@ -1023,7 +1023,9 @@ describe("backlog settle routes", () => {
     "  // The state echoes an assignee, so a test sees what the plugin received.",
     "  const assigned = request.assignee === undefined ? undefined",
     "    : request.assignee === null ? 'Unassigned' : 'Assigned to ' + request.assignee;",
-    "  return { state: request.state ?? assigned, priority: request.priority };",
+    "  // And a title, so a test sees the plugin received it.",
+    "  const renamed = request.title === undefined ? undefined : 'Renamed ' + request.title;",
+    "  return { state: request.state ?? assigned ?? renamed, priority: request.priority };",
     "}",
     "const people = [",
     "  { id: 'ana@acme.test', displayName: 'Ana Silva', email: 'ana@acme.test' },",
@@ -1040,6 +1042,7 @@ describe("backlog settle routes", () => {
     settle: boolean;
     assign?: boolean;
     labels?: Record<string, never>;
+    title?: { write?: boolean };
   }) {
     const root = await mkdtemp(path.join(os.tmpdir(), "ajour-settle-api-"));
     tempDirs.push(root);
@@ -1203,6 +1206,29 @@ describe("backlog settle routes", () => {
     ).resolves.toEqual({
       status: 409,
       body: { error: "This plugin does not support assignees." },
+    });
+  });
+
+  it("writes a title with a settle only through a plugin that writes titles (#1094)", async () => {
+    const settle = (connectionId: string, server: Server) =>
+      dispatchJsonRequest(server, {
+        method: "POST",
+        path: `/api/plugins/jira/connections/${connectionId}/settle`,
+        body: JSON.stringify({ sourceId: "OPEN-1", title: "New title" }),
+      });
+
+    const writes = await createServer({ settle: true, title: { write: true } });
+    await expect(settle(writes.connectionId, writes.server)).resolves.toEqual({
+      status: 200,
+      body: { state: "Renamed New title" },
+    });
+
+    const readsOnly = await createServer({ settle: true });
+    await expect(
+      settle(readsOnly.connectionId, readsOnly.server),
+    ).resolves.toEqual({
+      status: 409,
+      body: { error: "This plugin does not write titles." },
     });
   });
 
@@ -3216,6 +3242,148 @@ describe("backlog description routes", () => {
   });
 });
 
+describe("backlog item activity route", () => {
+  const tempDirs: string[] = [];
+  const servers: Server[] = [];
+
+  afterEach(async () => {
+    for (const server of servers.splice(0)) {
+      server.emit("close");
+    }
+    await Promise.all(
+      tempDirs
+        .splice(0)
+        .map((directory) => rm(directory, { recursive: true, force: true })),
+    );
+  });
+
+  const activityPluginSource = [
+    "export async function validateConnection({ config }) {",
+    "  return { normalizedConfig: config, connectionSummary: {} };",
+    "}",
+    "export async function syncConnection() {",
+    "  return { items: [], workItemUpdates: [] };",
+    "}",
+    "export async function listItemActivity(connection, request) {",
+    "  if (request.sourceId === 'FAIL-1') throw new Error('Item not found.');",
+    "  if (request.sourceId === 'BAD-1') {",
+    "    return { changes: [{ id: '1', kind: 'title', at: 'x' }] };",
+    "  }",
+    "  return {",
+    "    viewer: { id: 'me', displayName: 'Me' },",
+    "    changes: [",
+    "      { id: '2', kind: 'state', at: '2026-12-11T10:00:00Z', actor: { id: 'me', displayName: 'Me' }, from: 'To Do', to: 'Done' },",
+    "      { id: '1', kind: 'created', at: '2026-12-10T10:00:00Z', actor: { id: 'ana', displayName: 'Ana' } },",
+    "    ].slice(0, request.limit),",
+    "  };",
+    "}",
+  ].join("\n");
+
+  async function createServer(activity: boolean) {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ajour-activity-api-"));
+    tempDirs.push(root);
+    const pluginDirectory = await createPlugin(
+      path.join(root, "source"),
+      activityPluginSource,
+      "plugin.mjs",
+      {
+        ...(activity ? { capabilities: { connector: { activity: {} } } } : {}),
+        connectionFields: [
+          { id: "label", label: "Label", type: "text", required: true },
+          {
+            id: "tenantLabel",
+            label: "Workspace",
+            type: "text",
+            required: true,
+          },
+          { id: "baseUrl", label: "Site URL", type: "url", required: true },
+          {
+            id: "apiToken",
+            label: "API token",
+            type: "password",
+            required: true,
+            secret: true,
+          },
+        ],
+      },
+    );
+    const server = createAppApiServer({
+      pluginRuntime: new InProcessPluginRuntime(),
+      ...windowServerOptions,
+      vault: new MemorySecretVault(),
+      statePath: path.join(root, "state.json"),
+      installedPluginDirectory: path.join(root, "installed"),
+      developmentPluginDirectories: [pluginDirectory],
+      allowDevelopmentPlugins: true,
+    });
+    servers.push(server);
+    const connectionResponse = await dispatchJsonRequest(server, {
+      method: "POST",
+      path: "/api/plugins/jira/connections",
+      body: JSON.stringify({
+        values: {
+          label: "Main Jira",
+          tenantLabel: "Acme",
+          autoSync: false,
+          autoSyncIntervalMinutes: 15,
+          baseUrl: "https://acme.atlassian.net",
+          apiToken: "tok-12345",
+        },
+      }),
+    });
+    const connectionId = (
+      connectionResponse.body as { connection: { id: string } }
+    ).connection.id;
+    return (body: unknown) =>
+      dispatchJsonRequest(server, {
+        method: "POST",
+        path: `/api/plugins/jira/connections/${connectionId}/activity`,
+        body: JSON.stringify(body),
+      });
+  }
+
+  it("answers an item's newest changes as the plugin reads them", async () => {
+    const read = await createServer(true);
+
+    await expect(read({ sourceId: "OPEN-1", limit: 1 })).resolves.toEqual({
+      status: 200,
+      body: {
+        viewer: { id: "me", displayName: "Me" },
+        changes: [
+          {
+            id: "2",
+            kind: "state",
+            at: "2026-12-11T10:00:00Z",
+            actor: { id: "me", displayName: "Me" },
+            from: "To Do",
+            to: "Done",
+          },
+        ],
+      },
+    });
+  });
+
+  it("rejects a malformed request, and reports a failed or malformed read as a gateway error", async () => {
+    const read = await createServer(true);
+
+    expect((await read({ sourceId: "OPEN-1" })).status).toBe(400);
+    await expect(read({ sourceId: "FAIL-1", limit: 5 })).resolves.toEqual({
+      status: 502,
+      body: { error: "Item not found." },
+    });
+    expect((await read({ sourceId: "BAD-1", limit: 5 })).status).toBe(502);
+  });
+
+  it("refuses activity through a plugin that does not read it", async () => {
+    const read = await createServer(false);
+
+    await expect(read({ sourceId: "OPEN-1", limit: 5 })).resolves.toEqual({
+      status: 409,
+      body: { error: "This plugin does not read item activity." },
+    });
+  });
+});
+
 describe("plugin errors that echo a secret", () => {
   const tempDirs: string[] = [];
   const servers: Server[] = [];
@@ -4054,6 +4222,166 @@ describe("backlog sync context items", () => {
 
     expect(sourceIds(refreshed.sourceItems)).toEqual(["TASK-2"]);
     expect(sourceIds(full.sourceItems)).not.toContain("OLD-1");
+  });
+
+  // A Feature with two Tasks under it, all three in the import scope. The
+  // plugin leaves the Feature unchecked, so only the Tasks are selected.
+  const familyPluginSource = contextPluginSource.replace(
+    /items: \[[\s\S]*?\]\.map/,
+    [
+      "items: [",
+      "      candidate('FEATURE-1', { workItemType: 'Feature', selected: false, childCount: 2 }),",
+      "      candidate('TASK-3', { parentSourceId: 'FEATURE-1', depth: 1 }),",
+      "      candidate('TASK-4', { parentSourceId: 'FEATURE-1', depth: 1 }),",
+      "    ].map",
+    ].join("\n"),
+  );
+
+  async function stagedImports(server: Server) {
+    const staged = await dispatchJsonRequest(server, {
+      method: "GET",
+      path: "/api/backlog/imports",
+    });
+    return staged.body as {
+      items: (Record<string, unknown> & { id: string; sourceId: string })[];
+      totalCount: number;
+      selectedCount: number;
+    };
+  }
+
+  it("commits only the selected candidates from Sync review, never their parent", async () => {
+    const { server, connectionId } = await createServer({
+      pluginSource: familyPluginSource,
+    });
+    await sync(server, connectionId, { trigger: "manual" });
+
+    const committed = await dispatchJsonRequest(server, {
+      method: "POST",
+      path: "/api/backlog/imports/commit-selected",
+      body: JSON.stringify({}),
+    });
+
+    expect(committed.status).toBe(200);
+    expect(
+      sourceIds((committed.body as { items: { sourceId: string }[] }).items),
+    ).toEqual(["TASK-3", "TASK-4"]);
+    const left = await stagedImports(server);
+    expect(sourceIds(left.items)).toEqual(["FEATURE-1"]);
+    expect(left.totalCount).toBe(1);
+    expect(left.selectedCount).toBe(0);
+  });
+
+  it("commits only the selected candidates in an auto sync, never their parent", async () => {
+    const { server, connectionId } = await createServer({
+      autoSync: true,
+      pluginSource: familyPluginSource,
+    });
+
+    const body = await sync(server, connectionId, { trigger: "auto" });
+
+    expect(sourceIds(body.items)).toEqual(["TASK-3", "TASK-4"]);
+  });
+
+  it("dismisses a staged item without its parent, and the next sync skips it", async () => {
+    const { server, connectionId } = await createServer({
+      pluginSource: familyPluginSource,
+    });
+    await sync(server, connectionId, { trigger: "manual" });
+    const task = (await stagedImports(server)).items.find(
+      (item) => item.sourceId === "TASK-3",
+    )!;
+
+    const dismissed = await dispatchJsonRequest(server, {
+      method: "POST",
+      path: "/api/backlog/imports/dismiss",
+      body: JSON.stringify({ ids: [task.id] }),
+    });
+    await sync(server, connectionId, { trigger: "manual" });
+
+    expect(dismissed.body).toEqual(
+      expect.objectContaining({ dismissedCount: 1 }),
+    );
+    expect(sourceIds((await stagedImports(server)).items)).toEqual([
+      "FEATURE-1",
+      "TASK-4",
+    ]);
+  });
+
+  it("stages candidates without depth, child count, parent title or selectable", async () => {
+    const { server, connectionId } = await createServer({
+      pluginSource: familyPluginSource,
+    });
+    await sync(server, connectionId, { trigger: "manual" });
+
+    for (const item of (await stagedImports(server)).items) {
+      expect(item).not.toHaveProperty("depth");
+      expect(item).not.toHaveProperty("childCount");
+      expect(item).not.toHaveProperty("parentTitle");
+      expect(item).not.toHaveProperty("selectable");
+    }
+  });
+
+  it("never stages a pushed item marked not selectable", async () => {
+    const { server, connectionId } = await createServer();
+    const item = (sourceId: string, extra: object) => ({
+      source: "jira",
+      connectionId,
+      connectionLabel: "Main Jira",
+      tenantLabel: "Acme",
+      sourceId,
+      externalId: sourceId,
+      title: `Title ${sourceId}`,
+      workItemType: "Task",
+      ...extra,
+    });
+
+    const pushed = await dispatchJsonRequest(server, {
+      method: "POST",
+      path: "/api/backlog/items",
+      body: JSON.stringify({
+        items: [
+          item("OLD-2", { depth: 0, selectable: false, childCount: 1 }),
+          item("TASK-5", { depth: 1, parentSourceId: "OLD-2" }),
+        ],
+      }),
+    });
+
+    expect(pushed.body).toEqual(expect.objectContaining({ queuedCount: 1 }));
+    expect(sourceIds((await stagedImports(server)).items)).toEqual(["TASK-5"]);
+  });
+
+  it("names the context items of a full sync, in every mode, so the web archives backlog items among them", async () => {
+    const review = await createServer();
+    const auto = await createServer({ autoSync: true });
+
+    const manual = (await sync(review.server, review.connectionId, {
+      trigger: "manual",
+    })) as SyncBody & { contextSourceIds: string[] };
+    const automatic = (await sync(auto.server, auto.connectionId, {
+      trigger: "auto",
+    })) as SyncBody & { contextSourceIds: string[] };
+
+    expect([...manual.contextSourceIds].sort()).toEqual([
+      "OLD-1",
+      "STORY-1",
+      "SUB-1",
+    ]);
+    expect([...automatic.contextSourceIds].sort()).toEqual([
+      "OLD-1",
+      "STORY-1",
+      "SUB-1",
+    ]);
+  });
+
+  it("names no context items with a one-item refresh, whose answer can't tell", async () => {
+    const { server, connectionId } = await createServer();
+
+    const body = (await sync(server, connectionId, {
+      refresh: true,
+      sourceId: "TASK-1",
+    })) as SyncBody & { contextSourceIds: string[] };
+
+    expect(body.contextSourceIds).toEqual([]);
   });
 
   it("passes source items with a source write sync, which commits nothing", async () => {

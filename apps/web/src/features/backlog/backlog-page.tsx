@@ -78,6 +78,7 @@ import {
 } from "@/features/backlog/backlog-spec-group";
 import { useProcessReading } from "@/features/backlog/use-process-reading";
 import { useHandoffMarks } from "@/lib/handoffs";
+import { useWatchBacklog } from "@/lib/backlog-watch";
 import { moveBacklogItemWithUndo } from "@/features/backlog/backlog-item-moves";
 import { runBacklogItemAction } from "@/features/backlog/backlog-item-actions";
 import {
@@ -159,6 +160,8 @@ const MAX_INDENTED_DEPTH = 8;
 
 export function BacklogPage() {
   useBacklogRefreshOnOpen();
+  // While it's on screen, synced items check for changes every minute.
+  useWatchBacklog();
   const state = useLocalState();
   const view = useBacklogView();
   const now = useNow();

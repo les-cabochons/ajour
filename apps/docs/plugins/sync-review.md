@@ -8,14 +8,16 @@ Open **Settings › Sync review**.
 
 ## Pick items to import
 
-When you press **Sync** on a connection, the items it finds wait here, grouped by connection. Subitems show under their parent.
+When you press **Sync** on a connection, the items it finds wait here, grouped by connection, one row each. Each row shows the item's type and its parent. A parent in your backlog opens in Ajour; any other parent opens in its own tool.
 
 1. Check the items you want, or press **Select all** or **Select connection**.
 2. Press **Sync selected to backlog**.
 
-The other items stay staged. Press **Dismiss selected** or **Dismiss connection** to hide items you never want. A dismissed item does not come back at the next sync. **Undo** in the toast brings it back.
+Only the items you check join your backlog: a parent never comes along with its subitem. To add a parent, check its own row, if the connection lists it.
 
-A parent marked **Context parent** is not yours to import. It is there so its subitems keep their context.
+The other items stay staged. Press **Dismiss selected** or **Dismiss connection** to hide items you never want. Dismissing an item also hides its staged subitems, but not its parent. A dismissed item does not come back at the next sync. **Undo** in the toast brings it back.
+
+A backlog item that a sync now reports only around your items, such as someone else's parent that came in with its subitem, leaves your backlog: Ajour archives it as missing from sync. Turn on **Keep when missing from sync** on the item to keep it.
 
 Items already in your backlog show **Existing task**, and **Update existing task** once checked. Importing them again updates them.
 

@@ -97,6 +97,7 @@ import {
   pluginAllowsOnPremises,
   pluginSyncsNotes,
   agentAccessSchema,
+  pluginOffersAgentAccess,
   connectionAgentAccess,
   pluginOriginSchema,
   isSignedPlugin,
@@ -115,6 +116,9 @@ import {
   type SecretEntrySummary,
   type SecretFieldSummary,
   type SwitchableCapability,
+  IGNORED_CANDIDATE_FIELDS,
+  isSentAsContextParent,
+  type IgnoredCandidateField,
 } from "../../../packages/shared/plugins.ts";
 import {
   parentSourceIdentityKey,
@@ -257,8 +261,25 @@ interface StoredConnection {
   configSummary: PluginSummaryValues;
   connectedAt: number;
   lastSyncAt?: number;
+  /** The last backlog sync or changed-since check that succeeded. */
   backlogLastSyncAt?: number;
+  /** The last full backlog sync that succeeded (#1073). */
+  backlogLastFullSyncAt?: number;
+  /**
+   * The tracker's time at the start of the last full backlog sync, from
+   * which a changed-since check asks (#1073). See the summary's field.
+   */
+  backlogTrackerWatermark?: number;
+  /**
+   * When a backlog sync last met a rate-limit answer, until a full sync
+   * succeeds without one (#1073).
+   */
+  backlogRateLimitedAt?: number;
+  /** When a rate limit said the service takes requests again (#1073). */
+  backlogRetryAfterAt?: number;
   backlogLastErrorAt?: number;
+  /** The backlog syncs and checks that failed in a row (#1073). */
+  backlogFailureCount?: number;
   backlogLastErrorTrigger?: "manual" | "auto";
   backlogLastError?: string;
   lastError?: string;
@@ -805,6 +826,73 @@ function importKey(
 }
 
 /**
+ * A plugin's candidate as Ajour stages or commits it: without the plugin API
+ * 3 fields it ignores (ADR 0037), with its own id, check and time.
+ */
+export function toImportCandidate(
+  item: BacklogImportCandidateInput,
+  staged: Pick<BacklogImportCandidate, "id" | "selected" | "pushedAt">,
+): BacklogImportCandidate {
+  const candidate = Object.fromEntries(
+    Object.entries(item).filter(([key]) => !(key in IGNORED_CANDIDATE_FIELDS)),
+  ) as Omit<BacklogImportCandidateInput, IgnoredCandidateField>;
+  return { ...candidate, ...staged };
+}
+
+/**
+ * A staged item as the file saves it, with the fields the release before
+ * #369 requires, so a user who goes back to it can still list, check and
+ * commit it: depth 0, since that release commits a depth 1 item's staged
+ * parent with it. This version reads past them (`normalizeStagedImports`).
+ */
+function withPreviousReleaseFields(item: BacklogImportCandidate) {
+  return { ...item, depth: 0, selectable: true, childCount: 0 };
+}
+
+/** A staged item as an older file may hold it, with the ignored fields. */
+type StoredStagedImport = BacklogImportCandidate &
+  Pick<BacklogImportCandidateInput, IgnoredCandidateField>;
+
+/**
+ * The staged items a file kept, as this version stages them: a context
+ * parent an older plugin sent, marked not selectable, never joins the
+ * backlog, so it leaves Sync review with the dismissed key it left (#369).
+ * Ignored fields go.
+ */
+function normalizeStagedImports(
+  rawItems: StoredStagedImport[],
+  rawDismissedKeys: string[],
+) {
+  const valid = rawItems.filter((item) =>
+    Boolean(
+      item?.id &&
+      item.source &&
+      item.connectionId &&
+      item.sourceId &&
+      item.title,
+    ),
+  );
+  const contextParentKeys = new Set(
+    valid.filter(isSentAsContextParent).map(importKey),
+  );
+  return {
+    stagedImports: valid
+      .filter((item) => !contextParentKeys.has(importKey(item)))
+      .map((item) =>
+        toImportCandidate(item, {
+          id: item.id,
+          selected: item.selected === true,
+          pushedAt: item.pushedAt,
+        }),
+      )
+      .sort(compareImports),
+    dismissedImportKeys: Array.from(new Set(rawDismissedKeys)).filter(
+      (key) => !contextParentKeys.has(key),
+    ),
+  };
+}
+
+/**
  * A per plugin list of switch choices, `disabledCapabilities` or
  * `enabledCapabilities`, keeping only the capabilities `kept` allows.
  */
@@ -1141,16 +1229,6 @@ function compareImports(
     return left.connectionId.localeCompare(right.connectionId);
   }
 
-  if (left.depth !== right.depth) {
-    return left.depth - right.depth;
-  }
-
-  if (left.parentSourceId !== right.parentSourceId) {
-    return (left.parentSourceId ?? "").localeCompare(
-      right.parentSourceId ?? "",
-    );
-  }
-
   return (
     right.pushedAt - left.pushedAt || left.title.localeCompare(right.title)
   );
@@ -1225,10 +1303,7 @@ function toEditableValues(
     ...editableFieldValues(plugin.connectionFields, connection.config),
   };
   // Ajour's own setting, set last so no plugin field or config can stand in.
-  if (
-    plugin.capabilities.connector?.comments ||
-    plugin.capabilities.connector?.description?.write
-  ) {
+  if (pluginOffersAgentAccess(plugin)) {
     editableValues[AGENT_ACCESS_FIELD_ID] = connectionAgentAccess(connection);
   } else {
     delete editableValues[AGENT_ACCESS_FIELD_ID];
@@ -1402,7 +1477,12 @@ function buildConnectionSummary(
     connectedAt: connection.connectedAt,
     lastSyncAt: connection.lastSyncAt,
     backlogLastSyncAt: connection.backlogLastSyncAt,
+    backlogLastFullSyncAt: connection.backlogLastFullSyncAt,
+    backlogTrackerWatermark: connection.backlogTrackerWatermark,
+    backlogRateLimitedAt: connection.backlogRateLimitedAt,
+    backlogRetryAfterAt: connection.backlogRetryAfterAt,
     backlogLastErrorAt: connection.backlogLastErrorAt,
+    backlogFailureCount: connection.backlogFailureCount,
     backlogLastErrorTrigger: connection.backlogLastErrorTrigger,
     backlogLastError: connection.backlogLastError
       ? installed
@@ -1619,26 +1699,10 @@ function normalizeState(migrated: StoredStateRecord): AppApiState {
         }),
       )
       .sort(compareConnections),
-    stagedImports: (raw.stagedImports ?? defaults.stagedImports)
-      .filter((item): item is BacklogImportCandidate =>
-        Boolean(
-          item?.id &&
-          item.source &&
-          item.connectionId &&
-          item.sourceId &&
-          item.title,
-        ),
-      )
-      .map((item) => ({
-        ...item,
-        selected: item.selectable ? item.selected : false,
-      }))
-      .sort(compareImports),
-    dismissedImportKeys: Array.from(
-      new Set(
-        (raw.dismissedImportKeys as string[] | undefined) ??
-          defaults.dismissedImportKeys,
-      ),
+    ...normalizeStagedImports(
+      raw.stagedImports ?? defaults.stagedImports,
+      (raw.dismissedImportKeys as string[] | undefined) ??
+        defaults.dismissedImportKeys,
     ),
     connectorBacklogStatuses: (
       raw.connectorBacklogStatuses ?? defaults.connectorBacklogStatuses
@@ -1808,6 +1872,29 @@ async function readStateFile(
   } catch {
     return undefined;
   }
+}
+
+/**
+ * A full backlog sync's times (#1073): it covers what changed from its
+ * start, in this clock and in the tracker's when known, and clears a rate
+ * limit unless the service answered one since.
+ */
+function fullBacklogSync(
+  connection: StoredConnection,
+  startedAt: number,
+  trackerWatermark: number | undefined,
+) {
+  const limitedSince = (connection.backlogRateLimitedAt ?? 0) >= startedAt;
+  return {
+    backlogLastFullSyncAt: startedAt,
+    backlogTrackerWatermark: trackerWatermark,
+    backlogRateLimitedAt: limitedSince
+      ? connection.backlogRateLimitedAt
+      : undefined,
+    backlogRetryAfterAt: limitedSince
+      ? connection.backlogRetryAfterAt
+      : undefined,
+  };
 }
 
 export class AppApiStorage {
@@ -4308,7 +4395,12 @@ export class AppApiStorage {
         connectedAt: existing?.connectedAt ?? Date.now(),
         lastSyncAt: existing?.lastSyncAt,
         backlogLastSyncAt: existing?.backlogLastSyncAt,
+        backlogLastFullSyncAt: existing?.backlogLastFullSyncAt,
+        backlogTrackerWatermark: existing?.backlogTrackerWatermark,
+        backlogRateLimitedAt: existing?.backlogRateLimitedAt,
+        backlogRetryAfterAt: existing?.backlogRetryAfterAt,
         backlogLastErrorAt: existing?.backlogLastErrorAt,
+        backlogFailureCount: existing?.backlogFailureCount,
         backlogLastErrorTrigger: existing?.backlogLastErrorTrigger,
         backlogLastError: existing?.backlogLastError,
         lastError: undefined,
@@ -4498,11 +4590,27 @@ export class AppApiStorage {
     });
   }
 
+  /**
+   * Records a sync that succeeded. A backlog one also says whether it was a
+   * full sync or a changed-since check, and when it met a rate limit: a
+   * full sync without one clears the connection's rate limit (#1073).
+   */
   async recordConnectionSyncSuccess(
     pluginId: string,
     connectionId: string,
     timestamp: number,
     backlog = false,
+    /**
+     * A backlog sync is full or a changed-since check (#1073). A check moves
+     * only the backlog's own time: pull requests and teams keep their clock.
+     * A full sync counts from `startedAt`, and keeps a rate limit met since.
+     * Its `trackerWatermark` replaces the last one, absent included.
+     */
+    backlogSync: {
+      full: boolean;
+      startedAt?: number;
+      trackerWatermark?: number;
+    } = { full: true },
   ): Promise<StoredConnection> {
     return this.mutate(async (state) => {
       const connection = state.connections.find(
@@ -4515,11 +4623,20 @@ export class AppApiStorage {
 
       const nextConnection = {
         ...connection,
-        lastSyncAt: timestamp,
+        lastSyncAt:
+          backlog && !backlogSync.full ? connection.lastSyncAt : timestamp,
         ...(backlog
           ? {
               backlogLastSyncAt: timestamp,
+              ...(backlogSync.full
+                ? fullBacklogSync(
+                    connection,
+                    backlogSync.startedAt ?? timestamp,
+                    backlogSync.trackerWatermark,
+                  )
+                : {}),
               backlogLastErrorAt: undefined,
+              backlogFailureCount: undefined,
               backlogLastErrorTrigger: undefined,
               backlogLastError: undefined,
             }
@@ -4576,6 +4693,44 @@ export class AppApiStorage {
     });
   }
 
+  /**
+   * Records that a backlog sync met a rate limit at `at`, so the connection
+   * keeps to its interval until a full sync succeeds without one (#1073),
+   * and when it said the service takes requests again, if it said so.
+   */
+  async recordBacklogRateLimit(
+    pluginId: string,
+    connectionId: string,
+    at: number,
+    retryAfterAt?: number,
+  ): Promise<void> {
+    await this.mutate(async (state) => {
+      const connection = state.connections.find(
+        (candidate) =>
+          candidate.pluginId === pluginId && candidate.id === connectionId,
+      );
+      if (!connection) return { nextState: state, result: undefined };
+      return {
+        nextState: this.replaceConnection(state, {
+          ...connection,
+          backlogRateLimitedAt: Math.max(
+            connection.backlogRateLimitedAt ?? 0,
+            at,
+          ),
+          ...(retryAfterAt !== undefined
+            ? {
+                backlogRetryAfterAt: Math.max(
+                  connection.backlogRetryAfterAt ?? 0,
+                  retryAfterAt,
+                ),
+              }
+            : {}),
+        }),
+        result: undefined,
+      };
+    });
+  }
+
   async recordConnectionError(
     pluginId: string,
     connectionId: string,
@@ -4598,6 +4753,7 @@ export class AppApiStorage {
         ...(backlog
           ? {
               backlogLastErrorAt: Date.now(),
+              backlogFailureCount: (connection.backlogFailureCount ?? 0) + 1,
               backlogLastErrorTrigger: backlog,
               backlogLastError: boundConnectionError(message),
             }
@@ -4893,18 +5049,17 @@ export class AppApiStorage {
       let updatedCount = 0;
       let skippedCount = 0;
 
-      for (const item of items) {
+      // A context parent an older plugin sends never stages (#369).
+      for (const item of items.filter((item) => !isSentAsContextParent(item))) {
         const key = importKey(item);
         const pushedAt = item.pushedAt ?? Date.now();
 
         const existing = stagedByKey.get(key);
         if (existing) {
-          const merged = {
-            ...existing,
-            ...item,
-            selected: existing.selectable ? existing.selected : false,
-            pushedAt,
-          };
+          const merged = toImportCandidate(
+            { ...existing, ...item },
+            { id: existing.id, selected: existing.selected, pushedAt },
+          );
           if (!Object.hasOwn(item, "assignee")) delete merged.assignee;
           if (!Object.hasOwn(item, "labels")) delete merged.labels;
           stagedByKey.set(key, merged);
@@ -4917,12 +5072,14 @@ export class AppApiStorage {
           continue;
         }
 
-        stagedByKey.set(key, {
-          id: `connector_${randomUUID()}`,
-          ...item,
-          selected: item.selectable ? (item.selected ?? true) : false,
-          pushedAt,
-        });
+        stagedByKey.set(
+          key,
+          toImportCandidate(item, {
+            id: `connector_${randomUUID()}`,
+            selected: item.selected ?? true,
+            pushedAt,
+          }),
+        );
         queuedCount += 1;
       }
 
@@ -4937,8 +5094,8 @@ export class AppApiStorage {
   }
 
   /**
-   * Removes staged items from review, with their subitems and context parents,
-   * and keeps their keys so later syncs skip them. Returns a token for
+   * Removes staged items from review, with their staged subitems, and keeps
+   * their keys so later syncs skip them. Returns a token for
    * `restoreDismissedImports` when anything was dismissed.
    */
   async dismissImports(
@@ -4950,10 +5107,7 @@ export class AppApiStorage {
         const itemsById = new Map(
           state.stagedImports.map((item) => [item.id, item] as const),
         );
-        // Subitems and parents within the item's own source and connection.
-        const itemsByKey = new Map(
-          state.stagedImports.map((item) => [importKey(item), item] as const),
-        );
+        // Subitems within the item's own source and connection.
         const childrenByParentKey = new Map<string, BacklogImportCandidate[]>();
 
         for (const item of state.stagedImports) {
@@ -4987,12 +5141,6 @@ export class AppApiStorage {
             if (!dismissedIds.has(child.id)) {
               queue.push(child.id);
             }
-          }
-
-          const parentKey = parentSourceIdentityKey(item);
-          const parent = parentKey ? itemsByKey.get(parentKey) : undefined;
-          if (parent && !parent.selectable && !dismissedIds.has(parent.id)) {
-            queue.push(parent.id);
           }
         }
 
@@ -5104,11 +5252,7 @@ export class AppApiStorage {
       let updatedCount = 0;
 
       const nextItems = state.stagedImports.map((item) => {
-        if (
-          !idSet.has(item.id) ||
-          !item.selectable ||
-          item.selected === selected
-        ) {
+        if (!idSet.has(item.id) || item.selected === selected) {
           return item;
         }
 
@@ -5129,38 +5273,22 @@ export class AppApiStorage {
     });
   }
 
+  /**
+   * Takes the selected items out of review for the web to import: only
+   * those, never their parent (ADR 0037).
+   */
   async commitSelectedImports(): Promise<BacklogImportCandidate[]> {
     return this.mutate(async (state) => {
-      const selectedItems = state.stagedImports.filter(
-        (item) => item.selectable && item.selected,
-      );
-      if (selectedItems.length === 0) {
+      const committedItems = state.stagedImports
+        .filter((item) => item.selected)
+        .sort(compareImports);
+      if (committedItems.length === 0) {
         return {
           nextState: state,
           result: [],
         };
       }
-
-      const stagedByKey = new Map(
-        state.stagedImports.map((item) => [importKey(item), item] as const),
-      );
-      const committedIds = new Set(selectedItems.map((item) => item.id));
-
-      for (const item of selectedItems) {
-        const parentKey = parentSourceIdentityKey(item);
-        if (item.depth !== 1 || !parentKey) {
-          continue;
-        }
-
-        const parent = stagedByKey.get(parentKey);
-        if (parent) {
-          committedIds.add(parent.id);
-        }
-      }
-
-      const committedItems = state.stagedImports
-        .filter((item) => committedIds.has(item.id))
-        .sort(compareImports);
+      const committedIds = new Set(committedItems.map((item) => item.id));
 
       return {
         nextState: {
@@ -5324,9 +5452,13 @@ export class AppApiStorage {
    * file holds the new state does this storage read it from memory.
    */
   private async writeState(state: AppApiState) {
+    const saved = {
+      ...state,
+      stagedImports: state.stagedImports.map(withPreviousReleaseFields),
+    };
     await writeFileAtomically(
       this.statePath,
-      `${JSON.stringify(state, null, 2)}\n`,
+      `${JSON.stringify(saved, null, 2)}\n`,
     );
     this.cache = state;
   }

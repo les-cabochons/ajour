@@ -719,6 +719,7 @@ export const rendererEvents = {
   }),
   "backlog_item.return": command({}),
   "backlog.sort": command({ backlog: { sort_mode: operational() } }),
+  "backlog.archive_context": command(backlogImport),
   "backlog.archive_done": command(backlogImport),
   "backlog.apply_updates": command(backlogImport),
   "backlog_import.commit": command(backlogImport, {

@@ -191,6 +191,7 @@ import {
   applyBacklogSyncWorkItemUpdates as applySyncedWorkItemUpdates,
   returnItemsWithNewComments as applyReturnItemsWithNewComments,
   archiveDoneSyncedWorkItems,
+  archiveSyncedContextItems,
   importSyncedWorkItems as applySyncedWorkItemImport,
 } from "@/domain/backlog/work-item-sync";
 import { type ProjectTaskImportResult } from "@/domain/projects/task-import";
@@ -511,6 +512,15 @@ let cachedState: LocalAppState | undefined;
 /** The revision of the stored state this window last read or wrote. */
 let cachedRevision: string | null = null;
 
+/** The count of writes the source took, kept across a reload. */
+function normalizeSourceWriteGeneration(
+  value: unknown,
+): Pick<LocalAppState, "sourceWriteGeneration"> {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+    ? { sourceWriteGeneration: value }
+    : {};
+}
+
 function arrayOrDefault<T>(value: unknown, fallback: T[]): T[] {
   return Array.isArray(value) ? (value as T[]) : fallback;
 }
@@ -676,6 +686,7 @@ function normalizeState(state: Partial<LocalAppState>): LocalAppState {
         persistedState.commitPromptedWeeks,
       ),
       workItems,
+      ...normalizeSourceWriteGeneration(persistedState.sourceWriteGeneration),
       pullRequests: normalizePullRequests(persistedState.pullRequests),
       deckDraftReviews: normalizeDraftReviews(persistedState.deckDraftReviews),
       deckReviewPolicy: normalizeReviewPolicy(persistedState.deckReviewPolicy),
@@ -1649,6 +1660,8 @@ function updateWorkItemState(
  */
 interface PriorityWriteOptions {
   writesToSource?: boolean;
+  /** An agent's title edit, on an item whose plugin writes titles. */
+  writesTitleToSource?: boolean;
 }
 
 function priorityWrite(
@@ -1657,6 +1670,7 @@ function priorityWrite(
 ): ChangePriorityOptions {
   return {
     writesToSource: options?.writesToSource ?? false,
+    writesTitleToSource: options?.writesTitleToSource ?? false,
     now: Date.now(),
     undoWindow,
   };
@@ -3155,6 +3169,11 @@ const store = {
     workItems: BacklogImportCandidate[],
     options?: {
       archiveMissingFromConnectionId?: string;
+      /**
+       * The `sourceWriteGeneration` when the sync asked the source, so the
+       * writes it took since stand.
+       */
+      sinceGeneration?: number;
     },
   ) {
     const imported = updateStateWithResult((state) => {
@@ -3195,8 +3214,27 @@ const store = {
     describeBacklogImport(workItems.length, imported);
     return imported;
   },
+  /**
+   * Archives as missing from sync the backlog items a full sync reported as
+   * context items (ADR 0037). Returns how many it archived.
+   */
+  archiveSyncedContextItems(context: {
+    source: string;
+    connectionId: string;
+    sourceIds: string[];
+  }) {
+    return updateStateWithResult((state) => {
+      const archived = archiveSyncedContextItems(state, context, {
+        now: Date.now,
+      });
+      return { state: archived.state, result: archived.archivedCount };
+    });
+  },
   /** Archives the synced items a sync reports in a done category. */
-  archiveDoneSyncedWorkItems(doneItems: BacklogDoneWorkItem[]) {
+  archiveDoneSyncedWorkItems(
+    doneItems: BacklogDoneWorkItem[],
+    options: { sinceGeneration?: number } = {},
+  ) {
     if (doneItems.length === 0) {
       return 0;
     }
@@ -3217,10 +3255,12 @@ const store = {
             : [],
         ),
       );
-      const result = archiveDoneSyncedWorkItems(mapped, doneItems, {
-        createId,
-        now: Date.now,
-      });
+      const result = archiveDoneSyncedWorkItems(
+        mapped,
+        doneItems,
+        { createId, now: Date.now },
+        options,
+      );
       // A done item's description syncs too, and its timelog maps the item.
       const next = withDescriptionTimelogs(
         state,
@@ -3595,10 +3635,14 @@ const store = {
     sentItems?: readonly LocalWorkItem[],
   ) {
     updateState((state) => {
+      // The source took one more write: a sync that started before reads
+      // a lower count, whatever the clock says.
+      const generation = (state.sourceWriteGeneration ?? 0) + 1;
       const acknowledged = applyCompleteSourceWrite(
         state,
         workItemId,
         sentItems,
+        generation,
       );
       const next = reconcileSourceWriteMappings(state, acknowledged, {
         createId,
@@ -3612,6 +3656,7 @@ const store = {
             state,
             workItemId,
             sentItems,
+            generation,
           ),
         }));
       }
@@ -4611,6 +4656,18 @@ export const STORE_COMMANDS = {
     resultFields: { backlog_item: { id: (workItemId) => workItemId } },
   },
   importSyncedWorkItems: "backlog_import.commit",
+  archiveSyncedContextItems: {
+    name: "backlog.archive_context",
+    trigger: "system",
+    fields: {
+      backlog_import: {
+        candidate_count: ([context]) => context.sourceIds.length,
+      },
+    },
+    resultFields: {
+      backlog_import: { archived_count: (archived) => archived },
+    },
+  },
   archiveDoneSyncedWorkItems: {
     name: "backlog.archive_done",
     trigger: "system",

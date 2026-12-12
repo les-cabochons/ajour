@@ -17,6 +17,13 @@ import gitHubLabelsEntry from "./fixtures/ajour-plugins-github-labels-entry.json
 import gitHubLabelsManifest from "./fixtures/ajour-plugins-github-labels-plugin.json";
 import azureDevOpsLabelsEntry from "./fixtures/ajour-plugins-azure-devops-labels-entry.json";
 import azureDevOpsLabelsManifest from "./fixtures/ajour-plugins-azure-devops-labels-plugin.json";
+// The GitHub and Azure DevOps entries built from ajour-plugins commit
+// 6001c2e (GitHub 0.24.0, Azure DevOps 2.24.0, changed since, ajour#1073) by
+// its own `buildSource`, and that commit's plugin.json files.
+import gitHubChangedSinceEntry from "./fixtures/ajour-plugins-github-changed-since-entry.json";
+import gitHubChangedSinceManifest from "./fixtures/ajour-plugins-github-changed-since-plugin.json";
+import azureDevOpsChangedSinceEntry from "./fixtures/ajour-plugins-azure-devops-changed-since-entry.json";
+import azureDevOpsChangedSinceManifest from "./fixtures/ajour-plugins-azure-devops-changed-since-plugin.json";
 // The GitHub entry built from ajour-plugins commit 07c6d64 (GitHub 0.19.0,
 // its process profiles, ajour#1074) by its own `buildSource`, and that
 // commit's plugin.json.
@@ -27,6 +34,21 @@ import gitHubProfilesManifest from "./fixtures/ajour-plugins-github-process-prof
 // plugin.json.
 import gitHubCommentsEntry from "./fixtures/ajour-plugins-github-comments-entry.json";
 import gitHubCommentsManifest from "./fixtures/ajour-plugins-github-comments-plugin.json";
+// The GitHub and Azure DevOps entries built from ajour-plugins commit
+// 6259dce (GitHub 0.23.0, Azure DevOps 2.23.0, item activity, ajour#1086)
+// by its own `buildSource`, and that commit's plugin.json files.
+import gitHubActivityEntry from "./fixtures/ajour-plugins-github-activity-entry.json";
+import gitHubActivityManifest from "./fixtures/ajour-plugins-github-activity-plugin.json";
+import azureDevOpsActivityEntry from "./fixtures/ajour-plugins-azure-devops-activity-entry.json";
+import azureDevOpsActivityManifest from "./fixtures/ajour-plugins-azure-devops-activity-plugin.json";
+// The GitHub and Azure DevOps entries built from ajour-plugins commit
+// 92acc8c (GitHub 0.25.0, Azure DevOps 2.25.0, title writes, ajour#1094, on
+// top of changed since) by its own `buildSource`, and that commit's
+// plugin.json files.
+import gitHubTitlesEntry from "./fixtures/ajour-plugins-github-title-writes-entry.json";
+import gitHubTitlesManifest from "./fixtures/ajour-plugins-github-title-writes-plugin.json";
+import azureDevOpsTitlesEntry from "./fixtures/ajour-plugins-azure-devops-title-writes-entry.json";
+import azureDevOpsTitlesManifest from "./fixtures/ajour-plugins-azure-devops-title-writes-plugin.json";
 
 const require = createRequire(import.meta.url);
 const sources = require("./electron/plugin-sources.cjs") as {
@@ -263,6 +285,92 @@ describe("ajour.json", () => {
     },
   );
 
+  it("keeps the GitHub and Azure DevOps entries that read item activity (#1086)", () => {
+    for (const skipInvalidPlugins of [false, true]) {
+      const parsed = sources.parseSourceManifest(
+        bytesOf({
+          schemaVersion: 1,
+          name: "Ajour official plugins",
+          plugins: [gitHubActivityEntry, azureDevOpsActivityEntry],
+        }),
+        { skipInvalidPlugins },
+      );
+      expect(parsed.skippedPluginIds).toEqual([]);
+      expect(parsed.plugins).toEqual([
+        expect.objectContaining({ id: "github", version: "0.23.0" }),
+        expect.objectContaining({ id: "azure_devops", version: "2.23.0" }),
+      ]);
+    }
+  });
+
+  it.each([
+    [gitHubActivityEntry, gitHubActivityManifest],
+    [azureDevOpsActivityEntry, azureDevOpsActivityManifest],
+  ])(
+    "installs %#: the plugin that reads item activity keeps the flag (#1086)",
+    async (entry, manifest) => {
+      // ajour.json doesn't list connector flags: they are in plugin.json,
+      // which the installer reads.
+      expect(manifest).toMatchObject({ id: entry.id, version: entry.version });
+      const root = await mkdtemp(path.join(os.tmpdir(), "ajour-activity-"));
+      temporaryDirectories.push(root);
+      const installed = await installPluginArchive({
+        archiveBytes: sources.createPluginArchive([
+          { path: "plugin.json", bytes: bytesOf(manifest) },
+          // A stand-in: the installer only checks that the entrypoint is there.
+          { path: manifest.entrypoint, bytes: Buffer.from("export {};\n") },
+        ]),
+        archiveFilename: `${entry.id}-${entry.version}.ajour-connector`,
+        installRoot: path.join(root, "plugins"),
+      });
+      expect(installed.manifest.capabilities.connector?.activity).toEqual({});
+    },
+  );
+
+  it("keeps the GitHub and Azure DevOps entries whose sync lists changed items (#1073)", () => {
+    for (const skipInvalidPlugins of [false, true]) {
+      const parsed = sources.parseSourceManifest(
+        bytesOf({
+          schemaVersion: 1,
+          name: "Ajour official plugins",
+          plugins: [gitHubChangedSinceEntry, azureDevOpsChangedSinceEntry],
+        }),
+        { skipInvalidPlugins },
+      );
+      expect(parsed.skippedPluginIds).toEqual([]);
+      expect(parsed.plugins).toEqual([
+        expect.objectContaining({ id: "github", version: "0.24.0" }),
+        expect.objectContaining({ id: "azure_devops", version: "2.24.0" }),
+      ]);
+    }
+  });
+
+  it.each([
+    [gitHubChangedSinceEntry, gitHubChangedSinceManifest],
+    [azureDevOpsChangedSinceEntry, azureDevOpsChangedSinceManifest],
+  ])(
+    "installs %#: the plugin that declares changed since keeps the flag (#1073)",
+    async (entry, manifest) => {
+      // ajour.json doesn't list connector flags: they are in plugin.json,
+      // which the installer reads.
+      expect(manifest).toMatchObject({ id: entry.id, version: entry.version });
+      const root = await mkdtemp(path.join(os.tmpdir(), "ajour-changed-"));
+      temporaryDirectories.push(root);
+      const installed = await installPluginArchive({
+        archiveBytes: sources.createPluginArchive([
+          { path: "plugin.json", bytes: bytesOf(manifest) },
+          // A stand-in: the installer only checks that the entrypoint is there.
+          { path: manifest.entrypoint, bytes: Buffer.from("export {};\n") },
+        ]),
+        archiveFilename: `${entry.id}-${entry.version}.ajour-connector`,
+        installRoot: path.join(root, "plugins"),
+      });
+      expect(installed.manifest.capabilities.connector?.changedSince).toEqual(
+        {},
+      );
+    },
+  );
+
   it("installs the agent-handoff plugin when one of its tools makes its own worktree (#859)", async () => {
     // ajour.json names no tool, so the test above already covers the entry.
     // A tool's values are in plugin.json, which the installer reads.
@@ -399,6 +507,50 @@ describe("ajour.json", () => {
       maxLength: 65536,
     });
   });
+
+  it("keeps the GitHub and Azure DevOps entries that write titles (#1094)", () => {
+    for (const skipInvalidPlugins of [false, true]) {
+      const parsed = sources.parseSourceManifest(
+        bytesOf({
+          schemaVersion: 1,
+          name: "Ajour official plugins",
+          plugins: [gitHubTitlesEntry, azureDevOpsTitlesEntry],
+        }),
+        { skipInvalidPlugins },
+      );
+      expect(parsed.skippedPluginIds).toEqual([]);
+      expect(parsed.plugins).toEqual([
+        expect.objectContaining({ id: "github", version: "0.25.0" }),
+        expect.objectContaining({ id: "azure_devops", version: "2.25.0" }),
+      ]);
+    }
+  });
+
+  it.each([
+    [gitHubTitlesEntry, gitHubTitlesManifest],
+    [azureDevOpsTitlesEntry, azureDevOpsTitlesManifest],
+  ])(
+    "installs %#: the plugin that writes titles keeps the flag (#1094)",
+    async (entry, manifest) => {
+      // ajour.json doesn't list connector flags: they are in plugin.json,
+      // which the installer reads.
+      expect(manifest).toMatchObject({ id: entry.id, version: entry.version });
+      const root = await mkdtemp(path.join(os.tmpdir(), "ajour-titles-"));
+      temporaryDirectories.push(root);
+      const installed = await installPluginArchive({
+        archiveBytes: sources.createPluginArchive([
+          { path: "plugin.json", bytes: bytesOf(manifest) },
+          // A stand-in: the installer only checks that the entrypoint is there.
+          { path: manifest.entrypoint, bytes: Buffer.from("export {};\n") },
+        ]),
+        archiveFilename: `${entry.id}-${entry.version}.ajour-connector`,
+        installRoot: path.join(root, "plugins"),
+      });
+      expect(installed.manifest.capabilities.connector?.title).toEqual({
+        write: true,
+      });
+    },
+  );
 
   it.each([
     ["an unknown key", { homepage: "https://example.com" }, "unknown key"],

@@ -56,6 +56,10 @@ A synced item's [comments](/backlog/comments) are other people's words, often a 
 
 The connection's row shows **Agents read comments** or **Agents read and write comments** while you allow it.
 
+### Changes to synced items
+
+An agent's change that reaches a synced item's source, such as moving or settling it, or changing its priority or title, needs **Read and write** on the item's connection too. **None** and **Read** refuse it, with the reason, and nothing changes in Ajour or the source. With **Read and write**, the connection's **Edit work items** decides whether the change goes to the source at once or waits for you in [Sync review](/plugins/sync-review). The connection's row then also says **change items**, such as **Agents read and write comments and descriptions, and change items**.
+
 ### Synced descriptions
 
 When a backlog plugin writes [descriptions](/backlog/items#description) back to the source, an agent can change one only with **Read and write** on the item's connection. **None** and **Read** refuse the change, with the reason. The connection's row then also names descriptions, such as **Agents read and write comments and descriptions**.

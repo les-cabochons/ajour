@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   SettingsLink,
@@ -9,7 +9,6 @@ import {
   RiArrowRightLine as ArrowRight,
   RiCloseLine as X,
   RiMoreLine as More,
-  RiNodeTree as FolderTree,
   RiRefreshLine as RefreshCw,
 } from "@remixicon/react";
 import { Markdown } from "@/components/markdown";
@@ -17,6 +16,8 @@ import { AppPanel, MessagePanel } from "@/components/app-surface";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Chip } from "@/components/ui/chip";
+import { ListTooltip } from "@/components/list-tooltip";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -26,7 +27,6 @@ import {
 import { TooltipButton } from "@/components/tooltip-button";
 import { showToast, showUndoToast } from "@/components/ui/toast";
 import {
-  buildImportHierarchy,
   commitSelectedBacklogImportsToLocalStore,
   dismissBacklogImportCandidates,
   getPluginsOverview,
@@ -39,6 +39,10 @@ import { useRetryWhilePluginApiMissing } from "@/lib/use-plugin-api-retry";
 import { useLocalWorkItems } from "@/lib/local-hooks";
 import { sourceIdentityKey } from "@ajour/shared/source-identity";
 import { getWorkItemSourceKey } from "@/domain/backlog/work-item-hierarchy";
+import { resolveParentReference } from "@/domain/backlog/work-item-references";
+import type { SourceItem } from "@/domain/backlog/source-items";
+import { useSourceItems } from "@/lib/source-items";
+import { WorkItemReferenceLink } from "@/features/backlog/work-item-reference";
 import {
   hasWorkItemEstimateSyncIssue,
   type LocalWorkItem,
@@ -101,9 +105,8 @@ function groupImportCandidatesByConnection(
 
 function formatImportMeta(item: BacklogImportCandidate) {
   const parts = [
-    typeof item.priority === "number" ? `P${item.priority}` : undefined,
     item.projectName,
-    `${item.workItemType} #${item.externalId}`,
+    `#${item.externalId}`,
     item.state,
     item.assignedTo,
   ].filter(Boolean);
@@ -119,10 +122,13 @@ const ESTIMATE_FIELD_LABELS: Record<LocalWorkItemEstimateFieldKey, string> = {
 
 export function SettingsImportReviewPage() {
   const localWorkItems = useLocalWorkItems();
+  const sourceItems = useSourceItems();
+  // The staged rows' parent links share one tooltip (ui-rules).
+  const groupsRef = useRef<HTMLDivElement>(null);
   const [overview, setOverview] = useState<PluginsOverview | null>(null);
   const [items, setItems] = useState<BacklogImportCandidate[]>([]);
   const [selectedCount, setSelectedCount] = useState(0);
-  const selectableCount = items.filter((item) => item.selectable).length;
+  const stagedCount = items.length;
   const [isLoading, setIsLoading] = useState(true);
   const [isMutating, setIsMutating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -302,8 +308,8 @@ export function SettingsImportReviewPage() {
       <section className="settings-section">
         <p className="settings-section-desc">
           Review staged backlog imports and resolve description and estimate
-          conflicts before the next sync pass. Child items stay one level deep
-          and inherit their parent context when needed.
+          conflicts before the next sync pass. Only the items you sync join your
+          backlog: their parent stays where it is.
         </p>
 
         <HeldEditsReview focusedConnectionId={focusedHeldConnectionId} />
@@ -465,18 +471,12 @@ export function SettingsImportReviewPage() {
             <label className="flex items-center gap-2 text-[13px] text-muted-foreground">
               <Checkbox
                 aria-label="Select every staged item"
-                checked={
-                  selectableCount > 0 && selectedCount === selectableCount
-                }
-                indeterminate={
-                  selectedCount > 0 && selectedCount < selectableCount
-                }
-                disabled={isLoading || isMutating || selectableCount === 0}
+                checked={stagedCount > 0 && selectedCount === stagedCount}
+                indeterminate={selectedCount > 0 && selectedCount < stagedCount}
+                disabled={isLoading || isMutating || stagedCount === 0}
                 onCheckedChange={(checked) =>
                   void toggleItems(
-                    items
-                      .filter((item) => item.selectable)
-                      .map((item) => item.id),
+                    items.map((item) => item.id),
                     checked,
                   )
                 }
@@ -511,7 +511,7 @@ export function SettingsImportReviewPage() {
                 onClick={() =>
                   void dismissItems(
                     items
-                      .filter((item) => item.selectable && item.selected)
+                      .filter((item) => item.selected)
                       .map((item) => item.id),
                   )
                 }
@@ -550,14 +550,12 @@ export function SettingsImportReviewPage() {
             and sync one of your plugin connections first.
           </p>
         ) : (
-          <div className="import-review-groups">
+          <div ref={groupsRef} className="import-review-groups">
+            <ListTooltip scope={groupsRef} />
             {connectionGroups.map((group) => {
-              const hierarchy = buildImportHierarchy(group.items);
-              const selectableIds = group.items
-                .filter((item) => item.selectable)
-                .map((item) => item.id);
+              const groupIds = group.items.map((item) => item.id);
               const selectedIds = group.items
-                .filter((item) => item.selectable && item.selected)
+                .filter((item) => item.selected)
                 .map((item) => item.id);
 
               return (
@@ -571,16 +569,16 @@ export function SettingsImportReviewPage() {
                         className="mt-1"
                         aria-label={`Select every staged item from ${group.connectionLabel}`}
                         checked={
-                          selectableIds.length > 0 &&
-                          selectedIds.length === selectableIds.length
+                          groupIds.length > 0 &&
+                          selectedIds.length === groupIds.length
                         }
                         indeterminate={
                           selectedIds.length > 0 &&
-                          selectedIds.length < selectableIds.length
+                          selectedIds.length < groupIds.length
                         }
-                        disabled={isMutating || selectableIds.length === 0}
+                        disabled={isMutating || groupIds.length === 0}
                         onCheckedChange={(checked) =>
-                          void toggleItems(selectableIds, checked)
+                          void toggleItems(groupIds, checked)
                         }
                       />
                       <div className="import-review-group-title-wrap">
@@ -631,165 +629,21 @@ export function SettingsImportReviewPage() {
                   </div>
 
                   <div className="import-review-list">
-                    {hierarchy.map(
-                      ({ item: rootItem, children: childItems }) => {
-                        const existingRootItem =
-                          existingWorkItemsByImportKey.get(
-                            sourceIdentityKey(rootItem),
-                          );
-
-                        return (
-                          <div key={rootItem.id} className="import-review-node">
-                            <label
-                              className={cn(
-                                "import-review-item",
-                                !rootItem.selectable && "is-context-only",
-                              )}
-                            >
-                              <Checkbox
-                                checked={
-                                  rootItem.selectable
-                                    ? rootItem.selected
-                                    : childItems.some((child) => child.selected)
-                                }
-                                disabled={isMutating || !rootItem.selectable}
-                                onCheckedChange={(checked) =>
-                                  void toggleItems([rootItem.id], checked)
-                                }
-                              />
-                              <div className="import-review-item-main">
-                                <div className="import-review-item-title-row">
-                                  {typeof rootItem.priority === "number" ? (
-                                    <span
-                                      className="import-review-item-priority"
-                                      aria-label={`Priority ${rootItem.priority}`}
-                                    >
-                                      {rootItem.priority}
-                                    </span>
-                                  ) : null}
-                                  <span className="import-review-item-title">
-                                    {rootItem.title}
-                                  </span>
-                                  {existingRootItem &&
-                                  hasWorkItemEstimateSyncIssue(
-                                    existingRootItem,
-                                  ) ? (
-                                    <Badge className="bg-amber-500/15 text-amber-300">
-                                      <AlertTriangle className="h-3 w-3" />
-                                      Needs review
-                                    </Badge>
-                                  ) : null}
-                                  {existingRootItem ? (
-                                    <Badge className="bg-muted">
-                                      {rootItem.selected
-                                        ? "Update existing task"
-                                        : "Existing task"}
-                                    </Badge>
-                                  ) : null}
-                                  {!rootItem.selectable ? (
-                                    <Badge className="bg-muted">
-                                      <FolderTree className="h-3 w-3" />
-                                      Context parent
-                                    </Badge>
-                                  ) : null}
-                                </div>
-                                <div className="import-review-item-meta">
-                                  {formatImportMeta(rootItem)}
-                                </div>
-                                {existingRootItem ? (
-                                  <div className="import-review-item-meta">
-                                    Matches backlog task:{" "}
-                                    {existingRootItem.title}
-                                  </div>
-                                ) : null}
-                                {rootItem.note ? (
-                                  <Markdown className="import-review-item-note text-xs">
-                                    {rootItem.note}
-                                  </Markdown>
-                                ) : null}
-                              </div>
-                            </label>
-
-                            {childItems.length > 0 ? (
-                              <div className="import-review-children">
-                                {childItems.map((childItem) => {
-                                  const existingChildItem =
-                                    existingWorkItemsByImportKey.get(
-                                      sourceIdentityKey(childItem),
-                                    );
-
-                                  return (
-                                    <label
-                                      key={childItem.id}
-                                      className="import-review-item is-child"
-                                    >
-                                      <Checkbox
-                                        checked={childItem.selected}
-                                        disabled={
-                                          isMutating || !childItem.selectable
-                                        }
-                                        onCheckedChange={(checked) =>
-                                          void toggleItems(
-                                            [childItem.id],
-                                            checked,
-                                          )
-                                        }
-                                      />
-                                      <div className="import-review-item-main">
-                                        <div className="import-review-item-title-row">
-                                          {typeof childItem.priority ===
-                                          "number" ? (
-                                            <span
-                                              className="import-review-item-priority"
-                                              aria-label={`Priority ${childItem.priority}`}
-                                            >
-                                              {childItem.priority}
-                                            </span>
-                                          ) : null}
-                                          <span className="import-review-item-title">
-                                            {childItem.title}
-                                          </span>
-                                          {existingChildItem &&
-                                          hasWorkItemEstimateSyncIssue(
-                                            existingChildItem,
-                                          ) ? (
-                                            <Badge className="bg-amber-500/15 text-amber-300">
-                                              <AlertTriangle className="h-3 w-3" />
-                                              Needs review
-                                            </Badge>
-                                          ) : null}
-                                          {existingChildItem ? (
-                                            <Badge className="bg-muted">
-                                              {childItem.selected
-                                                ? "Update existing task"
-                                                : "Existing task"}
-                                            </Badge>
-                                          ) : null}
-                                        </div>
-                                        <div className="import-review-item-meta">
-                                          {formatImportMeta(childItem)}
-                                        </div>
-                                        {existingChildItem ? (
-                                          <div className="import-review-item-meta">
-                                            Matches backlog task:{" "}
-                                            {existingChildItem.title}
-                                          </div>
-                                        ) : null}
-                                        {childItem.note ? (
-                                          <Markdown className="import-review-item-note text-xs">
-                                            {childItem.note}
-                                          </Markdown>
-                                        ) : null}
-                                      </div>
-                                    </label>
-                                  );
-                                })}
-                              </div>
-                            ) : null}
-                          </div>
-                        );
-                      },
-                    )}
+                    {group.items.map((item) => (
+                      <ImportReviewRow
+                        key={item.id}
+                        item={item}
+                        existing={existingWorkItemsByImportKey.get(
+                          sourceIdentityKey(item),
+                        )}
+                        workItems={localWorkItems}
+                        sourceItems={sourceItems}
+                        disabled={isMutating}
+                        onToggle={(checked) =>
+                          void toggleItems([item.id], checked)
+                        }
+                      />
+                    ))}
                   </div>
                 </section>
               );
@@ -798,6 +652,98 @@ export function SettingsImportReviewPage() {
         )}
       </section>
     </div>
+  );
+}
+
+/**
+ * One staged candidate (#369): its checkbox, priority, title, type and the
+ * badges for a backlog item it matches, then its parent, which opens in
+ * Ajour or, as a source item, in its tool, and its source facts. Every
+ * candidate has its own row: syncing one never brings its parent along.
+ */
+function ImportReviewRow({
+  item,
+  existing,
+  workItems,
+  sourceItems,
+  disabled,
+  onToggle,
+}: {
+  item: BacklogImportCandidate;
+  /** The backlog item it matches, which a sync of it updates. */
+  existing: LocalWorkItem | undefined;
+  workItems: readonly LocalWorkItem[];
+  sourceItems: readonly SourceItem[];
+  disabled: boolean;
+  onToggle: (checked: boolean) => void;
+}) {
+  const parent = resolveParentReference(
+    {
+      source: item.source,
+      sourceConnectionId: item.connectionId,
+      parentWorkItemId: undefined,
+      parentSourceId: item.parentSourceId,
+    },
+    workItems,
+    sourceItems,
+  );
+  return (
+    <label className="import-review-item">
+      <Checkbox
+        checked={item.selected}
+        disabled={disabled}
+        onCheckedChange={onToggle}
+      />
+      <div className="import-review-item-main">
+        <div className="import-review-item-title-row">
+          {typeof item.priority === "number" ? (
+            <span
+              className="import-review-item-priority"
+              aria-label={`Priority ${item.priority}`}
+            >
+              {item.priority}
+            </span>
+          ) : null}
+          <span className="import-review-item-title">{item.title}</span>
+          <Chip>{item.workItemType}</Chip>
+          {existing && hasWorkItemEstimateSyncIssue(existing) ? (
+            <Badge className="bg-amber-500/15 text-amber-300">
+              <AlertTriangle className="h-3 w-3" />
+              Needs review
+            </Badge>
+          ) : null}
+          {existing ? (
+            <Badge className="bg-muted">
+              {item.selected ? "Update existing task" : "Existing task"}
+            </Badge>
+          ) : null}
+        </div>
+        <div className="import-review-item-meta">
+          {parent ? (
+            <>
+              <WorkItemReferenceLink
+                reference={parent}
+                parent
+                tooltip="list"
+                className="import-review-item-parent"
+              />
+              {" · "}
+            </>
+          ) : null}
+          {formatImportMeta(item)}
+        </div>
+        {existing ? (
+          <div className="import-review-item-meta">
+            Matches backlog task: {existing.title}
+          </div>
+        ) : null}
+        {item.note ? (
+          <Markdown className="import-review-item-note text-xs">
+            {item.note}
+          </Markdown>
+        ) : null}
+      </div>
+    </label>
   );
 }
 

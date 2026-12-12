@@ -37,14 +37,12 @@ async function syncParent(page: Page, extra: Record<string, unknown>) {
 
 /** The source pages a test opens, served blank instead of over the network. */
 async function serveSourcePages(page: Page) {
-  await page
-    .context()
-    .route("https://example.test/**", (route) =>
-      route.fulfill({
-        body: "<title>Source</title>",
-        contentType: "text/html",
-      }),
-    );
+  await page.context().route("https://example.test/**", (route) =>
+    route.fulfill({
+      body: "<title>Source</title>",
+      contentType: "text/html",
+    }),
+  );
 }
 
 Given(
@@ -194,5 +192,112 @@ Then(
     const popup = page.waitForEvent("popup");
     await link.click();
     await expect.poll(async () => (await popup).url()).toBe(url);
+  },
+);
+
+/** A candidate of the Example plugin's connection, as Sync review lists it. */
+function stagedCandidate(sourceId: string, extra: Record<string, unknown>) {
+  return {
+    id: `staged-${sourceId}`,
+    source: "example",
+    connectionId: "fixture",
+    connectionLabel: "Example",
+    tenantLabel: "Example",
+    sourceId,
+    externalId: sourceId,
+    sourceUrl: `https://example.test/items/${sourceId}`,
+    workItemType: "Task",
+    selected: true,
+    pushedAt: Date.now(),
+    ...extra,
+  };
+}
+
+Given(
+  "two items wait in Sync review, one under a parent outside the backlog and one under the Backlog parent",
+  async ({ page }) => {
+    await routeOverview(page);
+    await syncParent(page, {});
+    await page.evaluate(() => {
+      localStorage.setItem(
+        "ajour.source-items",
+        JSON.stringify([
+          {
+            source: "example",
+            connectionId: "fixture",
+            sourceId: "source-story",
+            externalId: "7",
+            sourceUrl: "https://example.test/items/7",
+            title: "Undo a cell edit",
+            workItemType: "Story",
+            assignedTo: "Maya Chen",
+          },
+        ]),
+      );
+    });
+    const items = [
+      stagedCandidate("source-task", {
+        title: "Fix the paste",
+        parentSourceId: "source-story",
+      }),
+      stagedCandidate("source-sub", {
+        title: "Write the test",
+        workItemType: "Bug",
+        parentSourceId: "source-parent",
+      }),
+    ];
+    await page.route("**/api/backlog/imports", (route) =>
+      route.fulfill({
+        json: { items, totalCount: 2, selectedCount: 2 },
+        headers: cors,
+      }),
+    );
+  },
+);
+
+function stagedRow(page: Page, title: string) {
+  return page.locator(".import-review-item").filter({ hasText: title });
+}
+
+Then(
+  "Sync review lists {string} and {string} side by side, without a context parent",
+  async ({ page }, first: string, second: string) => {
+    await expect(stagedRow(page, first)).toBeVisible();
+    await expect(stagedRow(page, second)).toBeVisible();
+    // One flat list: no row sits under another, and no parent is staged.
+    await expect(page.locator(".import-review-list > *")).toHaveCount(2);
+    await expect(page.getByText("Context parent")).toHaveCount(0);
+  },
+);
+
+Then(
+  "the staged item {string} shows the type {string} and its parent {string} as a source item",
+  async ({ page }, title: string, type: string, parent: string) => {
+    const row = stagedRow(page, title);
+    await expect(row.locator('[data-slot="chip"]')).toHaveText(type);
+    const link = row.getByRole("link", {
+      name: `${parent}, opens in Example`,
+      exact: true,
+    });
+    await expect(link).toHaveAttribute("href", "https://example.test/items/7");
+    await expect(link.locator(".source-item-dot")).toBeVisible();
+    await expect(link.locator(".source-item-initials")).toHaveText("MC");
+  },
+);
+
+Then(
+  "the staged item {string} shows its parent {string} opening in Ajour",
+  async ({ page }, title: string, parent: string) => {
+    await expect(
+      stagedRow(page, title).getByRole("link", { name: parent, exact: true }),
+    ).toHaveAttribute("href", "/backlog/parent");
+  },
+);
+
+Then(
+  "hovering the staged parent says {string}",
+  async ({ page }, tooltip: string) => {
+    await page.locator(".import-review-item .source-item-reference").hover();
+    await expect(page.getByRole("tooltip")).toHaveText(tooltip);
   },
 );
