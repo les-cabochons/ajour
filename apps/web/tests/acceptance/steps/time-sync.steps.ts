@@ -40,7 +40,12 @@ const plugin = {
   ),
 };
 
-function overview(timeSync: "on" | "off" = "off") {
+/**
+ * The plugins overview, with Time entries on or off. The example planner
+ * syncs notes, so its connection carries Send notes (#1101), off unless a
+ * step saved it on.
+ */
+function overview(timeSync: "on" | "off" = "off", sendNotes = false) {
   return {
     vault: { state: "available" },
     pluginsEnabled: true,
@@ -63,10 +68,12 @@ function overview(timeSync: "on" | "off" = "off") {
             pendingImportCount: 0,
             selectedImportCount: 0,
             configSummary: {},
+            ...(sendNotes ? { sendNotes: true } : {}),
             editableValues: {
               label: "Planner",
               tenantLabel: "Example",
               serviceUrl: "https://planner.example",
+              sendNotes,
             },
           },
         ],
@@ -176,6 +183,8 @@ const remotes = new WeakMap<
     /** Ajour's saved state when the checks a step waits for began. */
     stateBeforeChecks?: string | null;
     otherAjourTimer?: string;
+    /** The connection's Send notes, as the last connection save left it. */
+    sendNotes?: boolean;
   }
 >();
 
@@ -265,8 +274,26 @@ Given(
       },
       { connectionId: CONNECTION, pluginId: plugin.id, projectName },
     );
+    const current = () => overview("on", remotes.get(page)?.sendNotes);
     await page.route(`${apiUrl}/api/plugins`, (route) =>
-      route.fulfill({ json: overview("on"), headers: cors }),
+      route.fulfill({ json: current(), headers: cors }),
+    );
+    // A connection save keeps its Send notes, as the local API does.
+    await page.route(
+      `${apiUrl}/api/plugins/${plugin.id}/connections`,
+      async (route) => {
+        const { values } = route.request().postDataJSON() as {
+          values: { sendNotes?: boolean };
+        };
+        remotes.get(page)!.sendNotes = values.sendNotes === true;
+        await route.fulfill({
+          json: {
+            overview: current(),
+            connection: current().connectionGroups[0]!.connections[0],
+          },
+          headers: cors,
+        });
+      },
     );
     await page.route(
       `${apiUrl}/api/plugins/${plugin.id}/connections/${CONNECTION}/sync-time-entries`,
@@ -288,7 +315,7 @@ Given(
         }
         await route.fulfill({
           json: {
-            connection: overview("on").connectionGroups[0]!.connections[0],
+            connection: current().connectionGroups[0]!.connections[0],
             ...answer,
           },
           headers: cors,
@@ -305,22 +332,40 @@ Given(
   },
 );
 
+/** Logs `hours` on the task today in the Day view, with a note when given. */
+async function logToday(
+  page: Page,
+  hours: string,
+  task: string,
+  note?: string,
+) {
+  await page.goto(`/time/${today()}?view=day`);
+  await page.getByRole("button", { name: "Create time entry" }).click();
+  const editor = timeEntryEditor(page);
+  await editor.getByRole("button", { name: "Project or task" }).click();
+  await page.getByPlaceholder("Search projects and tasks...").fill(task);
+  await page.locator("[cmdk-item]").filter({ hasText: task }).first().click();
+  await editor.getByRole("textbox", { name: "Hours", exact: true }).fill(hours);
+  if (note) {
+    await editor.getByRole("textbox", { name: "Note", exact: true }).fill(note);
+  }
+  await editor.getByRole("button", { name: "Create entry" }).click();
+  await expect(
+    page.locator(".time-entry-row").filter({ hasText: task }),
+  ).toContainText(hours);
+}
+
 When(
   "I log {string} on {string} today",
   async ({ page }, hours: string, task: string) => {
-    await page.goto(`/time/${today()}?view=day`);
-    await page.getByRole("button", { name: "Create time entry" }).click();
-    const editor = timeEntryEditor(page);
-    await editor.getByRole("button", { name: "Project or task" }).click();
-    await page.getByPlaceholder("Search projects and tasks...").fill(task);
-    await page.locator("[cmdk-item]").filter({ hasText: task }).first().click();
-    await editor
-      .getByRole("textbox", { name: "Hours", exact: true })
-      .fill(hours);
-    await editor.getByRole("button", { name: "Create entry" }).click();
-    await expect(
-      page.locator(".time-entry-row").filter({ hasText: task }),
-    ).toContainText(hours);
+    await logToday(page, hours, task);
+  },
+);
+
+When(
+  "I log {string} on {string} today with the note {string}",
+  async ({ page }, hours: string, task: string, note: string) => {
+    await logToday(page, hours, task, note);
   },
 );
 
@@ -737,5 +782,230 @@ Then(
     await expect(held).toContainText(project);
     await expect(held).toContainText(hours);
     await expect(held).toContainText(reason);
+  },
+);
+
+Given(
+  "I have a local project {string} with a task {string}",
+  async ({ page }, projectName: string, taskName: string) => {
+    // After the time sync fixture's own script, once per test.
+    await page.addInitScript(
+      ({ projectName, taskName }) => {
+        if (sessionStorage.getItem("time-sync-local-project")) return;
+        sessionStorage.setItem("time-sync-local-project", "true");
+        const state = JSON.parse(
+          localStorage.getItem("ajour.local-state.v2") ?? "{}",
+        );
+        state.projects = [
+          ...(state.projects ?? []),
+          {
+            _id: "home",
+            name: projectName,
+            color: "#654321",
+            icon: { kind: "preset", name: "dot" },
+            status: "active",
+            tasks: [
+              {
+                _id: "tinkering",
+                name: taskName,
+                status: "active",
+                createdAt: 1,
+              },
+            ],
+          },
+        ];
+        localStorage.setItem("ajour.local-state.v2", JSON.stringify(state));
+      },
+      { projectName, taskName },
+    );
+  },
+);
+
+Given(
+  "the local project also has a task {string}",
+  async ({ page }, taskName: string) => {
+    // After the local project's own script, once per test.
+    await page.addInitScript(
+      ({ taskName }) => {
+        if (sessionStorage.getItem("time-sync-local-task")) return;
+        sessionStorage.setItem("time-sync-local-task", "true");
+        const state = JSON.parse(
+          localStorage.getItem("ajour.local-state.v2") ?? "{}",
+        );
+        const home = state.projects.find(
+          (project: { _id: string }) => project._id === "home",
+        );
+        home.tasks.push({
+          _id: taskName.toLowerCase(),
+          name: taskName,
+          status: "active",
+          createdAt: 2,
+        });
+        localStorage.setItem("ajour.local-state.v2", JSON.stringify(state));
+      },
+      { taskName },
+    );
+  },
+);
+
+/** The open task editor. The project's toast is a dialog too. */
+function taskEditor(page: Page) {
+  return page.getByRole("dialog", { name: "Edit task" });
+}
+
+When("I edit the task {string}", async ({ page }, task: string) => {
+  await page
+    .getByRole("row")
+    .filter({ hasText: task })
+    .getByText(task, { exact: true })
+    .dblclick();
+  await expect(taskEditor(page)).toBeVisible();
+});
+
+/** A task's time sync field in the open task editor. */
+function taskTargetPicker(page: Page, label: string) {
+  return taskEditor(page).getByRole("combobox", { name: label, exact: true });
+}
+
+Then(
+  "the task's {string} field says {string}",
+  async ({ page }, label: string, value: string) => {
+    const picker = taskTargetPicker(page, label);
+    await expect(picker).toHaveValue("");
+    await expect(picker).toHaveAttribute("placeholder", value);
+  },
+);
+
+When(
+  "I pick {string} for the task's {string} field and save",
+  async ({ page }, choice: string, label: string) => {
+    await taskTargetPicker(page, label).click();
+    await page.getByRole("option", { name: choice, exact: true }).click();
+    await expect(taskTargetPicker(page, label)).toHaveValue(choice);
+    await taskEditor(page).getByRole("button", { name: "Save" }).click();
+    await expect(taskEditor(page)).toHaveCount(0);
+  },
+);
+
+Then(
+  "the planner holds {int} minutes on {string} and {int} minutes on {string} today",
+  async (
+    { page },
+    firstMinutes: number,
+    firstTask: string,
+    secondMinutes: number,
+    secondTask: string,
+  ) => {
+    await expect
+      .poll(
+        () =>
+          remoteEntries(page)
+            .map((entry) => ({
+              localDate: entry.localDate,
+              minutes: entry.minutes,
+              taskName: entry.taskName,
+              projectRemoteId: entry.projectRemoteId,
+            }))
+            .sort((left, right) => right.minutes - left.minutes),
+        { timeout: 15_000 },
+      )
+      .toEqual(
+        [
+          { minutes: firstMinutes, taskName: firstTask },
+          { minutes: secondMinutes, taskName: secondTask },
+        ]
+          .sort((left, right) => right.minutes - left.minutes)
+          .map((expected) => ({
+            localDate: today(),
+            ...expected,
+            projectRemoteId: "ACME-SUP",
+          })),
+      );
+  },
+);
+
+/** A time sync target row's picker on the open project page. */
+function targetPicker(page: Page, label: string) {
+  return page
+    .getByRole("region", { name: "Properties" })
+    .getByRole("combobox", { name: label, exact: true });
+}
+
+Then(
+  "the project's {string} row says {string}",
+  async ({ page }, label: string, value: string) => {
+    const picker = targetPicker(page, label);
+    await expect(picker).toHaveValue("");
+    await expect(picker).toHaveAttribute("placeholder", value);
+  },
+);
+
+Then(
+  "the example planner's Time entries switch says notes follow the Send notes switch",
+  async ({ page }) => {
+    await expect(
+      page.getByText(
+        "Keep a live copy of your time entries there, both ways. Notes follow each connection's Send notes switch.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+  },
+);
+
+When("I turn on Send notes for the planner's connection", async ({ page }) => {
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  const sendNotes = page.getByRole("switch", { name: "Send notes" });
+  await expect(sendNotes).not.toBeChecked();
+  await sendNotes.click();
+  await page
+    .getByRole("button", { name: "Update connection", exact: true })
+    .click();
+  await expect.poll(() => remotes.get(page)!.sendNotes).toBe(true);
+});
+
+Then(
+  "the planner holds the description {string} on {string} today",
+  async ({ page }, note: string, task: string) => {
+    await expect
+      .poll(
+        () =>
+          remoteEntries(page).map((entry) => ({
+            localDate: entry.localDate,
+            taskName: entry.taskName,
+            note: entry.note,
+          })),
+        { timeout: 15_000 },
+      )
+      .toEqual([{ localDate: today(), taskName: task, note }]);
+  },
+);
+
+When(
+  "I pick {string} for the project's {string} row",
+  async ({ page }, choice: string, label: string) => {
+    await targetPicker(page, label).click();
+    await page.getByRole("option", { name: choice, exact: true }).click();
+    await expect(targetPicker(page, label)).toHaveValue(choice);
+  },
+);
+
+Then(
+  "today's {string} entry is on {string}",
+  async ({ page }, task: string, project: string) => {
+    await page.goto(`/time/${today()}?view=day`);
+    await expect(
+      page.locator(".time-entry-row").filter({ hasText: task }),
+    ).toContainText(project);
+  },
+);
+
+When(
+  "another tool changes the description of the planner's {string} entry to {string}",
+  async ({ page }, task: string, note: string) => {
+    const entry = remoteEntries(page).find(
+      (candidate) => candidate.taskName === task,
+    );
+    expect(entry).toBeDefined();
+    editExampleRemoteEntry(remotes.get(page)!.key, entry!.remoteId, { note });
   },
 );

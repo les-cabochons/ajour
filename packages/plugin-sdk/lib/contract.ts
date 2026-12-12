@@ -216,7 +216,7 @@ export type PluginManifest = {
     codeHost?: {} | undefined;
     calendar?: {} | undefined;
     projectSource?: {} | undefined;
-    timeSync?: {} | undefined;
+    timeSync?: { notes?: true | undefined } | undefined;
     agentTask?:
       | {
           tasks: {
@@ -766,11 +766,11 @@ export type BacklogSyncResult = {
       | { id: string; displayName: string; email?: string | undefined }
       | null
       | undefined;
+    note?: string | undefined;
     sourceUrl?: string | undefined;
     originalEstimateHours?: number | undefined;
     remainingEstimateHours?: number | undefined;
     completedEstimateHours?: number | undefined;
-    note?: string | undefined;
     stateCategory?: string | undefined;
     stateDone?: boolean | undefined;
     assignedTo?: string | undefined;
@@ -1676,6 +1676,7 @@ export type TimeSyncRequest = {
           taskName: string;
           countingSince?: string | undefined;
           taskRemoteId?: string | undefined;
+          note?: string | undefined;
         };
         kind: "upsert";
         syncKey: string;
@@ -1689,6 +1690,7 @@ export type TimeSyncRequest = {
               taskName: string;
               countingSince?: string | undefined;
               taskRemoteId?: string | undefined;
+              note?: string | undefined;
             }
           | undefined;
       }
@@ -1705,6 +1707,7 @@ export type TimeSyncRequest = {
               taskName: string;
               countingSince?: string | undefined;
               taskRemoteId?: string | undefined;
+              note?: string | undefined;
             }
           | undefined;
       }
@@ -1728,6 +1731,7 @@ export type TimeSyncChange =
         taskName: string;
         countingSince?: string | undefined;
         taskRemoteId?: string | undefined;
+        note?: string | undefined;
       };
       kind: "upsert";
       syncKey: string;
@@ -1741,6 +1745,7 @@ export type TimeSyncChange =
             taskName: string;
             countingSince?: string | undefined;
             taskRemoteId?: string | undefined;
+            note?: string | undefined;
           }
         | undefined;
     }
@@ -1757,12 +1762,16 @@ export type TimeSyncChange =
             taskName: string;
             countingSince?: string | undefined;
             taskRemoteId?: string | undefined;
+            note?: string | undefined;
           }
         | undefined;
     };
 
 /** An entry's values: its day, whole minutes, whether it runs and since when
-its count started, its project and its task. Never a note. */
+its count started, its project and its task. With `timeSync: { notes:
+true }`, also its `note`, at most 4,000 characters, when the user turned
+Send notes on: absent means keep the description there, empty means
+clear it. */
 export type TimeSyncEntryValues = {
   running: boolean;
   localDate: string;
@@ -1771,6 +1780,7 @@ export type TimeSyncEntryValues = {
   taskName: string;
   countingSince?: string | undefined;
   taskRemoteId?: string | undefined;
+  note?: string | undefined;
 };
 
 /** What `syncTimeEntries` answers: the full answer, or unchanged to a check round. */
@@ -1786,6 +1796,7 @@ export type TimeSyncAnswer =
         taskName: string;
         countingSince?: string | undefined;
         taskRemoteId?: string | undefined;
+        note?: string | undefined;
         clientRef?: string | undefined;
       }[];
       results: (
@@ -1803,6 +1814,7 @@ export type TimeSyncAnswer =
                   taskName: string;
                   countingSince?: string | undefined;
                   taskRemoteId?: string | undefined;
+                  note?: string | undefined;
                   clientRef?: string | undefined;
                 }
               | undefined;
@@ -1828,6 +1840,7 @@ export type TimeSyncResult = {
     taskName: string;
     countingSince?: string | undefined;
     taskRemoteId?: string | undefined;
+    note?: string | undefined;
     clientRef?: string | undefined;
   }[];
   results: (
@@ -1845,6 +1858,7 @@ export type TimeSyncResult = {
               taskName: string;
               countingSince?: string | undefined;
               taskRemoteId?: string | undefined;
+              note?: string | undefined;
               clientRef?: string | undefined;
             }
           | undefined;
@@ -1878,6 +1892,7 @@ export type TimeSyncChangeResult =
             taskName: string;
             countingSince?: string | undefined;
             taskRemoteId?: string | undefined;
+            note?: string | undefined;
             clientRef?: string | undefined;
           }
         | undefined;
@@ -1885,7 +1900,9 @@ export type TimeSyncChangeResult =
   | { message: string; status: "refused"; syncKey: string }
   | { message: string; status: "failed"; syncKey: string };
 
-/** An entry as your system stores it, with `clientRef` when Ajour created it. */
+/** An entry as your system stores it, with `clientRef` when Ajour created it.
+With `timeSync: { notes: true }`, answer its description as `note` on
+every entry. */
 export type TimeSyncRemoteEntry = {
   running: boolean;
   updatedAt: string;
@@ -1896,6 +1913,7 @@ export type TimeSyncRemoteEntry = {
   taskName: string;
   countingSince?: string | undefined;
   taskRemoteId?: string | undefined;
+  note?: string | undefined;
   clientRef?: string | undefined;
 };
 

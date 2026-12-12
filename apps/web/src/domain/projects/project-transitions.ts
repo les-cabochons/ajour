@@ -6,6 +6,10 @@ import {
   type LocalProjectSource,
   type LocalProjectTask,
   type LocalProjectTaskDraft,
+  type LocalTaskTimeSyncOverride,
+  type LocalTaskTimeSyncOverrides,
+  type LocalTimeSyncTarget,
+  type LocalTimeSyncTargets,
   type PinnedTaskSlot,
 } from "@/domain/local-state";
 import {
@@ -59,6 +63,7 @@ export type ProjectTaskPatch = Partial<
     | "pinnedSlot"
     | "pluginProperties"
     | "commitAs"
+    | "timeSyncTargets"
   >
 >;
 
@@ -70,6 +75,7 @@ export function createProjectTask(
   const status = task.status ?? "active";
   const pluginProperties = normalizePluginProperties(task.pluginProperties);
   const commitAs = normalizeTaskCommitAs(task.commitAs);
+  const timeSyncTargets = normalizeTaskTimeSyncTargets(task.timeSyncTargets);
 
   return {
     _id: factories.createId("task"),
@@ -82,6 +88,7 @@ export function createProjectTask(
     adjustmentMs: normalizeProjectTaskAdjustmentMs(task.adjustmentMs),
     ...(pluginProperties ? { pluginProperties } : {}),
     ...(commitAs ? { commitAs } : {}),
+    ...(timeSyncTargets ? { timeSyncTargets } : {}),
   };
 }
 
@@ -124,6 +131,7 @@ export function normalizeProject(
     icon: normalizeProjectIcon(project.icon),
     pluginProperties: normalizePluginProperties(project.pluginProperties),
     localOnly: normalizeLocalOnly(project.localOnly),
+    timeSyncTargets: normalizeTimeSyncTargets(project.timeSyncTargets),
     timeRounding:
       project.timeRounding === undefined
         ? undefined
@@ -173,6 +181,7 @@ export function normalizeProject(
         favoritedAt: normalizeFavoritedAt(task.favoritedAt),
         pluginProperties: normalizePluginProperties(task.pluginProperties),
         commitAs: normalizeTaskCommitAs(task.commitAs),
+        timeSyncTargets: normalizeTaskTimeSyncTargets(task.timeSyncTargets),
         // Only a project the team knows can have tasks the team knows.
         team: team?.remoteId ? normalizeTaskTeamLink(task.team) : undefined,
         source: taskSource,
@@ -564,6 +573,10 @@ export function updateProjectTask(
                     "commitAs" in patch
                       ? normalizeTaskCommitAs(patch.commitAs)
                       : task.commitAs,
+                  timeSyncTargets:
+                    "timeSyncTargets" in patch
+                      ? normalizeTaskTimeSyncTargets(patch.timeSyncTargets)
+                      : task.timeSyncTargets,
                 }
               : task,
           ),
@@ -740,6 +753,245 @@ export function setProjectTaskPinnedSlot(
       }),
     };
   });
+}
+
+/** A time sync connection, as a project's targets key it. */
+export interface TimeSyncTargetConnection {
+  pluginId: string;
+  connectionId: string;
+}
+
+/**
+ * The project's time sync target for the connection: where its time goes,
+ * or undefined for Don't send (#1099).
+ */
+export function getTimeSyncTarget(
+  project: Pick<LocalProject, "timeSyncTargets">,
+  connection: TimeSyncTargetConnection,
+): LocalTimeSyncTarget | undefined {
+  const byConnection = ownValue(project.timeSyncTargets, connection.pluginId);
+  return ownValue(byConnection, connection.connectionId);
+}
+
+function ownValue<T>(record: Record<string, T> | undefined, key: string) {
+  return record && Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+/**
+ * The task's override of its project's time sync target for the connection:
+ * Don't send, another target, or undefined for Same as project (#1100).
+ */
+export function getTaskTimeSyncOverride(
+  task: Pick<LocalProjectTask, "timeSyncTargets">,
+  connection: TimeSyncTargetConnection,
+): LocalTaskTimeSyncOverride | undefined {
+  const byConnection = ownValue(task.timeSyncTargets, connection.pluginId);
+  return ownValue(byConnection, connection.connectionId);
+}
+
+/**
+ * Where an entry on the task goes for a connection that doesn't manage its
+ * project, or undefined for nowhere: the task's override, else the
+ * project's target (#1100). An override works when the project sends
+ * nothing.
+ */
+export function getEntryTimeSyncTarget(
+  project: Pick<LocalProject, "timeSyncTargets">,
+  task: Pick<LocalProjectTask, "timeSyncTargets">,
+  connection: TimeSyncTargetConnection,
+): LocalTimeSyncTarget | undefined {
+  const override = getTaskTimeSyncOverride(task, connection);
+  if (override === "dontSend") return undefined;
+  return override ?? getTimeSyncTarget(project, connection);
+}
+
+/**
+ * Targets keyed by plugin then connection, with the connection's set to
+ * `value`, or dropped for undefined. Undefined when none is left.
+ */
+function withConnectionValue<T>(
+  targets: Record<string, Record<string, T>> | undefined,
+  connection: TimeSyncTargetConnection,
+  value: T | undefined,
+): Record<string, Record<string, T>> | undefined {
+  const { [connection.pluginId]: byConnection = {}, ...otherPlugins } =
+    targets ?? {};
+  const { [connection.connectionId]: _previous, ...otherConnections } =
+    byConnection;
+  const nextByConnection =
+    value === undefined
+      ? otherConnections
+      : {
+          ...otherConnections,
+          [connection.connectionId]:
+            typeof value === "object" ? { ...value } : value,
+        };
+  const next = Object.keys(nextByConnection).length
+    ? { ...otherPlugins, [connection.pluginId]: nextByConnection }
+    : otherPlugins;
+  return Object.keys(next).length ? next : undefined;
+}
+
+/**
+ * A task's overrides with the connection's set to `override`, or back to
+ * Same as project with undefined. Undefined when none is left (#1100).
+ */
+export function withTaskTimeSyncOverride(
+  overrides: LocalTaskTimeSyncOverrides | undefined,
+  connection: TimeSyncTargetConnection,
+  override: LocalTaskTimeSyncOverride | undefined,
+): LocalTaskTimeSyncOverrides | undefined {
+  return withConnectionValue(overrides, connection, override);
+}
+
+function withTimeSyncTarget(
+  targets: LocalTimeSyncTargets | undefined,
+  connection: TimeSyncTargetConnection,
+  target: LocalTimeSyncTarget | undefined,
+): LocalTimeSyncTargets | undefined {
+  return withConnectionValue(targets, connection, target);
+}
+
+/**
+ * Sets where the project's time goes for a time sync connection, or Don't
+ * send with undefined (#1099). A project the connection manages has no
+ * target: its own time goes as itself. Returns the projects unchanged when
+ * nothing changes.
+ */
+export function setProjectTimeSyncTarget(
+  projects: LocalProject[],
+  projectId: string,
+  connection: TimeSyncTargetConnection,
+  target: LocalTimeSyncTarget | undefined,
+): LocalProject[] {
+  const project = projects.find((candidate) => candidate._id === projectId);
+  if (!project) return projects;
+  if (
+    target &&
+    project.source?.pluginId === connection.pluginId &&
+    project.source.connectionId === connection.connectionId
+  ) {
+    return projects;
+  }
+  const current = getTimeSyncTarget(project, connection);
+  if (
+    current?.projectRemoteId === target?.projectRemoteId &&
+    current?.taskRemoteId === target?.taskRemoteId
+  ) {
+    return projects;
+  }
+  const timeSyncTargets = withTimeSyncTarget(
+    project.timeSyncTargets,
+    connection,
+    target,
+  );
+  return projects.map((candidate) => {
+    if (candidate !== project) return candidate;
+    const { timeSyncTargets: _previous, ...rest } = candidate;
+    return timeSyncTargets ? { ...rest, timeSyncTargets } : rest;
+  });
+}
+
+/** The record without the connection's value, or itself when it has none. */
+function withoutConnection<
+  T extends { timeSyncTargets?: Record<string, Record<string, unknown>> },
+>(record: T, connection: TimeSyncTargetConnection): T {
+  const byConnection = ownValue(record.timeSyncTargets, connection.pluginId);
+  if (ownValue(byConnection, connection.connectionId) === undefined) {
+    return record;
+  }
+  const timeSyncTargets = withConnectionValue(
+    record.timeSyncTargets,
+    connection,
+    undefined,
+  );
+  const { timeSyncTargets: _previous, ...rest } = record;
+  return (timeSyncTargets ? { ...rest, timeSyncTargets } : rest) as T;
+}
+
+/**
+ * Drops every project's target and every task's override for a connection,
+ * such as one just removed, whose projects are no longer managed so its
+ * targets never resolve again.
+ */
+export function dropTimeSyncTargets(
+  projects: LocalProject[],
+  connection: TimeSyncTargetConnection,
+): LocalProject[] {
+  let changed = false;
+  const next = projects.map((project) => {
+    const tasks = project.tasks.map((task) =>
+      withoutConnection(task, connection),
+    );
+    const tasksChanged = tasks.some(
+      (task, index) => task !== project.tasks[index],
+    );
+    const dropped = withoutConnection(project, connection);
+    if (dropped === project && !tasksChanged) return project;
+    changed = true;
+    return tasksChanged ? { ...dropped, tasks } : dropped;
+  });
+  return changed ? next : projects;
+}
+
+/** Stored targets, keeping only well-formed ones. Undefined when none. */
+export function normalizeTimeSyncTargets(
+  value: unknown,
+): LocalTimeSyncTargets | undefined {
+  return normalizeByConnection(value, readTimeSyncTarget);
+}
+
+/**
+ * A task's stored overrides, keeping only well-formed ones: Don't send or a
+ * target. Undefined when none (#1100).
+ */
+export function normalizeTaskTimeSyncTargets(
+  value: unknown,
+): LocalTaskTimeSyncOverrides | undefined {
+  return normalizeByConnection(value, (override) =>
+    override === "dontSend" ? "dontSend" : readTimeSyncTarget(override),
+  );
+}
+
+function readTimeSyncTarget(value: unknown): LocalTimeSyncTarget | undefined {
+  return isPlainRecord(value) &&
+    isNonEmptyString(value.projectRemoteId) &&
+    isNonEmptyString(value.taskRemoteId)
+    ? {
+        projectRemoteId: value.projectRemoteId,
+        taskRemoteId: value.taskRemoteId,
+      }
+    : undefined;
+}
+
+function normalizeByConnection<T>(
+  value: unknown,
+  read: (value: unknown) => T | undefined,
+): Record<string, Record<string, T>> | undefined {
+  if (!isPlainRecord(value)) return undefined;
+  let targets: Record<string, Record<string, T>> | undefined;
+  for (const [pluginId, byConnection] of Object.entries(value)) {
+    if (!pluginId || !isPlainRecord(byConnection)) continue;
+    for (const [connectionId, stored] of Object.entries(byConnection)) {
+      const normalized = connectionId ? read(stored) : undefined;
+      if (normalized !== undefined) {
+        targets = withConnectionValue(
+          targets,
+          { pluginId, connectionId },
+          normalized,
+        );
+      }
+    }
+  }
+  return targets;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "";
 }
 
 /**

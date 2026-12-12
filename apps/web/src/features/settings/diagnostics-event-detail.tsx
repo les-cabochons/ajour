@@ -12,7 +12,7 @@ import {
 } from "@/components/property-list";
 import { SectionHeading } from "@/components/section-heading";
 import { Value } from "@/components/ui/value";
-import { usePluginsOverview } from "@/features/backlog/plugins-overview";
+import { usePluginsOverview } from "@/lib/use-plugins-overview";
 import type { LoggedEvent } from "@/lib/desktop-bridge";
 import { localStore } from "@/lib/local-store";
 import {

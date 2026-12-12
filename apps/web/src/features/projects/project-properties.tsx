@@ -74,6 +74,8 @@ import { useLocalState, useUserPreferences } from "@/lib/local-hooks";
 import { useTodayIsoDate } from "@/lib/use-now";
 import { listProjectPropertyPlugins } from "@/lib/plugin-project-properties";
 import { subscribePluginsOverview } from "@/lib/app-api";
+import { useActiveTimeSyncConnections } from "@/lib/use-active-time-sync-connections";
+import { TimeSyncTargetRows } from "@/features/projects/time-sync-target-row";
 import {
   listTeamConnections,
   teamConnectionsOf,
@@ -527,6 +529,7 @@ export function ProjectPropertiesCard({
     getTaskNameField(plugin),
   );
   const [teams, setTeams] = useState<TeamConnectionChoice[]>([]);
+  const timeSyncs = useActiveTimeSyncConnections();
   useEffect(() => {
     let active = true;
     // A failed overview shows no plugin sections and no team actions; the
@@ -704,6 +707,12 @@ export function ProjectPropertiesCard({
             )}
           </PropertyRow>
         ) : null}
+        <TimeSyncTargetRows
+          project={project}
+          projects={projects}
+          connections={timeSyncs}
+          readOnly={isArchived}
+        />
         <ProjectTeamRow project={project} teams={teams} />
       </PropertyList>
       {endedOn ? (

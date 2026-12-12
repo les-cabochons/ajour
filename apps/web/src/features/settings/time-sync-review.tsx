@@ -4,7 +4,7 @@ import { Value } from "@/components/ui/value";
 import { describeTimeSyncHoldReason } from "@/domain/projects/time-sync";
 import { formatClockDuration } from "@/domain/time/duration";
 import { formatShortLocalDate } from "@/domain/time/local-date";
-import { usePluginsOverview } from "@/features/backlog/plugins-overview";
+import { usePluginsOverview } from "@/lib/use-plugins-overview";
 import { localStore } from "@/lib/local-store";
 
 /*

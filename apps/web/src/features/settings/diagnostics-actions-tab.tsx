@@ -42,7 +42,7 @@ import {
   type TraceLane,
   type WaterfallRow,
 } from "@/domain/diagnostics/action-trace";
-import { usePluginsOverview } from "@/features/backlog/plugins-overview";
+import { usePluginsOverview } from "@/lib/use-plugins-overview";
 import {
   getLogTrace,
   listLogActions,
