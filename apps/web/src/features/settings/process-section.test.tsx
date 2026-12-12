@@ -431,6 +431,24 @@ it("adds agent accounts picked from the tracker's people, and removes one", asyn
   expect(latest?.profileIds).toEqual(["matt-pocock-skills"]);
 });
 
+it("doesn't offer an account already listed in another case", async () => {
+  render(
+    <Harness
+      initial={{
+        profileIds: ["matt-pocock-skills"],
+        agentAccounts: [{ id: "Ajour-Bot", displayName: "Ajour bot" }],
+      }}
+      agentAccounts={{ search: async () => [bot, sam] }}
+    />,
+  );
+  const group = screen.getByRole("group", { name: "Agent accounts" });
+  fireEvent.click(
+    within(group).getByRole("combobox", { name: "Add agent account" }),
+  );
+  await screen.findByRole("option", { name: /Sam/ });
+  expect(screen.queryByRole("option", { name: /Ajour bot/ })).toBeNull();
+});
+
 it("asks for a sync before agent accounts can be picked", () => {
   render(<Harness agentAccounts={{}} />);
   const group = screen.getByRole("group", { name: "Agent accounts" });

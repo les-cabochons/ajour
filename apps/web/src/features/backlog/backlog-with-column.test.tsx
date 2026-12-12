@@ -175,18 +175,21 @@ it("counts a parent's and a spec's items that need the user", async () => {
   });
   await renderBacklog();
 
-  expect(
-    within(row("Export one invoice")).getByText("1 needs you"),
-  ).toBeTruthy();
+  const needYou = (scope: Element) =>
+    scope.querySelector(".is-need-you")?.textContent;
+  expect(needYou(row("Export one invoice"))).toBe("1 needs you");
   const spec = screen.getByRole("region", { name: "Invoice export to PDF" });
   const header = spec.querySelector(".backlog-group-header") as HTMLElement;
-  expect(within(header).getByText("2 need you")).toBeTruthy();
+  expect(needYou(header)).toBe("2 need you");
+  expect(header.querySelector(".is-need-you")?.getAttribute("title")).toBe(
+    "2 need you",
+  );
   expect(within(header).getByText("With an agent")).toBeTruthy();
   // A spec's item that needs no one counts nothing.
   expect(within(row("Check the fonts")).queryByText(/need/)).toBeNull();
 });
 
-it("hides the column while no process is on, or Display hides it", async () => {
+it("hides the column, the headers' With and the counts while no process is on, or Display hides it", async () => {
   await renderBacklog();
   expect(document.querySelector(".backlog-item-with")).toBeNull();
   cleanup();
@@ -206,6 +209,9 @@ it("hides the column while no process is on, or Display hides it", async () => {
   });
   await renderBacklog();
   expect(document.querySelector(".backlog-item-with")).toBeNull();
+  // "n need you" and the spec's With belong to With: they go with it.
+  expect(document.querySelector(".is-need-you")).toBeNull();
+  expect(document.querySelector(".backlog-spec-with")).toBeNull();
 });
 
 it("leaves the With out of board cards", async () => {

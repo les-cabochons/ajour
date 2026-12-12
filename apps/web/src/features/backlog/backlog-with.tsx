@@ -91,7 +91,11 @@ export function needYouText(count: number) {
   return `${count} ${count === 1 ? "needs" : "need"} you`;
 }
 
-/** A parent's or a spec's count of items with the user; nothing at zero. */
+/**
+ * A parent's or a spec's count of items with the user; nothing at zero. In
+ * a narrow list its words hide, for screen readers and its title only, so
+ * the row's title keeps its room.
+ */
 export const NeedYouCount = memo(function NeedYouCount({
   count,
 }: {
@@ -99,9 +103,15 @@ export const NeedYouCount = memo(function NeedYouCount({
 }) {
   if (count <= 0) return null;
   return (
-    <span className="backlog-item-marker is-need-you">
+    <span
+      className="backlog-item-marker is-need-you"
+      title={needYouText(count)}
+    >
       <RiChatSmile2Line className="size-3" aria-hidden />
-      {needYouText(count)}
+      {count}
+      <span className="backlog-need-you-words">
+        {` ${count === 1 ? "needs" : "need"} you`}
+      </span>
     </span>
   );
 });

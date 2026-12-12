@@ -241,6 +241,33 @@ describe("who has an item", () => {
     expect(process.withOf(manual)).toBeUndefined();
   });
 
+  it("gives no With to a manual item in a spec: only a process speaks there", () => {
+    const { feature, pbi, items } = adoTree();
+    const manual = {
+      _id: "manual-child",
+      title: "Call the bank",
+      status: "active",
+      source: "manual",
+      parentWorkItemId: pbi._id,
+      createdAt: 0,
+    } as LocalWorkItem;
+    const mineWhileOpen: ProcessProfile = {
+      ...featurePbiTask,
+      with: [{ when: { done: false }, with: "you" }],
+    };
+    const process = readProcess({
+      connections: [ado({ available: [mineWhileOpen] })],
+      items: [...items, manual],
+      handoffs: new Map([[manual._id, "needs-you" as const]]),
+    });
+    expect(process.specOf(manual)?.spec).toBe(feature);
+    expect(process.withOf(manual)).toBeUndefined();
+    // The synced items still read the rule; the manual one counts for no one.
+    expect(process.withOf(items[2]!)?.with).toBe("you");
+    expect(process.needYouCount(pbi)).toBe(1);
+    expect(process.needYouCount(feature)).toBe(2);
+  });
+
   it("gives no With to any item while no profile is on", () => {
     const { subitem, items } = adoTree({ labels: labelled("ready-for-human") });
     const process = readProcess({
@@ -317,6 +344,55 @@ describe("how many items wait on the user", () => {
     expect(process.withOf(archived)?.with).toBe("you");
     expect(process.needYouCount(pbi)).toBe(0);
     expect(process.needYouCount(feature)).toBe(0);
+  });
+
+  it("stops at the item's own spec: a spec inside another spec's tree counts for itself", () => {
+    const outer = synced("ado-1", "400", { sourceWorkItemType: "Feature" });
+    const pbi = synced("ado-1", "401", {
+      sourceWorkItemType: "Product Backlog Item",
+      parentSourceId: "400",
+    });
+    const inner = synced("ado-1", "402", {
+      sourceWorkItemType: "Feature",
+      parentSourceId: "401",
+    });
+    const task = synced("ado-1", "403", {
+      sourceWorkItemType: "Task",
+      parentSourceId: "402",
+      labels: labelled("ready-for-human"),
+    });
+    const process = readProcess({
+      connections: [ado()],
+      items: [outer, pbi, inner, task],
+    });
+    expect(process.needYouCount(inner)).toBe(1);
+    expect(process.needYouCount(pbi)).toBe(0);
+    expect(process.needYouCount(outer)).toBe(0);
+  });
+
+  it("counts a deep tree in one pass", () => {
+    const chain = Array.from({ length: 20_000 }, (_, index) =>
+      synced("github-1", String(index + 1), {
+        ...(index > 0 ? { parentSourceId: String(index) } : {}),
+        labels: labelled("ready-for-human"),
+      }),
+    );
+    const started = performance.now();
+    const process = readProcess({
+      connections: [
+        {
+          connectionId: "github-1",
+          available: [skills],
+          settings: { profileIds: ["matt-pocock-skills"] },
+          me: "alex",
+        },
+      ],
+      items: chain,
+    });
+    expect(process.needYouCount(chain[0]!)).toBe(19_999);
+    expect(process.needYouCount(chain[10_000]!)).toBe(9_999);
+    // Items × depth would be 2 × 10^8 visits, about a minute.
+    expect(performance.now() - started).toBeLessThan(5_000);
   });
 
   it("counts nothing for an item outside every spec", () => {

@@ -43,7 +43,7 @@ export interface PersonComboboxProps {
   /**
    * A button that adds a person to a list, such as a connection's agent
    * accounts: it shows `label`, offers no Unassigned, and leaves out the
-   * people already listed.
+   * people already listed, by id in any case, as tracker accounts match.
    */
   adding?: { label: string; exclude?: readonly string[] };
 }
@@ -112,12 +112,13 @@ export function PersonCombobox({
             Boolean(person) &&
             all.findIndex((other) => other?.id === person?.id) === index,
         );
+  const excluded = new Set(adding?.exclude?.map((id) => id.toLowerCase()));
   const people = [
     ...pinned,
     ...results.people.filter(
       (person) =>
         !pinned.some((other) => other.id === person.id) &&
-        !adding?.exclude?.includes(person.id),
+        !excluded.has(person.id.toLowerCase()),
     ),
   ];
 

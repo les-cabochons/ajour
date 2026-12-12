@@ -990,7 +990,8 @@ export function BacklogPage() {
             // A list row's column; board cards carry no properties row of it.
             showsWith && !asCard ? { reading: process.withOf(item) } : undefined
           }
-          needYou={process.needYouCount(item)}
+          // The counts read the whole tree: only while With shows.
+          needYou={showsWith ? process.needYouCount(item) : 0}
           board={asCard}
           column={asCard ? place.column : 0}
           now={now}
@@ -1186,8 +1187,16 @@ export function BacklogPage() {
                               <SpecHeading
                                 spec={group.spec}
                                 label={group.showAs}
-                                withReading={process.withOf(group.spec)}
-                                needYou={process.needYouCount(group.spec)}
+                                withReading={
+                                  showsWith
+                                    ? process.withOf(group.spec)
+                                    : undefined
+                                }
+                                needYou={
+                                  showsWith
+                                    ? process.needYouCount(group.spec)
+                                    : 0
+                                }
                               />
                             ) : (
                               <h2>{group.label}</h2>

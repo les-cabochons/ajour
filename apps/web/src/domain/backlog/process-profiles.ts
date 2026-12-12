@@ -356,7 +356,9 @@ export function readProcess(input: {
   function withOf(item: LocalWorkItem): ProcessWithReading | undefined {
     const cached = withs.get(item);
     if (cached !== undefined) return cached ?? undefined;
-    const place = placeOf(item);
+    // A manual item in a spec has no process to read: no With, not even
+    // from a handoff, whose row says Needs you itself.
+    const place = item.source === "manual" ? null : placeOf(item);
     let reading: ProcessWithReading | null = null;
     if (place) {
       const mark = input.handoffs?.get(item._id);
@@ -390,22 +392,37 @@ export function readProcess(input: {
   }
 
   /**
-   * Open items with the user under each item, built once for every item. A
-   * done, dropped or archived item waits on no one, whatever it's With.
+   * Open items with the user under each item in a spec, up to the spec, in
+   * one pass over the items: deepest first, each adds its own and what is
+   * under it to its parent while the parent is in the same spec, so a spec
+   * inside another's tree counts for itself only. A done, dropped or
+   * archived item waits on no one, whatever it's With, nor does a manual
+   * one, which has no With.
    */
   let needYou: Map<LocalWorkItem, number> | undefined;
   function needYouCounts() {
     if (needYou) return needYou;
     needYou = new Map();
     if (!anyOn) return needYou;
+    const byDepth: LocalWorkItem[][] = [];
     for (const item of items) {
-      if (withOf(item)?.with !== "you") continue;
-      const place = placeOf(item)!;
-      if (item.status === "archived" || isDoneUnder(place.spec.profile, item)) {
-        continue;
-      }
-      for (const ancestor of hierarchyOf().ancestorsOf(item)) {
-        needYou.set(ancestor, (needYou.get(ancestor) ?? 0) + 1);
+      const place = placeOf(item);
+      if (!place || place.depth === 0) continue;
+      (byDepth[place.depth] ??= []).push(item);
+    }
+    for (let depth = byDepth.length - 1; depth > 0; depth -= 1) {
+      for (const item of byDepth[depth] ?? NO_ITEMS) {
+        const { spec } = placeOf(item)!;
+        const parent = hierarchyOf().parentOf(item);
+        if (!parent || placeOf(parent)?.spec !== spec) continue;
+        const waits =
+          item.status !== "archived" &&
+          item.source !== "manual" &&
+          withOf(item)?.with === "you" &&
+          !isDoneUnder(spec.profile, item);
+        const under = needYou.get(item) ?? 0;
+        const total = under + (waits ? 1 : 0);
+        if (total > 0) needYou.set(parent, (needYou.get(parent) ?? 0) + total);
       }
     }
     return needYou;

@@ -375,18 +375,35 @@
       grid-template-columns: 52px 36px;
     }
 
-    /* The With column comes first, wide enough for "Agent" or a short
-       name; a longer name is cut. */
+    /* The With column comes first, 88px for "Agent" or a short name; a
+       longer name is cut. In a narrow list, such as beside the sidebar and
+       the peek at 1024px, it gives way with the project down to 3rem, which
+       still holds You, Agent and —, so the indent keeps its floor and the
+       tree still reads (#1079). */
     .backlog-list-row .backlog-item-properties[data-with] {
-      grid-template-columns: 88px minmax(0, 160px) 52px 36px;
+      grid-template-columns: minmax(3rem, 88px) minmax(0, 160px) 52px 36px;
     }
 
     .backlog-list-row .backlog-item-properties[data-with][data-no-project] {
-      grid-template-columns: 88px 52px 36px;
+      grid-template-columns: minmax(3rem, 88px) 52px 36px;
     }
 
     .backlog-list-row .backlog-item-with {
       grid-column: 1;
+    }
+
+    /* In a list under 56rem, such as beside the sidebar and the peek, "n
+       need you" shows its icon and number: its words, kept for screen
+       readers and in its title, would take a deep row's title's room. */
+    @container (width < 56rem) {
+      .backlog-list-row .backlog-need-you-words {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
     }
 
     .backlog-list-row
