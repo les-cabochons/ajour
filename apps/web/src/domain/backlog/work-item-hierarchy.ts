@@ -116,17 +116,23 @@ function buildHierarchy(
     }
   });
 
-  const subitemsOf = (workItem: LocalWorkItem) => {
+  /** Direct subitems in no particular order. */
+  const childrenOf = (workItem: LocalWorkItem) => {
+    const byParentId = childrenByParentId.get(workItem._id);
     const sourceKey = getWorkItemSourceKey(workItem);
-    return [
-      ...(childrenByParentId.get(workItem._id) ?? []),
-      ...(sourceKey ? (childrenByParentSourceKey.get(sourceKey) ?? []) : []),
-    ].sort(
+    const bySourceKey = sourceKey
+      ? childrenByParentSourceKey.get(sourceKey)
+      : undefined;
+    if (!bySourceKey) return byParentId ?? [];
+    return byParentId ? [...byParentId, ...bySourceKey] : bySourceKey;
+  };
+
+  const subitemsOf = (workItem: LocalWorkItem) =>
+    [...childrenOf(workItem)].sort(
       (left, right) =>
         right.createdAt - left.createdAt ||
         positionById.get(left._id)! - positionById.get(right._id)!,
     );
-  };
 
   const parentOf = (workItem: ParentLinks) => {
     if (workItem.parentWorkItemId) {
@@ -161,27 +167,28 @@ function buildHierarchy(
     // never reached from the top and keeps the walk of its own, which a
     // cycle cannot loop.
     const counts = new Map<LocalWorkItem, number>();
-    const stack = workItems
-      .filter((workItem) => !parentOf(workItem))
-      .map((workItem) => ({ workItem, entered: false }));
+    const stack: { workItem: LocalWorkItem; subitems?: LocalWorkItem[] }[] = [];
+    for (const workItem of workItems) {
+      if (!parentOf(workItem)) stack.push({ workItem });
+    }
     for (let next = stack.pop(); next; next = stack.pop()) {
-      const subitems = subitemsOf(next.workItem);
-      if (!next.entered) {
-        stack.push({ workItem: next.workItem, entered: true });
+      if (!next.subitems) {
+        const subitems = childrenOf(next.workItem);
+        if (subitems.length === 0) {
+          counts.set(next.workItem, 0);
+          continue;
+        }
+        stack.push({ workItem: next.workItem, subitems });
         for (const subitem of subitems) {
-          if (!counts.has(subitem)) {
-            stack.push({ workItem: subitem, entered: false });
-          }
+          if (!counts.has(subitem)) stack.push({ workItem: subitem });
         }
         continue;
       }
-      counts.set(
-        next.workItem,
-        subitems.reduce(
-          (total, subitem) => total + 1 + (counts.get(subitem) ?? 0),
-          0,
-        ),
-      );
+      let total = 0;
+      for (const subitem of next.subitems) {
+        total += 1 + (counts.get(subitem) ?? 0);
+      }
+      counts.set(next.workItem, total);
     }
     return counts;
   };
