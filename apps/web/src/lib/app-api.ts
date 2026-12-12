@@ -168,6 +168,10 @@ import {
   type ClientEventName,
 } from "@ajour/wide-events/catalog.ts";
 import type { Trigger, Unit } from "@ajour/wide-events";
+import {
+  recordSyncedSourceItems,
+  removeConnectionSourceItems,
+} from "@/lib/source-items";
 import { localStore, startStoreCommandFor } from "@/lib/local-store";
 import { traceCarrier, wideEvents } from "@/lib/wide-events";
 import { describeConnectionDelete } from "@/lib/store-command-fields";
@@ -1989,6 +1993,7 @@ export async function deletePluginConnection(
       localStore.removeConnectionProjectSource(connectionId);
       localStore.removeConnectionTimeSync(connectionId);
       localStore.setProcessSettings(connectionId, undefined);
+      removeConnectionSourceItems(pluginId, connectionId);
       describeConnectionDelete(
         before,
         localStore.snapshot(),
@@ -2366,6 +2371,7 @@ async function runBacklogSync(
   trigger: BacklogSyncRequest["trigger"],
   input?: Pick<BacklogSyncRequest, "refresh" | "sourceId">,
 ): Promise<SyncBacklogConnectionResult> {
+  const generation = connectionGeneration(pluginId, connectionId);
   const syncedWorkItems = localStore
     .snapshot()
     .workItems.filter(
@@ -2499,6 +2505,12 @@ async function runBacklogSync(
       result.workItemUpdates,
       payload.workItems,
     );
+    // Not for a connection removed while the sync ran.
+    if (connectionGeneration(pluginId, connectionId) === generation)
+      recordSyncedSourceItems(
+        { source: pluginId, connectionId, scoped: Boolean(payload.sourceId) },
+        result.sourceItems,
+      );
     // The estimate changes the connection didn't upload stay, held for
     // review: editing work items is off, or the user hasn't approved them.
     // After the answer, so a field it uploaded no longer differs and loses a

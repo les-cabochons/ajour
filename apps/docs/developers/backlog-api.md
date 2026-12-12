@@ -123,9 +123,15 @@ So:
 - Keep `sourceId` stable. Ajour keys the item on `source`, the connection and `sourceId`, and sends `sourceId` back on every later call. The official plugins use the item's URL.
 - Set `source` to your plugin `id`.
 
-### Subitems
+### Parents, subitems and context items
 
-Ajour supports one level of hierarchy. Return a child with `depth: 1`, `parentSourceId` and `parentTitle`, and its parent with `depth: 0` and `childCount`. A parent the user cannot import, there only for context, has `selectable: false`.
+Give each item its parent's `sourceId` in `parentSourceId`. Ajour works out the depth from these links.
+
+The items in `items` are the **candidates**: the items in the connection's scope, which the user can bring into the backlog. Return the items around them in `contextItems`: for every candidate, its direct parent and all of its direct children, in every state, done included, whatever their type or owner, when they are not candidates themselves. Ajour shows them as source items: a parent or subitem that opens in your tool, never in Ajour.
+
+A context item has no description. Ajour never stages it, never archives a backlog item for it, never adds its `state` to the source states in **Settings › Workflow** and never writes to it. Each sync replaces the context items Ajour keeps for the connection, so send them every time.
+
+Ajour ignores `depth`, `childCount`, `parentTitle` and `selectable`. Older plugins sent a context parent as a candidate with `selectable: false`: Ajour reads such a candidate as a context item and never stages it.
 
 ### Descriptions
 
@@ -376,14 +382,17 @@ export interface BacklogImportCandidateInput {
   originalEstimateHours?: number;
   remainingEstimateHours?: number;
   completedEstimateHours?: number;
+  /** The parent's `sourceId`. See Parents, subitems and context items. */
   parentSourceId?: string;
+  /** Ignored. */
   parentTitle?: string;
+  /** Ignored: Ajour works out the depth from `parentSourceId`. */
   depth: 0 | 1;
-  /** False for a parent included only as context. Defaults to true. */
+  /** Ignored, except that `false` makes the item a context item. */
   selectable?: boolean;
   /** Selected for import in Sync review. Defaults to true. */
   selected?: boolean;
-  /** Defaults to 0. */
+  /** Ignored. */
   childCount?: number;
   /** When the item reached Ajour, in Unix milliseconds. Defaults to now. */
   pushedAt?: number;
@@ -430,8 +439,27 @@ export interface BacklogSyncWorkItemUpdate {
   };
 }
 
+/** A candidate's direct parent or child that is not a candidate itself. */
+export interface BacklogContextItem {
+  sourceId: string;
+  externalId: string;
+  sourceUrl?: string;
+  title: string;
+  workItemType: string;
+  state?: string;
+  /** True in a done category: a done subitem counts as done. */
+  stateDone?: boolean;
+  /** The owner's display name. Leave it out when no one is assigned. */
+  assignedTo?: string;
+  parentSourceId?: string;
+  remainingEstimateHours?: number;
+}
+
 export interface BacklogPluginSyncResult {
+  /** The candidates: the items in the connection's scope. */
   items: BacklogImportCandidateInput[];
+  /** The items around the candidates. Defaults to none. */
+  contextItems?: BacklogContextItem[];
   workItemUpdates?: BacklogSyncWorkItemUpdate[];
   /** The user, in the id space of comment authors. Needed with `commentFacts`. */
   viewer?: BacklogPerson;

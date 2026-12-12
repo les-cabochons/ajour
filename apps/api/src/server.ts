@@ -131,6 +131,9 @@ import {
   type PluginValidationResult,
   type BacklogImportCandidate,
   type BacklogImportCandidateInput,
+  type BacklogContextItem,
+  type BacklogPluginSyncResult,
+  type BacklogSourceItem,
   type BacklogSyncWorkItemUpdate,
   backlogImportCommitResponseSchema,
   backlogImportDismissRequestSchema,
@@ -739,6 +742,59 @@ function withLabels(
   return items.map(({ labels, ...item }) =>
     sendsLabels ? { ...item, labels: labels ?? [] } : item,
   );
+}
+
+/** The fields a source item keeps of a candidate or a context item. */
+function sourceItemFields(item: BacklogContextItem): BacklogContextItem {
+  return {
+    sourceId: item.sourceId,
+    externalId: item.externalId,
+    ...(item.sourceUrl !== undefined ? { sourceUrl: item.sourceUrl } : {}),
+    title: item.title,
+    workItemType: item.workItemType,
+    ...(item.state !== undefined ? { state: item.state } : {}),
+    ...(item.stateDone !== undefined ? { stateDone: item.stateDone } : {}),
+    ...(item.assignedTo !== undefined ? { assignedTo: item.assignedTo } : {}),
+    ...(item.parentSourceId !== undefined
+      ? { parentSourceId: item.parentSourceId }
+      : {}),
+    ...(item.remainingEstimateHours !== undefined
+      ? { remainingEstimateHours: item.remainingEstimateHours }
+      : {}),
+  };
+}
+
+/**
+ * Splits a sync's answer into the candidates, which Ajour may stage, commit
+ * or archive as done, and the source items the web keeps: every candidate
+ * and context item, one per identity, the candidate winning. A candidate
+ * marked not selectable is how an older plugin sends a context parent, so
+ * it is read as a context item (#362). Context items never reach done
+ * handling, the source states or staging.
+ */
+function readSyncedItems(
+  pluginId: string,
+  connectionId: string,
+  fetched: Pick<BacklogPluginSyncResult, "items" | "contextItems">,
+) {
+  const candidates = fetched.items.filter((item) => item.selectable);
+  const sourceItems = new Map<string, BacklogSourceItem>();
+  const add = (item: BacklogSourceItem) => {
+    const key = sourceIdentityKey(item);
+    if (!sourceItems.has(key)) sourceItems.set(key, item);
+  };
+  for (const item of candidates)
+    add({
+      source: item.source,
+      connectionId: item.connectionId,
+      ...sourceItemFields(item),
+    });
+  for (const item of [
+    ...fetched.items.filter((candidate) => !candidate.selectable),
+    ...fetched.contextItems,
+  ])
+    add({ source: pluginId, connectionId, ...sourceItemFields(item) });
+  return { candidates, sourceItems: [...sourceItems.values()] };
 }
 
 /** Done items go back as `doneItems` so Ajour archives them, never to review. */
@@ -5842,7 +5898,20 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           fetched.commentFacts = fetched.commentFacts.filter((item) =>
             localIds.has(item.localWorkItemId),
           );
+          // Only the item's own parent and children come along.
+          const scoped = fetched.items[0]!;
+          fetched.contextItems = fetched.contextItems.filter(
+            (item) =>
+              item.parentSourceId === scoped.sourceId ||
+              item.sourceId === scoped.parentSourceId,
+          );
         }
+        const { candidates, sourceItems } = readSyncedItems(
+          pluginId,
+          connectionId,
+          fetched,
+        );
+        fetched.items = candidates;
         const { openItems, doneItems } = splitDoneItems(fetched.items);
         unit.set({
           backlog_sync: {
@@ -5932,6 +6001,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
               ).redaction,
             ),
             doneItems,
+            sourceItems,
             viewer: fetched.viewer,
             commentFacts: fetched.commentFacts,
             heldEstimates,
