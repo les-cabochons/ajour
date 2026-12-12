@@ -6005,7 +6005,10 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             connectionId,
             Date.now(),
             true,
-            fetched.viewerAssignee,
+            // Like an item's assignee, only from a plugin that assigns.
+            plugin.capabilities.connector?.assign
+              ? fetched.viewerAssignee
+              : undefined,
           );
         const { summary } = await findConnectionSummary(
           storage,

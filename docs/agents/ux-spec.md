@@ -830,7 +830,7 @@ An item outside every spec has no With, in every grouping.
 
 - **The With column** shows You, Agent, the person's name, or — for no one. A rule that gives someone else names the item's assignee when that is neither the user nor an agent account, and says "Someone else" otherwise. "You" reads in the primary text, — in tertiary. An item outside every spec has an empty cell, so the column keeps its place. The column comes before the project on desktop list rows (88px; a longer name ends in an ellipsis) and joins line 2's sentence in the narrow view. Its title says the sentence, "With an agent: its handoff is working" when a handoff decided it. It shows only while a process is on and Display's With is on.
 - **"n need you"** follows a parent's title, in the Needs you color, while any item under it at any depth is with the user: "1 needs you", "3 need you". The parent keeps its own With. A spec header shows the same count for its whole tree.
-- **"Me"** is the user's own account in the tracker, which the plugin sends with each full sync (`viewerAssignee`). Until a plugin sends it, an item assigned to a person who isn't an agent account matches neither "me" nor "someone else". **Agent accounts** are picked in the connection's Process section.
+- **"Me"** is the user's own account in the tracker, which a plugin that assigns sends with each full sync (`viewerAssignee`). Azure DevOps sends it; GitHub has no assignees yet ([#1082](https://github.com/les-cabochons/ajour/issues/1082)), so its assignee rules don't match. Until a plugin sends it, an item assigned to a person who isn't an agent account matches neither "me" nor "someone else". **Agent accounts** are picked in the connection's Process section.
 
 ### Search and filters
 
