@@ -401,6 +401,7 @@ export function restoreUndo(
     item: LocalWorkItem | undefined,
     keepEstimateSync: boolean,
     keepLabels: boolean,
+    keepBlockers: boolean,
   ) => {
     const current = item && currentItems.get(item._id);
     if (!item || !current) return item;
@@ -412,6 +413,10 @@ export function restoreUndo(
     if (keepLabels) {
       if (current.labels === undefined) delete kept.labels;
       else kept.labels = current.labels;
+    }
+    if (keepBlockers) {
+      if (current.blockedBy === undefined) delete kept.blockedBy;
+      else kept.blockedBy = current.blockedBy;
     }
     return kept;
   };
@@ -426,10 +431,25 @@ export function restoreUndo(
         change.before?.labels,
         change.after?.labels,
       );
+      // Blocking links follow the source the same way (#1080).
+      const keepBlockers = recordsEqual(
+        change.before?.blockedBy,
+        change.after?.blockedBy,
+      );
       return {
         ...change,
-        before: keepSyncEvidence(change.before, keepEstimateSync, keepLabels),
-        after: keepSyncEvidence(change.after, keepEstimateSync, keepLabels),
+        before: keepSyncEvidence(
+          change.before,
+          keepEstimateSync,
+          keepLabels,
+          keepBlockers,
+        ),
+        after: keepSyncEvidence(
+          change.after,
+          keepEstimateSync,
+          keepLabels,
+          keepBlockers,
+        ),
       };
     }),
   };

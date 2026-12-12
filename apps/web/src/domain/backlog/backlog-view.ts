@@ -562,6 +562,8 @@ const NO_PROCESS: ProcessReading = {
   needYouCount: () => 0,
   specProgressOf: () => undefined,
   stateBucketOf: () => undefined,
+  blockingOf: () => undefined,
+  blockingOrderOf: () => undefined,
 };
 
 const NO_DEPTHS: ReadonlyMap<string, number> = new Map();
@@ -579,9 +581,10 @@ interface SpecTreeNode {
  * Groups by spec (#1075): one group per spec, headed by the spec, in the
  * order its first row or the spec itself comes in the list, then "No spec".
  * The spec's own row leaves the list for its header. Under a spec, each item
- * comes with its subitems below it at any depth, siblings in the list's
- * order; a hidden parent takes the place of its first shown subitem. A spec
- * shown with none of its items shown keeps its header.
+ * comes with its subitems below it at any depth, siblings in blocking order
+ * (#1080), then in the list's order; a hidden parent takes the place of its
+ * first shown subitem. A spec shown with none of its items shown keeps its
+ * header.
  *
  * Each spec's tree is built once: a row climbs its parent links only until
  * it meets the tree, so a deep tree costs one step per item.
@@ -640,6 +643,13 @@ function groupBySpec(
       child = node;
     }
   }
+  /** Blocking order first: the steps an item waits, done ones last. */
+  const rank = (node: SpecTreeNode) => {
+    const reading = process.blockingOf(node.workItem);
+    return reading?.tier === "done" ? Infinity : (reading?.level ?? 0);
+  };
+  const inOrder = (left: SpecTreeNode, right: SpecTreeNode) =>
+    rank(left) - rank(right) || left.place - right.place;
   const groups: BacklogGroup[] = [...bySpec].map(([spec, entry]) => {
     // A hidden parent's place is its first shown subitem's: children first.
     const placing: { node: SpecTreeNode; placed: boolean }[] = entry.roots.map(
@@ -654,12 +664,15 @@ function groupBySpec(
         }
         continue;
       }
-      node.children.sort((left, right) => left.place - right.place);
+      node.children.sort(inOrder);
       if (!node.shown) {
-        node.place = node.children[0]?.place ?? Infinity;
+        node.place = node.children.reduce(
+          (first, child) => Math.min(first, child.place),
+          Infinity,
+        );
       }
     }
-    entry.roots.sort((left, right) => left.place - right.place);
+    entry.roots.sort(inOrder);
     const rows: LocalWorkItem[] = [];
     const depths = new Map<string, number>();
     const walk: { node: SpecTreeNode; depth: number }[] = entry.roots

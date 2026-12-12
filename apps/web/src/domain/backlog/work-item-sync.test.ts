@@ -1094,6 +1094,32 @@ describe("backlog sync of settled items", () => {
   });
 });
 
+describe("backlog sync of blocking links (#1080)", () => {
+  const sync = (state: LocalAppState, candidate: BacklogImportCandidate) =>
+    importSyncedWorkItems(state, [candidate], undefined, factories).state;
+
+  it("follows the links the source sends, and keeps them when a sync didn't read them", () => {
+    const linked = sync(createState(), createCandidate({ blockedBy: ["a"] }));
+    expect(linked.workItems[0]?.blockedBy).toEqual(["a"]);
+
+    const changed = sync(linked, createCandidate({ blockedBy: ["b", "c"] }));
+    expect(changed.workItems).toHaveLength(1);
+    expect(changed.workItems[0]?.blockedBy).toEqual(["b", "c"]);
+
+    // A check that doesn't read links leaves them out.
+    const checked = sync(changed, createCandidate());
+    expect(checked.workItems[0]?.blockedBy).toEqual(["b", "c"]);
+
+    const cleared = sync(checked, createCandidate({ blockedBy: [] }));
+    expect(cleared.workItems[0]?.blockedBy).toEqual([]);
+  });
+
+  it("stores no links for an item whose source never sent any", () => {
+    const item = sync(createState(), createCandidate()).workItems[0];
+    expect(JSON.parse(JSON.stringify(item))).not.toHaveProperty("blockedBy");
+  });
+});
+
 describe("backlog sync of labels", () => {
   const sync = (state: LocalAppState, candidate: BacklogImportCandidate) =>
     importSyncedWorkItems(state, [candidate], undefined, factories).state;
