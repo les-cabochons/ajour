@@ -292,6 +292,7 @@ import {
   createOrRestoreProjectTask,
   createProject,
   createProjectTask,
+  dropTimeSyncTargets,
   normalizeProject,
   reorderProjects as applyReorderProjects,
   reorderProjectTask as applyReorderProjectTask,
@@ -2407,9 +2408,10 @@ const store = {
   },
   /**
    * A removed project source connection: its managed projects become local
-   * ones, with their entries.
+   * ones, with their entries. Its time sync targets go, also when it has no
+   * managed projects left (#1099).
    */
-  removeConnectionProjectSource(connectionId: string) {
+  removeConnectionProjectSource(pluginId: string, connectionId: string) {
     return updateState((state) => {
       if (
         !state.projectSources?.[connectionId] &&
@@ -2417,7 +2419,11 @@ const store = {
           (project) => project.source?.connectionId === connectionId,
         )
       ) {
-        return state;
+        const projects = dropTimeSyncTargets(state.projects, {
+          pluginId,
+          connectionId,
+        });
+        return projects === state.projects ? state : { ...state, projects };
       }
       return withSourceSyncState(
         state,

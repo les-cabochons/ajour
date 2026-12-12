@@ -1590,6 +1590,41 @@ describe("localStore workflow state sync", () => {
     });
   });
 
+  it("drops a removed connection's targets and task overrides though it has no managed projects left (#1099)", async () => {
+    const target = { projectRemoteId: "ACME-SUP", taskRemoteId: "1001" };
+    window.localStorage.setItem(
+      "ajour.local-state.v2",
+      JSON.stringify({
+        projects: [
+          {
+            _id: "home",
+            name: "Home lab",
+            color: "#1f7667",
+            icon: { kind: "preset", name: "dot" },
+            status: "active",
+            timeSyncTargets: { chronops: { c1: target, c2: target } },
+            tasks: [
+              {
+                _id: "writing",
+                name: "Writing",
+                status: "active",
+                createdAt: 1,
+                timeSyncTargets: { chronops: { c1: "dontSend" } },
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const { localStore } = await import("./local-store");
+
+    localStore.removeConnectionProjectSource("chronops", "c1");
+
+    const [home] = localStore.snapshot().projects;
+    expect(home!.timeSyncTargets).toEqual({ chronops: { c2: target } });
+    expect(home!.tasks[0]).not.toHaveProperty("timeSyncTargets");
+  });
+
   it("saves a task's time sync override with the task, and keeps it through a reload (#1100)", async () => {
     window.localStorage.setItem(
       "ajour.local-state.v2",
