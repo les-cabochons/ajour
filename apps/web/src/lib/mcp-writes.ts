@@ -1,3 +1,8 @@
+import type {
+  ActivityMcpWrite,
+  ActivityMcpWriteValue,
+  McpMarkableKind,
+} from "@/domain/backlog/item-activity";
 import { createDeviceQueue } from "@/lib/device-queue";
 
 /**
@@ -9,9 +14,12 @@ import { createDeviceQueue } from "@/lib/device-queue";
  */
 export const MCP_WRITES_STORAGE_KEY = "ajour.mcp-writes";
 
-/** What a write changed in the tracker. */
+/**
+ * What a write changed in the tracker. The peek's Activity marks the kinds it
+ * shares with the activity read ("state", "assignee").
+ */
 export type McpWriteChange =
-  "state" | "priority" | "assignee" | "comment" | "description";
+  McpMarkableKind | "priority" | "comment" | "description";
 
 const CHANGES: readonly McpWriteChange[] = [
   "state",
@@ -29,6 +37,13 @@ export interface McpWrite {
   /** The item's id in its tracker. */
   sourceId: string;
   changes: McpWriteChange[];
+  /**
+   * What the write set the fields Activity shows to, which Activity matches
+   * a tracker change by. Absent in writes recorded before Ajour kept them.
+   */
+  values?: ActivityMcpWrite["values"];
+  /** The tracker's id for the change, when its answer gave one. */
+  revision?: string;
   /** The agent client's name, such as "Claude Code". */
   client: string;
   /** When the tracker took the write. */
@@ -40,6 +55,27 @@ export const MCP_WRITES_PER_ITEM = 20;
 /** How long a write is kept: 90 days. */
 export const MCP_WRITE_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 
+const isValueOrNone = (value: unknown) =>
+  value === null || typeof value === "string";
+
+const isWriteValue = (value: unknown): value is ActivityMcpWriteValue => {
+  if (!value || typeof value !== "object") return false;
+  const entry = value as Record<string, unknown>;
+  return (
+    isValueOrNone(entry.to) &&
+    (entry.from === undefined || isValueOrNone(entry.from))
+  );
+};
+
+const hasWriteValues = (value: unknown) => {
+  if (value === undefined) return true;
+  if (!value || typeof value !== "object") return false;
+  const entry = value as Record<string, unknown>;
+  return (["state", "assignee"] as const).every(
+    (kind) => entry[kind] === undefined || isWriteValue(entry[kind]),
+  );
+};
+
 const isMcpWrite = (value: unknown): value is McpWrite => {
   if (!value || typeof value !== "object") return false;
   const entry = value as Record<string, unknown>;
@@ -50,7 +86,11 @@ const isMcpWrite = (value: unknown): value is McpWrite => {
     typeof entry.at === "number" &&
     Array.isArray(entry.changes) &&
     entry.changes.length > 0 &&
-    entry.changes.every((change) => CHANGES.includes(change as McpWriteChange))
+    entry.changes.every((change) =>
+      CHANGES.includes(change as McpWriteChange),
+    ) &&
+    hasWriteValues(entry.values) &&
+    (entry.revision === undefined || typeof entry.revision === "string")
   );
 };
 

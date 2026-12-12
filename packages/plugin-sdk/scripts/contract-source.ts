@@ -39,6 +39,10 @@ import type { codeHostOperations } from "../../shared/code-host.ts";
 import type { calendarOperations } from "../../shared/calendar.ts";
 import type { backlogCommentOperations } from "../../shared/backlog-comments.ts";
 import type {
+  backlogItemActivityRequestSchema,
+  backlogItemActivityResultSchema,
+} from "../../shared/backlog-activity.ts";
+import type {
   projectDataShapeExportProjectSchema,
   projectDataShapeExportResponseSchema,
   projectDataShapeImportResponseSchema,
@@ -134,6 +138,11 @@ export type DescribeItemTypesRequest = Output<
 export type DescribeItemTypesResult = Input<
   typeof backlogItemTypesResultSchema
 >;
+/** Needs `connector.activity`. Answer the newest changes first. */
+export type ItemActivityRequest = Output<
+  typeof backlogItemActivityRequestSchema
+>;
+export type ItemActivityResult = Input<typeof backlogItemActivityResultSchema>;
 
 /** Each code host operation's request and result, by the function name it exports. */
 export type CodeHostOperations = Operations<typeof codeHostOperations>;
