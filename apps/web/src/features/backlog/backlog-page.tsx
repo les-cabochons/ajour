@@ -28,7 +28,7 @@ import {
   RiArrowDownSLine,
   RiArrowRightSLine,
 } from "@remixicon/react";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import {
   SettingsLink,
   useOpenSettings,
@@ -71,7 +71,11 @@ import {
   type BacklogTaskEditorTarget,
 } from "@/features/backlog/backlog-task-editor";
 import { useWorkItemIconData } from "@/features/backlog/work-item-icons";
-import { useSourceToolPlugins } from "@/features/backlog/open-in-source-link";
+import {
+  GroupFoldButton,
+  SpecHeading,
+  TurnOnProcessNotice,
+} from "@/features/backlog/backlog-spec-group";
 import { useProcessReading } from "@/features/backlog/use-process-reading";
 import { useHandoffMarks } from "@/lib/handoffs";
 import { moveBacklogItemWithUndo } from "@/features/backlog/backlog-item-moves";
@@ -83,6 +87,7 @@ import {
 import {
   ARCHIVED_STATE_FILTER,
   getNewItemFilterPreset,
+  getShownBacklogGrouping,
   groupBacklogItems,
   isBacklogReorderPeer,
   orderBacklogItems,
@@ -175,26 +180,12 @@ export function BacklogPage() {
   const editorRef = useRef<BacklogItemEditorFormHandle>(null);
   const draft = useRef<BacklogTaskEditorFields | null>(null);
   const board = !narrow && view.layout === "board";
-  // The board has no None or Spec columns: it groups by state instead.
-  const grouping =
-    board && (view.grouping === "none" || view.grouping === "spec")
-      ? "state"
-      : view.grouping;
+  const grouping = getShownBacklogGrouping(view.grouping, board);
   const {
     process,
     offers: processOffers,
     anyOn: processOn,
   } = useProcessReading(state);
-  const sourceToolPlugins = useSourceToolPlugins();
-  /** "Active in Azure DevOps", or the state alone before the plugin's name is known. */
-  const specStateLine = (spec: LocalWorkItem) => {
-    const tool = sourceToolPlugins?.find(
-      (plugin) => plugin.id === spec.source,
-    )?.displayName;
-    return tool
-      ? `${spec.sourceStatusLabel} in ${tool}`
-      : spec.sourceStatusLabel;
-  };
   // Group: Spec reads specs from turned-on profiles; with none on, the list
   // says so and links to each connection's Process section.
   const processOff = grouping === "spec" && !processOn;
@@ -1084,30 +1075,7 @@ export function BacklogPage() {
             </Empty>
           )}
           {processOff && items.length > 0 && (
-            <div className="backlog-spec-notice" role="note">
-              <p>Turn on a process for this connection</p>
-              {processOffers.length > 0 ? (
-                <ul>
-                  {processOffers.map((offer) => (
-                    <li key={offer.connectionId}>
-                      <SettingsLink
-                        page={`plugins/${offer.pluginId}`}
-                        search={{
-                          connection: offer.connectionId,
-                          section: "process",
-                        }}
-                      >
-                        Process for {offer.connectionLabel}
-                      </SettingsLink>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-muted-foreground">
-                  None of your connections offers a process yet.
-                </p>
-              )}
-            </div>
+            <TurnOnProcessNotice offers={processOffers} />
           )}
           {groupsByLane.map(({ lane, groups }) => (
             <section
@@ -1160,22 +1128,13 @@ export function BacklogPage() {
                         {group.kind !== "all" && (
                           <div className="backlog-group-header">
                             {!board && (
-                              <button
-                                type="button"
-                                className="backlog-group-toggle"
-                                aria-expanded={!collapsed.has(key)}
-                                aria-label={`${collapsed.has(key) ? "Expand" : "Collapse"} ${group.label}`}
-                                title="Alt+click folds every group"
-                                onClick={(event) =>
-                                  toggleGroup(lane, groups, key, event.altKey)
+                              <GroupFoldButton
+                                label={group.label}
+                                folded={collapsed.has(key)}
+                                onToggle={(everyGroup) =>
+                                  toggleGroup(lane, groups, key, everyGroup)
                                 }
-                              >
-                                {collapsed.has(key) ? (
-                                  <RiArrowRightSLine aria-hidden />
-                                ) : (
-                                  <RiArrowDownSLine aria-hidden />
-                                )}
-                              </button>
+                              />
                             )}
                             {group.kind === "state" && (
                               <span
@@ -1193,29 +1152,13 @@ export function BacklogPage() {
                               />
                             )}
                             {group.kind === "spec" && group.spec ? (
-                              <h2>
-                                <Link
-                                  to="/backlog/$itemId"
-                                  params={{ itemId: group.spec._id }}
-                                  className="backlog-spec-title"
-                                >
-                                  {group.label}
-                                </Link>
-                              </h2>
+                              <SpecHeading
+                                spec={group.spec}
+                                label={group.showAs}
+                              />
                             ) : (
                               <h2>{group.label}</h2>
                             )}
-                            {group.kind === "spec" && group.showAs && (
-                              <span className="backlog-spec-label">
-                                {group.showAs}
-                              </span>
-                            )}
-                            {group.kind === "spec" &&
-                              group.spec?.sourceStatusLabel && (
-                                <span className="backlog-spec-state">
-                                  {specStateLine(group.spec)}
-                                </span>
-                              )}
                             {group.kind === "project" && group.archived && (
                               <span className="text-muted-foreground">
                                 Archived

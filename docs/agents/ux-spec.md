@@ -812,11 +812,11 @@ Group: Spec (#1075) reads specs from the process profiles turned on in each conn
 
 The list shows:
 
-- **One group per spec, headed by the spec.** The header shows the chevron, the spec's title (a link to its item page), the profile's label such as Map for a Wayfinder map, the spec's source state as "Active in Azure DevOps", and the count of its rows. The spec itself is not one of the rows. A spec header has no "+".
-- **The spec's items under it, each with its subitems below it at any depth, indented.** Siblings follow the page's ordering. A subitem whose parent is hidden by a filter takes the place of its first shown subitem. A spec shown with none of its items shown keeps its header. Blocking order, Spec progress, With and "n need you" come with later tickets.
+- **One group per spec, headed by the spec.** The header shows the chevron (its tooltip says Collapse or Expand and the group's name), the spec's title (a link to its item page), the profile's label such as Map for a Wayfinder map, the spec's source state as "Active in Azure DevOps", and the count of its rows. The spec itself is not one of the rows. A spec header has no "+".
+- **The spec's items under it, each with its subitems below it at any depth, indented by their depth in the tree.** Siblings follow the page's ordering. A subitem whose parent is hidden by a filter takes the place of its first shown subitem. A spec shown with none of its items shown keeps its header. Blocking order, Spec progress, With and "n need you" come with later tickets.
 - **Groups in the order of their first row, or of the spec itself.** Items outside every spec come last under **No spec**, as No project does, so nothing disappears.
 - **A drag never moves an item to another spec.** Within a group, the custom order still moves top-level items.
-- **With no profile on for any connection,** the list starts with "Turn on a process for this connection" and a link per connection whose plugin ships profiles, "Process for <connection>". The link opens Settings at that plugin's page with the connection's form open, its Process section scrolled into view and its heading focused. Every item then shows under No spec. With no connection that ships a profile, the line says "None of your connections offers a process yet."
+- **With no profile on for any connection,** the list starts with "Turn on a process for this connection" and a link per connection whose plugin ships profiles, "Process for <connection>". The link opens Settings at that plugin's page with the connection's form open, its Process section scrolled into view and its heading focused. Every item then shows under No spec. With no connection that ships a profile, the line says "None of your connections ships a process profile yet."
 
 ### Search and filters
 

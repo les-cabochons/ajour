@@ -24,6 +24,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   ARCHIVED_STATE_FILTER,
   BACKLOG_ORDERINGS,
+  getShownBacklogGrouping,
   type BacklogFilterField,
   type BacklogProperty,
 } from "@/domain/backlog/backlog-view";
@@ -104,13 +105,10 @@ export function BacklogDisplay({
         <Option label="Grouping">
           <OptionSelect<BacklogViewPreferences["grouping"]>
             label="Grouping"
-            value={
-              !narrow &&
-              view.layout === "board" &&
-              (view.grouping === "none" || view.grouping === "spec")
-                ? "state"
-                : view.grouping
-            }
+            value={getShownBacklogGrouping(
+              view.grouping,
+              !narrow && view.layout === "board",
+            )}
             onChange={(grouping) => updateBacklogView({ grouping })}
             options={[
               { value: "state", label: "Workflow state" },

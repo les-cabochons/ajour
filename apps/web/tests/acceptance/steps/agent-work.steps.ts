@@ -138,7 +138,7 @@ Then(
 Then(
   "the spec {string} shows the label {string}",
   async ({ page }, spec: string, label: string) => {
-    await expect(group(page, spec).locator(".backlog-spec-label")).toHaveText(
+    await expect(group(page, spec).locator("[data-slot=chip]")).toHaveText(
       label,
     );
   },

@@ -56,6 +56,19 @@ export const DEFAULT_BACKLOG_VIEW_SETTINGS: BacklogViewSettings = {
   },
 };
 
+/**
+ * The grouping the page shows: the board has no None or Spec columns, so it
+ * groups by state instead.
+ */
+export function getShownBacklogGrouping(
+  grouping: BacklogGrouping,
+  board: boolean,
+): BacklogGrouping {
+  return board && (grouping === "none" || grouping === "spec")
+    ? "state"
+    : grouping;
+}
+
 export const BACKLOG_ORDERINGS: readonly {
   value: BacklogSortMode;
   label: string;

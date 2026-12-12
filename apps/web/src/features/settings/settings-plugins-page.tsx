@@ -802,10 +802,7 @@ export function SettingsPluginsPage({
   // Backlog's Group: Spec opens the connection's form at its Process
   // section, once the overview lists the connection.
   const openedSection = useRef<string | null>(null);
-  const [focusSection, setFocusSection] = useState<{
-    connectionId: string;
-    section: string;
-  }>();
+  const [focusSection, setFocusSection] = useState<PluginConnectionSection>();
   useEffect(() => {
     if (!openSection || !pluginId) return;
     const key = `${pluginId}/${openSection.connectionId}/${openSection.section}`;
