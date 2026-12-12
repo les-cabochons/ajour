@@ -1,4 +1,8 @@
-import type { ProcessProfile } from "@ajour/shared";
+import type {
+  ProcessProfile,
+  ProcessWith,
+  ProcessWithChange,
+} from "@ajour/shared";
 
 /**
  * The process profile module (ADR 0035, spec #1067). It is the one place
@@ -246,4 +250,125 @@ export function normalizeProcessSettings(
     if (settings) result[connectionId] = settings;
   }
   return Object.keys(result).length > 0 ? result : undefined;
+}
+
+/** Who an item is assigned to, as a With rule reads it. */
+export type ProcessAssignee = "me" | "agent" | "someoneElse" | "nobody";
+
+/** What a profile's With rules read of an item. */
+export interface ProcessWithFacts {
+  labels: readonly string[];
+  state: string;
+  assignee: ProcessAssignee;
+  itemType?: string;
+  /** Done or dropped, from the state bucket or the plugin's state category. */
+  done: boolean;
+}
+
+/** The With a change asks for: the keys of a profile's `withChanges`. */
+export type ProcessWithTarget = keyof NonNullable<
+  ProcessProfile["withChanges"]
+>;
+
+/**
+ * Who has an item under one profile's With rules (ADR 0033): rules in
+ * order, every condition given must hold, first match wins, no match is
+ * nobody.
+ */
+export function withUnderRules(
+  profile: ProcessProfile,
+  item: ProcessWithFacts,
+): ProcessWith {
+  const rule = profile.with.find(({ when }) => {
+    if (when.labels && !when.labels.some((l) => item.labels.includes(l))) {
+      return false;
+    }
+    if (when.states && !when.states.includes(item.state)) return false;
+    if (when.assignee && when.assignee !== item.assignee) return false;
+    if (
+      when.itemTypes &&
+      (item.itemType === undefined || !when.itemTypes.includes(item.itemType))
+    ) {
+      return false;
+    }
+    if (when.done !== undefined && when.done !== item.done) return false;
+    return true;
+  });
+  return rule?.with ?? "nobody";
+}
+
+export type ProcessWithPlan =
+  | {
+      kind: "write";
+      /** What to write to the tracker. */
+      change: ProcessWithChange;
+      /** The item as it will read once the change is written. */
+      after: ProcessWithFacts;
+    }
+  | { kind: "refused"; reason: string };
+
+const WITH_WORDS: Record<ProcessWith, string> = {
+  you: "you",
+  agent: "an agent",
+  someoneElse: "someone else",
+  nobody: "nobody",
+};
+
+function applyWithChange(
+  profile: ProcessProfile,
+  item: ProcessWithFacts,
+  change: ProcessWithChange,
+): ProcessWithFacts {
+  const kept = item.labels.filter(
+    (label) => !change.removeLabels?.includes(label),
+  );
+  const labels = [
+    ...kept,
+    ...(change.addLabels ?? []).filter((label) => !kept.includes(label)),
+  ];
+  const assignee: ProcessAssignee =
+    change.assignee === "unassigned"
+      ? "nobody"
+      : change.assignee === "unchanged" || change.assignee === undefined
+        ? item.assignee
+        : change.assignee;
+  if (change.state === undefined) return { ...item, labels, assignee };
+  const bucket = profile.stateBuckets?.[change.state];
+  const done =
+    bucket === undefined
+      ? item.done
+      : bucket === "done" || bucket === "dropped";
+  return { ...item, labels, assignee, state: change.state, done };
+}
+
+/**
+ * Putting an item with agent, you or nobody under one profile. The
+ * profile's change is applied in memory and With read again with the same
+ * profile's rules: when it gives the asked With, the change comes back to
+ * write; otherwise the change is refused with a reason, because a profile
+ * can decide who has an item by what it is (a Wayfinder research item is
+ * an agent's whoever claims it). A state the profile doesn't bucket keeps
+ * the item's done-ness.
+ */
+export function planWithChange(
+  profile: ProcessProfile,
+  item: ProcessWithFacts,
+  target: ProcessWithTarget,
+): ProcessWithPlan {
+  const change = profile.withChanges?.[target];
+  if (!change) {
+    return {
+      kind: "refused",
+      reason: `${profile.name} doesn't say how to put an item with ${WITH_WORDS[target]}.`,
+    };
+  }
+  const after = applyWithChange(profile, item, change);
+  const result = withUnderRules(profile, after);
+  if (result !== target) {
+    return {
+      kind: "refused",
+      reason: `${profile.name} can't put this item with ${WITH_WORDS[target]}: its rules would leave it with ${WITH_WORDS[result]}.`,
+    };
+  }
+  return { kind: "write", change, after };
 }

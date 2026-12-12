@@ -4,11 +4,13 @@ import {
   moveTurnedOnProfile,
   normalizeProcessSettings,
   overridableSourceProjects,
+  planWithChange,
   projectOverride,
   readProcess,
   setTurnedOnProfiles,
   turnProfile,
   type ProcessConnection,
+  type ProcessWithFacts,
 } from "@/domain/backlog/process-profiles";
 
 function profile(id: string, name: string): ProcessProfile {
@@ -276,5 +278,107 @@ describe("source projects named like an object's members", () => {
     expect(
       setTurnedOnProfiles(saved, { sourceProjectName: name }, undefined),
     ).toEqual({ profileIds: ["wayfinder"] });
+  });
+});
+
+describe("putting an item with agent, you or nobody", () => {
+  const triage: ProcessProfile = {
+    ...profile("triage", "Triage"),
+    with: [
+      { when: { labels: ["ready-for-human"] }, with: "you" },
+      { when: { labels: ["ready-for-agent"] }, with: "agent" },
+      { when: { assignee: "someoneElse" }, with: "someoneElse" },
+    ],
+    withChanges: {
+      you: {
+        addLabels: ["ready-for-human"],
+        removeLabels: ["ready-for-agent"],
+        assignee: "me",
+      },
+      agent: {
+        addLabels: ["ready-for-agent"],
+        removeLabels: ["ready-for-human"],
+        assignee: "unchanged",
+      },
+      nobody: {
+        removeLabels: ["ready-for-agent", "ready-for-human"],
+        assignee: "unassigned",
+      },
+    },
+  };
+  const open: ProcessWithFacts = {
+    labels: ["bug", "ready-for-agent"],
+    state: "Open",
+    assignee: "nobody",
+    done: false,
+  };
+
+  it("gives the change to write and the item as it will read", () => {
+    expect(planWithChange(triage, open, "you")).toEqual({
+      kind: "write",
+      change: triage.withChanges!.you,
+      after: {
+        labels: ["bug", "ready-for-human"],
+        state: "Open",
+        assignee: "me",
+        done: false,
+      },
+    });
+  });
+
+  it("refuses a change that leaves the item with someone else", () => {
+    const assigned = {
+      ...open,
+      labels: ["bug"],
+      assignee: "someoneElse" as const,
+    };
+    expect(planWithChange(triage, assigned, "nobody")).toEqual({
+      kind: "write",
+      change: triage.withChanges!.nobody,
+      after: { ...assigned, assignee: "nobody" },
+    });
+    const broken: ProcessProfile = {
+      ...triage,
+      withChanges: {
+        ...triage.withChanges!,
+        nobody: { removeLabels: ["ready-for-agent"], assignee: "unchanged" },
+      },
+    };
+    expect(planWithChange(broken, assigned, "nobody")).toEqual({
+      kind: "refused",
+      reason:
+        "Triage can't put this item with nobody: its rules would leave it with someone else.",
+    });
+  });
+
+  it("refuses when the profile writes no With changes", () => {
+    expect(planWithChange(skills, open, "agent")).toEqual({
+      kind: "refused",
+      reason:
+        "Matt Pocock skills doesn't say how to put an item with an agent.",
+    });
+  });
+
+  it("reads done from the state a change writes", () => {
+    const closing: ProcessProfile = {
+      ...profile("closing", "Closing"),
+      with: [
+        { when: { done: true }, with: "nobody" },
+        { when: {}, with: "you" },
+      ],
+      withChanges: {
+        you: { state: "Open", assignee: "unchanged" },
+        agent: { assignee: "unchanged" },
+        nobody: { state: "Closed", assignee: "unchanged" },
+      },
+      stateBuckets: { Open: "notStarted", Closed: "done" },
+    };
+    expect(planWithChange(closing, open, "nobody")).toMatchObject({
+      kind: "write",
+      after: { state: "Closed", done: true },
+    });
+    expect(
+      planWithChange(closing, { ...open, state: "Closed", done: true }, "you"),
+    ).toMatchObject({ kind: "write", after: { state: "Open", done: false } });
   });
 });

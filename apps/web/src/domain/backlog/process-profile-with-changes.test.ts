@@ -3,64 +3,22 @@ import { describe, expect, it } from "vitest";
 import {
   processProfilesCapabilitySchema,
   type ProcessProfile,
-  type ProcessWith,
-  type ProcessWithChange,
 } from "@ajour/shared";
+import {
+  planWithChange,
+  type ProcessAssignee,
+  type ProcessWithFacts,
+  type ProcessWithTarget,
+} from "@/domain/backlog/process-profiles";
 
 /**
  * The guard on the profiles a plugin really ships: each With change must
- * put an item with the With it names, under the same profile's With rules.
- * The GitHub plugin's plugin.json is read from the fixture the desktop
- * catalog test installs, a copy of the plugins commit the entry was built
- * from.
- *
- * Until the process profile module reads With and applies changes, the two
- * small helpers below do it the way ADR 0033 and the profile schema
- * describe: rules in order, first match wins, no match is nobody.
+ * put an item with the With it names, under the same profile's With rules,
+ * wherever those rules allow it. Where they don't, Ajour refuses the
+ * change, and this guard lists those refusals. The GitHub plugin's
+ * plugin.json is read from the fixture the desktop catalog test installs,
+ * a copy of the plugins commit the entry was built from.
  */
-
-type Assignee = "me" | "agent" | "someoneElse" | "nobody";
-
-interface Item {
-  labels: readonly string[];
-  state: string;
-  assignee: Assignee;
-  itemType: string;
-  done: boolean;
-}
-
-function withOf(profile: ProcessProfile, item: Item): ProcessWith {
-  const rule = profile.with.find(({ when }) => {
-    if (when.labels && !when.labels.some((l) => item.labels.includes(l))) {
-      return false;
-    }
-    if (when.states && !when.states.includes(item.state)) return false;
-    if (when.assignee && when.assignee !== item.assignee) return false;
-    if (when.itemTypes && !when.itemTypes.includes(item.itemType)) {
-      return false;
-    }
-    if (when.done !== undefined && when.done !== item.done) return false;
-    return true;
-  });
-  return rule?.with ?? "nobody";
-}
-
-function applyChange(item: Item, change: ProcessWithChange): Item {
-  const removed = item.labels.filter(
-    (label) => !change.removeLabels?.includes(label),
-  );
-  const labels = [
-    ...removed,
-    ...(change.addLabels ?? []).filter((label) => !removed.includes(label)),
-  ];
-  const assignee: Assignee =
-    change.assignee === "unchanged"
-      ? item.assignee
-      : change.assignee === "unassigned"
-        ? "nobody"
-        : change.assignee;
-  return { ...item, labels, assignee, state: change.state ?? item.state };
-}
 
 const shippedGitHubProfiles = processProfilesCapabilitySchema.parse(
   (
@@ -101,10 +59,31 @@ const representativeLabels: Record<string, readonly (readonly string[])[]> = {
   ],
 };
 
-const assignees: readonly Assignee[] = ["me", "agent", "someoneElse", "nobody"];
-const targets = ["agent", "you", "nobody"] as const;
+/**
+ * The changes a profile's rules don't allow, by asked With: the labels of
+ * the items Ajour refuses it on. Wayfinder decides who has a ticket by its
+ * kind: a claimed research ticket is an agent's, and a claimed grilling,
+ * prototype or task ticket is yours.
+ */
+const expectedRefusals: Record<
+  string,
+  Partial<Record<ProcessWithTarget, readonly string[]>>
+> = {
+  wayfinder: {
+    you: ["wayfinder:research"],
+    agent: ["wayfinder:grilling", "wayfinder:prototype", "wayfinder:task"],
+  },
+};
 
-function itemsOf(profile: ProcessProfile): Item[] {
+const assignees: readonly ProcessAssignee[] = [
+  "me",
+  "agent",
+  "someoneElse",
+  "nobody",
+];
+const targets: readonly ProcessWithTarget[] = ["agent", "you", "nobody"];
+
+function itemsOf(profile: ProcessProfile): ProcessWithFacts[] {
   return (representativeLabels[profile.id] ?? []).flatMap((labels) =>
     assignees.map((assignee) => ({
       labels,
@@ -127,20 +106,37 @@ describe("the GitHub plugin's process profiles", () => {
     shippedGitHubProfiles.map((profile) => [profile.name, profile]),
   )("%s", (_name, profile) => {
     it.each(targets)(
-      "puts every item with %s through its With change",
+      "puts every item with %s, or refuses where its rules don't allow it",
       (target) => {
-        const change = profile.withChanges?.[target];
-        expect(change).toBeDefined();
-        const wrong = itemsOf(profile)
-          .map((item) => ({ item, after: applyChange(item, change!) }))
-          .filter(({ after }) => withOf(profile, after) !== target)
-          .map(({ item, after }) => ({
+        const refusedOn = expectedRefusals[profile.id]?.[target] ?? [];
+        const unexpected = itemsOf(profile)
+          .map((item) => ({
+            item,
+            plan: planWithChange(profile, item, target),
+          }))
+          .filter(({ item, plan }) => {
+            const refused = item.labels.some((l) => refusedOn.includes(l));
+            return refused ? plan.kind !== "refused" : plan.kind !== "write";
+          })
+          .map(({ item, plan }) => ({
             before: { labels: item.labels, assignee: item.assignee },
-            after: { labels: after.labels, assignee: after.assignee },
-            with: withOf(profile, after),
+            plan,
           }));
-        expect(wrong).toEqual([]);
+        expect(unexpected).toEqual([]);
       },
     );
+
+    it("names a reason for each refusal", () => {
+      for (const target of targets) {
+        for (const item of itemsOf(profile)) {
+          const plan = planWithChange(profile, item, target);
+          if (plan.kind === "refused") {
+            expect(plan.reason).toMatch(
+              new RegExp(`^${profile.name} can't put this item with `),
+            );
+          }
+        }
+      }
+    });
   });
 });
