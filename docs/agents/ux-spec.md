@@ -521,6 +521,7 @@ No success toasts. The result shows where the action happened:
 - An operation the user started (import, export, sync, plugin install) shows its error inline on that page.
 - Background failures, such as an automatic backlog sync, show an error toast that stays until dismissed, and a "Last sync failed" line on that plugin in Settings. Automatic syncs show one toast per connection: a later failure of that connection replaces the toast's text instead of stacking another toast. When several of its syncs fail, such as Backlog items and Pull requests, the toast has one line for each, named as their switches are. The same failure again shows nothing new until that sync succeeds or fails differently.
 - A settle write that fails after the Undo window puts the item back to active and shows an error toast, naming the item and the reason, that stays until dismissed. A failed priority write puts the previous priority back, with the same toast.
+- A page that hits an error while it shows gives way to an error page: "Ajour couldn't show this page", "An error stopped it. Reload to try again.", and Reload. The sidebar and the titlebar keep working, and opening another page clears the error. An error in the app shell itself, such as in the agent panel, replaces the whole window with that page. Reload reloads the window, since production builds have no Reload menu. With logging on, Diagnostics counts the error as a crash.
 
 ### Toasts
 
@@ -927,7 +928,7 @@ The chat about the timesheet, and everything agents do on their own (the timeshe
 
 - The agent indicator shows whenever MCP is on, or Settings › Agents picks an agent that is installed. Idle, it reads "Agent". Clicking it, Cmd+J (Ctrl+J on Windows), or the command palette's "Open or close the agent panel" opens the panel, and again closes it; so do Close and Escape. Turning MCP off no longer closes or hides it: the chat works without MCP.
 - In a wide window the panel docks beside the page as a side panel, 380px by default and resizable, and the page stays usable. While it is open the indicator steps aside, so it never covers the composer, and toasts show left of the panel. In the narrow view the panel is a full-height sheet over the page.
-- Its 44px header holds the open chat's title, from its first message, or "Agent" on the home. The title opens the recent chats, with New chat; New chat also has its own button. Closing the panel keeps the open chat and a reply still coming; opening it again shows it as it was. The composer takes the focus as the panel opens and on each new chat.
+- Its 44px header holds the open chat's title, from its first message, or "Agent" on the home. The title opens the recent chats, with New chat; New chat also has its own button. In a chat, "Back to the week" before the title goes back to the home, as New chat does; the home has no Back. Closing the panel keeps the open chat and a reply still coming; opening it again shows it as it was. The composer takes the focus as the panel opens and on each new chat.
 
 ### The home
 

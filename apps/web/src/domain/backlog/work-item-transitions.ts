@@ -10,8 +10,11 @@ import type {
 import { normalizeDescriptionText } from "@/domain/backlog/description-sync";
 import {
   assertValidParentWorkItem,
+  getDescendantWorkItems,
+  getParentWorkItem,
+  getWorkItemHierarchy,
   inferInheritedParentMapping,
-  isSubtaskWorkItem,
+  isSubitem,
 } from "@/domain/backlog/work-item-hierarchy";
 import {
   isPriorityLevel,
@@ -159,7 +162,6 @@ export function normalizePersistedWorkItem(
       : workItem.status === "open" || !workItem.status
         ? "active"
         : workItem.status;
-  const isSubtask = isSubtaskWorkItem(workItem);
   const createdAt = workItem.createdAt ?? now();
   const isRetiredBuiltInSource = workItem.source === "outlook";
 
@@ -167,6 +169,8 @@ export function normalizePersistedWorkItem(
     backlogStatusId: legacyWorkflowStateId,
     importedBacklogStatusId: legacyImportedWorkflowStateId,
     note: legacyDescription,
+    // The depth follows from the parent links (#358).
+    hierarchyLevel: _legacyHierarchyLevel,
     ...persisted
   } = workItem;
   // Source priorities were raw source values before plugins sent levels. A
@@ -199,7 +203,6 @@ export function normalizePersistedWorkItem(
     sourceWorkItemType: isRetiredBuiltInSource
       ? undefined
       : workItem.sourceWorkItemType,
-    hierarchyLevel: isSubtask ? 1 : 0,
     parentWorkItemId,
     parentSourceId: isRetiredBuiltInSource
       ? undefined
@@ -281,7 +284,6 @@ function createManualWorkItem(
     sourceConnectionLabel: undefined,
     sourceProjectName: undefined,
     sourceWorkItemType: undefined,
-    hierarchyLevel: isSubtask ? 1 : 0,
     parentWorkItemId: workItem.parentWorkItemId,
     parentSourceId: undefined,
     priority: normalizePriorityLevel(workItem.priority),
@@ -329,14 +331,20 @@ export function addWorkItem(
   let taskId = workItem.taskId;
 
   if (workItem.parentWorkItemId) {
-    const parent = state.workItems.find(
-      (item) => item._id === workItem.parentWorkItemId,
+    const parent = getParentWorkItem(
+      {
+        source: "manual",
+        sourceConnectionId: undefined,
+        parentWorkItemId: workItem.parentWorkItemId,
+        parentSourceId: undefined,
+      },
+      state.workItems,
     );
     if (!parent) {
       throw new Error("Parent work item not found.");
     }
 
-    if (isSubtaskWorkItem(parent)) {
+    if (isSubitem(parent)) {
       throw new Error("Subitems cannot have subitems.");
     }
 
@@ -456,12 +464,13 @@ export function updateWorkItem(
       : parentSourceIdProvided
         ? patch.parentSourceId
         : target.parentSourceId;
+  const hierarchy = getWorkItemHierarchy(state.workItems);
   const sourceParent = nextParentSourceId
-    ? state.workItems.find(
-        (workItem) =>
-          workItem.sourceId === nextParentSourceId &&
-          workItem.sourceConnectionId === target.sourceConnectionId,
-      )
+    ? hierarchy.parentOf({
+        ...target,
+        parentWorkItemId: undefined,
+        parentSourceId: nextParentSourceId,
+      })
     : undefined;
   if (sourceParent?._id === workItemId) {
     throw new Error("A work item cannot be its own parent.");
@@ -475,7 +484,6 @@ export function updateWorkItem(
     );
   }
 
-  const nextIsSubtask = Boolean(nextParentWorkItemId || nextParentSourceId);
   const priorityProvided = hasOwn(patch, "priority");
   const nextPriority = priorityProvided
     ? normalizePriorityLevel(patch.priority)
@@ -483,7 +491,11 @@ export function updateWorkItem(
   const mappingProvided = hasOwn(patch, "projectId") || hasOwn(patch, "taskId");
   const inheritanceProvided = hasOwn(patch, "inheritsParentMapping");
   const nextParent = nextParentWorkItemId
-    ? state.workItems.find((workItem) => workItem._id === nextParentWorkItemId)
+    ? hierarchy.parentOf({
+        ...target,
+        parentWorkItemId: nextParentWorkItemId,
+        parentSourceId: undefined,
+      })
     : undefined;
   let nextProjectId = hasOwn(patch, "projectId")
     ? patch.projectId
@@ -548,12 +560,6 @@ export function updateWorkItem(
           : target.description,
     parentWorkItemId: nextParentWorkItemId,
     parentSourceId: nextParentWorkItemId ? undefined : nextParentSourceId,
-    hierarchyLevel:
-      parentWorkItemIdProvided || parentSourceIdProvided
-        ? nextIsSubtask
-          ? 1
-          : 0
-        : target.hierarchyLevel,
     priority: nextPriority,
     importedPriority: target.importedPriority,
     projectId: nextProjectId,
@@ -574,75 +580,26 @@ export function updateWorkItem(
     workItem._id === workItemId ? nextTarget : workItem,
   );
   if (mappingProvided) {
-    const changedParentIds = new Set([workItemId]);
-    const changedParentSourceIds = new Set(
-      target.sourceId
-        ? [`${target.sourceConnectionId ?? ""}:${target.sourceId}`]
-        : [],
+    // Down through the subitems that inherit their parent's mapping and so
+    // change with it. One that already has the new mapping ends the walk.
+    const inheriting = hierarchy.descendantsOf(
+      target,
+      (subitem, parent) =>
+        (inferInheritedParentMapping(subitem, parent) ?? false) &&
+        (subitem.projectId !== nextTarget.projectId ||
+          subitem.taskId !== nextTarget.taskId),
     );
-    let propagated = true;
-    while (propagated) {
-      propagated = false;
-      workItems = workItems.map((workItem) => {
-        if (
-          workItem._id === workItemId ||
-          (!workItem.parentWorkItemId && !workItem.parentSourceId)
-        ) {
-          return workItem;
-        }
-        const parentChanged =
-          (workItem.parentWorkItemId
-            ? changedParentIds.has(workItem.parentWorkItemId)
-            : false) ||
-          (workItem.parentSourceId
-            ? changedParentSourceIds.has(
-                `${workItem.sourceConnectionId ?? ""}:${workItem.parentSourceId}`,
-              )
-            : false);
-        if (!parentChanged) {
-          return workItem;
-        }
-
-        const previousParent = state.workItems.find(
-          (candidate) =>
-            candidate._id === workItem.parentWorkItemId ||
-            (Boolean(workItem.parentSourceId) &&
-              candidate.sourceId === workItem.parentSourceId &&
-              candidate.sourceConnectionId === workItem.sourceConnectionId),
-        );
-        const nextParent = workItems.find(
-          (candidate) => candidate._id === previousParent?._id,
-        );
-        if (
-          !nextParent ||
-          !(inferInheritedParentMapping(workItem, previousParent) ?? false)
-        ) {
-          return workItem;
-        }
-
-        const nextWorkItem = {
-          ...workItem,
-          projectId: nextParent.projectId,
-          taskId: nextParent.taskId,
-          inheritsParentMapping: true,
-        };
-        if (
-          nextWorkItem.projectId === workItem.projectId &&
-          nextWorkItem.taskId === workItem.taskId
-        ) {
-          return workItem;
-        }
-
-        propagated = true;
-        changedParentIds.add(workItem._id);
-        if (workItem.sourceId) {
-          changedParentSourceIds.add(
-            `${workItem.sourceConnectionId ?? ""}:${workItem.sourceId}`,
-          );
-        }
-        return nextWorkItem;
-      });
-    }
+    const inheritingIds = new Set(inheriting.map((subitem) => subitem._id));
+    workItems = workItems.map((workItem) =>
+      inheritingIds.has(workItem._id)
+        ? {
+            ...workItem,
+            projectId: nextTarget.projectId,
+            taskId: nextTarget.taskId,
+            inheritsParentMapping: true,
+          }
+        : workItem,
+    );
   }
 
   return { ...state, workItems };
@@ -658,42 +615,12 @@ export function deleteWorkItem(
   if (!target) {
     return state;
   }
-  const removedIds = new Set([target._id]);
-  const removedSourceIds = new Set(
-    target.sourceId
-      ? [`${target.sourceConnectionId ?? ""}:${target.sourceId}`]
-      : [],
-  );
-  let foundDescendant = true;
-  while (foundDescendant) {
-    foundDescendant = false;
-    for (const workItem of state.workItems) {
-      if (
-        removedIds.has(workItem._id) ||
-        (!workItem.parentWorkItemId && !workItem.parentSourceId)
-      ) {
-        continue;
-      }
-      if (
-        (workItem.parentWorkItemId
-          ? removedIds.has(workItem.parentWorkItemId)
-          : false) ||
-        (workItem.parentSourceId
-          ? removedSourceIds.has(
-              `${workItem.sourceConnectionId ?? ""}:${workItem.parentSourceId}`,
-            )
-          : false)
-      ) {
-        removedIds.add(workItem._id);
-        if (workItem.sourceId) {
-          removedSourceIds.add(
-            `${workItem.sourceConnectionId ?? ""}:${workItem.sourceId}`,
-          );
-        }
-        foundDescendant = true;
-      }
-    }
-  }
+  const removedIds = new Set([
+    target._id,
+    ...getDescendantWorkItems(target, state.workItems).map(
+      (workItem) => workItem._id,
+    ),
+  ]);
   return {
     ...state,
     workItems: state.workItems.filter(

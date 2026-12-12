@@ -38,6 +38,11 @@
     padding: 0 0.5rem 0 0.875rem;
   }
 
+  /* Back sits as far from the edge as Close. */
+  .agent-panel-header[data-back] {
+    padding-left: 0.5rem;
+  }
+
   .agent-panel-title-button {
     display: inline-flex;
     min-width: 0;

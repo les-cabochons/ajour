@@ -327,3 +327,22 @@ Then(
     await expect(card.locator(".agent-receipt-row")).toHaveCount(count);
   },
 );
+
+Then("the chat shows my message {string}", async ({ page }, text: string) => {
+  await expect(
+    panel(page).getByRole("log", { name: "Messages" }).getByText(text),
+  ).toBeVisible();
+});
+
+When("I go back to the week from the chat", async ({ page }) => {
+  await panel(page).getByRole("button", { name: "Back to the week" }).click();
+});
+
+Then("the agent panel shows the week's home", async ({ page }) => {
+  await expect(
+    panel(page).getByRole("region", { name: "This week" }),
+  ).toBeVisible();
+  await expect(
+    panel(page).getByRole("button", { name: "Back to the week" }),
+  ).toHaveCount(0);
+});
