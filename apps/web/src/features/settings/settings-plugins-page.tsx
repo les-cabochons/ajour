@@ -58,6 +58,9 @@ import {
 } from "./plugin-settings-workflow";
 import { useLocalState } from "@/lib/local-hooks";
 import { countSourceItemTypes } from "@/domain/backlog/source-item-types";
+import { overridableSourceProjects } from "@/domain/backlog/process-profiles";
+import { recordsEqual } from "@/domain/records-equal";
+import { localStore } from "@/lib/local-store";
 import type {
   PluginConnectionSummary,
   PluginFieldValues,
@@ -84,6 +87,7 @@ import {
   connectionSaveBlock,
   createPluginFormState,
   expiryForSave,
+  hasConnectionChanges,
   secretFieldIds,
   type PluginFormState,
 } from "./plugin-form-state";
@@ -675,6 +679,18 @@ export function SettingsPluginsPage({
     [state.workItems],
   );
 
+  // The edited connection's source projects, which can override its process.
+  const formSourceProjects = useMemo(
+    () =>
+      formState?.editingConnectionId
+        ? overridableSourceProjects(
+            state.workItems,
+            formState.editingConnectionId,
+          )
+        : [],
+    [state.workItems, formState?.editingConnectionId],
+  );
+
   // The item types of the edited connection's items, for its fields by type.
   const formItemTypes = useMemo(
     () =>
@@ -754,6 +770,7 @@ export function SettingsPluginsPage({
           connection.secretFields?.find((secret) => secret.state === "rejected")
             ?.id,
         accessChoicesOf(plugin.id),
+        state.processProfiles?.[connection.id],
       ),
     );
   };
@@ -778,6 +795,21 @@ export function SettingsPluginsPage({
 
   const handleSave = async () => {
     if (!formState || !activePlugin) return;
+    const processConnectionId = formState.editingConnectionId;
+    const saveProcess = () => {
+      if (
+        processConnectionId &&
+        !recordsEqual(formState.process, formState.initialProcess)
+      ) {
+        localStore.setProcessSettings(processConnectionId, formState.process);
+      }
+    };
+    // The process lives in the local data: changing only it runs no plugin.
+    if (processConnectionId && !hasConnectionChanges(activePlugin, formState)) {
+      saveProcess();
+      setFormState(null);
+      return;
+    }
     let saved: PluginConnectionSummary | undefined;
     let heldForReview: string | undefined;
     const completed = await workflow.execute({
@@ -805,6 +837,7 @@ export function SettingsPluginsPage({
       },
     });
     if (!completed) return;
+    saveProcess();
     setFormState(null);
     if (heldForReview) {
       void openSettings({
@@ -847,6 +880,7 @@ export function SettingsPluginsPage({
 
   const handleDelete = async (pluginId: string, connectionId: string) => {
     if (await workflow.execute({ type: "delete", pluginId, connectionId })) {
+      localStore.setProcessSettings(connectionId, undefined);
       if (
         formState?.editingConnectionId === connectionId &&
         formState.pluginId === pluginId
@@ -947,6 +981,7 @@ export function SettingsPluginsPage({
         group={group}
         form={groupFormState}
         itemTypes={formItemTypes}
+        sourceProjects={formSourceProjects}
         setForm={setFormState}
         connection={editedConnection}
         vault={overview?.vault}

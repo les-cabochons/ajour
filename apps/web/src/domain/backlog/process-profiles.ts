@@ -1,0 +1,199 @@
+import type { ProcessProfile } from "@ajour/shared";
+
+/**
+ * The process profile module (ADR 0035, spec #1067). It is the one place
+ * that answers what a turned-on process profile says about the backlog.
+ * Everything here is pure: list, board, sidebar, peek, spec page and MCP
+ * tools all ask `readProcess`, and never apply a profile's rules
+ * themselves.
+ *
+ * This first part answers which profiles are on where. The later parts of
+ * the spec (levels and specs, With, Needs you, Spec progress, blocking
+ * order, With changes and create-as) extend the reading `readProcess`
+ * returns.
+ */
+
+/**
+ * The profiles a connection turns on, by id, in order: the first whose spec
+ * rule matches an item makes it a spec. A source project can override the
+ * list, the same scope as the workflow-state mappings; an empty override
+ * turns every profile off there.
+ */
+export interface ProcessSettings {
+  profileIds: string[];
+  /** Source project name → its own ordered list. */
+  projects?: Record<string, string[]>;
+}
+
+/** What one connection brings to the reading. */
+export interface ProcessConnection {
+  connectionId: string;
+  /** The profiles the connection's plugin ships. */
+  available: readonly ProcessProfile[];
+  /** Undefined until the user turns a profile on: none is on at first. */
+  settings?: ProcessSettings;
+}
+
+/** Where an item sits: its connection and its source project. */
+export interface ProcessItemRef {
+  sourceConnectionId?: string;
+  sourceProjectName?: string;
+}
+
+export interface ProcessReading {
+  /** Whether the connection turns any profile on, for any source project. */
+  isOn(connectionId: string): boolean;
+  /** The profiles on for an item's source project, in the user's order. */
+  profilesFor(ref: ProcessItemRef): readonly ProcessProfile[];
+}
+
+const NONE: readonly ProcessProfile[] = [];
+
+export function readProcess(input: {
+  connections: readonly ProcessConnection[];
+}): ProcessReading {
+  const connections = new Map(
+    input.connections.map((connection) => [
+      connection.connectionId,
+      connection,
+    ]),
+  );
+  const resolved = new Map<string, readonly ProcessProfile[]>();
+
+  function profilesFor({
+    sourceConnectionId,
+    sourceProjectName,
+  }: ProcessItemRef) {
+    const connection = sourceConnectionId
+      ? connections.get(sourceConnectionId)
+      : undefined;
+    if (!connection?.settings) return NONE;
+    const key = `${sourceConnectionId}\u0000${sourceProjectName ?? ""}`;
+    const cached = resolved.get(key);
+    if (cached) return cached;
+    const { settings } = connection;
+    const ids =
+      (sourceProjectName !== undefined
+        ? settings.projects?.[sourceProjectName]
+        : undefined) ?? settings.profileIds;
+    const byId = new Map(
+      connection.available.map((entry) => [entry.id, entry]),
+    );
+    const profiles = ids.flatMap((id) => {
+      const entry = byId.get(id);
+      return entry ? [entry] : [];
+    });
+    resolved.set(key, profiles);
+    return profiles;
+  }
+
+  return {
+    isOn(connectionId) {
+      const connection = connections.get(connectionId);
+      if (!connection?.settings) return false;
+      const { profileIds, projects = {} } = connection.settings;
+      const shipped = new Set(connection.available.map((entry) => entry.id));
+      return [profileIds, ...Object.values(projects)]
+        .flat()
+        .some((id) => shipped.has(id));
+    },
+    profilesFor,
+  };
+}
+
+/**
+ * The source projects of a connection's synced items, which can each
+ * follow their own list, sorted by name.
+ */
+export function overridableSourceProjects(
+  items: readonly ProcessItemRef[],
+  connectionId: string,
+): string[] {
+  const names = new Set<string>();
+  for (const item of items) {
+    if (item.sourceConnectionId === connectionId && item.sourceProjectName) {
+      names.add(item.sourceProjectName);
+    }
+  }
+  return [...names].sort((left, right) => left.localeCompare(right));
+}
+
+/** Whose list an edit changes: the connection's, or one source project's. */
+export interface ProcessScope {
+  sourceProjectName?: string;
+}
+
+function uniqueIds(ids: readonly string[]) {
+  return [...new Set(ids)];
+}
+
+function compact(settings: ProcessSettings): ProcessSettings | undefined {
+  const projects = settings.projects ?? {};
+  const hasProjects = Object.keys(projects).length > 0;
+  if (settings.profileIds.length === 0 && !hasProjects) return undefined;
+  return {
+    profileIds: settings.profileIds,
+    ...(hasProjects ? { projects } : {}),
+  };
+}
+
+/**
+ * Sets the ordered list of a scope. For a source project, undefined removes
+ * its override, so it follows the connection's list again. Undefined comes
+ * back once nothing is on and no override is left.
+ */
+export function setTurnedOnProfiles(
+  settings: ProcessSettings | undefined,
+  scope: ProcessScope,
+  profileIds: readonly string[] | undefined,
+): ProcessSettings | undefined {
+  const current: ProcessSettings = settings ?? { profileIds: [] };
+  if (scope.sourceProjectName === undefined) {
+    return compact({ ...current, profileIds: uniqueIds(profileIds ?? []) });
+  }
+  const projects = { ...current.projects };
+  if (profileIds === undefined) {
+    delete projects[scope.sourceProjectName];
+  } else {
+    projects[scope.sourceProjectName] = uniqueIds(profileIds);
+  }
+  return compact({ ...current, projects });
+}
+
+function readIds(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return uniqueIds(
+    value.filter((id): id is string => typeof id === "string" && id !== ""),
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The stored settings by connection id, keeping what can be read. A
+ * connection with nothing on is left out.
+ */
+export function normalizeProcessSettings(
+  value: unknown,
+): Record<string, ProcessSettings> | undefined {
+  if (!isRecord(value)) return undefined;
+  const result: Record<string, ProcessSettings> = {};
+  for (const [connectionId, raw] of Object.entries(value)) {
+    if (!isRecord(raw)) continue;
+    const projects: Record<string, string[]> = {};
+    if (isRecord(raw.projects)) {
+      for (const [name, ids] of Object.entries(raw.projects)) {
+        const read = readIds(ids);
+        if (read) projects[name] = read;
+      }
+    }
+    const settings = compact({
+      profileIds: readIds(raw.profileIds) ?? [],
+      projects,
+    });
+    if (settings) result[connectionId] = settings;
+  }
+  return Object.keys(result).length > 0 ? result : undefined;
+}

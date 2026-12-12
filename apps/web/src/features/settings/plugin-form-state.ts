@@ -16,6 +16,8 @@ import {
   dateTextToExpiry,
   expiryToDateText,
 } from "@/domain/plugins/secret-state";
+import type { ProcessSettings } from "@/domain/backlog/process-profiles";
+import { recordsEqual } from "@/domain/records-equal";
 
 function buildDefaultValue(field: PluginField): PluginFieldValue {
   if (field.defaultValue !== undefined) {
@@ -68,6 +70,12 @@ export type PluginFormState = {
   access: readonly string[];
   /** The secret field whose Replace opens at once, as when the Vault sent the user. */
   replaceFieldId?: string;
+  /**
+   * The process profiles the connection turns on (ADR 0035), kept in the
+   * local data rather than by the plugin. Undefined while none is on.
+   */
+  initialProcess?: ProcessSettings;
+  process?: ProcessSettings;
 };
 
 /** The form for a new connection, or for editing `connection`. */
@@ -83,6 +91,8 @@ export function createPluginFormState(
   replaceFieldId?: string,
   /** The plugin's access choices; a new connection starts with none on. */
   accessChoices: ReadonlyArray<{ id: string; always: boolean }> = [],
+  /** The process profiles the edited connection turns on. */
+  process?: ProcessSettings,
 ): PluginFormState {
   const initialValues = buildPluginFormValues(
     plugin,
@@ -108,6 +118,7 @@ export function createPluginFormState(
     initialAccess,
     access: initialAccess,
     ...(replaceFieldId ? { replaceFieldId } : {}),
+    ...(process ? { initialProcess: process, process } : {}),
   };
 }
 
@@ -125,8 +136,11 @@ function sameAccess(left: readonly string[], right: readonly string[]) {
   return left.length === right.length && left.every((id) => right.includes(id));
 }
 
-/** Whether the form holds a change: a value, a reminder date or its access. */
-export function isPluginFormDirty(
+/**
+ * Whether the form changes what the plugin keeps: a value, a reminder date
+ * or its access. Saving those runs the plugin; the process alone doesn't.
+ */
+export function hasConnectionChanges(
   plugin: PluginOverviewItem,
   form: PluginFormState,
 ) {
@@ -134,6 +148,17 @@ export function isPluginFormDirty(
     !arePluginFormValuesEqual(plugin, form.values, form.initialValues) ||
     !areExpiryDraftsEqual(form.expiry, form.initialExpiry) ||
     !sameAccess(form.access, form.initialAccess)
+  );
+}
+
+/** Whether the form holds a change, its process included. */
+export function isPluginFormDirty(
+  plugin: PluginOverviewItem,
+  form: PluginFormState,
+) {
+  return (
+    hasConnectionChanges(plugin, form) ||
+    !recordsEqual(form.process, form.initialProcess)
   );
 }
 

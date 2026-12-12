@@ -1,0 +1,185 @@
+import { describe, expect, it } from "vitest";
+import type { ProcessProfile } from "@ajour/shared";
+import {
+  normalizeProcessSettings,
+  overridableSourceProjects,
+  readProcess,
+  setTurnedOnProfiles,
+  type ProcessConnection,
+} from "@/domain/backlog/process-profiles";
+
+function profile(id: string, name: string): ProcessProfile {
+  return { id, name, spec: { treeTop: true }, with: [] };
+}
+
+const skills = profile("matt-pocock-skills", "Matt Pocock skills");
+const wayfinder: ProcessProfile = {
+  ...profile("wayfinder", "Wayfinder"),
+  spec: { labels: ["wayfinder:map"], showAs: "Map" },
+};
+
+function gitHub(settings?: ProcessConnection["settings"]): ProcessConnection {
+  return {
+    connectionId: "github-1",
+    available: [skills, wayfinder],
+    ...(settings ? { settings } : {}),
+  };
+}
+
+const names = (profiles: readonly ProcessProfile[]) =>
+  profiles.map((entry) => entry.name);
+
+describe("the process profiles a connection turns on", () => {
+  it("turns none on until the user does", () => {
+    const process = readProcess({ connections: [gitHub()] });
+    expect(process.isOn("github-1")).toBe(false);
+    expect(
+      process.profilesFor({
+        sourceConnectionId: "github-1",
+        sourceProjectName: "les-cabochons/ajour",
+      }),
+    ).toEqual([]);
+  });
+
+  it("gives a connection's profiles in the user's order", () => {
+    const process = readProcess({
+      connections: [
+        gitHub({ profileIds: ["wayfinder", "matt-pocock-skills"] }),
+      ],
+    });
+    expect(process.isOn("github-1")).toBe(true);
+    expect(
+      names(process.profilesFor({ sourceConnectionId: "github-1" })),
+    ).toEqual(["Wayfinder", "Matt Pocock skills"]);
+  });
+
+  it("lets a source project override the connection's list", () => {
+    const process = readProcess({
+      connections: [
+        gitHub({
+          profileIds: ["matt-pocock-skills"],
+          projects: { "acme/site": ["wayfinder"], "acme/legacy": [] },
+        }),
+      ],
+    });
+    const of = (sourceProjectName: string) =>
+      names(
+        process.profilesFor({
+          sourceConnectionId: "github-1",
+          sourceProjectName,
+        }),
+      );
+    expect(of("acme/site")).toEqual(["Wayfinder"]);
+    expect(of("acme/legacy")).toEqual([]);
+    expect(of("les-cabochons/ajour")).toEqual(["Matt Pocock skills"]);
+  });
+
+  it("counts a connection on when only one of its source projects turns a profile on", () => {
+    const process = readProcess({
+      connections: [
+        gitHub({ profileIds: [], projects: { "acme/site": ["wayfinder"] } }),
+      ],
+    });
+    expect(process.isOn("github-1")).toBe(true);
+  });
+
+  it("skips a profile the plugin no longer ships, and keeps the user's choice", () => {
+    const process = readProcess({
+      connections: [gitHub({ profileIds: ["retired", "wayfinder"] })],
+    });
+    expect(
+      names(process.profilesFor({ sourceConnectionId: "github-1" })),
+    ).toEqual(["Wayfinder"]);
+  });
+
+  it("turns nothing on for an item outside every connection", () => {
+    const process = readProcess({
+      connections: [gitHub({ profileIds: ["wayfinder"] })],
+    });
+    expect(process.profilesFor({})).toEqual([]);
+    expect(process.profilesFor({ sourceConnectionId: "jira-1" })).toEqual([]);
+    expect(process.isOn("jira-1")).toBe(false);
+  });
+});
+
+describe("turning profiles on and off", () => {
+  it("sets the connection's ordered list", () => {
+    expect(
+      setTurnedOnProfiles(undefined, {}, ["wayfinder", "matt-pocock-skills"]),
+    ).toEqual({ profileIds: ["wayfinder", "matt-pocock-skills"] });
+  });
+
+  it("sets a source project's override, and removes it", () => {
+    const withOverride = setTurnedOnProfiles(
+      { profileIds: ["matt-pocock-skills"] },
+      { sourceProjectName: "acme/site" },
+      [],
+    );
+    expect(withOverride).toEqual({
+      profileIds: ["matt-pocock-skills"],
+      projects: { "acme/site": [] },
+    });
+    expect(
+      setTurnedOnProfiles(
+        withOverride,
+        { sourceProjectName: "acme/site" },
+        undefined,
+      ),
+    ).toEqual({ profileIds: ["matt-pocock-skills"] });
+  });
+
+  it("stores nothing once every profile is off and no override is left", () => {
+    expect(
+      setTurnedOnProfiles({ profileIds: ["wayfinder"] }, {}, []),
+    ).toBeUndefined();
+  });
+
+  it("drops a repeated profile", () => {
+    expect(
+      setTurnedOnProfiles(undefined, {}, ["wayfinder", "wayfinder"]),
+    ).toEqual({ profileIds: ["wayfinder"] });
+  });
+});
+
+describe("stored process settings", () => {
+  it("keeps what it can read and drops the rest", () => {
+    expect(
+      normalizeProcessSettings({
+        "github-1": {
+          profileIds: ["wayfinder", 3, "wayfinder"],
+          projects: { "acme/site": ["matt-pocock-skills"], bad: "x" },
+        },
+        "github-2": { profileIds: [] },
+        "github-3": "nonsense",
+      }),
+    ).toEqual({
+      "github-1": {
+        profileIds: ["wayfinder"],
+        projects: { "acme/site": ["matt-pocock-skills"] },
+      },
+    });
+    expect(normalizeProcessSettings(undefined)).toBeUndefined();
+    expect(normalizeProcessSettings([])).toBeUndefined();
+  });
+});
+
+describe("the source projects that can override a connection's list", () => {
+  it("names each synced source project of the connection once, in order", () => {
+    const item = (sourceConnectionId: string, sourceProjectName?: string) => ({
+      sourceConnectionId,
+      ...(sourceProjectName ? { sourceProjectName } : {}),
+    });
+    expect(
+      overridableSourceProjects(
+        [
+          item("github-1", "les-cabochons/ajour"),
+          item("github-1", "acme/site"),
+          item("github-1", "acme/site"),
+          item("github-1"),
+          item("github-2", "other/repo"),
+        ],
+        "github-1",
+      ),
+    ).toEqual(["acme/site", "les-cabochons/ajour"]);
+  });
+});

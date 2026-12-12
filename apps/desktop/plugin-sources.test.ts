@@ -10,6 +10,11 @@ import { pluginCatalogCapabilitySchema } from "../../packages/shared/plugin-cata
 // and the plugin.json that entry lists, from its commit 07f28f2.
 import agentHandoffEntry from "./fixtures/ajour-plugins-agent-handoff-entry.json";
 import agentHandoffManifest from "./fixtures/ajour-plugins-agent-handoff-plugin.json";
+// The GitHub entry built from ajour-plugins commit b57bbc2 (GitHub 0.19.0,
+// its process profiles, ajour#1074) by its own `buildSource`, and that
+// commit's plugin.json.
+import gitHubProfilesEntry from "./fixtures/ajour-plugins-github-process-profiles-entry.json";
+import gitHubProfilesManifest from "./fixtures/ajour-plugins-github-process-profiles-plugin.json";
 
 const require = createRequire(import.meta.url);
 const sources = require("./electron/plugin-sources.cjs") as {
@@ -244,6 +249,56 @@ describe("ajour.json", () => {
         .filter((tool) => tool.ownWorktree)
         .map((tool) => tool.id),
     ).toEqual([tools[0]!.id]);
+  });
+
+  it("keeps the GitHub entry that ships process profiles (#1074)", () => {
+    for (const skipInvalidPlugins of [false, true]) {
+      const parsed = sources.parseSourceManifest(
+        bytesOf({
+          schemaVersion: 1,
+          name: "Ajour official plugins",
+          plugins: [gitHubProfilesEntry],
+        }),
+        { skipInvalidPlugins },
+      );
+      expect(parsed.skippedPluginIds).toEqual([]);
+      expect(parsed.plugins).toEqual([
+        expect.objectContaining({
+          id: "github",
+          version: "0.19.0",
+          capabilities: ["connector", "codeHost"],
+          features: ["work-item-sync", "pull-requests", "process-profiles"],
+        }),
+      ]);
+    }
+  });
+
+  it("installs the GitHub plugin with its process profiles (#1074)", async () => {
+    // ajour.json names no profile: they are in plugin.json, which the
+    // installer reads.
+    expect(gitHubProfilesManifest).toMatchObject({
+      id: gitHubProfilesEntry.id,
+      version: gitHubProfilesEntry.version,
+    });
+    const root = await mkdtemp(path.join(os.tmpdir(), "ajour-profiles-"));
+    temporaryDirectories.push(root);
+    const installed = await installPluginArchive({
+      archiveBytes: sources.createPluginArchive([
+        { path: "plugin.json", bytes: bytesOf(gitHubProfilesManifest) },
+        // A stand-in: the installer only checks that the entrypoint is there.
+        {
+          path: gitHubProfilesManifest.entrypoint,
+          bytes: Buffer.from("export {};\n"),
+        },
+      ]),
+      archiveFilename: `github-${gitHubProfilesEntry.version}.ajour-connector`,
+      installRoot: path.join(root, "plugins"),
+    });
+    expect(
+      installed.manifest.capabilities.connector?.processProfiles?.map(
+        (profile) => profile.name,
+      ),
+    ).toEqual(["Matt Pocock skills", "Wayfinder"]);
   });
 
   it.each([
