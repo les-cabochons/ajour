@@ -1172,19 +1172,11 @@
     position: relative;
   }
 
+  /* The author's `InitialsBadge`, in the thread's gutter. */
   .backlog-comment-avatar {
     position: absolute;
     top: 0.1875rem;
     left: -2.5rem;
-    display: grid;
-    width: 1.75rem;
-    height: 1.75rem;
-    place-items: center;
-    border-radius: 50%;
-    background: var(--surface-highest);
-    color: var(--text-secondary);
-    font-size: var(--text-2xs);
-    font-weight: 600;
   }
 
   .backlog-comment-box {
@@ -1817,7 +1809,8 @@
     display: none;
   }
 
-  .backlog-comment-avatar {
+  /* Two classes, so it outweighs `.initials-badge`, which comes later. */
+  .backlog-comment > .backlog-comment-avatar {
     top: calc(1px + (2.125rem - 1.25rem) / 2);
     left: calc(1px + 0.5rem);
     width: 1.25rem;

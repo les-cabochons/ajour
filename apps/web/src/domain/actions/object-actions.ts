@@ -605,6 +605,7 @@ export interface BacklogItemActionOptions {
   isEditing?: boolean;
   /** Whether Settle opens the settle dialog, so its label ends with "…". */
   settleOpensDialog?: boolean;
+  /** The tool Open in names: `getSourceToolName`. Missing, it says "source". */
   sourceName?: string;
   /**
    * Other source states of the item's workflow state it can write. Change
@@ -754,16 +755,9 @@ export function getBacklogItemActions(
   }
 
   if (item.sourceUrl) {
-    const sourceName =
-      options.sourceName ??
-      (item.source === "azure_devops"
-        ? "Azure DevOps"
-        : item.source === "jira"
-          ? "Jira"
-          : "source");
     actions.push({
       id: "open-in-source",
-      label: `Open in ${sourceName}`,
+      label: `Open in ${options.sourceName ?? "source"}`,
       group: "source",
       hint: "Ctrl-click or Cmd-click",
     });

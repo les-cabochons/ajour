@@ -29,6 +29,8 @@ import {
 } from "@/lib/backlog-item-cards";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { safeSourceUrl } from "@/lib/source-navigation";
+import { getSourceToolName } from "@/domain/backlog/source-tool-name";
+import { OpenInSourceLink } from "@/features/backlog/open-in-source-link";
 import { useNow } from "@/lib/use-now";
 
 /**
@@ -54,6 +56,7 @@ export function BacklogItemSourceSection({ item }: { item: LocalWorkItem }) {
     <SourceSection
       item={item}
       pluginName={plugin?.displayName ?? item.sourceConnectionLabel ?? "Source"}
+      toolName={getSourceToolName(item, overview?.plugins)}
       pluginIconSvg={plugin?.iconSvg}
       now={now}
       open={sourceOpen}
@@ -66,14 +69,17 @@ export function BacklogItemSourceSection({ item }: { item: LocalWorkItem }) {
 export function SourceSection({
   item,
   pluginName,
+  toolName = pluginName,
   pluginIconSvg,
   now,
   open,
   onOpenChange,
 }: {
   item: LocalWorkItem;
-  /** The plugin's display name, as the plugins overview gives it. */
+  /** What titles the section without a source project: the plugin's display name, else the connection's label. */
   pluginName: string;
+  /** The tool the number's link names: `getSourceToolName`. */
+  toolName?: string;
   /** The plugin's icon, shown before the item's number. */
   pluginIconSvg?: string;
   now: number;
@@ -95,16 +101,15 @@ export function SourceSection({
       title={item.sourceProjectName ?? pluginName}
       action={
         number && sourceUrl ? (
-          <a
-            href={sourceUrl}
-            target="_blank"
-            rel="noreferrer"
-            aria-label={`Open ${number} in ${pluginName}`}
+          <OpenInSourceLink
+            url={sourceUrl}
+            toolName={toolName}
+            aria-label={`Open ${number} in ${toolName}`}
             className="inline-flex shrink-0 items-center gap-1 text-source-link hover:underline"
           >
             {icon}
             <Value className="text-source-link">{number}</Value>
-          </a>
+          </OpenInSourceLink>
         ) : number ? (
           <span className="inline-flex shrink-0 items-center gap-1">
             {icon}
