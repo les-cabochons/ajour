@@ -96,7 +96,10 @@ import {
   connectionEdits,
   HeldEditsLine,
 } from "./connection-access-ui";
-import { type PluginReplaceTarget } from "./plugin-detail-search";
+import {
+  type PluginConnectionSection,
+  type PluginReplaceTarget,
+} from "./plugin-detail-search";
 import { PluginCapabilitySwitches } from "./plugin-capability-switches";
 import { PluginConnectionForm } from "./connection-form";
 import { ProcessCopiesChangedLine } from "./process-section";
@@ -619,10 +622,13 @@ function PluginDetailHeader({
 export function SettingsPluginsPage({
   pluginId,
   replace,
+  openSection,
 }: {
   pluginId?: string;
   /** The secret the Vault sent the user to replace. */
   replace?: PluginReplaceTarget;
+  /** A connection's section to open, as Group: Spec's link to Process. */
+  openSection?: PluginConnectionSection;
 }) {
   const state = useLocalState();
   const navigate = useNavigate();
@@ -792,6 +798,32 @@ export function SettingsPluginsPage({
     openedReplace.current = key;
     handleEdit(group.plugin, connection, replace.fieldId);
   }, [pluginGroups, pluginId, replace]);
+
+  // Backlog's Group: Spec opens the connection's form at its Process
+  // section, once the overview lists the connection.
+  const openedSection = useRef<string | null>(null);
+  const [focusSection, setFocusSection] = useState<{
+    connectionId: string;
+    section: string;
+  }>();
+  useEffect(() => {
+    if (!openSection || !pluginId) return;
+    const key = `${pluginId}/${openSection.connectionId}/${openSection.section}`;
+    if (openedSection.current === key) return;
+    const group = pluginGroups.find(
+      (candidate) => candidate.plugin.id === pluginId,
+    );
+    const connection = group?.connections.find(
+      (candidate) => candidate.id === openSection.connectionId,
+    );
+    if (!group || !connection) return;
+    openedSection.current = key;
+    handleEdit(group.plugin, connection);
+    setFocusSection({
+      connectionId: connection.id,
+      section: openSection.section,
+    });
+  }, [pluginGroups, pluginId, openSection]);
 
   const handleSave = async () => {
     if (!formState || !activePlugin) return;
@@ -974,6 +1006,11 @@ export function SettingsPluginsPage({
         sourceProjects={formSourceProjects}
         setForm={setFormState}
         connection={editedConnection}
+        focusSection={
+          editedConnection && focusSection?.connectionId === editedConnection.id
+            ? focusSection.section
+            : undefined
+        }
         vault={overview?.vault}
         isMutating={isMutatingPlugin}
         saveHint={saveBlock?.hint}

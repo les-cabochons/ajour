@@ -63,7 +63,10 @@ export function PluginConnectionForm({
   status,
   itemTypes = NO_ITEM_TYPES,
   sourceProjects = NO_SOURCE_PROJECTS,
+  focusSection,
 }: {
+  /** A section to scroll into view and focus as the form opens: `process`. */
+  focusSection?: string;
   group: PluginOverviewGroup;
   form: PluginFormState;
   setForm: Dispatch<SetStateAction<PluginFormState | null>>;
@@ -296,6 +299,7 @@ export function PluginConnectionForm({
             profiles={plugin.capabilities.connector?.processProfiles ?? []}
             value={form.process}
             sourceProjects={sourceProjects}
+            focused={focusSection === "process"}
             disabled={isMutating}
             onChange={(process) =>
               update((current) => {

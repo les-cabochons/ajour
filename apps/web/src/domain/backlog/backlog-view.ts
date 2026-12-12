@@ -4,7 +4,11 @@ import {
   PRIORITY_LEVELS,
   type PriorityLevel,
 } from "@/domain/backlog/priority";
-import { isSubitem } from "@/domain/backlog/work-item-hierarchy";
+import type { ProcessReading } from "@/domain/backlog/process-profiles";
+import {
+  getWorkItemHierarchy,
+  isSubitem,
+} from "@/domain/backlog/work-item-hierarchy";
 import { isDoneWorkflowState } from "@/domain/backlog/workflow-states";
 import {
   getLocalProjectDisplayName,
@@ -19,7 +23,8 @@ import {
  * `backlogSortMode`, which the sidebar shares; the rest is saved per device.
  */
 export type BacklogLayout = "list" | "board";
-export type BacklogGrouping = "state" | "priority" | "project" | "none";
+export type BacklogGrouping =
+  "state" | "priority" | "project" | "spec" | "none";
 export type BacklogSwimlanes = "none" | "project";
 export type BacklogDoneWindow = "week" | "all" | "none";
 export type BacklogProperty =
@@ -496,7 +501,127 @@ export type BacklogGroup =
       archived: boolean;
       items: LocalWorkItem[];
     }
+  | {
+      kind: "spec";
+      key: string;
+      label: string;
+      /** Missing for "No spec". */
+      spec?: LocalWorkItem;
+      /** The profile's name for the spec, such as "Map". */
+      showAs?: string;
+      items: LocalWorkItem[];
+      /** Each row's depth below the spec's items: 0 for an item, 1 and more for subitems. */
+      depths: ReadonlyMap<string, number>;
+    }
   | { kind: "all"; key: string; label: string; items: LocalWorkItem[] };
+
+/** What grouping by spec reads: the process reading and every stored item. */
+export interface BacklogSpecGrouping {
+  process: ProcessReading;
+  workItems: readonly LocalWorkItem[];
+}
+
+/** Reads no spec: grouping by spec without a reading puts all under No spec. */
+const NO_PROCESS: ProcessReading = {
+  isOn: () => false,
+  profilesFor: () => [],
+  specOf: () => undefined,
+  levelOf: () => undefined,
+};
+
+const NO_DEPTHS: ReadonlyMap<string, number> = new Map();
+
+/**
+ * Groups by spec (#1075): one group per spec, headed by the spec, in the
+ * order its first row or the spec itself comes in the list, then "No spec".
+ * The spec's own row leaves the list for its header. Under a spec, each item
+ * comes with its subitems below it at any depth, siblings in the list's
+ * order; a hidden parent takes the place of its first shown subitem. A spec shown
+ * with none of its items shown keeps its header.
+ */
+function groupBySpec(
+  items: readonly LocalWorkItem[],
+  { process, workItems }: BacklogSpecGrouping,
+): BacklogGroup[] {
+  const hierarchy = getWorkItemHierarchy(workItems);
+  const position = new Map(items.map((workItem, index) => [workItem, index]));
+  // A hidden parent takes the place of its first shown subitem.
+  const hiddenPlace = new Map<LocalWorkItem, number>();
+  const sortKey = (workItem: LocalWorkItem) =>
+    position.get(workItem) ?? hiddenPlace.get(workItem) ?? 0;
+  const bySpec = new Map<
+    LocalWorkItem,
+    {
+      showAs?: string;
+      rows: {
+        workItem: LocalWorkItem;
+        above: LocalWorkItem[];
+        path?: number[];
+      }[];
+    }
+  >();
+  const noSpec: LocalWorkItem[] = [];
+  for (const workItem of items) {
+    const found = process.specOf(workItem);
+    if (!found) {
+      noSpec.push(workItem);
+      continue;
+    }
+    let entry = bySpec.get(found.spec);
+    if (!entry) {
+      entry = { showAs: found.label, rows: [] };
+      bySpec.set(found.spec, entry);
+    }
+    if (found.spec === workItem) continue;
+    const above: LocalWorkItem[] = [];
+    const own = position.get(workItem)!;
+    for (const ancestor of hierarchy.ancestorsOf(workItem)) {
+      if (ancestor === found.spec) break;
+      above.push(ancestor);
+      if (!position.has(ancestor)) {
+        hiddenPlace.set(
+          ancestor,
+          Math.min(hiddenPlace.get(ancestor) ?? own, own),
+        );
+      }
+    }
+    entry.rows.push({ workItem, above: above.reverse() });
+  }
+  for (const entry of bySpec.values()) {
+    for (const row of entry.rows) {
+      row.path = [...row.above, row.workItem].map(sortKey);
+    }
+  }
+  const comparePaths = (left: number[], right: number[]) => {
+    for (let index = 0; index < Math.min(left.length, right.length); index++) {
+      const step = left[index]! - right[index]!;
+      if (step !== 0) return step;
+    }
+    return left.length - right.length;
+  };
+  const groups: BacklogGroup[] = [...bySpec].map(([spec, entry]) => {
+    entry.rows.sort((left, right) => comparePaths(left.path!, right.path!));
+    return {
+      kind: "spec" as const,
+      key: `spec:${spec._id}`,
+      label: spec.title,
+      spec,
+      ...(entry.showAs ? { showAs: entry.showAs } : {}),
+      items: entry.rows.map((row) => row.workItem),
+      depths: new Map(
+        entry.rows.map((row) => [row.workItem._id, row.above.length]),
+      ),
+    };
+  });
+  groups.push({
+    kind: "spec",
+    key: "spec:none",
+    label: "No spec",
+    items: noSpec,
+    depths: NO_DEPTHS,
+  });
+  return groups;
+}
 
 /**
  * Groups ordered items. Every workflow state, priority level and active
@@ -509,10 +634,16 @@ export function groupBacklogItems(
   state: Pick<LocalAppState, "workflowStates" | "projects">,
   items: readonly LocalWorkItem[],
   grouping: BacklogGrouping,
-  options: { keepEmpty: boolean },
+  options: { keepEmpty: boolean; specs?: BacklogSpecGrouping },
 ): BacklogGroup[] {
   const groups: BacklogGroup[] = (() => {
     switch (grouping) {
+      case "spec":
+        if (options.specs) return groupBySpec(items, options.specs);
+        return groupBySpec(items, {
+          process: NO_PROCESS,
+          workItems: items,
+        });
       case "state": {
         const known = new Set(state.workflowStates.map((s) => s._id));
         return [
@@ -601,6 +732,7 @@ export function groupBacklogItems(
   return groups.filter(
     (group) =>
       group.items.length > 0 ||
+      (group.kind === "spec" && group.spec !== undefined) ||
       (options.keepEmpty &&
         !(group.kind === "state" && !group.workflowStateId)),
   );

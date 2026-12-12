@@ -70,7 +70,7 @@ export function parseBacklogViewPreferences(
       layout: oneOf(parsed.layout, ["list", "board"], defaults.layout),
       grouping: oneOf(
         parsed.grouping,
-        ["state", "priority", "project", "none"],
+        ["state", "priority", "project", "spec", "none"],
         defaults.grouping,
       ),
       swimlanes: oneOf(

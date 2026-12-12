@@ -1,6 +1,8 @@
 // A realistic workspace for screenshots and measurements, written into
 // localStorage before the app loads. `large` adds 600 backlog items and
-// 1,800 entries, the workspace the performance budgets in docs/agents/code-standards.md are measured on;
+// 1,800 entries, the workspace the performance budgets in docs/agents/code-standards.md are measured on.
+// Its items are 10 Azure DevOps specs (Features) of 60 items each, PBIs with
+// some Tasks below them, and a turned-on Feature → PBI → Task profile (#1075);
 // `empty` leaves storage clear, as on a fresh install. `now`, in Unix
 // milliseconds, places the workspace around that time instead of the clock's.
 export function seedScript(options = {}) {
@@ -79,9 +81,19 @@ export function seedScript(options = {}) {
   if (options.large) {
     const states = ["ws-todo", "ws-doing", "ws-review"];
     const tasks = [["p-atlas","t-atlas-dev"],["p-harbor","t-harbor-dev"],["p-internal","t-int-admin"]];
+    // 10 specs of 60: each block's first item is the Feature, then PBIs
+    // under it, every fourth item a Task under the PBI before it.
+    let pbi = "";
     for (let i = 0; i < 600; i += 1) {
       const [pid, tid] = tasks[i % 3];
-      workItems.push(wi("big-" + i, "Work item " + i + ": " + ["refactor","fix","review","write","test"][i % 5] + " the " + ["sync","export","grid","dock","palette"][i % 5], { priority: (i % 4) + 1, workflowStateId: states[i % 3], projectId: pid, taskId: tid, remainingEstimateHours: (i % 8) + 1, originalEstimateHours: (i % 8) + 2, createdAt: t0 - 1e6 - i * 1000 }));
+      const sourceId = String(90000 + i);
+      const spec = i % 60 === 0;
+      const task = !spec && i % 4 === 0 && pbi !== "";
+      const type = spec ? "Feature" : task ? "Task" : "Product Backlog Item";
+      const parentSourceId = spec ? undefined : task ? pbi : String(90000 + i - (i % 60));
+      if (!spec && !task) pbi = sourceId;
+      if (spec) pbi = "";
+      workItems.push(wi("big-" + i, "Work item " + i + ": " + ["refactor","fix","review","write","test"][i % 5] + " the " + ["sync","export","grid","dock","palette"][i % 5], { priority: (i % 4) + 1, workflowStateId: states[i % 3], projectId: pid, taskId: tid, remainingEstimateHours: (i % 8) + 1, originalEstimateHours: (i % 8) + 2, createdAt: t0 - 1e6 - i * 1000, ...ado(sourceId, type, "active", "Active"), ...(parentSourceId ? { parentSourceId } : {}) }));
     }
     for (let i = 0; i < 1800; i += 1) {
       const [pid, tid] = tasks[i % 3];
@@ -98,9 +110,13 @@ export function seedScript(options = {}) {
   const timesheetTombstones = [{ entryId: "e0", commit: { at: t0 - 4e5, localDate: monday(0), projectId: "p-atlas", taskId: "t-atlas-meet", note: "Sprint retro", durationMs: h(0.5) } }];
   // A store this version wrote holds its revision inside the state and in the
   // hint key; without them the first write reloads the state once.
-  localStorage.setItem("ajour.local-state.v2", JSON.stringify({ projects, workflowStates, workItems, timesheetEntries, timesheetTombstones, timers, userPreferences, revision: "seed" }));
+  // The large workspace's specs read through a turned-on profile, kept as
+  // the user's copy so no plugin needs to ship it.
+  const featureProfile = { id:"feature-pbi-task", name:"Feature → PBI → Task", spec:{ itemTypes:["Feature"] }, levels:{ subitemTypes:["Task"] }, with:[] };
+  const processProfiles = options.large ? { "ado-work": { profileIds:["copy:feature-pbi-task"], copies:[{ from:"feature-pbi-task", base:featureProfile, profile:{ ...featureProfile, id:"copy:feature-pbi-task" } }] } } : undefined;
+  localStorage.setItem("ajour.local-state.v2", JSON.stringify({ projects, workflowStates, workItems, timesheetEntries, timesheetTombstones, timers, userPreferences, ...(processProfiles ? { processProfiles } : {}), revision: "seed" }));
   localStorage.setItem("ajour.local-state.revision", "seed");
-  if (options.backlogLayout) localStorage.setItem("ajour.backlog-view", JSON.stringify({ layout: options.backlogLayout }));
+  if (options.backlogLayout || options.backlogGrouping) localStorage.setItem("ajour.backlog-view", JSON.stringify({ ...(options.backlogLayout ? { layout: options.backlogLayout } : {}), ...(options.backlogGrouping ? { grouping: options.backlogGrouping } : {}) }));
   if (options.sidebar) localStorage.setItem("ajour.app-sidebar", options.sidebar);
   // The sidebar's per-device layout, such as { grouping: "project" }.
   if (options.sidebarLayout) localStorage.setItem("ajour.sidebar-layout", JSON.stringify(options.sidebarLayout));

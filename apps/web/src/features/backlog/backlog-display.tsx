@@ -105,7 +105,9 @@ export function BacklogDisplay({
           <OptionSelect<BacklogViewPreferences["grouping"]>
             label="Grouping"
             value={
-              !narrow && view.layout === "board" && view.grouping === "none"
+              !narrow &&
+              view.layout === "board" &&
+              (view.grouping === "none" || view.grouping === "spec")
                 ? "state"
                 : view.grouping
             }
@@ -114,8 +116,12 @@ export function BacklogDisplay({
               { value: "state", label: "Workflow state" },
               { value: "priority", label: "Priority" },
               { value: "project", label: "Project" },
+              // The board has no Spec columns: Swimlanes: Spec is later.
               ...(narrow || view.layout === "list"
-                ? [{ value: "none" as const, label: "None" }]
+                ? [
+                    { value: "spec" as const, label: "Spec" },
+                    { value: "none" as const, label: "None" },
+                  ]
                 : []),
             ]}
           />

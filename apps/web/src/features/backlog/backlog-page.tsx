@@ -28,7 +28,7 @@ import {
   RiArrowDownSLine,
   RiArrowRightSLine,
 } from "@remixicon/react";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import {
   SettingsLink,
   useOpenSettings,
@@ -71,6 +71,8 @@ import {
   type BacklogTaskEditorTarget,
 } from "@/features/backlog/backlog-task-editor";
 import { useWorkItemIconData } from "@/features/backlog/work-item-icons";
+import { useSourceToolPlugins } from "@/features/backlog/open-in-source-link";
+import { useProcessReading } from "@/features/backlog/use-process-reading";
 import { useHandoffMarks } from "@/lib/handoffs";
 import { moveBacklogItemWithUndo } from "@/features/backlog/backlog-item-moves";
 import { runBacklogItemAction } from "@/features/backlog/backlog-item-actions";
@@ -173,7 +175,29 @@ export function BacklogPage() {
   const editorRef = useRef<BacklogItemEditorFormHandle>(null);
   const draft = useRef<BacklogTaskEditorFields | null>(null);
   const board = !narrow && view.layout === "board";
-  const grouping = board && view.grouping === "none" ? "state" : view.grouping;
+  // The board has no None or Spec columns: it groups by state instead.
+  const grouping =
+    board && (view.grouping === "none" || view.grouping === "spec")
+      ? "state"
+      : view.grouping;
+  const {
+    process,
+    offers: processOffers,
+    anyOn: processOn,
+  } = useProcessReading(state);
+  const sourceToolPlugins = useSourceToolPlugins();
+  /** "Active in Azure DevOps", or the state alone before the plugin's name is known. */
+  const specStateLine = (spec: LocalWorkItem) => {
+    const tool = sourceToolPlugins?.find(
+      (plugin) => plugin.id === spec.source,
+    )?.displayName;
+    return tool
+      ? `${spec.sourceStatusLabel} in ${tool}`
+      : spec.sourceStatusLabel;
+  };
+  // Group: Spec reads specs from turned-on profiles; with none on, the list
+  // says so and links to each connection's Process section.
+  const processOff = grouping === "spec" && !processOn;
   // The page's search narrows the rows on top of the filters (#652).
   const { query } = useBacklogSearch();
   const search = useMemo(
@@ -230,12 +254,37 @@ export function BacklogPage() {
           ],
     [state, shelf.grouped, board, view.swimlanes, grouping],
   );
+  const specs = useMemo(
+    () => ({ process, workItems: state.workItems }),
+    [process, state.workItems],
+  );
   const groupsByLane = lanes.map((lane) => ({
     lane,
     groups: groupBacklogItems(state, lane.items, grouping, {
       keepEmpty: board,
+      specs,
     }),
   }));
+  /** Folds a group, or with Alt every group of the lane, as Linear does. */
+  function toggleGroup(
+    lane: BacklogGroup,
+    groups: readonly BacklogGroup[],
+    key: string,
+    everyGroup: boolean,
+  ) {
+    setCollapsed((current) => {
+      const next = new Set(current);
+      const fold = !current.has(key);
+      const keys = everyGroup
+        ? groups.map((group) => `${lane.key}/${group.key}`)
+        : [key];
+      for (const each of keys) {
+        if (fold) next.add(each);
+        else next.delete(each);
+      }
+      return next;
+    });
+  }
   const shownItemIds = [
     ...groupsByLane.flatMap(({ lane, groups }) =>
       collapsed.has(lane.key)
@@ -535,7 +584,11 @@ export function BacklogPage() {
           ? committed.priority === group.priority
           : group.kind === "project"
             ? committed.projectId === group.projectId
-            : true;
+            : group.kind === "spec"
+              ? process.specOf(committed)?.spec === group.spec
+              : true;
+    // A drop never moves an item to another spec.
+    if (!sameGroup && group.kind === "spec") return;
     if (sameGroup) {
       if (orderedIds)
         withEventAttribution({ surface: "drag" }, () =>
@@ -883,9 +936,20 @@ export function BacklogPage() {
     place: { group: BacklogGroup; key: string; column: number } | null,
   ) {
     const asCard = board && place !== null;
+    // Under a spec, a subitem sits indented below its parent.
+    const depth =
+      place?.group.kind === "spec"
+        ? (place.group.depths.get(item._id) ?? 0)
+        : 0;
     return (
       <div
         key={item._id}
+        data-depth={depth > 0 ? depth : undefined}
+        style={
+          depth > 0
+            ? ({ "--backlog-depth": depth } as React.CSSProperties)
+            : undefined
+        }
         ref={(el) => {
           if (el) drag.rowRefs.current.set(item._id, el);
           else drag.rowRefs.current.delete(item._id);
@@ -1019,6 +1083,32 @@ export function BacklogPage() {
               )}
             </Empty>
           )}
+          {processOff && items.length > 0 && (
+            <div className="backlog-spec-notice" role="note">
+              <p>Turn on a process for this connection</p>
+              {processOffers.length > 0 ? (
+                <ul>
+                  {processOffers.map((offer) => (
+                    <li key={offer.connectionId}>
+                      <SettingsLink
+                        page={`plugins/${offer.pluginId}`}
+                        search={{
+                          connection: offer.connectionId,
+                          section: "process",
+                        }}
+                      >
+                        Process for {offer.connectionLabel}
+                      </SettingsLink>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-muted-foreground">
+                  None of your connections offers a process yet.
+                </p>
+              )}
+            </div>
+          )}
           {groupsByLane.map(({ lane, groups }) => (
             <section
               key={lane.key}
@@ -1069,6 +1159,24 @@ export function BacklogPage() {
                       >
                         {group.kind !== "all" && (
                           <div className="backlog-group-header">
+                            {!board && (
+                              <button
+                                type="button"
+                                className="backlog-group-toggle"
+                                aria-expanded={!collapsed.has(key)}
+                                aria-label={`${collapsed.has(key) ? "Expand" : "Collapse"} ${group.label}`}
+                                title="Alt+click folds every group"
+                                onClick={(event) =>
+                                  toggleGroup(lane, groups, key, event.altKey)
+                                }
+                              >
+                                {collapsed.has(key) ? (
+                                  <RiArrowRightSLine aria-hidden />
+                                ) : (
+                                  <RiArrowDownSLine aria-hidden />
+                                )}
+                              </button>
+                            )}
                             {group.kind === "state" && (
                               <span
                                 className="backlog-state-dot"
@@ -1084,7 +1192,30 @@ export function BacklogPage() {
                                 decorative
                               />
                             )}
-                            <h2>{group.label}</h2>
+                            {group.kind === "spec" && group.spec ? (
+                              <h2>
+                                <Link
+                                  to="/backlog/$itemId"
+                                  params={{ itemId: group.spec._id }}
+                                  className="backlog-spec-title"
+                                >
+                                  {group.label}
+                                </Link>
+                              </h2>
+                            ) : (
+                              <h2>{group.label}</h2>
+                            )}
+                            {group.kind === "spec" && group.showAs && (
+                              <span className="backlog-spec-label">
+                                {group.showAs}
+                              </span>
+                            )}
+                            {group.kind === "spec" &&
+                              group.spec?.sourceStatusLabel && (
+                                <span className="backlog-spec-state">
+                                  {specStateLine(group.spec)}
+                                </span>
+                              )}
                             {group.kind === "project" && group.archived && (
                               <span className="text-muted-foreground">
                                 Archived
@@ -1106,6 +1237,7 @@ export function BacklogPage() {
                                 </Button>
                               )}
                             {!(group.kind === "state" && group.done) &&
+                              !(group.kind === "spec" && group.spec) &&
                               canUseProjectGroup(group, state) &&
                               canUseProjectGroup(lane, state) && (
                                 <TooltipButton
@@ -1124,9 +1256,10 @@ export function BacklogPage() {
                           role="list"
                           className={board ? "backlog-column-items" : ""}
                         >
-                          {group.items.map((item) =>
-                            renderRow(item, { group, key, column }),
-                          )}
+                          {(board || !collapsed.has(key)) &&
+                            group.items.map((item) =>
+                              renderRow(item, { group, key, column }),
+                            )}
                           {board && group.items.length === 0 && (
                             <p className="backlog-column-empty">No items</p>
                           )}

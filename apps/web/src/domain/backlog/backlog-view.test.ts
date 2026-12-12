@@ -13,6 +13,7 @@ import {
 } from "./backlog-view";
 import type { LocalAppState, LocalWorkItem } from "@/domain/local-state";
 import { DEFAULT_PROJECT_ICON } from "@/domain/projects/project-icon";
+import { readProcess } from "@/domain/backlog/process-profiles";
 const now = 1000000000;
 const item = (
   _id: string,
@@ -548,5 +549,115 @@ describe("a new item under the filters", () => {
     expect(getDisplaySettingsHiding(off, settled)).toEqual(["showSettled"]);
     expect(getDisplaySettingsHiding(off, plain)).toEqual([]);
     expect(getDisplaySettingsHiding(defaults, child)).toEqual([]);
+  });
+});
+
+describe("grouping by spec", () => {
+  const skills = {
+    id: "matt-pocock-skills",
+    name: "Matt Pocock skills",
+    spec: { treeTop: true as const },
+    with: [],
+  };
+  const wayfinder = {
+    id: "wayfinder",
+    name: "Wayfinder",
+    spec: { labels: ["wayfinder:map"], showAs: "Map" },
+    with: [],
+  };
+  const synced = (sourceId: string, patch: Partial<LocalWorkItem> = {}) =>
+    item(`gh-${sourceId}`, {
+      title: `Issue ${sourceId}`,
+      source: "github",
+      sourceConnectionId: "github-1",
+      sourceId,
+      ...patch,
+    });
+  // In the page's order: the second spec's items come first.
+  const workItems = [
+    synced("20", { parentSourceId: "2" }),
+    synced("1"),
+    synced("2", { labels: [{ name: "wayfinder:map" }] }),
+    synced("11", { parentSourceId: "1" }),
+    synced("12", { parentSourceId: "1" }),
+    synced("111", { parentSourceId: "11" }),
+    item("local"),
+    synced("9"),
+  ];
+  const process = readProcess({
+    connections: [
+      {
+        connectionId: "github-1",
+        available: [skills, wayfinder],
+        settings: { profileIds: ["wayfinder", "matt-pocock-skills"] },
+      },
+    ],
+    items: workItems,
+  });
+  const group = (items: readonly LocalWorkItem[]) =>
+    groupBacklogItems({ workflowStates, projects }, items, "spec", {
+      keepEmpty: false,
+      specs: { process, workItems },
+    });
+
+  it("groups items under their spec header, subitems below their parent, No spec last", () => {
+    const groups = group(workItems);
+    expect(
+      groups.map((entry) => ({
+        label: entry.label,
+        items: entry.items.map((workItem) => workItem._id),
+      })),
+    ).toEqual([
+      { label: "Issue 2", items: ["gh-20"] },
+      { label: "Issue 1", items: ["gh-11", "gh-111", "gh-12"] },
+      { label: "No spec", items: ["local", "gh-9"] },
+    ]);
+    const first = groups[0]!;
+    const second = groups[1]!;
+    expect(first.kind === "spec" && first.showAs).toBe("Map");
+    expect(second.kind === "spec" && second.showAs).toBeUndefined();
+    expect(second.kind === "spec" && second.spec?._id).toBe("gh-1");
+    expect(
+      second.items.map((workItem) =>
+        second.kind === "spec" ? second.depths.get(workItem._id) : undefined,
+      ),
+    ).toEqual([0, 1, 0]);
+  });
+
+  it("puts a hidden parent's subitems where the first of them comes in the list", () => {
+    const byId = (id: string) =>
+      workItems.find((workItem) => workItem._id === id)!;
+    // As an ordering by title, descending, would list them.
+    const shown = ["gh-1", "gh-111", "gh-12"].map(byId);
+    const groups = group(shown);
+    expect(groups[0]!.items.map((workItem) => workItem._id)).toEqual([
+      "gh-111",
+      "gh-12",
+    ]);
+  });
+
+  it("shows a spec's header while the spec is shown, even with no item shown", () => {
+    const groups = group([workItems[1]!]);
+    expect(groups.map((entry) => [entry.label, entry.items.length])).toEqual([
+      ["Issue 1", 0],
+    ]);
+  });
+
+  it("puts every item under No spec while no profile is on", () => {
+    const groups = groupBacklogItems(
+      { workflowStates, projects },
+      workItems,
+      "spec",
+      {
+        keepEmpty: false,
+        specs: {
+          process: readProcess({ connections: [], items: workItems }),
+          workItems,
+        },
+      },
+    );
+    expect(groups.map((entry) => [entry.label, entry.items.length])).toEqual([
+      ["No spec", workItems.length],
+    ]);
   });
 });
