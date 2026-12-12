@@ -6,8 +6,8 @@ export type PluginManifest = {
   id: string;
   version: string;
   iconSvg: string;
-  apiVersion: 4;
   displayName: string;
+  apiVersion: 4;
   capabilities: {
     handoff?:
       | {
@@ -36,10 +36,10 @@ export type PluginManifest = {
               overrides?: string[] | undefined;
               capability?:
                 | "handoff"
+                | "team"
                 | "connector"
                 | "codeHost"
                 | "calendar"
-                | "team"
                 | "projectSource"
                 | "timeSync"
                 | undefined;
@@ -58,6 +58,7 @@ export type PluginManifest = {
           reviewPromptTemplate?: string | undefined;
         }
       | undefined;
+    team?: { apiVersion: 1 } | undefined;
     projectDataShape?:
       | {
           apiVersion: 1;
@@ -81,7 +82,6 @@ export type PluginManifest = {
           description?:
             | { maxLength?: number | undefined; write?: boolean | undefined }
             | undefined;
-          itemTypes?: boolean | undefined;
           comments?:
             | {
                 delete?: boolean | undefined;
@@ -102,6 +102,8 @@ export type PluginManifest = {
                 mentions?: boolean | undefined;
               }
             | undefined;
+          labels?: {} | undefined;
+          itemTypes?: boolean | undefined;
           settle?: boolean | undefined;
           assign?: boolean | undefined;
           processProfiles?:
@@ -109,8 +111,8 @@ export type PluginManifest = {
                 id: string;
                 name: string;
                 spec: {
-                  itemTypes?: string[] | undefined;
                   labels?: string[] | undefined;
+                  itemTypes?: string[] | undefined;
                   treeTop?: true | undefined;
                   showAs?: string | undefined;
                 };
@@ -119,8 +121,8 @@ export type PluginManifest = {
                   | {
                       when: {
                         done?: boolean | undefined;
-                        itemTypes?: string[] | undefined;
                         labels?: string[] | undefined;
+                        itemTypes?: string[] | undefined;
                         states?: string[] | undefined;
                         assignee?:
                           "agent" | "someoneElse" | "nobody" | "me" | undefined;
@@ -213,7 +215,6 @@ export type PluginManifest = {
       | undefined;
     codeHost?: {} | undefined;
     calendar?: {} | undefined;
-    team?: { apiVersion: 1 } | undefined;
     projectSource?: {} | undefined;
     timeSync?: {} | undefined;
     agentTask?:
@@ -288,10 +289,10 @@ export type PluginManifest = {
                   overrides?: string[] | undefined;
                   capability?:
                     | "handoff"
+                    | "team"
                     | "connector"
                     | "codeHost"
                     | "calendar"
-                    | "team"
                     | "projectSource"
                     | "timeSync"
                     | undefined;
@@ -350,10 +351,10 @@ export type PluginManifest = {
         overrides?: string[] | undefined;
         capability?:
           | "handoff"
+          | "team"
           | "connector"
           | "codeHost"
           | "calendar"
-          | "team"
           | "projectSource"
           | "timeSync"
           | undefined;
@@ -491,10 +492,10 @@ export type PluginField = {
   overrides?: string[] | undefined;
   capability?:
     | "handoff"
+    | "team"
     | "connector"
     | "codeHost"
     | "calendar"
-    | "team"
     | "projectSource"
     | "timeSync"
     | undefined;
@@ -695,10 +696,10 @@ export type PluginConnection = {
 export type ValidationContext = {
   capabilities: (
     | "handoff"
+    | "team"
     | "connector"
     | "codeHost"
     | "calendar"
-    | "team"
     | "projectSource"
     | "timeSync"
   )[];
@@ -759,6 +760,8 @@ export type BacklogSyncResult = {
     description?:
       | { text: string; lost?: string[] | undefined; cut?: boolean | undefined }
       | undefined;
+    labels?: { name: string; color?: string | undefined }[] | undefined;
+    pushedAt?: number | undefined;
     assignee?:
       | { id: string; displayName: string; email?: string | undefined }
       | null
@@ -777,7 +780,6 @@ export type BacklogSyncResult = {
     selectable?: boolean | undefined;
     selected?: boolean | undefined;
     childCount?: number | undefined;
-    pushedAt?: number | undefined;
   }[];
   viewer?:
     { id: string; displayName: string; email?: string | undefined } | undefined;
@@ -821,7 +823,6 @@ export type BacklogSyncResult = {
     | undefined;
   commentFacts?:
     | {
-        localWorkItemId: string;
         comments: {
           id: string;
           createdAt: string;
@@ -832,6 +833,7 @@ export type BacklogSyncResult = {
           };
           mentionsViewer?: boolean | undefined;
         }[];
+        localWorkItemId: string;
       }[]
     | undefined;
 };
@@ -879,8 +881,8 @@ export type ReadDescriptionResult = {
 
 export type WriteDescriptionRequest = {
   expected: string;
-  sourceId: string;
   text: string;
+  sourceId: string;
   allowedLoss?: string[] | undefined;
 };
 
@@ -917,7 +919,7 @@ export type CodeHostOperations = {
         title: string;
         id: string;
         createdAt: number;
-        state: "closed" | "merged" | "open";
+        state: "open" | "merged" | "closed";
         url: string;
         updatedAt: number;
         author: {
@@ -927,25 +929,13 @@ export type CodeHostOperations = {
           avatarUrl?: string | undefined;
         };
         repository: string;
-        comments: {
-          id: string;
-          createdAt: number;
-          author: {
-            login: string;
-            isBot: boolean;
-            displayName?: string | undefined;
-            avatarUrl?: string | undefined;
-          };
-          mentionsViewer: boolean;
-          threadId?: string | undefined;
-        }[];
         draft: boolean;
         viewerIsAuthor: boolean;
         headSha: string;
         lastPushedAt: number;
         reviewRequests: {
           name: string;
-          kind: "team" | "user";
+          kind: "user" | "team";
           includesViewer: boolean;
         }[];
         reviews: {
@@ -960,6 +950,18 @@ export type CodeHostOperations = {
           submittedAt: number;
           mentionsViewer?: boolean | undefined;
         }[];
+        comments: {
+          id: string;
+          createdAt: number;
+          author: {
+            login: string;
+            isBot: boolean;
+            displayName?: string | undefined;
+            avatarUrl?: string | undefined;
+          };
+          mentionsViewer: boolean;
+          threadId?: string | undefined;
+        }[];
         checks: "none" | "pending" | "success" | "failure";
         mergeability: "unknown" | "mergeable" | "conflicting";
         repositoryIdentity?:
@@ -969,7 +971,6 @@ export type CodeHostOperations = {
             }
           | undefined;
         headRef?: string | undefined;
-        labels?: { name: string; color?: string | undefined }[] | undefined;
         closedAt?: number | undefined;
         baseRef?: string | undefined;
         baseSha?: string | undefined;
@@ -1006,6 +1007,7 @@ export type CodeHostOperations = {
               required?: boolean | undefined;
             }[]
           | undefined;
+        labels?: { name: string; color?: string | undefined }[] | undefined;
         additions?: number | undefined;
         deletions?: number | undefined;
         merging?: boolean | undefined;
@@ -1136,7 +1138,7 @@ export type CodeHostOperations = {
     result: {
       checks: {
         name: string;
-        state: "skipped" | "pending" | "success" | "failure";
+        state: "pending" | "success" | "failure" | "skipped";
         url?: string | undefined;
       }[];
     };
@@ -1159,6 +1161,7 @@ export type CodeHostOperations = {
     result: {
       versions: {
         number: number;
+        headSha: string;
         pushedAt: number;
         commits: {
           createdAt: number;
@@ -1166,7 +1169,6 @@ export type CodeHostOperations = {
           headline: string;
           authorName: string;
         }[];
-        headSha: string;
         baseSha?: string | undefined;
         forced?: boolean | undefined;
       }[];
@@ -1175,11 +1177,11 @@ export type CodeHostOperations = {
   };
   readonly browsePullRequests: {
     request: {
-      state: "closed" | "all" | "merged" | "open";
+      state: "open" | "merged" | "closed" | "all";
       author?: string | undefined;
       repository?: string | undefined;
-      cursor?: string | undefined;
       text?: string | undefined;
+      cursor?: string | undefined;
     };
     result: {
       items: {
@@ -1187,7 +1189,7 @@ export type CodeHostOperations = {
         title: string;
         id: string;
         createdAt: number;
-        state: "closed" | "merged" | "open";
+        state: "open" | "merged" | "closed";
         url: string;
         updatedAt: number;
         author: {
@@ -1208,6 +1210,7 @@ export type CodeHostOperations = {
       number: number;
       verdict: "approve" | "comment" | "request_changes";
       repository: string;
+      headSha: string;
       comments: {
         path: string;
         body: string;
@@ -1215,7 +1218,6 @@ export type CodeHostOperations = {
         line: number;
         startLine?: number | undefined;
       }[];
-      headSha: string;
       body?: string | undefined;
       submissionId?: string | undefined;
       firstTriedAt?: number | undefined;
@@ -1233,17 +1235,17 @@ export type CodeHostOperations = {
       number: number;
       repository: string;
       body: string;
+      submissionId?: string | undefined;
+      firstTriedAt?: number | undefined;
       anchor?:
         | {
             path: string;
+            headSha: string;
             side: "head" | "base";
             line: number;
-            headSha: string;
             startLine?: number | undefined;
           }
         | undefined;
-      submissionId?: string | undefined;
-      firstTriedAt?: number | undefined;
     };
     result:
       { uncertain: true } | { commentId: string; url?: string | undefined };
@@ -1296,8 +1298,8 @@ export type CodeHostOperations = {
     request: {
       number: number;
       repository: string;
-      method: "merge" | "squash" | "rebase";
       headSha: string;
+      method: "merge" | "squash" | "rebase";
       commitTitle?: string | undefined;
       commitMessage?: string | undefined;
     };
@@ -1389,7 +1391,7 @@ export type BacklogCommentOperations = {
     };
   };
   readonly editItemComment: {
-    request: { body: string; sourceId: string; commentId: string };
+    request: { body: string; commentId: string; sourceId: string };
     result: {
       comment: {
         id: string;
@@ -1417,11 +1419,12 @@ export type BacklogCommentOperations = {
     };
   };
   readonly deleteItemComment: {
-    request: { sourceId: string; commentId: string };
+    request: { commentId: string; sourceId: string };
     result: {};
   };
   readonly setItemCommentReaction: {
     request: {
+      commentId: string;
       reaction:
         | "like"
         | "dislike"
@@ -1432,7 +1435,6 @@ export type BacklogCommentOperations = {
         | "rocket"
         | "eyes";
       sourceId: string;
-      commentId: string;
       reacted: boolean;
     };
     result: {
@@ -1524,9 +1526,9 @@ export type ProjectSourceSyncResult =
           remoteId: string;
           tasks: {
             name: string;
+            closed: boolean;
             remoteId: string;
             assigned: boolean;
-            closed: boolean;
             billable?: boolean | undefined;
             group?: string | undefined;
             estimateHours?: number | undefined;
@@ -1570,9 +1572,9 @@ export type ProjectSourceSnapshot = {
     remoteId: string;
     tasks: {
       name: string;
+      closed: boolean;
       remoteId: string;
       assigned: boolean;
-      closed: boolean;
       billable?: boolean | undefined;
       group?: string | undefined;
       estimateHours?: number | undefined;
@@ -1611,9 +1613,9 @@ export type ProjectSourceProject = {
   remoteId: string;
   tasks: {
     name: string;
+    closed: boolean;
     remoteId: string;
     assigned: boolean;
-    closed: boolean;
     billable?: boolean | undefined;
     group?: string | undefined;
     estimateHours?: number | undefined;
@@ -1639,9 +1641,9 @@ export type ProjectSourceProject = {
 
 export type ProjectSourceTask = {
   name: string;
+  closed: boolean;
   remoteId: string;
   assigned: boolean;
-  closed: boolean;
   billable?: boolean | undefined;
   group?: string | undefined;
   estimateHours?: number | undefined;

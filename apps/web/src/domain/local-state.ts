@@ -2,6 +2,7 @@ import type {
   ActivityBlockRecord,
   ActivitySegmentRecord,
   AssignmentSource,
+  BacklogLabel,
   BacklogPerson,
   BucketEvidenceItem,
   CaptureSettings,
@@ -898,6 +899,12 @@ export interface LocalWorkItem {
    * know the assignee, which then never returns the item.
    */
   settledAssigneeId?: string | null;
+  /**
+   * The item's labels in its source (GitHub labels, Azure DevOps tags), from
+   * a plugin with `connector.labels`: empty when it has none, absent when
+   * the plugin doesn't say. They always follow the source.
+   */
+  labels?: BacklogLabel[];
   /**
    * A settle's change waiting to be written to the source tool. It is sent when
    * the Undo toast closes, or at the next launch. See ADR 0001.
