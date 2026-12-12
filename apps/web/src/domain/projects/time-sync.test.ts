@@ -2889,6 +2889,56 @@ describe("a running entry from the other system", () => {
       expect(changesAt(state, NOW + 32 * MINUTE)).toEqual([]);
     });
 
+    it("stops a running entry on a project with a target on its own project and task when the later stop there kept the task", () => {
+      const onHome = t1({ projectId: "home", taskId: "tinkering" });
+      const synced = roundAt(
+        {
+          ...stateWith([], [managedProject(), targetedProject()]),
+          timers: [onHome],
+        },
+        NOW + MINUTE,
+        (round) => syncEverything(round),
+      ).state;
+      const record = recordIn(synced);
+      // Started 5 minutes earlier in Ajour, first seen at 15:20.
+      const edited: TimeSyncState = {
+        ...synced,
+        timers: [{ ...onHome, startedAt: NOW - 5 * MINUTE }],
+        timeSyncs: {
+          [CONNECTION.connectionId]: {
+            ...record,
+            copies: {
+              t1: { ...record.copies.t1!, changedAt: NOW + 20 * MINUTE },
+            },
+          },
+        },
+      };
+      const round = planTimeSyncRound(
+        synced,
+        CONNECTION,
+        CONTEXT,
+        NOW + 26 * MINUTE,
+      )!;
+
+      const { state } = applyTimeSyncRound(
+        edited,
+        round,
+        listing(t1StoppedThere())(round),
+        CONTEXT,
+        factoriesFor(NOW + 31 * MINUTE),
+      );
+
+      expect(state.timers).toEqual([]);
+      expect(entriesOf(state)).toEqual([
+        expect.objectContaining({
+          syncKey: "t1",
+          projectId: "home",
+          taskId: "tinkering",
+          durationMs: 25 * MINUTE,
+        }),
+      ]);
+    });
+
     it("stops it with the other system's values when the stop there is the later one", () => {
       const { state } = stoppedThereAfterEdit(NOW + 20 * MINUTE);
 
@@ -3901,6 +3951,46 @@ describe("a project's time sync target", () => {
     expect(plan(state).request.changes).toEqual([]);
   });
 
+  it("keeps the entry on its own project and task when Ajour changed it too and the later edit there kept the task", () => {
+    const synced = syncedTargeted();
+    const record = recordIn(synced);
+    // Ajour's change, such as a note the other system refused, still waits.
+    const edited: TimeSyncState = {
+      ...synced,
+      timesheetEntries: [targetedEntry("e1", { durationMs: 2 * HOUR })],
+      timeSyncs: {
+        [CONNECTION.connectionId]: {
+          ...record,
+          copies: {
+            e1: {
+              ...record.copies.e1!,
+              changedAt: Date.parse("2026-11-12T14:30:00.000Z"),
+            },
+          },
+        },
+      },
+    };
+    const round = plan(synced);
+
+    const { state, result } = applyTimeSyncRound(
+      edited,
+      round,
+      listing(remoteE1({ minutes: 60 }))(round),
+      CONTEXT,
+      factoriesAt(Date.parse("2026-11-12T17:00:00.000Z")),
+    );
+
+    expect(entriesOf(state)).toEqual([
+      expect.objectContaining({
+        projectId: "home",
+        taskId: "tinkering",
+        durationMs: HOUR,
+      }),
+    ]);
+    expect(result).toMatchObject({ received: 1, held: 0 });
+    expect(plan(state).request.changes).toEqual([]);
+  });
+
   it("moves the entry to where an entry logged there would land when it moved to another task there", () => {
     const { state } = runRound(
       syncedTargeted(),
@@ -4067,6 +4157,55 @@ describe("a task's time sync override", () => {
     );
 
     expect(sentTasks(round)).toEqual({ "on-writing": "1004" });
+  });
+
+  it("keeps a move to a task with another override when the later edit there kept the task, and sends the move", () => {
+    const projects = [
+      acmeWithReview(),
+      homeWithWriting({ projectRemoteId: "ACME-SUP", taskRemoteId: "1004" }),
+    ];
+    const synced = runRound(stateWith([targetedEntry("e1")], projects)).state;
+    const record = recordIn(synced);
+    const moved: TimeSyncState = {
+      ...synced,
+      timesheetEntries: [targetedEntry("e1", { taskId: "writing" })],
+      timeSyncs: {
+        [CONNECTION.connectionId]: {
+          ...record,
+          copies: {
+            e1: {
+              ...record.copies.e1!,
+              changedAt: Date.parse("2026-11-12T14:30:00.000Z"),
+            },
+          },
+        },
+      },
+    };
+    const round = plan(synced);
+
+    const { state } = applyTimeSyncRound(
+      moved,
+      round,
+      listing(remoteE1({ minutes: 60 }))(round),
+      CONTEXT,
+      factoriesAt(Date.parse("2026-11-12T17:00:00.000Z")),
+    );
+
+    expect(entriesOf(state)).toEqual([
+      expect.objectContaining({
+        projectId: "home",
+        taskId: "writing",
+        durationMs: HOUR,
+      }),
+    ]);
+    expect(plan(state).request.changes).toEqual([
+      expect.objectContaining({
+        kind: "upsert",
+        syncKey: "e1",
+        remoteId: "remote-1",
+        values: expect.objectContaining({ minutes: 60, taskRemoteId: "1004" }),
+      }),
+    ]);
   });
 
   it("sends nothing for an override whose task is gone", () => {

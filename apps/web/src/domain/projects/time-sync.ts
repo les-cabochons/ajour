@@ -509,6 +509,28 @@ function withoutNote(values: TimeSyncEntryValues): TimeSyncEntryValues {
   return rest;
 }
 
+/** Values without the project and task they go to. */
+function withoutPlace(values: TimeSyncEntryValues) {
+  const {
+    projectRemoteId: _project,
+    taskName: _name,
+    taskRemoteId: _task,
+    ...rest
+  } = values;
+  return rest;
+}
+
+/** The project and task values go to. */
+function placeOf(values: TimeSyncEntryValues) {
+  return {
+    projectRemoteId: values.projectRemoteId,
+    taskName: values.taskName,
+    ...(values.taskRemoteId !== undefined
+      ? { taskRemoteId: values.taskRemoteId }
+      : {}),
+  };
+}
+
 /**
  * The values both sides agreed on, as the round compares them: without a
  * note while the connection doesn't send notes, so turning Send notes off
@@ -1169,20 +1191,27 @@ function takeListing(
   /**
    * The copy of a taken entry: Ajour's values for it, so nothing goes back,
    * except minutes rounding changed, which the copy keeps as the other
-   * system's so the rounded time goes back once.
+   * system's so the rounded time goes back once, and, for an entry that kept
+   * its place over Ajour's move, the place `kept` both sides agreed on, so
+   * the move goes there next round.
    */
   const copyOf = (
     entryId: string,
     remote: TimeSyncRemoteEntry,
+    kept?: TimeSyncEntryValues,
   ): LocalSyncedCopy => {
     const entry = current.timesheetEntries.find((item) => item._id === entryId);
     const own = entry && values.valuesOf(entry);
+    const rounded =
+      own && entry.exactDurationMs !== undefined
+        ? { ...own, minutes: remote.minutes }
+        : own;
     return {
       remoteId: remote.remoteId,
-      agreed: own
-        ? entry.exactDurationMs !== undefined
-          ? { ...own, minutes: remote.minutes }
-          : own
+      agreed: rounded
+        ? kept
+          ? { ...withoutPlace(rounded), ...placeOf(kept) }
+          : rounded
         : remoteValuesOf(remote, context),
       remoteUpdatedAt: remote.updatedAt,
     };
@@ -1202,8 +1231,37 @@ function takeListing(
   };
 
   /**
+   * Whether a copied entry keeps its own project and task: the remote entry
+   * still names the project and task both sides agreed on, and Ajour didn't
+   * change it, or the entry goes there through a time sync target or a
+   * task's override (#1099, #1100). A move there of an entry on a project
+   * this connection manages, after a change in Ajour, puts it where the
+   * remote entry names; an entry with a target never lands there unless it
+   * moved there.
+   */
+  const keepsPlace = (
+    copy: LocalSyncedCopy,
+    place: { projectId?: string },
+    remote: TimeSyncRemoteEntry,
+    local: TimeSyncChange | undefined,
+  ) => {
+    if (
+      remote.projectRemoteId !== copy.agreed.projectRemoteId ||
+      normalizeTaskImportName(remote.taskName) !==
+        normalizeTaskImportName(copy.agreed.taskName)
+    ) {
+      return false;
+    }
+    if (!local) return true;
+    const project = current.projects.find(
+      (candidate) => candidate._id === place.projectId,
+    );
+    return project !== undefined && !values.isManagedHere(project);
+  };
+
+  /**
    * Where the values there put a copied entry: its own project and task when
-   * neither side moved them, else the ones the remote entry names.
+   * `keepsPlace` says so, else the ones the remote entry names.
    */
   const placementOf = (
     copy: LocalSyncedCopy,
@@ -1211,12 +1269,7 @@ function takeListing(
     remote: TimeSyncRemoteEntry,
     local: TimeSyncChange | undefined,
   ): Placement => {
-    const keepsPlace =
-      !local &&
-      remote.projectRemoteId === copy.agreed.projectRemoteId &&
-      normalizeTaskImportName(remote.taskName) ===
-        normalizeTaskImportName(copy.agreed.taskName);
-    return keepsPlace
+    return keepsPlace(copy, place, remote, local)
       ? {
           kind: "placed",
           projects: current.projects,
@@ -1259,9 +1312,9 @@ function takeListing(
 
   /**
    * Takes the values there into a copied saved entry: its project and task,
-   * kept when neither side moved them, its day and its whole minutes, which
-   * keep the entry's seconds when they agree. A project or task Ajour holds
-   * leaves the entry as it is. Returns whether the entry changed.
+   * kept as `keepsPlace` says, its day and its whole minutes, which keep the
+   * entry's seconds when they agree. A project or task Ajour holds leaves
+   * the entry as it is. Returns whether the entry changed.
    */
   const takeValues = (
     syncKey: string,
@@ -1270,6 +1323,10 @@ function takeListing(
     remote: TimeSyncRemoteEntry,
     local: TimeSyncChange | undefined,
   ) => {
+    // An entry that kept its place over Ajour's change, such as a move to a
+    // task with another override, sends that move next round.
+    const kept =
+      local && keepsPlace(copy, entry, remote, local) ? copy.agreed : undefined;
     const placement = placementOf(copy, entry, remote, local);
     if (placement.kind === "held") {
       hold(syncKey, copy, remote, placement.reason, local);
@@ -1303,7 +1360,7 @@ function takeListing(
               factories,
             );
     }
-    copies[syncKey] = copyOf(entry._id, remote);
+    copies[syncKey] = copyOf(entry._id, remote, kept);
     return changed;
   };
 
