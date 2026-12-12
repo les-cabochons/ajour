@@ -821,6 +821,16 @@ export function toImportCandidate(
   return { ...candidate, ...staged };
 }
 
+/**
+ * A staged item as the file saves it, with the fields the release before
+ * #369 requires, so a user who goes back to it can still list, check and
+ * commit it: depth 0, since that release commits a depth 1 item's staged
+ * parent with it. This version reads past them (`normalizeStagedImports`).
+ */
+function withPreviousReleaseFields(item: BacklogImportCandidate) {
+  return { ...item, depth: 0, selectable: true, childCount: 0 };
+}
+
 /** A staged item as an older file may hold it, with the ignored fields. */
 type StoredStagedImport = BacklogImportCandidate &
   Pick<BacklogImportCandidateInput, IgnoredCandidateField>;
@@ -5330,9 +5340,13 @@ export class AppApiStorage {
    * file holds the new state does this storage read it from memory.
    */
   private async writeState(state: AppApiState) {
+    const saved = {
+      ...state,
+      stagedImports: state.stagedImports.map(withPreviousReleaseFields),
+    };
     await writeFileAtomically(
       this.statePath,
-      `${JSON.stringify(state, null, 2)}\n`,
+      `${JSON.stringify(saved, null, 2)}\n`,
     );
     this.cache = state;
   }
