@@ -49,6 +49,10 @@ import gitHubTitlesEntry from "./fixtures/ajour-plugins-github-title-writes-entr
 import gitHubTitlesManifest from "./fixtures/ajour-plugins-github-title-writes-plugin.json";
 import azureDevOpsTitlesEntry from "./fixtures/ajour-plugins-azure-devops-title-writes-entry.json";
 import azureDevOpsTitlesManifest from "./fixtures/ajour-plugins-azure-devops-title-writes-plugin.json";
+// The GitHub entry built from ajour-plugins commit 49071ff (GitHub 0.26.0, spec
+// trees, ajour#1076) by its own `buildSource`, and that commit's plugin.json.
+import gitHubSpecTreesEntry from "./fixtures/ajour-plugins-github-spec-trees-entry.json";
+import gitHubSpecTreesManifest from "./fixtures/ajour-plugins-github-spec-trees-plugin.json";
 
 const require = createRequire(import.meta.url);
 const sources = require("./electron/plugin-sources.cjs") as {
@@ -551,6 +555,52 @@ describe("ajour.json", () => {
       });
     },
   );
+
+  it("keeps the GitHub entry whose full sync brings spec trees (#1076)", () => {
+    for (const skipInvalidPlugins of [false, true]) {
+      const parsed = sources.parseSourceManifest(
+        bytesOf({
+          schemaVersion: 1,
+          name: "Ajour official plugins",
+          plugins: [gitHubSpecTreesEntry],
+        }),
+        { skipInvalidPlugins },
+      );
+      expect(parsed.skippedPluginIds).toEqual([]);
+      expect(parsed.plugins).toEqual([
+        expect.objectContaining({
+          id: "github",
+          version: "0.26.0",
+          capabilities: ["connector", "codeHost"],
+          features: ["work-item-sync", "pull-requests", "process-profiles"],
+        }),
+      ]);
+    }
+  });
+
+  it("installs the GitHub plugin with its spec trees flag (#1076)", async () => {
+    // ajour.json doesn't list connector flags: they are in plugin.json,
+    // which the installer reads.
+    expect(gitHubSpecTreesManifest).toMatchObject({
+      id: gitHubSpecTreesEntry.id,
+      version: gitHubSpecTreesEntry.version,
+    });
+    const root = await mkdtemp(path.join(os.tmpdir(), "ajour-spec-trees-"));
+    temporaryDirectories.push(root);
+    const installed = await installPluginArchive({
+      archiveBytes: sources.createPluginArchive([
+        { path: "plugin.json", bytes: bytesOf(gitHubSpecTreesManifest) },
+        // A stand-in: the installer only checks that the entrypoint is there.
+        {
+          path: gitHubSpecTreesManifest.entrypoint,
+          bytes: Buffer.from("export {};\n"),
+        },
+      ]),
+      archiveFilename: `github-${gitHubSpecTreesEntry.version}.ajour-connector`,
+      installRoot: path.join(root, "plugins"),
+    });
+    expect(installed.manifest.capabilities.connector?.specTrees).toEqual({});
+  });
 
   it.each([
     ["an unknown key", { homepage: "https://example.com" }, "unknown key"],

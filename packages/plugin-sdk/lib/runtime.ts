@@ -9,6 +9,7 @@ import type {
   CloseThreadResult,
   DetectToolsResult,
   BacklogCommentOperations,
+  BacklogSpecTrees,
   BacklogSyncResult,
   BacklogSyncWorkItem,
   CalendarOperations,
@@ -237,9 +238,15 @@ export type PluginModule = {
     /**
      * `sourceIds`: refresh only these items. `changedSince`: with
      * `connector.changedSince`, list only the items changed at or after this
-     * ISO time, done ones included, and nothing else (#1073).
+     * ISO time, done ones included, and nothing else (#1073). `specTrees`:
+     * with `connector.specTrees`, also return the whole tree of each spec in
+     * scope, as candidates (#1076); never sent with `changedSince`.
      */
-    options?: { sourceIds?: string[]; changedSince?: string },
+    options?: {
+      sourceIds?: string[];
+      changedSince?: string;
+      specTrees?: BacklogSpecTrees;
+    },
   ) => Awaitable<BacklogSyncResult>;
   listSettleStates?: (
     connection: PluginConnection,

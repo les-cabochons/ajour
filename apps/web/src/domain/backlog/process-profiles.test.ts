@@ -8,6 +8,7 @@ import {
   projectOverride,
   readProcess,
   setTurnedOnProfiles,
+  specTreeScopeOf,
   turnProfile,
   type ProcessConnection,
   type ProcessWithFacts,
@@ -413,5 +414,69 @@ describe("putting an item with agent, you or nobody", () => {
     expect(planWithChange(closing, open, "nobody")).toMatchObject({
       kind: "refused",
     });
+  });
+});
+
+describe("the spec trees a sync asks for (ADR 0036)", () => {
+  it("asks for none while no profile is on", () => {
+    expect(specTreeScopeOf(gitHub())).toBeUndefined();
+    expect(specTreeScopeOf(gitHub({ profileIds: [] }))).toBeUndefined();
+    expect(
+      specTreeScopeOf(gitHub({ profileIds: ["retired"] })),
+    ).toBeUndefined();
+  });
+
+  it("sends the spec rules of the profiles on, in order, without how they show", () => {
+    expect(
+      specTreeScopeOf(
+        gitHub({ profileIds: ["wayfinder", "matt-pocock-skills"] }),
+      ),
+    ).toEqual({ rules: [{ labels: ["wayfinder:map"] }, { treeTop: true }] });
+  });
+
+  it("sends each source project's own rules, none where it turns every profile off", () => {
+    const projects = Object.create(null) as Record<string, string[]>;
+    projects["acme/web"] = ["wayfinder"];
+    projects["acme/legacy"] = [];
+    expect(
+      specTreeScopeOf(gitHub({ profileIds: ["matt-pocock-skills"], projects })),
+    ).toEqual({
+      rules: [{ treeTop: true }],
+      projects: {
+        "acme/web": [{ labels: ["wayfinder:map"] }],
+        "acme/legacy": [],
+      },
+    });
+  });
+
+  it("asks for a source project's trees when only its override turns a profile on", () => {
+    const projects = Object.create(null) as Record<string, string[]>;
+    projects["acme/web"] = ["wayfinder"];
+    expect(specTreeScopeOf(gitHub({ profileIds: [], projects }))).toEqual({
+      rules: [],
+      projects: { "acme/web": [{ labels: ["wayfinder:map"] }] },
+    });
+  });
+
+  it("reads a copy's own spec rule, once when two profiles share it", () => {
+    const copy: ProcessProfile = {
+      ...skills,
+      id: "copy:matt-pocock-skills",
+      spec: { itemTypes: ["Spec"] },
+    };
+    expect(
+      specTreeScopeOf(
+        gitHub({
+          profileIds: ["copy:matt-pocock-skills", "matt-pocock-skills"],
+          copies: [{ from: skills.id, base: skills, profile: copy }],
+        }),
+      ),
+    ).toEqual({ rules: [{ itemTypes: ["Spec"] }, { treeTop: true }] });
+    expect(
+      specTreeScopeOf({
+        ...gitHub({ profileIds: ["matt-pocock-skills", "other"] }),
+        available: [skills, profile("other", "Other")],
+      }),
+    ).toEqual({ rules: [{ treeTop: true }] });
   });
 });
