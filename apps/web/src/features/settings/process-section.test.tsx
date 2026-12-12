@@ -86,6 +86,7 @@ it("orders the profiles turned on, first match first", () => {
   render(
     <Harness initial={{ profileIds: ["matt-pocock-skills", "wayfinder"] }} />,
   );
+  reveal("Wayfinder");
   fireEvent.click(screen.getByRole("button", { name: "Move Wayfinder up" }));
   expect(latest).toEqual({ profileIds: ["wayfinder", "matt-pocock-skills"] });
   const boxes = connectionList().querySelectorAll('[role="checkbox"]');
@@ -156,7 +157,16 @@ it("offers a source project named like an object's member, and keeps its overrid
   ).toBeTruthy();
 });
 
+/** A row mounts its menu and tooltips once the pointer or focus is on it. */
+function reveal(name: string) {
+  const row = screen
+    .getByRole("checkbox", { name })
+    .closest('[data-slot="field"]');
+  fireEvent.pointerEnter(row!);
+}
+
 async function openActions(name: string) {
+  reveal(name);
   fireEvent.click(screen.getByRole("button", { name: `Actions for ${name}` }));
   return screen.findByRole("menu");
 }
@@ -323,4 +333,51 @@ it("tells the connection's row when the plugin changed a profile the user copied
   expect(document.body.textContent).toBe(
     "The plugin changed Wayfinder, which you copied. Edit the connection to compare.",
   );
+});
+
+it("keeps a copy reachable when the plugin ships no profile at all", () => {
+  const { settings } = copyProfile(
+    { profileIds: ["wayfinder"] },
+    profiles,
+    "wayfinder",
+  );
+  render(<Harness initial={settings} shipped={[]} />);
+  expect(screen.getByRole("heading", { name: "Process" })).toBeTruthy();
+  expect(
+    screen
+      .getByRole("checkbox", { name: "Wayfinder, customized" })
+      .getAttribute("aria-checked"),
+  ).toBe("true");
+});
+
+it("shows nothing when the plugin ships no profile and none is copied", () => {
+  render(<Harness shipped={[]} />);
+  expect(screen.queryByRole("heading", { name: "Process" })).toBeNull();
+});
+
+it("mounts a row's menu when the pointer or focus reaches the row", async () => {
+  render(<Harness initial={{ profileIds: ["wayfinder"] }} />);
+  const actions = screen.getByRole("button", { name: "Actions for Wayfinder" });
+  fireEvent.click(actions);
+  expect(screen.queryByRole("menu")).toBeNull();
+
+  // Focus alone mounts it, for a keyboard user.
+  fireEvent.focus(screen.getByRole("checkbox", { name: "Wayfinder" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Actions for Wayfinder" }),
+  );
+  expect(await screen.findByRole("menu")).toBeTruthy();
+});
+
+it("mounts the move buttons' tooltips when the pointer reaches the row", () => {
+  render(
+    <Harness initial={{ profileIds: ["matt-pocock-skills", "wayfinder"] }} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Move Wayfinder up" }));
+  expect(latest).toEqual({
+    profileIds: ["matt-pocock-skills", "wayfinder"],
+  });
+  reveal("Wayfinder");
+  fireEvent.click(screen.getByRole("button", { name: "Move Wayfinder up" }));
+  expect(latest).toEqual({ profileIds: ["wayfinder", "matt-pocock-skills"] });
 });

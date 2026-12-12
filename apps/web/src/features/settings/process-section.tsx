@@ -38,6 +38,7 @@ import {
   type ProcessScope,
   type ProcessSettings,
 } from "@/domain/backlog/process-profiles";
+import { useHoverOrFocusWithin } from "@/lib/use-hover-or-focus-within";
 import { ProcessCopyCompare, ProcessCopyEditor } from "./process-copy-dialogs";
 
 /**
@@ -66,7 +67,8 @@ export function ProcessSection({
   const headingId = useId();
   const [editing, setEditing] = useState<string>();
   const [comparing, setComparing] = useState<string>();
-  if (profiles.length === 0) return null;
+  // Copies stay reachable after the plugin drops its last profile.
+  if (profiles.length === 0 && (value?.copies ?? []).length === 0) return null;
   const listed = listedProfiles(profiles, value);
   const copyOf = (id: string | undefined) =>
     id === undefined
@@ -85,9 +87,10 @@ export function ProcessSection({
     if (value) onChange(resetCopy(value, copyId, profiles));
   };
 
-  const actions = (profile: ProcessProfile) => {
+  const actions = (profile: ProcessProfile, live: boolean) => {
     const copy = isCopyId(profile.id);
     const name = rowName(profile);
+    if (!live) return <PlaceholderButton label={`Actions for ${name}`} menu />;
     return (
       <DropdownMenu>
         <TooltipButton
@@ -311,8 +314,12 @@ function ProfileList({
   turnedOn: readonly string[];
   disabled: boolean;
   onChange: (ids: string[]) => void;
-  /** The row's trailing menu: Copy and edit, or a copy's Edit, Reset, Delete. */
-  actions?: (profile: ProcessProfile) => ReactNode;
+  /**
+   * The row's trailing menu: Copy and edit, or a copy's Edit, Reset, Delete.
+   * `live` is false until the pointer or focus reaches the row, when a plain
+   * button stands in for the menu and its tooltip.
+   */
+  actions?: (profile: ProcessProfile, live: boolean) => ReactNode;
   /** A line under the description, such as a copy's plugin changes. */
   notice?: (profile: ProcessProfile) => ReactNode;
 }) {
@@ -328,65 +335,150 @@ function ProfileList({
 
   return (
     <div role="group" aria-label={label} className="flex flex-col gap-3">
-      {[...on, ...off].map((profile) => {
-        const checked = turnedOn.includes(profile.id);
-        const position = on.indexOf(profile);
-        const inputId = `${idBase}-${profile.id}`;
-        return (
-          <Field key={profile.id} orientation="horizontal">
-            <Checkbox
-              id={inputId}
-              aria-label={rowName(profile)}
-              checked={checked}
-              disabled={disabled}
-              onCheckedChange={(next) =>
-                onChange(turnProfile(turnedOn, profile.id, next === true))
-              }
-              className="mt-0.5"
-            />
-            <FieldContent>
-              <FieldLabel htmlFor={inputId}>
-                {profile.name}
-                {isCopyId(profile.id) ? (
-                  <>
-                    {/* The label names the checkbox: "<name>, customized". */}
-                    <span className="sr-only">, customized</span>
-                    <Chip aria-hidden>Customized</Chip>
-                  </>
-                ) : null}
-              </FieldLabel>
-              {profile.description ? (
-                <FieldDescription>{profile.description}</FieldDescription>
-              ) : null}
-              {notice?.(profile)}
-            </FieldContent>
-            <div className="flex shrink-0 items-center">
-              {checked && on.length > 1 ? (
-                <>
-                  <TooltipButton
-                    label={`Move ${rowName(profile)} up`}
-                    render={<Button variant="ghost" size="icon-sm" />}
-                    disabled={disabled || position === 0}
-                    onClick={() => move(profile.id, -1)}
-                  >
-                    <MoveUpIcon />
-                  </TooltipButton>
-                  <TooltipButton
-                    label={`Move ${rowName(profile)} down`}
-                    render={<Button variant="ghost" size="icon-sm" />}
-                    disabled={disabled || position === on.length - 1}
-                    onClick={() => move(profile.id, 1)}
-                  >
-                    <MoveDownIcon />
-                  </TooltipButton>
-                </>
-              ) : null}
-              {actions?.(profile)}
-            </div>
-          </Field>
-        );
-      })}
+      {[...on, ...off].map((profile) => (
+        <ProfileRow
+          key={profile.id}
+          profile={profile}
+          inputId={`${idBase}-${profile.id}`}
+          checked={turnedOn.includes(profile.id)}
+          position={on.indexOf(profile)}
+          turnedOnCount={on.length}
+          disabled={disabled}
+          onTurn={(next) => onChange(turnProfile(turnedOn, profile.id, next))}
+          onMove={(step) => move(profile.id, step)}
+          actions={actions}
+          notice={notice}
+        />
+      ))}
     </div>
+  );
+}
+
+/**
+ * One profile's row. Its tooltips and menu mount once the pointer or focus
+ * reaches the row, so a long list doesn't carry them all (code standards).
+ * Until then plain buttons with the same names and sizes stand in; the
+ * checkbox is the row's first tab stop, and reaching it mounts the rest.
+ */
+function ProfileRow({
+  profile,
+  inputId,
+  checked,
+  position,
+  turnedOnCount,
+  disabled,
+  onTurn,
+  onMove,
+  actions,
+  notice,
+}: {
+  profile: ProcessProfile;
+  inputId: string;
+  checked: boolean;
+  /** Its place among the profiles turned on. */
+  position: number;
+  turnedOnCount: number;
+  disabled: boolean;
+  onTurn: (on: boolean) => void;
+  onMove: (step: -1 | 1) => void;
+  actions?: (profile: ProcessProfile, live: boolean) => ReactNode;
+  notice?: (profile: ProcessProfile) => ReactNode;
+}) {
+  const reveal = useHoverOrFocusWithin();
+  const live = reveal.active;
+  const name = rowName(profile);
+  const moves = [
+    { step: -1, label: `Move ${name} up`, icon: <MoveUpIcon /> },
+    { step: 1, label: `Move ${name} down`, icon: <MoveDownIcon /> },
+  ] as const;
+  return (
+    <Field orientation="horizontal" {...reveal.props}>
+      <Checkbox
+        id={inputId}
+        aria-label={name}
+        checked={checked}
+        disabled={disabled}
+        onCheckedChange={(next) => onTurn(next === true)}
+        className="mt-0.5"
+      />
+      <FieldContent>
+        <FieldLabel htmlFor={inputId}>
+          {profile.name}
+          {isCopyId(profile.id) ? (
+            <>
+              {/* The label names the checkbox: "<name>, customized". */}
+              <span className="sr-only">, customized</span>
+              <Chip aria-hidden>Customized</Chip>
+            </>
+          ) : null}
+        </FieldLabel>
+        {profile.description ? (
+          <FieldDescription>{profile.description}</FieldDescription>
+        ) : null}
+        {notice?.(profile)}
+      </FieldContent>
+      <div className="flex shrink-0 items-center">
+        {checked && turnedOnCount > 1
+          ? moves.map(({ step, label, icon }) => {
+              const unavailable =
+                disabled ||
+                (step === -1 ? position === 0 : position === turnedOnCount - 1);
+              return live ? (
+                <TooltipButton
+                  key={step}
+                  label={label}
+                  render={<Button variant="ghost" size="icon-sm" />}
+                  disabled={unavailable}
+                  onClick={() => onMove(step)}
+                >
+                  {icon}
+                </TooltipButton>
+              ) : (
+                <PlaceholderButton
+                  key={step}
+                  label={label}
+                  disabled={unavailable}
+                >
+                  {icon}
+                </PlaceholderButton>
+              );
+            })
+          : null}
+        {actions?.(profile, live)}
+      </div>
+    </Field>
+  );
+}
+
+/**
+ * What a row shows before the pointer or focus reaches it: the button alone,
+ * with the same name and look as the live one, and no tooltip or menu behind
+ * it. The row mounts the live one on hover or focus.
+ */
+function PlaceholderButton({
+  label,
+  menu = false,
+  disabled = false,
+  children,
+}: {
+  label: string;
+  /** The live button opens a menu. */
+  menu?: boolean;
+  disabled?: boolean;
+  children?: ReactNode;
+}) {
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      className={menu ? "text-muted-foreground" : undefined}
+      aria-label={label}
+      aria-haspopup={menu ? "menu" : undefined}
+      disabled={disabled}
+      tabIndex={-1}
+    >
+      {menu ? <MoreIcon /> : children}
+    </Button>
   );
 }
 

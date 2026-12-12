@@ -558,7 +558,8 @@ export function keepCopy(
 
 /**
  * Deletes a copy. The plugin's profile takes its place wherever the copy
- * was on, unless it is on there already or the plugin no longer ships it.
+ * was on, unless it is on there already, where only the copy goes and the
+ * profile keeps its place, or the plugin no longer ships it.
  */
 export function deleteCopy(
   settings: ProcessSettings,
@@ -570,7 +571,9 @@ export function deleteCopy(
   const shipped = available.some((entry) => entry.id === copy.from);
   const swapped = mapLists(settings, (ids) =>
     uniqueIds(
-      ids.flatMap((id) => (id !== copyId ? [id] : shipped ? [copy.from] : [])),
+      shipped && !ids.includes(copy.from)
+        ? ids.map((id) => (id === copyId ? copy.from : id))
+        : ids.filter((id) => id !== copyId),
     ),
   );
   return compact({

@@ -294,6 +294,23 @@ describe("deleting a copy", () => {
     });
   });
 
+  it("keeps the order of a plugin's profile that is on already", () => {
+    const { settings, copyId } = copyProfile(
+      { profileIds: ["wayfinder"], projects: { "acme/site": ["wayfinder"] } },
+      shipped,
+      "wayfinder",
+    );
+    const lists = {
+      ...settings,
+      profileIds: [copyId, "matt-pocock-skills", "wayfinder"],
+      projects: { "acme/site": [copyId, "matt-pocock-skills", "wayfinder"] },
+    };
+    expect(deleteCopy(lists, copyId, shipped)).toEqual({
+      profileIds: ["matt-pocock-skills", "wayfinder"],
+      projects: { "acme/site": ["matt-pocock-skills", "wayfinder"] },
+    });
+  });
+
   it("doesn't put back a profile the plugin no longer ships", () => {
     const { settings, copyId } = copyProfile(
       { profileIds: ["matt-pocock-skills", "wayfinder"] },
