@@ -1,3 +1,6 @@
+import { getSourceToolName } from "@/domain/backlog/source-tool-name";
+import { useSourceToolPlugins } from "@/features/backlog/open-in-source-link";
+import { readBacklogItemActionOptions } from "@/features/backlog/backlog-item-action-options";
 import {
   memo,
   useCallback,
@@ -56,7 +59,6 @@ import {
 import {
   getDirectChildWorkItems,
   getParentWorkItem,
-  isSubitem,
 } from "@/domain/backlog/work-item-hierarchy";
 import type { SidebarMatcher } from "@/domain/backlog/sidebar-filter";
 import {
@@ -68,7 +70,6 @@ import {
   type LocalWorkflowState,
 } from "@/domain/local-state";
 import { formatCompactDuration } from "@/domain/time/duration";
-import { findWorkItemTimer } from "@/domain/time/running-entry";
 import { BacklogItemHoverCard } from "@/features/backlog/backlog-item-hover-card";
 import { settleOpensDialog } from "@/features/backlog/settle-dialog";
 import { runBacklogItemAction } from "@/features/backlog/backlog-item-actions";
@@ -263,15 +264,6 @@ function offerReorderUndo(orderedIds: string[]) {
   });
 }
 
-function countSubitems(
-  workItem: LocalWorkItem,
-  workItems: readonly LocalWorkItem[],
-) {
-  return isSubitem(workItem)
-    ? 0
-    : getDirectChildWorkItems(workItem, workItems).length;
-}
-
 /** The list's reorder state that rows read when a key or a press asks. */
 interface RowReorder {
   targets: readonly BacklogDropTarget[];
@@ -288,11 +280,12 @@ function useBacklogItemRow(
   state: LocalAppState,
   now: number,
   reorder: RowReorder,
+  plugins: ReturnType<typeof useSourceToolPlugins>,
 ) {
   const navigate = useNavigate();
   const router = useRouter();
-  const latest = useRef({ state, now, reorder });
-  latest.current = { state, now, reorder };
+  const latest = useRef({ state, now, reorder, plugins });
+  latest.current = { state, now, reorder, plugins };
 
   return useMemo(() => {
     // The item page remembers the page it was opened from, so Time or
@@ -309,20 +302,24 @@ function useBacklogItemRow(
       });
     }
 
-    /** The list passes `subitemCount` when it has counted, so a row does not count again. */
-    function actionsFor(workItem: LocalWorkItem, subitemCount?: number) {
-      const { state, now } = latest.current;
-      return getBacklogItemActions(workItem, {
-        isRunning: Boolean(findWorkItemTimer(state.timers, workItem._id)),
-        isSubitem: isSubitem(workItem),
-        isSnoozed: isBacklogItemSnoozed(workItem, now),
-        subitemCount: subitemCount ?? countSubitems(workItem, state.workItems),
-        settleOpensDialog: settleOpensDialog(workItem),
-        otherSourceStateCount: getOtherSourceStates(workItem).length,
-        handoffTools: getHandOffActionTools(),
-        chooseHandoffTools: Boolean(getHandoffToolsChoiceNow()),
-        handoffStarting: isHandoffStarting(workItem._id),
-      });
+    function actionsFor(workItem: LocalWorkItem) {
+      const { state, now, plugins } = latest.current;
+      return getBacklogItemActions(
+        workItem,
+        readBacklogItemActionOptions(
+          workItem,
+          state,
+          now,
+          {
+            settleOpensDialog: settleOpensDialog(workItem),
+            otherSourceStateCount: getOtherSourceStates(workItem).length,
+            handoffTools: getHandOffActionTools(),
+            chooseHandoffTools: Boolean(getHandoffToolsChoiceNow()),
+            handoffStarting: isHandoffStarting(workItem._id),
+          },
+          plugins,
+        ),
+      );
     }
 
     function run(
@@ -637,7 +634,16 @@ interface ItemRowProps {
   workItem: LocalWorkItem;
   /** The subitem's parent, when it is in the workspace. */
   parent?: LocalWorkItem;
+  /**
+   * Its direct subitems, which its Delete label counts: a prop, so the
+   * memoized row draws its menu again when the count changes.
+   */
   subitemCount: number;
+  /**
+   * The tool its Open in names, a prop for the same reason: the menu names
+   * it again once the plugins are known.
+   */
+  sourceToolName: string;
   project?: LocalProject;
   workflowState?: LocalWorkflowState;
   /** How full the state's mark is drawn, from `getWorkflowStateFills`. */
@@ -664,13 +670,8 @@ interface ItemRowProps {
  * rows. Under Custom and Priority ordering, dragging a row or Alt+Up and
  * Alt+Down move it.
  */
-function useItemRowHandlers({
-  workItem,
-  parent,
-  subitemCount,
-  rows,
-}: ItemRowProps) {
-  const actions = rows.actionsFor(workItem, subitemCount);
+function useItemRowHandlers({ workItem, parent, rows }: ItemRowProps) {
+  const actions = rows.actionsFor(workItem);
   return {
     actions,
     onClick: (event: MouseEvent<HTMLElement>) => {
@@ -1379,7 +1380,13 @@ export function SidebarBacklogList({
   const showLevels = Boolean(
     dragging && dragging.originKey !== PINNED_BLOCK && !grouped,
   );
-  const rows = useBacklogItemRow(state, now, { targets, canReorder, drag });
+  const plugins = useSourceToolPlugins();
+  const rows = useBacklogItemRow(
+    state,
+    now,
+    { targets, canReorder, drag },
+    plugins,
+  );
 
   const workflowStateById = useMemo(
     () => new Map(state.workflowStates.map((status) => [status._id, status])),
@@ -1395,7 +1402,8 @@ export function SidebarBacklogList({
   const rowProps = (workItem: LocalWorkItem): ItemRowProps => ({
     workItem,
     parent: parentOf(workItem),
-    subitemCount: countSubitems(workItem, state.workItems),
+    subitemCount: getDirectChildWorkItems(workItem, state.workItems).length,
+    sourceToolName: getSourceToolName(workItem, plugins),
     project: workItem.projectId
       ? projectById.get(workItem.projectId)
       : undefined,
