@@ -128,6 +128,7 @@ import {
   timeSyncRouteResponseSchema,
   type PluginField,
   type PluginFieldValues,
+  type PluginConnectionSummary,
   type PluginManifest,
   type PluginValidationResult,
   type BacklogImportCandidate,
@@ -258,6 +259,10 @@ import {
   backlogCommentOperationSchema,
   backlogCommentOperations,
 } from "../../../packages/shared/backlog-comments.ts";
+import {
+  backlogItemActivityRequestSchema,
+  backlogItemActivityResultSchema,
+} from "../../../packages/shared/backlog-activity.ts";
 import {
   catalog,
   type AjourCatalog,
@@ -622,6 +627,38 @@ const appApiRuntimesByServer = new WeakMap<Server, AppApiRuntime>();
 const MAX_JSON_BODY_BYTES = 16 * 1024 * 1024;
 /** The refusal of an assignee search or write by a plugin without `assign`. */
 const ASSIGNEES_UNSUPPORTED = "This plugin does not support assignees.";
+
+/**
+ * How far before the last full sync's watermark, in the tracker's time, a
+ * changed-since check reaches, for items changed while that sync ran
+ * (#1073). It also bounds how far the tracker's clock may differ from this
+ * one. It stays the same between full syncs, so a plugin can answer from
+ * its cache, such as GitHub's ETags.
+ */
+const CHANGED_SINCE_OVERLAP_MS = 5 * 60_000;
+
+/** The last `Date` a connection's service answered with, and when (#1073). */
+interface ServiceTimeSeen {
+  at: number;
+  serviceTime: number;
+}
+
+/**
+ * A full sync's watermark in the tracker's time (#1073): its start, moved
+ * by how far the tracker's clock was from this one on an answer during the
+ * sync. None when no answer during the sync carried a time, or the clocks
+ * differed by more than the overlap: the connection then gets full syncs.
+ */
+function trackerWatermarkOf(
+  startedAt: number,
+  seen: ServiceTimeSeen | undefined,
+): number | undefined {
+  if (!seen || seen.at < startedAt) return undefined;
+  const skew = seen.serviceTime - seen.at;
+  return Math.abs(skew) <= CHANGED_SINCE_OVERLAP_MS
+    ? startedAt + skew
+    : undefined;
+}
 
 /**
  * What an auto sync commits: the candidates the plugin leaves checked, and
@@ -1850,6 +1887,10 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     recordStopped: (pluginId, cause, at) =>
       pluginManager.recordStop(pluginId, cause, at),
   });
+  /** By `pluginId` and `connectionId`; in memory, as it changes on each answer. */
+  const serviceTimes = new Map<string, ServiceTimeSeen>();
+  const serviceTimeKey = (pluginId: string, connectionId: string) =>
+    JSON.stringify([pluginId, connectionId]);
   const broker: CredentialBroker = new CredentialBroker({
     ...(options.brokerTransport ? { transport: options.brokerTransport } : {}),
     ...(options.brokerResolver ? { resolver: options.brokerResolver } : {}),
@@ -1883,6 +1924,18 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         storage.recordBrokerActivity(pluginId, connectionId, "request", at),
       recordBlocked: (pluginId, connectionId, at) =>
         storage.recordBrokerActivity(pluginId, connectionId, "blocked", at),
+      recordRateLimited: (pluginId, connectionId, at, retryAfterAt) =>
+        storage.recordBacklogRateLimit(
+          pluginId,
+          connectionId,
+          at,
+          retryAfterAt,
+        ),
+      recordServiceTime: (pluginId, connectionId, at, serviceTime) =>
+        void serviceTimes.set(serviceTimeKey(pluginId, connectionId), {
+          at,
+          serviceTime,
+        }),
     },
   });
   // The data shape host reads the same development directories as the
@@ -5700,6 +5753,43 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       }
     },
 
+    activityList: async (context) => {
+      const target = await backlogTarget(
+        context,
+        "reading item activity",
+        (plugin) => Boolean(plugin.capabilities.connector?.activity),
+        "This plugin does not read item activity.",
+      );
+      if (!target) return;
+      const { request, response, unit } = context;
+      // A malformed body fails here, outside the try, as a 400.
+      const activityRequest = await readRequest(
+        request,
+        backlogItemActivityRequestSchema,
+      );
+      try {
+        const result = backlogItemActivityResultSchema.parse(
+          await pluginManager.listItemActivity(
+            target.pluginId,
+            pluginConnection(target.connection),
+            activityRequest,
+            target.call.admit,
+          ),
+        );
+        // A count only: states and people stay out of the event (ADR 0008).
+        unit.set({ activity: { change_count: result.changes.length } });
+        writeJson(response, 200, result);
+      } catch (error) {
+        await failPluginCall(
+          response,
+          unit,
+          error,
+          target.call,
+          target.connection,
+        );
+      }
+    },
+
     descriptionWrite: async (context) => {
       const target = await backlogTarget(
         context,
@@ -5829,6 +5919,44 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         return;
       }
       const isSourceWriteOnly = payload.trigger === "source_write";
+      if (payload.changedSince) {
+        // A check covers the connection's items changed since its last full
+        // sync, and archives nothing (#1073).
+        const refusal =
+          payload.sourceId || isSourceWriteOnly
+            ? ([
+                400,
+                "A check for changes covers the whole connection.",
+              ] as const)
+            : !plugin.capabilities.connector.changedSince
+              ? ([
+                  409,
+                  "This plugin can't list only the items that changed.",
+                ] as const)
+              : !connection.backlogLastFullSyncAt
+                ? ([
+                    409,
+                    "A check for changes needs a full sync first.",
+                  ] as const)
+                : !connection.backlogTrackerWatermark
+                  ? ([
+                      409,
+                      "A check for changes needs the tracker's time.",
+                    ] as const)
+                  : undefined;
+        if (refusal) {
+          unit.refuse(refusal[0] === 400 ? "invalid_request" : "not_supported");
+          writeJson(response, refusal[0], { error: refusal[1] });
+          return;
+        }
+      }
+      // In the tracker's time, so this clock's drift never skips a change.
+      const changedSince =
+        payload.changedSince && connection.backlogTrackerWatermark
+          ? new Date(
+              connection.backlogTrackerWatermark - CHANGED_SINCE_OVERLAP_MS,
+            ).toISOString()
+          : undefined;
       const shouldAutoSyncToBacklog =
         payload.refresh || (connection.autoSync && payload.trigger === "auto");
       unit.set({
@@ -5836,6 +5964,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           trigger: payload.trigger,
           mode: shouldAutoSyncToBacklog ? "backlog" : "review",
           items_sent: payload.workItems.length,
+          ...(changedSince ? { changed_since: true } : {}),
         },
       });
 
@@ -5871,13 +6000,23 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         if (refusal) throw refusal;
         return admitted;
       };
+      const startedAt = Date.now();
+      /** Marks the event when the service rate-limited this sync (#1073). */
+      const noteRateLimit = (summary: PluginConnectionSummary) => {
+        if ((summary.backlogRateLimitedAt ?? 0) >= startedAt)
+          unit.set({ backlog_sync: { rate_limited: true } });
+      };
       try {
         const fetched = await pluginManager.syncConnection(
           pluginId,
           pluginConnection(connection),
           workItems,
           admit,
-          payload.sourceId ? { sourceIds: [payload.sourceId] } : undefined,
+          payload.sourceId
+            ? { sourceIds: [payload.sourceId] }
+            : changedSince
+              ? { changedSince }
+              : undefined,
         );
         fetched.items = withLabels(
           plugin,
@@ -6003,6 +6142,14 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             connectionId,
             Date.now(),
             true,
+            {
+              full: !changedSince,
+              startedAt,
+              trackerWatermark: trackerWatermarkOf(
+                startedAt,
+                serviceTimes.get(serviceTimeKey(pluginId, connectionId)),
+              ),
+            },
           );
         const { summary } = await findConnectionSummary(
           storage,
@@ -6010,6 +6157,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           pluginId,
           connectionId,
         );
+        noteRateLimit(summary);
 
         writeJson(
           response,
@@ -6066,6 +6214,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           pluginId,
           connectionId,
         );
+        noteRateLimit(summary);
         // `error` gives the client the reason, as other failed requests do.
         writeJson(response, 502, {
           ...backlogSyncResultSchema.parse({
@@ -7370,6 +7519,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       | "assigneeSearch"
       | "descriptionRead"
       | "descriptionWrite"
+      | "activityList"
     >,
     action: string,
     supported: (plugin: PluginManifest) => boolean,

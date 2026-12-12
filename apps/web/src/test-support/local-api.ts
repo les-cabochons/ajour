@@ -59,12 +59,16 @@ const PUBLIC_ADDRESS = "93.184.216.34";
  * broker. Every service refuses the request and echoes the credential it was
  * sent in its answer, as a careless service does, so a plugin that puts the
  * answer in an error carries the secret out. The broker scrubs the answer;
- * the events must stay clean either way.
+ * the events must stay clean either way. Each answer carries the service's
+ * time, as a real one's `Date` does.
  */
 export const echoingTransport: BrokerTransport = {
   send: async (request) => ({
     status: 401,
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      date: new Date().toUTCString(),
+    },
     body: new TextEncoder().encode(
       JSON.stringify({
         error: `Bad credentials: ${request.headers.authorization ?? ""}`,

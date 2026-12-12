@@ -1131,6 +1131,7 @@ channel to read the event each emits.
 
 | Event                                | Kinds                                   | Emitted by                                       |
 | ------------------------------------ | --------------------------------------- | ------------------------------------------------ |
+| `activity.list`                      | command, request, plugin_operation      | route, plugin method, client call                |
 | `agent.browser`                      | job                                     | local API                                        |
 | `agent.conversation`                 | job                                     | local API                                        |
 | `agent.run`                          | job                                     | local API                                        |

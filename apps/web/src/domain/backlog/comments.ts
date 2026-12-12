@@ -1,5 +1,4 @@
 import {
-  isCapabilityActive,
   type BacklogComment,
   type BacklogListItemCommentsResult,
   type BacklogReaction,
@@ -8,6 +7,7 @@ import {
   type PluginsOverview,
 } from "@ajour/shared";
 import { connectionAccessAllows } from "@ajour/shared/connection-access";
+import { connectorSourceOf } from "@/domain/backlog/connector-source";
 import type { LocalWorkItem } from "@/domain/local-state";
 
 /**
@@ -58,38 +58,39 @@ export function commentSourceOf(
   item: Pick<LocalWorkItem, "source" | "sourceId" | "sourceConnectionId">,
   overview: PluginsOverview | null | undefined,
 ): CommentSource | undefined {
-  if (
-    item.source === "manual" ||
-    !item.sourceId ||
-    !item.sourceConnectionId ||
-    !overview
-  ) {
-    return undefined;
-  }
-  const group = overview.connectionGroups.find(
-    (candidate) => candidate.plugin.id === item.source,
-  );
-  const capability = group?.plugin.capabilities.connector?.comments;
-  const connection = group?.connections.find(
-    (candidate) => candidate.id === item.sourceConnectionId,
-  );
-  if (
-    !group ||
-    !capability ||
-    !isCapabilityActive(group, "connector") ||
-    !connection
-  ) {
-    return undefined;
-  }
+  const source = connectorSourceOf(item, overview);
+  const capability = source?.group.plugin.capabilities.connector?.comments;
+  if (!source || !capability) return undefined;
   return {
-    pluginId: item.source,
-    connectionId: item.sourceConnectionId,
-    sourceId: item.sourceId,
+    pluginId: source.pluginId,
+    connectionId: source.connectionId,
+    sourceId: source.sourceId,
     capability,
-    ...(connectionAccessAllows(group, connection, "searchItemPeople")
+    ...(connectionAccessAllows(
+      source.group,
+      source.connection,
+      "searchItemPeople",
+    )
       ? {}
       : { peopleSearchOff: true as const }),
   };
+}
+
+/** "10:42" today, "Oct 13" this year, else with the year. */
+export function formatCommentTime(iso: string, now = new Date()) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  if (date.toDateString() === now.toDateString()) {
+    return date.toLocaleTimeString(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  }
+  return date.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
 }
 
 export function isOwnComment(comment: BacklogComment, viewer: BacklogPerson) {
