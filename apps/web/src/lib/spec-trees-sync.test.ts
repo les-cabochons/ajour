@@ -217,4 +217,25 @@ describe("spec trees in a sync (#1076)", () => {
     expect(item("t1")).toMatchObject({ status: "archived" });
     expect(item("t2")).toMatchObject({ status: "active" });
   });
+
+  it("asks for no tree on a changed-since check, and the check removes none", async () => {
+    const { localStore, syncBacklogConnection, cachePluginsOverview, item } =
+      await load();
+    const { requests } = fakeLocalApi();
+    cachePluginsOverview(gitHubOverview());
+    localStore.setProcessSettings("c1", { profileIds: [skills.id] });
+    await syncBacklogConnection("github", "c1", { trigger: "auto" });
+
+    // The fake answers a request without trees as if the spec's children
+    // were only around the user's item: a check must archive none of them.
+    await syncBacklogConnection("github", "c1", {
+      trigger: "auto",
+      changedSince: true,
+    });
+
+    expect(requests[1]).toMatchObject({ changedSince: true });
+    expect(requests[1]).not.toHaveProperty("specTrees");
+    expect(item("t1")).toMatchObject({ status: "active" });
+    expect(item("t2")).toMatchObject({ status: "active" });
+  });
 });

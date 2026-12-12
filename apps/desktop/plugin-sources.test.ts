@@ -49,7 +49,7 @@ import gitHubTitlesEntry from "./fixtures/ajour-plugins-github-title-writes-entr
 import gitHubTitlesManifest from "./fixtures/ajour-plugins-github-title-writes-plugin.json";
 import azureDevOpsTitlesEntry from "./fixtures/ajour-plugins-azure-devops-title-writes-entry.json";
 import azureDevOpsTitlesManifest from "./fixtures/ajour-plugins-azure-devops-title-writes-plugin.json";
-// The GitHub entry built from ajour-plugins commit 49071ff (GitHub 0.26.0, spec
+// The GitHub entry built from ajour-plugins commit b0a1656 (GitHub 0.26.0, spec
 // trees, ajour#1076) by its own `buildSource`, and that commit's plugin.json.
 import gitHubSpecTreesEntry from "./fixtures/ajour-plugins-github-spec-trees-entry.json";
 import gitHubSpecTreesManifest from "./fixtures/ajour-plugins-github-spec-trees-plugin.json";

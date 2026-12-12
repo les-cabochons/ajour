@@ -838,15 +838,13 @@ function syncOptionsOf(
   payload: BacklogSyncRequest,
   changedSince: string | undefined,
 ) {
-  const specTrees =
-    payload.specTrees &&
-    !changedSince &&
-    plugin.capabilities.connector?.specTrees
-      ? { specTrees: payload.specTrees }
-      : {};
-  if (payload.sourceId) return { sourceIds: [payload.sourceId], ...specTrees };
   if (changedSince) return { changedSince };
-  return "specTrees" in specTrees ? specTrees : undefined;
+  const specTrees = plugin.capabilities.connector?.specTrees
+    ? payload.specTrees
+    : undefined;
+  if (payload.sourceId)
+    return { sourceIds: [payload.sourceId], ...(specTrees && { specTrees }) };
+  return specTrees && { specTrees };
 }
 
 /** Done items go back as `doneItems` so Ajour archives them, never to review. */
