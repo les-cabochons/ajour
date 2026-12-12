@@ -868,6 +868,14 @@ export const pluginConnectionSummarySchema = z.object({
    */
   backlogLastFullSyncAt: z.number().int().positive().optional(),
   /**
+   * The tracker's time at the start of the last full backlog sync, read from
+   * the `Date` of its answers (#1073). A changed-since check asks from it,
+   * less an overlap. Absent when the tracker's answers carried no time, or
+   * its clock differed from this one by more than the overlap: the
+   * connection then gets full syncs only.
+   */
+  backlogTrackerWatermark: z.number().int().positive().optional(),
+  /**
    * When the connection's requests last met a rate-limit answer (see the
    * API's `isRateLimitAnswer`). The connection keeps to its interval until a
    * full sync succeeds without one, which clears it.

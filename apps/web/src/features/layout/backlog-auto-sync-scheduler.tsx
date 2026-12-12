@@ -151,9 +151,12 @@ export function BacklogAutoSyncScheduler() {
             lastFullSyncAt: connection.backlogLastFullSyncAt,
             lastSyncAt: connection.backlogLastSyncAt,
             rateLimitedAt: connection.backlogRateLimitedAt,
-            changedSince: Boolean(
-              group.plugin.capabilities.connector?.changedSince,
-            ),
+            lastErrorAt: connection.backlogLastErrorAt,
+            // A check asks in the tracker's time, which only a full sync
+            // that read it can give.
+            changedSince:
+              Boolean(group.plugin.capabilities.connector?.changedSince) &&
+              connection.backlogTrackerWatermark !== undefined,
             watching,
             agentWorking,
           });

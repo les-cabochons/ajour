@@ -183,6 +183,17 @@ export interface BrokerActivity {
     connectionId: string,
     at: number,
   ): Promise<void>;
+  /**
+   * A saved connection's service answered at `at` with a `Date` header of
+   * `serviceTime`, its own clock (#1073). Called for each such answer, so it
+   * must not write to storage.
+   */
+  recordServiceTime?(
+    pluginId: string,
+    connectionId: string,
+    at: number,
+    serviceTime: number,
+  ): void;
 }
 
 /** One HTTP exchange, as the transport sends it. It never follows a redirect. */

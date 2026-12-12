@@ -424,14 +424,17 @@ describe("the scheduler's backlog tiers (#1073)", () => {
   /**
    * A backlog connection on a 15-minute interval with automatic sync on,
    * fully synced `fullMinutesAgo` and last checked `checkedMinutesAgo`.
+   * With `trackerTime`, the full sync learned the tracker's time.
    */
   function backlogOverview({
     changedSince = true,
+    trackerTime = true,
     fullMinutesAgo = 3,
     checkedMinutesAgo = 2,
     rateLimitedMinutesAgo,
   }: {
     changedSince?: boolean;
+    trackerTime?: boolean;
     fullMinutesAgo?: number;
     checkedMinutesAgo?: number;
     rateLimitedMinutesAgo?: number;
@@ -445,6 +448,8 @@ describe("the scheduler's backlog tiers (#1073)", () => {
     connection.autoSync = true;
     connection.autoSyncIntervalMinutes = 15;
     connection.backlogLastFullSyncAt = Date.now() - fullMinutesAgo * MINUTE;
+    if (trackerTime)
+      connection.backlogTrackerWatermark = connection.backlogLastFullSyncAt;
     connection.backlogLastSyncAt = Date.now() - checkedMinutesAgo * MINUTE;
     if (rateLimitedMinutesAgo !== undefined)
       connection.backlogRateLimitedAt =
@@ -540,31 +545,38 @@ describe("the scheduler's backlog tiers (#1073)", () => {
     );
   });
 
-  it("falls back to a full sync every 5 minutes while an agent works when the plugin can't list changes, and nothing faster on screen", async () => {
-    const overview = () =>
-      backlogOverview({
-        changedSince: false,
-        fullMinutesAgo: 5,
-        checkedMinutesAgo: 5,
-      });
-    const watched = stubBacklogApi(overview());
-    await tick(watched, true);
-    expect(backlogSyncs(watched)).toEqual([]);
-    cleanup();
+  it.each([
+    ["the plugin can't list changes", { changedSince: false }],
+    // Its clock differs from this one too much, or its answers carry none.
+    ["the full sync didn't learn the tracker's time", { trackerTime: false }],
+  ])(
+    "falls back to a full sync every 5 minutes while an agent works when %s, and nothing faster on screen",
+    async (_case, fallback) => {
+      const overview = () =>
+        backlogOverview({
+          ...fallback,
+          fullMinutesAgo: 5,
+          checkedMinutesAgo: 5,
+        });
+      const watched = stubBacklogApi(overview());
+      await tick(watched, true);
+      expect(backlogSyncs(watched)).toEqual([]);
+      cleanup();
 
-    setHandoffs([
-      {
-        id: "h1",
-        workItemId: "item-1",
-        state: "working",
-      } as unknown as Handoff,
-    ]);
-    const working = stubBacklogApi(overview());
-    await tick(working, false);
+      setHandoffs([
+        {
+          id: "h1",
+          workItemId: "item-1",
+          state: "working",
+        } as unknown as Handoff,
+      ]);
+      const working = stubBacklogApi(overview());
+      await tick(working, false);
 
-    await waitFor(() => expect(backlogSyncs(working)).toHaveLength(1));
-    expect(backlogSyncs(working)[0]).not.toHaveProperty("changedSince");
-  });
+      await waitFor(() => expect(backlogSyncs(working)).toHaveLength(1));
+      expect(backlogSyncs(working)[0]).not.toHaveProperty("changedSince");
+    },
+  );
 
   it("keeps a rate-limited connection to its interval from the rate limit, even on screen and past its full sync's interval", async () => {
     const fetch = stubBacklogApi(

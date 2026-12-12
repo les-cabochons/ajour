@@ -2522,10 +2522,16 @@ async function runBacklogSync(
       result.workItemUpdates,
       payload.workItems,
     );
-    // Not for a connection removed while the sync ran.
+    // Not for a connection removed while the sync ran. A one-item refresh
+    // and a check report only some items: they add and update, and only a
+    // full sync replaces the connection's set.
     if (connectionGeneration(pluginId, connectionId) === generation)
       recordSyncedSourceItems(
-        { source: pluginId, connectionId, scoped: Boolean(payload.sourceId) },
+        {
+          source: pluginId,
+          connectionId,
+          scoped: Boolean(payload.sourceId) || payload.changedSince === true,
+        },
         result.sourceItems,
       );
     // The estimate changes the connection didn't upload stay, held for

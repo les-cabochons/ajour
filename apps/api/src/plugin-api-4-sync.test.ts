@@ -117,6 +117,8 @@ interface FixtureService {
   /** The search's answer status and extra headers, such as a rate limit. */
   searchStatus?: number;
   searchHeaders?: Record<string, string>;
+  /** Leaves out the `Date` header Node sends on every answer. */
+  noDate?: boolean;
 }
 
 /** A service shaped like Jira's, which echoes the credential it was sent. */
@@ -150,6 +152,7 @@ async function startFixtureService(): Promise<FixtureService> {
       .join(":");
     request.resume();
     request.on("end", () => {
+      if (service.noDate) response.sendDate = false;
       const json = (
         status: number,
         body: unknown,
@@ -726,6 +729,7 @@ export async function syncConnection(connection, workItems) {
       backlogLastSyncAt?: number;
       backlogLastFullSyncAt?: number;
       backlogRateLimitedAt?: number;
+      backlogTrackerWatermark?: number;
     };
     const syncOf = (
       server: ReturnType<typeof createAppApiServer>,
@@ -779,12 +783,88 @@ export async function syncConnection(connection, workItems) {
       expect(summary.backlogLastFullSyncAt).toBe(fullAt);
       // Pull requests and teams time their syncs from the connection's.
       expect(summary.lastSyncAt).toBe(connectionSyncAt);
-      // Five minutes before the full sync, for items changed while it ran
-      // and clocks that disagree.
+      // From the tracker's time at the full sync's start, less five minutes
+      // for items changed while it ran.
+      const watermark = summary.backlogTrackerWatermark!;
+      expect(Math.abs(watermark - fullAt)).toBeLessThan(2_000);
       expect(syncOptionsSeen(seen)).toEqual([
         undefined,
-        { changedSince: new Date(fullAt - 5 * 60_000).toISOString() },
+        { changedSince: new Date(watermark - 5 * 60_000).toISOString() },
       ]);
+    });
+
+    it("asks in the tracker's time, read from the Date of the full sync's answers", async () => {
+      const { server, service, seen } = await setup(
+        PLUGIN_SOURCE,
+        CHANGED_SINCE_MANIFEST,
+      );
+      const saved = await saveConnection(server, service.baseUrl);
+      const connectionId = (saved.body as { connection: { id: string } })
+        .connection.id;
+      // The tracker's clock runs three minutes ahead of this one.
+      service.searchHeaders = {
+        Date: new Date(Date.now() + 3 * 60_000).toUTCString(),
+      };
+
+      const full = await syncOf(server, connectionId, { trigger: "auto" });
+      service.searchHeaders = undefined;
+      const check = await syncOf(server, connectionId, {
+        trigger: "auto",
+        changedSince: true,
+      });
+
+      expect(check.status, JSON.stringify(check.body)).toBe(200);
+      const fullAt = (full.body as { connection: Summary }).connection
+        .backlogLastFullSyncAt!;
+      const since = Date.parse(
+        (syncOptionsSeen(seen)[1] as { changedSince: string }).changedSince,
+      );
+      expect(Math.abs(since - (fullAt + 3 * 60_000 - 5 * 60_000))).toBeLessThan(
+        2_000,
+      );
+    });
+
+    it.each([
+      [
+        "the tracker's clock differs from this one by more than five minutes",
+        (service: FixtureService) => {
+          service.searchHeaders = {
+            Date: new Date(Date.now() - 10 * 60_000).toUTCString(),
+          };
+        },
+      ],
+      [
+        "the tracker's answers carry no time",
+        (service: FixtureService) => {
+          service.noDate = true;
+        },
+      ],
+    ])("keeps the connection on full syncs when %s", async (_case, skew) => {
+      const { server, service, seen } = await setup(
+        PLUGIN_SOURCE,
+        CHANGED_SINCE_MANIFEST,
+      );
+      const saved = await saveConnection(server, service.baseUrl);
+      const connectionId = (saved.body as { connection: { id: string } })
+        .connection.id;
+      skew(service);
+
+      const full = await syncOf(server, connectionId, { trigger: "auto" });
+      expect(full.status).toBe(200);
+      expect(
+        (full.body as { connection: Summary }).connection
+          .backlogTrackerWatermark,
+      ).toBeUndefined();
+      const check = await syncOf(server, connectionId, {
+        trigger: "auto",
+        changedSince: true,
+      });
+
+      expect(check.status).toBe(409);
+      expect(check.body).toMatchObject({
+        error: "A check for changes needs the tracker's time.",
+      });
+      expect(syncOptionsSeen(seen)).toEqual([undefined]);
     });
 
     it("refuses a check from a plugin that can't list changes, and one before any full sync", async () => {

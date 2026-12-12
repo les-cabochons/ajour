@@ -169,6 +169,17 @@ export function isRateLimitAnswer(response: {
   );
 }
 
+/** The service's own time, from an answer's `Date` header (#1073). */
+export function serviceTimeOf(response: {
+  headers: Readonly<Record<string, string>>;
+}): number | undefined {
+  const date = Object.entries(response.headers).find(
+    ([key]) => key.toLowerCase() === "date",
+  )?.[1];
+  const time = date === undefined ? NaN : Date.parse(date);
+  return Number.isFinite(time) ? time : undefined;
+}
+
 /** The response headers a plugin may read: no cookie, challenge or echoed secret. */
 function responseHeaders(
   headers: Record<string, string>,
@@ -332,6 +343,14 @@ export class CredentialBroker implements CredentialBrokerPort {
       const response = await send(signal, exchange);
       exchange.status = response.status;
       exchange.rateLimited = isRateLimitAnswer(response);
+      const serviceTime = serviceTimeOf(response);
+      if (serviceTime !== undefined && exchange.connectionId)
+        this.options.activity?.recordServiceTime?.(
+          exchange.pluginId,
+          exchange.connectionId,
+          this.now(),
+          serviceTime,
+        );
       exchange.responseBytes = response.body.byteLength;
       return response;
     } catch (error) {

@@ -18,7 +18,7 @@ import gitHubLabelsManifest from "./fixtures/ajour-plugins-github-labels-plugin.
 import azureDevOpsLabelsEntry from "./fixtures/ajour-plugins-azure-devops-labels-entry.json";
 import azureDevOpsLabelsManifest from "./fixtures/ajour-plugins-azure-devops-labels-plugin.json";
 // The GitHub and Azure DevOps entries built from ajour-plugins commit
-// 7297ebd (GitHub 0.23.0, Azure DevOps 2.20.0, changed since, ajour#1073) by
+// bc9cf7f (GitHub 0.23.0, Azure DevOps 2.20.0, changed since, ajour#1073) by
 // its own `buildSource`, and that commit's plugin.json files.
 import gitHubChangedSinceEntry from "./fixtures/ajour-plugins-github-changed-since-entry.json";
 import gitHubChangedSinceManifest from "./fixtures/ajour-plugins-github-changed-since-plugin.json";

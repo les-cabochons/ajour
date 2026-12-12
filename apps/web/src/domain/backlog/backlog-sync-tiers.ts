@@ -9,6 +9,8 @@
  * list changes gets full syncs at the 5-minute tier instead, and has no
  * 1-minute tier. A rate-limit answer drops the connection back to its
  * interval, counted from the rate limit, until a full sync clears it.
+ * After a sync that failed, such as a check the plugin couldn't complete,
+ * the next one due is a full sync.
  */
 
 /** About a minute: the scheduler polls every 30 seconds. */
@@ -28,7 +30,12 @@ export interface BacklogSyncTiersInput {
   lastSyncAt: number | undefined;
   /** The last rate-limit answer since the last full sync, if any. */
   rateLimitedAt: number | undefined;
-  /** The plugin declares `connector.changedSince`. */
+  /** The last backlog sync or check that failed, if any. */
+  lastErrorAt: number | undefined;
+  /**
+   * The plugin declares `connector.changedSince`, and the last full sync
+   * learned the tracker's time, from which a check asks.
+   */
   changedSince: boolean;
   /** The user has the backlog, a spec page or a Needs you row on screen. */
   watching: boolean;
@@ -56,5 +63,6 @@ export function planBacklogSync(input: BacklogSyncTiersInput): BacklogSyncPlan {
   if (cadence === undefined) return undefined;
   const lastCheckAt = Math.max(input.lastSyncAt ?? 0, lastFullSyncAt);
   if (now - lastCheckAt < cadence) return undefined;
-  return input.changedSince ? "changedSince" : "full";
+  const failedSince = (input.lastErrorAt ?? 0) > lastCheckAt;
+  return input.changedSince && !failedSince ? "changedSince" : "full";
 }

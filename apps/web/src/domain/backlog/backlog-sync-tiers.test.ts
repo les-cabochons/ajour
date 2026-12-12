@@ -11,6 +11,7 @@ const base = {
   lastFullSyncAt: NOW - 3 * MINUTE,
   lastSyncAt: NOW - 2 * MINUTE,
   rateLimitedAt: undefined,
+  lastErrorAt: undefined,
   changedSince: true,
   watching: false,
   agentWorking: false,
@@ -53,6 +54,20 @@ describe("which backlog sync a connection is due", () => {
         agentWorking: true,
         lastFullSyncAt: NOW - 6 * MINUTE,
         lastSyncAt: NOW - 5 * MINUTE,
+      }),
+    ).toBe("changedSince");
+  });
+
+  it("runs a full sync in place of a check after a sync that failed, such as a check the plugin couldn't complete", () => {
+    expect(
+      planBacklogSync({ ...base, watching: true, lastErrorAt: NOW - MINUTE }),
+    ).toBe("full");
+    // An error before the last sync that succeeded is over.
+    expect(
+      planBacklogSync({
+        ...base,
+        watching: true,
+        lastErrorAt: NOW - 2.5 * MINUTE,
       }),
     ).toBe("changedSince");
   });
