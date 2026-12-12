@@ -73,7 +73,9 @@ import {
 import { useWorkItemIconData } from "@/features/backlog/work-item-icons";
 import {
   GroupFoldButton,
+  hasSpecMove,
   SpecHeading,
+  SpecProgressHint,
   TurnOnProcessNotice,
 } from "@/features/backlog/backlog-spec-group";
 import { useProcessReading } from "@/features/backlog/use-process-reading";
@@ -1187,6 +1189,7 @@ export function BacklogPage() {
                               <SpecHeading
                                 spec={group.spec}
                                 label={group.showAs}
+                                progress={process.specProgressOf(group.spec)}
                                 withReading={
                                   showsWith
                                     ? process.withOf(group.spec)
@@ -1209,6 +1212,21 @@ export function BacklogPage() {
                             <span className="backlog-group-count">
                               {group.items.length}
                             </span>
+                            {group.kind === "spec" &&
+                              group.spec &&
+                              // Mounted only with a state to move to that
+                              // maps to a workflow state: most headers
+                              // agree and skip the hint's hook.
+                              hasSpecMove(
+                                state.workflowStateMappings,
+                                group.spec,
+                                process.specProgressOf(group.spec),
+                              ) && (
+                                <SpecProgressHint
+                                  spec={group.spec}
+                                  progress={process.specProgressOf(group.spec)}
+                                />
+                              )}
                             {doneInColumns &&
                               !inArchive &&
                               group.kind === "state" &&

@@ -20,7 +20,10 @@ import { useHandoffMarks } from "@/lib/handoffs";
  * instead of applying a profile's rules.
  */
 export function useProcessReading(
-  state: Pick<LocalAppState, "workItems" | "processProfiles">,
+  state: Pick<
+    LocalAppState,
+    "workItems" | "processProfiles" | "workflowStates"
+  >,
 ): {
   process: ProcessReading;
   offers: readonly ProcessOffer[];
@@ -39,8 +42,14 @@ export function useProcessReading(
   // The one map every row's handoff mark comes from: With reads it first.
   const handoffs = useHandoffMarks();
   const process = useMemo(
-    () => readProcess({ connections, items: state.workItems, handoffs }),
-    [connections, state.workItems, handoffs],
+    () =>
+      readProcess({
+        connections,
+        items: state.workItems,
+        workflowStates: state.workflowStates,
+        handoffs,
+      }),
+    [connections, state.workItems, state.workflowStates, handoffs],
   );
   const anyOn = useMemo(
     () =>

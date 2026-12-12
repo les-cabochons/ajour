@@ -24,6 +24,7 @@ import {
 import {
   getCachedPluginsOverview,
   listBacklogSettleStates,
+  readStateBucketLookup,
 } from "@/lib/app-api";
 import { localStore } from "@/lib/local-store";
 
@@ -71,6 +72,7 @@ export function WorkflowSourceMapping({
           label: sourceState.name,
           done: sourceState.done,
         })),
+        readStateBucketLookup(),
       );
       setLoaded((current) => ({
         ...current,

@@ -135,6 +135,7 @@ import {
   autoMapSourceStates as applyAutoMapSourceStates,
   setWorkflowStateWriteRule as applySetWorkflowStateWriteRule,
   type ReportedSourceState,
+  type SourceStateBucketLookup,
   normalizeWorkflowStates,
   reconcileImportedWorkflowStates,
   setWorkflowStateMapping as applyWorkflowStateMapping,
@@ -3009,12 +3010,18 @@ const store = {
       applyDeleteWorkflowState(state, statusId, { moveItemsTo }),
     );
   },
-  /** Maps new source states that match a workflow state or a done category. */
-  autoMapSourceStates(reported: ReportedSourceState[]) {
+  /**
+   * Maps new source states that match a workflow state, a process
+   * profile's bucket (`stateBucketOf`) or a done category.
+   */
+  autoMapSourceStates(
+    reported: ReportedSourceState[],
+    stateBucketOf?: SourceStateBucketLookup,
+  ) {
     updateState((state) =>
       applyWorkflowStateLifecycle(
         state,
-        applyAutoMapSourceStates(state, reported),
+        applyAutoMapSourceStates(state, reported, stateBucketOf),
         { createId, now: Date.now },
       ),
     );
@@ -3164,7 +3171,11 @@ const store = {
       parentWorkItemId,
     });
   },
-  /** Imports synced items. */
+  /**
+   * Imports synced items. `stateBucketOf` gives a source state's bucket in
+   * the source project's process profile, which maps a state the user
+   * hasn't mapped.
+   */
   importSyncedWorkItems(
     workItems: BacklogImportCandidate[],
     options?: {
@@ -3174,8 +3185,10 @@ const store = {
        * writes it took since stand.
        */
       sinceGeneration?: number;
+      stateBucketOf?: SourceStateBucketLookup;
     },
   ) {
+    const { stateBucketOf, ...importOptions } = options ?? {};
     const imported = updateStateWithResult((state) => {
       const imported = applySyncedWorkItemImport(
         applyWorkflowStateLifecycle(
@@ -3195,11 +3208,12 @@ const store = {
                   ]
                 : [],
             ),
+            stateBucketOf,
           ),
           { createId, now: Date.now },
         ),
         workItems,
-        options,
+        importOptions,
         {
           createId,
           now: Date.now,

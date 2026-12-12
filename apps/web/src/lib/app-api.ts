@@ -122,6 +122,9 @@ import {
 } from "@ajour/shared";
 import { newDescriptionConflicts } from "@/domain/backlog/description-sync";
 import {
+  processConnectionsOf,
+  readProcess,
+  type ProcessReading,
   specTreeScopeOf,
   type ProcessSettings,
 } from "@/domain/backlog/process-profiles";
@@ -1701,6 +1704,18 @@ export function importProjectsWithDataShape(
   );
 }
 
+/**
+ * A source state's bucket in the process profiles turned on now, which
+ * maps the source states the user hasn't mapped (#1078).
+ */
+export function readStateBucketLookup(): ProcessReading["stateBucketOf"] {
+  const { connections } = processConnectionsOf(
+    getCachedPluginsOverview(),
+    localStore.snapshot().processProfiles,
+  );
+  return readProcess({ connections }).stateBucketOf;
+}
+
 export function getCachedPluginsOverview() {
   return cachedPluginsOverview;
 }
@@ -2579,6 +2594,7 @@ async function runBacklogSync(
     const importResult =
       result.mode === "backlog"
         ? localStore.importSyncedWorkItems(result.items, {
+            stateBucketOf: readStateBucketLookup(),
             sinceGeneration,
             // A check lists only changed items: the rest aren't missing.
             archiveMissingFromConnectionId:
@@ -2869,7 +2885,9 @@ export async function commitSelectedBacklogImportsToLocalStore() {
   );
 
   const beforeImport = localStore.snapshot().workItems;
-  const importResult = localStore.importSyncedWorkItems(committed.items);
+  const importResult = localStore.importSyncedWorkItems(committed.items, {
+    stateBucketOf: readStateBucketLookup(),
+  });
   // Updating an item from review can put its description in conflict too.
   announceDescriptionConflicts(
     newDescriptionConflicts(beforeImport, localStore.snapshot().workItems),

@@ -1,4 +1,8 @@
-import { normalizeSourceStatusKey, type BacklogSource } from "@ajour/shared";
+import {
+  normalizeSourceStatusKey,
+  type BacklogSource,
+  type ProcessStateBucket,
+} from "@ajour/shared";
 import type {
   LocalAppState,
   LocalWorkflowState,
@@ -212,6 +216,27 @@ export function findMappedWorkflowStateId(
 }
 
 /**
+ * The workflow state an item lands in with another source state: the one
+ * its source project maps the state to. Undefined while nothing maps it.
+ */
+export function findWorkflowStateForSourceState(
+  mappings: LocalWorkflowStateMapping[],
+  item: Pick<
+    LocalWorkItem,
+    "source" | "sourceConnectionId" | "sourceProjectName"
+  >,
+  sourceStatusLabel: string,
+) {
+  return findMappedWorkflowStateId(
+    mappings,
+    item.source,
+    item.sourceConnectionId,
+    normalizeSourceStatusKey(sourceStatusLabel),
+    item.sourceProjectName,
+  );
+}
+
+/**
  * The source states of a source project that map to a workflow state, in
  * mapping order. A connection-wide mapping counts unless the project maps
  * that source state elsewhere.
@@ -348,14 +373,57 @@ export interface ReportedSourceState {
 }
 
 /**
+ * A source state's bucket in the process profile turned on where it sits
+ * (#1078): the process reading's `stateBucketOf`. `projectOwn` says the
+ * bucket comes from the source project's own profile list, not the
+ * connection's.
+ */
+export type SourceStateBucketLookup = (
+  ref: { sourceConnectionId?: string; sourceProjectName?: string },
+  sourceState: string,
+) => { bucket: ProcessStateBucket; projectOwn: boolean } | undefined;
+
+/** The workflow state's name each open bucket looks for. */
+const BUCKET_STATE_NAMES: Partial<Record<ProcessStateBucket, string>> = {
+  inProgress: "in progress",
+  inReview: "in review",
+};
+
+/**
+ * The workflow state a process profile's state bucket fills an unmapped
+ * source state with: the open state named for it ("In progress", "In
+ * review"), the first open state for not started, the first done state for
+ * done and dropped. A bucket the workflow has no state for fills nothing.
+ */
+function workflowStateForBucket(
+  workflowStates: readonly LocalWorkflowState[],
+  bucket: ProcessStateBucket,
+) {
+  if (bucket === "done" || bucket === "dropped") {
+    return workflowStates.find((state) => state.done);
+  }
+  const open = workflowStates.filter((state) => !state.done);
+  if (bucket === "notStarted") return open[0];
+  const name = BUCKET_STATE_NAMES[bucket];
+  return open.find(
+    (state) => normalizeWorkflowStateName(state.name).toLowerCase() === name,
+  );
+}
+
+/**
  * Maps new source states the user hasn't mapped yet, for the whole
  * connection: one whose name matches a workflow state, ignoring case, maps to
- * it, and one in the tool's done category maps to the first done state.
- * Anything else stays unmapped.
+ * it; then one the source project's process profile buckets
+ * (`stateBucketOf`) maps as its bucket says, for that source project alone
+ * when the bucket comes from the project's own profile list, else for the
+ * connection; then one in the tool's done
+ * category maps to the first done state. Anything else stays unmapped, and
+ * a mapping that exists, the user's included, never changes.
  */
 export function autoMapSourceStates(
   state: LocalAppState,
   reported: readonly ReportedSourceState[],
+  stateBucketOf?: SourceStateBucketLookup,
 ): LocalAppState {
   const added: LocalWorkflowStateMapping[] = [];
   const firstDone = getFirstDoneWorkflowState(state.workflowStates);
@@ -381,12 +449,30 @@ export function autoMapSourceStates(
         normalizeWorkflowStateName(workflowState.name).toLowerCase() ===
         normalizeWorkflowStateName(label).toLowerCase(),
     );
+    const bucket = sameName
+      ? undefined
+      : stateBucketOf?.(
+          {
+            sourceConnectionId: entry.connectionId,
+            sourceProjectName: entry.sourceProjectName,
+          },
+          label,
+        );
+    const fromBucket =
+      !sameName && bucket
+        ? workflowStateForBucket(state.workflowStates, bucket.bucket)?._id
+        : undefined;
     const workflowStateId =
-      sameName?._id ?? (entry.done ? firstDone?._id : undefined);
+      sameName?._id ?? fromBucket ?? (entry.done ? firstDone?._id : undefined);
     if (workflowStateId) {
       added.push({
         source: entry.source,
         connectionId: entry.connectionId,
+        // A bucket from the source project's own profile list stays with
+        // the project; one from the connection's list maps the connection.
+        ...(fromBucket && bucket?.projectOwn && entry.sourceProjectName
+          ? { sourceProjectName: entry.sourceProjectName }
+          : {}),
         sourceStatusKey,
         sourceStatusLabel: label,
         workflowStateId,

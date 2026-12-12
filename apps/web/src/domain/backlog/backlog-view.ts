@@ -560,6 +560,8 @@ const NO_PROCESS: ProcessReading = {
   depthOf: () => undefined,
   withOf: () => undefined,
   needYouCount: () => 0,
+  specProgressOf: () => undefined,
+  stateBucketOf: () => undefined,
 };
 
 const NO_DEPTHS: ReadonlyMap<string, number> = new Map();
