@@ -5,25 +5,27 @@ import {
   type ProcessOffer,
   type ProcessReading,
 } from "@/domain/backlog/process-profiles";
+import type { HandoffMark } from "@/domain/handoffs/handoffs";
 import type { LocalAppState } from "@/domain/local-state";
 import {
   getCachedPluginsOverview,
   subscribePluginsOverview,
 } from "@/lib/app-api";
-import { useHandoffMarks } from "@/lib/handoffs";
 
 /**
  * The process reading of the stored items (`readProcess`), kept current with
  * the plugins' shipped profiles, the user's process settings and the live
  * handoffs, and the connections whose plugin ships any profile, and whether
  * any is on. One reading per render of the items, so each row asks it
- * instead of applying a profile's rules.
+ * instead of applying a profile's rules. `handoffs` is the page's one map
+ * of handoff marks (`useHandoffMarks`), which With reads first.
  */
 export function useProcessReading(
   state: Pick<
     LocalAppState,
     "workItems" | "processProfiles" | "workflowStates"
   >,
+  handoffs: ReadonlyMap<string, HandoffMark>,
 ): {
   process: ProcessReading;
   offers: readonly ProcessOffer[];
@@ -39,8 +41,6 @@ export function useProcessReading(
     () => processConnectionsOf(overview, state.processProfiles),
     [overview, state.processProfiles],
   );
-  // The one map every row's handoff mark comes from: With reads it first.
-  const handoffs = useHandoffMarks();
   const process = useMemo(
     () =>
       readProcess({

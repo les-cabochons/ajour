@@ -193,7 +193,7 @@ export function BacklogPage() {
     process,
     offers: processOffers,
     anyOn: processOn,
-  } = useProcessReading(state);
+  } = useProcessReading(state, handoffMarks);
   // Group: Spec reads specs from turned-on profiles; with none on, the list
   // says so and links to each connection's Process section.
   const processOff = grouping === "spec" && !processOn;
