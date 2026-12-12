@@ -224,17 +224,29 @@ function levelAtDepth(
   return leavesOut(subitemTypes) && lists(itemTypes) ? "item" : "subitem";
 }
 
+/** Each profile's state buckets by normalized source state, read once. */
+const bucketsByKey = new WeakMap<
+  ProcessProfile,
+  ReadonlyMap<string, ProcessStateBucket>
+>();
+
 /** The bucket a profile names for a source state, whatever its case. */
 export function namedStateBucket(
   profile: ProcessProfile,
   sourceState: string | undefined,
 ): ProcessStateBucket | undefined {
   if (!sourceState || !profile.stateBuckets) return undefined;
-  const key = normalizeSourceStatusKey(sourceState);
-  for (const [name, bucket] of Object.entries(profile.stateBuckets)) {
-    if (normalizeSourceStatusKey(name) === key) return bucket;
+  let byKey = bucketsByKey.get(profile);
+  if (!byKey) {
+    const map = new Map<string, ProcessStateBucket>();
+    for (const [name, bucket] of Object.entries(profile.stateBuckets)) {
+      const key = normalizeSourceStatusKey(name);
+      if (!map.has(key)) map.set(key, bucket);
+    }
+    bucketsByKey.set(profile, map);
+    byKey = map;
   }
-  return undefined;
+  return byKey.get(normalizeSourceStatusKey(sourceState));
 }
 
 /** The profile's first source state in a bucket, in the order it names them. */
@@ -359,15 +371,19 @@ export function readProcess(input: {
     return place;
   }
 
-  const workflowStates = input.workflowStates ?? [];
-  const firstOpenStateId = workflowStates.find((state) => !state.done)?._id;
+  const workflowStates = new Map(
+    (input.workflowStates ?? []).map((state) => [state._id, state]),
+  );
+  const firstOpenStateId = input.workflowStates?.find(
+    (state) => !state.done,
+  )?._id;
   /** An item's bucket under its spec's profile. */
   function bucketOf(profile: ProcessProfile, item: LocalWorkItem) {
     const named = namedStateBucket(profile, item.sourceStatusLabel);
     if (named) return named;
-    const workflowState = workflowStates.find(
-      (state) => state._id === item.workflowStateId,
-    );
+    const workflowState = item.workflowStateId
+      ? workflowStates.get(item.workflowStateId)
+      : undefined;
     if (item.status === "archived" || workflowState?.done) return "done";
     return workflowState && workflowState._id !== firstOpenStateId
       ? "inProgress"
