@@ -1156,9 +1156,13 @@ function takeListing(
   /**
    * The note an entry takes from the other system: the description there
    * while the connection sends notes, none for an empty one, else `kept`.
+   * A description that is `kept` as Ajour sends it, trimmed and cut to the
+   * bound, is no change, so the note stays exactly as typed.
    */
   const takenNote = (remote: TimeSyncRemoteEntry, kept?: string) =>
-    context.sendsNotes && remote.note !== undefined
+    context.sendsNotes &&
+    remote.note !== undefined &&
+    remote.note !== sentNote(kept)
       ? remote.note || undefined
       : kept;
 

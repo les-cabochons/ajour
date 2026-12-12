@@ -3374,6 +3374,40 @@ describe("notes, while the connection sends them", () => {
     expect(plan(state, NOTES).request.changes).toEqual([]);
   });
 
+  it("keeps the note exactly as typed when only the hours change there, though it went trimmed or cut", () => {
+    const long = "Investigated the redirect. ".repeat(160);
+    const synced = runUnder(
+      NOTES,
+      stateWith([
+        entry("e1", { note: "Fixed bug\n" }),
+        entry("e2", { note: long }),
+      ]),
+    ).state;
+    const [, sentLong] = Object.values(recordIn(synced).copies);
+    expect(sentLong!.agreed.note).toHaveLength(4_000);
+
+    const { state, result } = runUnder(
+      NOTES,
+      synced,
+      listing(
+        remoteE1({ minutes: 60, note: "Fixed bug" }),
+        remoteEntry("remote-2", {
+          clientRef: "e2",
+          minutes: 60,
+          taskRemoteId: "1001",
+          note: sentLong!.agreed.note,
+        }),
+      ),
+    );
+
+    expect(result).toMatchObject({ received: 2 });
+    expect(entriesOf(state)).toEqual([
+      expect.objectContaining({ note: "Fixed bug\n", durationMs: HOUR }),
+      expect.objectContaining({ note: long, durationMs: HOUR }),
+    ]);
+    expect(plan(state, NOTES).request.changes).toEqual([]);
+  });
+
   describe("when both sides changed the note", () => {
     /** e1 synced with its note, then its note edited in Ajour, first seen at `changedAt`. */
     function editedBothWays(changedAt: string) {
