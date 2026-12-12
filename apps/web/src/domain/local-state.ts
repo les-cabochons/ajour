@@ -1284,14 +1284,20 @@ export function landedSince(
  * The items whose source values a sync keeps: those with a write waiting,
  * the subitems it carries, and, for a sync that started at the
  * `sourceWriteGeneration` `sinceGeneration`, those whose write the source
- * took since, which its answer may predate.
+ * took since, which its answer may predate. With them go the items they
+ * depend on: the parent whose settle carried one, at any depth, so a sync
+ * archives no parent, as done or as missing, with a subitem it must keep.
  */
 export function getPendingSourceWriteItemIds(
   state: Pick<LocalAppState, "workItems">,
   sinceGeneration?: number,
 ) {
   const ids = new Set<string>();
+  const settledWithParentIds = new Map<string, string>();
   for (const item of state.workItems) {
+    if (item.settledWithParentId) {
+      settledWithParentIds.set(item._id, item.settledWithParentId);
+    }
     if (landedSince(item, sinceGeneration)) ids.add(item._id);
     if (!item.pendingSourceWrite) continue;
     ids.add(item._id);
@@ -1299,6 +1305,12 @@ export function getPendingSourceWriteItemIds(
       []) {
       ids.add(child.id);
     }
+  }
+  // A Set visits what is added while it is iterated, so a parent's own
+  // parent joins too.
+  for (const id of ids) {
+    const parentId = settledWithParentIds.get(id);
+    if (parentId) ids.add(parentId);
   }
   return ids;
 }

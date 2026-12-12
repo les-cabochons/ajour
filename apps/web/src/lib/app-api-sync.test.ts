@@ -296,6 +296,82 @@ describe("a sync answer older than a write the source took", () => {
     ).toMatchObject({ title: "Agent title" });
   });
 
+  it("keeps a done parent settled through a full automatic sync while what its settle carried took a newer write, and archives both on the next", async () => {
+    const { localStore } = await import("@/lib/local-store");
+    const { syncBacklogConnection } = await import("@/lib/app-api");
+    vi.setSystemTime(Date.parse("2026-10-18T10:00:00Z"));
+    const child: BacklogImportCandidate = {
+      ...candidate,
+      id: "candidate-2",
+      sourceId: "s2",
+      externalId: "2",
+      title: "Child",
+      parentSourceId: "s1",
+    };
+    localStore.importSyncedWorkItems([candidate, child]);
+    const idOf = (sourceId: string) =>
+      localStore
+        .snapshot()
+        .workItems.find((item) => item.sourceId === sourceId)!._id;
+    const parentId = idOf("s1");
+    const childId = idOf("s2");
+    localStore.settleWorkItem(parentId, undefined, { includeSubitems: true });
+    const statuses = () =>
+      [parentId, childId].map(
+        (id) =>
+          localStore.snapshot().workItems.find((item) => item._id === id)
+            ?.status,
+      );
+    expect(statuses()).toEqual(["settled", "settled"]);
+    // The tracker reports the parent done; it left the open set.
+    const parentDone = () =>
+      Response.json(
+        answer(
+          { author: "Ana", at: "2026-10-18T09:00:00Z" },
+          {
+            mode: "backlog",
+            items: [child],
+            commentFacts: [],
+            doneItems: [
+              {
+                source: "azure_devops",
+                connectionId: "c1",
+                sourceId: "s1",
+                state: "Done",
+              },
+            ],
+          },
+        ),
+      );
+    const pending = deferred();
+    const fetch = vi
+      .fn()
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(parentDone());
+    vi.stubGlobal("fetch", fetch);
+
+    // A full automatic sync asks; then the carried child's rename lands.
+    const sync = syncBacklogConnection("azure_devops", "c1", {
+      trigger: "auto",
+    });
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    localStore.saveWorkItemEdits(
+      childId,
+      { title: "Agent title" },
+      { writesToSource: true, writesTitleToSource: true },
+    );
+    localStore.completeSourceWrite(childId);
+    pending.resolve(parentDone());
+    await sync;
+
+    expect(statuses()).toEqual(["settled", "settled"]);
+
+    // The next sync asked after the rename: it follows the tracker again.
+    await syncBacklogConnection("azure_devops", "c1", { trigger: "auto" });
+
+    expect(statuses()).toEqual(["archived", "archived"]);
+  });
+
   it("remembers how many writes the source took across a reload", async () => {
     const first = await import("@/lib/local-store");
     vi.setSystemTime(Date.parse("2026-10-18T10:00:00Z"));

@@ -727,15 +727,9 @@ export function archiveDoneSyncedWorkItems(
           : workItem,
       ),
     };
+    // A parent whose settle carried a protected subitem is protected too:
+    // the archive would close that subitem with it.
     if (pendingMoveItemIds.has(target._id)) continue;
-    // The archive closes the subitems the settle carried too: one whose
-    // write is newer than this answer keeps the parent open with it.
-    const carriesProtected = nextState.workItems.some(
-      (workItem) =>
-        workItem.settledWithParentId === target._id &&
-        workItem.status === "settled" &&
-        pendingMoveItemIds.has(workItem._id),
-    );
 
     const stateLabel = doneItem.state?.trim();
     const sourceStatusKey = stateLabel
@@ -810,7 +804,6 @@ export function archiveDoneSyncedWorkItems(
       }
       continue;
     }
-    if (carriesProtected) continue;
     nextState = archiveBacklogItem(withSourceState, target._id, factories);
     archivedCount += 1;
   }
