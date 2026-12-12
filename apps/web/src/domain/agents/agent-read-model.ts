@@ -405,6 +405,8 @@ export function toAgentWorkItem(
     ...(item.sourceProjectName
       ? { sourceProjectName: item.sourceProjectName }
       : {}),
+    ...(item.sourceExternalId ? { externalId: item.sourceExternalId } : {}),
+    ...(item.sourceUrl ? { sourceUrl: item.sourceUrl } : {}),
     ...(isBacklogItemSnoozed(item, now) && item.snoozedUntil !== undefined
       ? { snoozedUntil: new Date(item.snoozedUntil).toISOString() }
       : {}),
@@ -459,7 +461,6 @@ export function getWorkItemForAgent(
   return {
     ...toAgentWorkItem(state, item, now),
     ...(item.description ? { description: item.description } : {}),
-    ...(item.sourceUrl ? { sourceUrl: item.sourceUrl } : {}),
     // Manual subitems only, as before; #359 decides whether synced ones join.
     subitems: getDirectChildWorkItems(item, state.workItems)
       .filter((candidate) => candidate.parentWorkItemId === item._id)

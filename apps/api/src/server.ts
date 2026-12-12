@@ -5742,6 +5742,13 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       }
 
       const payload = await readRequest(request, backlogSyncRequestSchema);
+      if (payload.externalId && !payload.sourceId) {
+        unit.refuse("invalid_request");
+        writeJson(response, 400, {
+          error: "An external id needs the item's source id.",
+        });
+        return;
+      }
       if (payload.sourceId && !payload.refresh) {
         unit.refuse("invalid_request");
         writeJson(response, 400, {
@@ -5804,9 +5811,12 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         // Older plugins can ignore the optional scope. The host still applies
         // only the requested item and never treats an absent item as fresh.
         if (payload.sourceId) {
+          const externalId = payload.externalId?.toLowerCase();
           fetched.items = fetched.items.filter(
             (item) =>
-              item.sourceId === payload.sourceId &&
+              (item.sourceId === payload.sourceId ||
+                (externalId !== undefined &&
+                  item.externalId.toLowerCase() === externalId)) &&
               item.source === pluginId &&
               item.connectionId === connectionId,
           );

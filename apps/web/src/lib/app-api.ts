@@ -2309,7 +2309,9 @@ const BACKLOG_SYNC_TRIGGERS = {
 export function syncBacklogConnection(
   pluginId: string,
   connectionId: string,
-  input?: Partial<Pick<BacklogSyncRequest, "trigger" | "refresh" | "sourceId">>,
+  input?: Partial<
+    Pick<BacklogSyncRequest, "trigger" | "refresh" | "sourceId" | "externalId">
+  >,
 ): Promise<SyncBacklogConnectionResult> {
   const trigger = input?.trigger ?? "manual";
   // An upload of one item's changes shows as that item's running sync, so
@@ -2363,7 +2365,7 @@ async function runBacklogSync(
   pluginId: string,
   connectionId: string,
   trigger: BacklogSyncRequest["trigger"],
-  input?: Pick<BacklogSyncRequest, "refresh" | "sourceId">,
+  input?: Pick<BacklogSyncRequest, "refresh" | "sourceId" | "externalId">,
 ): Promise<SyncBacklogConnectionResult> {
   const syncedWorkItems = localStore
     .snapshot()

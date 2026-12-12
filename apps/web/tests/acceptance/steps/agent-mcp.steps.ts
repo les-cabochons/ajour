@@ -595,7 +595,7 @@ async function agentCommentFixture(
         data: {
           requestId: "call-1",
           tool,
-          input: { workItemId: "synced", ...input },
+          input: { item: "synced", ...input },
           client: { id: "client-1", name: clientName },
         },
       },

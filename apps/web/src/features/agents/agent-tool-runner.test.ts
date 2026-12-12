@@ -27,6 +27,7 @@ const {
   readBacklogDescription,
   writeBacklogDescription,
   listPropertyPlugins,
+  syncBacklogConnection,
 } = vi.hoisted(() => ({
   offerUndo: vi.fn(),
   canWriteToSource: vi.fn((_item: { title: string }) => false),
@@ -40,6 +41,7 @@ const {
   readBacklogDescription: vi.fn(),
   writeBacklogDescription: vi.fn(),
   listPropertyPlugins: vi.fn(),
+  syncBacklogConnection: vi.fn(),
 }));
 vi.mock("@/features/feedback/undo-toast", () => ({ offerUndo }));
 vi.mock("@/features/backlog/backlog-source-writes", async (importOriginal) => ({
@@ -56,6 +58,7 @@ vi.mock("@/lib/app-api", async (importOriginal) => ({
   postItemComment,
   readBacklogDescription,
   writeBacklogDescription,
+  syncBacklogConnection,
 }));
 vi.mock("@/components/ui/toast", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -173,6 +176,7 @@ beforeEach(() => {
   listPropertyPlugins.mockResolvedValue({ projects: [], tasks: [] });
   offerUndo.mockClear();
   sendPendingSourceWrites.mockClear();
+  syncBacklogConnection.mockReset();
   canWriteToSource.mockReturnValue(false);
   listBacklogSettleStates.mockResolvedValue({
     states: [
@@ -245,7 +249,7 @@ describe("a tool call the bridge runs", () => {
 
     // The settle awaits the source's states before it writes.
     const result = await runInJob("settle_work_item", {
-      workItemId,
+      item: workItemId,
       sourceState: "in qa",
     });
 
@@ -310,7 +314,7 @@ describe("an agent move that reads the source's states", () => {
     sink.events.length = 0;
 
     const result = await call("move_work_item", {
-      workItemId,
+      item: workItemId,
       workflowStateId: done._id,
     });
 
@@ -1664,7 +1668,7 @@ describe("agent work item tools", () => {
     const workItemId = (created as { output: { workItemId: string } }).output
       .workItemId;
     const moved = await call("move_work_item", {
-      workItemId,
+      item: workItemId,
       workflowStateId: done._id,
     });
 
@@ -1680,16 +1684,14 @@ describe("agent work item tools", () => {
     const parentId = localStore.addWorkItem({ title: "Parent" });
     localStore.addWorkItem({ title: "Child", parentWorkItemId: parentId });
 
-    expect(
-      await call("settle_work_item", { workItemId: parentId }),
-    ).toMatchObject({
+    expect(await call("settle_work_item", { item: parentId })).toMatchObject({
       ok: false,
       error:
         "This item has 1 open subitem. Call again with includeSubitems true or false.",
     });
     expect(
       await call("settle_work_item", {
-        workItemId: parentId,
+        item: parentId,
         includeSubitems: true,
       }),
     ).toMatchObject({ ok: true });
@@ -1705,7 +1707,7 @@ describe("agent work item tools", () => {
     const workItemId = localStore.addWorkItem({ title: "Later" });
     expect(
       await call("snooze_work_item", {
-        workItemId,
+        item: workItemId,
         until: "2020-01-01T09:00:00Z",
       }),
     ).toMatchObject({ ok: false, error: "Pick a time in the future." });
@@ -1715,13 +1717,16 @@ describe("agent work item tools", () => {
     const { call, localStore } = await setup();
     const workItemId = importSyncedItem(localStore);
 
-    expect(await call("settle_work_item", { workItemId })).toMatchObject({
+    expect(await call("settle_work_item", { item: workItemId })).toMatchObject({
       ok: false,
       error:
         "This item's source asks which state it settles in. Call again with sourceState, one of: Active, Resolved, In QA, Closed.",
     });
     expect(
-      await call("settle_work_item", { workItemId, sourceState: "in qa" }),
+      await call("settle_work_item", {
+        item: workItemId,
+        sourceState: "in qa",
+      }),
     ).toMatchObject({ ok: true, output: { status: "settled" } });
     const item = localStore
       .snapshot()
@@ -1737,7 +1742,7 @@ describe("agent work item tools", () => {
     const workItemId = importSyncedItem(localStore, undefined, "high");
 
     expect(
-      await call("edit_work_item", { workItemId, priority: null }),
+      await call("edit_work_item", { item: workItemId, priority: null }),
     ).toMatchObject({
       ok: false,
       error: expect.stringContaining(
@@ -1745,7 +1750,7 @@ describe("agent work item tools", () => {
       ),
     });
     expect(
-      await call("edit_work_item", { workItemId, priority: 3 }),
+      await call("edit_work_item", { item: workItemId, priority: 3 }),
     ).toMatchObject({ ok: true, output: { priority: 3 } });
     const item = localStore
       .snapshot()
@@ -1780,14 +1785,17 @@ describe("agent work item tools", () => {
     });
 
     expect(
-      await call("move_work_item", { workItemId, workflowStateId: review }),
+      await call("move_work_item", {
+        item: workItemId,
+        workflowStateId: review,
+      }),
     ).toMatchObject({
       ok: false,
       error: expect.stringContaining("Call again with sourceState, one of:"),
     });
     expect(
       await call("move_work_item", {
-        workItemId,
+        item: workItemId,
         workflowStateId: review,
         sourceState: "In QA",
       }),
@@ -1806,11 +1814,13 @@ describe("agent work item tools", () => {
     // Its plugin can't write, so Settle stays in Ajour.
     canWriteToSource.mockReturnValue(false);
 
-    expect(await call("settle_work_item", { workItemId })).toMatchObject({
+    expect(await call("settle_work_item", { item: workItemId })).toMatchObject({
       ok: true,
       output: { status: "settled" },
     });
-    expect(await call("unsettle_work_item", { workItemId })).toMatchObject({
+    expect(
+      await call("unsettle_work_item", { item: workItemId }),
+    ).toMatchObject({
       ok: true,
       output: { status: "active" },
     });
@@ -1824,10 +1834,10 @@ describe("agent work item tools", () => {
     const workItemId = localStore.addWorkItem({ title: "Later" });
     const until = new Date(Date.now() + 86_400_000).toISOString();
 
-    expect(await call("snooze_work_item", { workItemId, until })).toMatchObject(
-      { ok: true, output: { snoozedUntil: until } },
-    );
-    const unsnoozed = await call("unsnooze_work_item", { workItemId });
+    expect(
+      await call("snooze_work_item", { item: workItemId, until }),
+    ).toMatchObject({ ok: true, output: { snoozedUntil: until } });
+    const unsnoozed = await call("unsnooze_work_item", { item: workItemId });
     expect(unsnoozed).toMatchObject({ ok: true });
     expect(unsnoozed.ok && unsnoozed.output).not.toHaveProperty("snoozedUntil");
   });
@@ -1837,30 +1847,34 @@ describe("agent work item tools", () => {
     const workItemId = importSyncedItem(localStore);
     const manualId = localStore.addWorkItem({ title: "Manual" });
 
-    expect(await call("archive_work_item", { workItemId })).toMatchObject({
-      ok: true,
-      output: { status: "archived" },
+    expect(await call("archive_work_item", { item: workItemId })).toMatchObject(
+      {
+        ok: true,
+        output: { status: "archived" },
+      },
+    );
+    expect(await call("archive_work_item", { item: manualId })).toMatchObject({
+      ok: false,
     });
-    expect(
-      await call("archive_work_item", { workItemId: manualId }),
-    ).toMatchObject({ ok: false });
   });
 
   it("gives the action set's reason when the item is archived", async () => {
     const { call, localStore } = await setup();
     const workItemId = localStore.addWorkItem({ title: "Old" });
-    await call("settle_work_item", { workItemId });
+    await call("settle_work_item", { item: workItemId });
 
     expect(
-      await call("edit_work_item", { workItemId, title: "New" }),
+      await call("edit_work_item", { item: workItemId, title: "New" }),
     ).toMatchObject({
       ok: false,
       error: "Restore the item first",
     });
-    expect(await call("restore_work_item", { workItemId })).toMatchObject({
-      ok: true,
-      output: { status: "active" },
-    });
+    expect(await call("restore_work_item", { item: workItemId })).toMatchObject(
+      {
+        ok: true,
+        output: { status: "active" },
+      },
+    );
     expect(offerUndo.mock.calls.at(-1)![1].title).toBe(
       "Claude Code: Restored a backlog item",
     );
@@ -1879,7 +1893,7 @@ describe("agent work item tools", () => {
     });
 
     expect(
-      await call("edit_work_item", { workItemId, projectId: other._id }),
+      await call("edit_work_item", { item: workItemId, projectId: other._id }),
     ).toMatchObject({ ok: true });
     const item = localStore
       .snapshot()
@@ -1898,7 +1912,7 @@ describe("agent work item tools", () => {
 
     expect(
       await call("edit_work_item", {
-        workItemId,
+        item: workItemId,
         projectId: project._id,
         title: "Renamed",
       }),
@@ -1997,22 +2011,22 @@ describe("agent comment tools", () => {
     const workItemId = importSyncedItem(localStore);
     fetchPluginsOverview.mockResolvedValue(pluginsOverview());
 
-    expect(await call("list_work_item_comments", { workItemId })).toMatchObject(
-      {
-        ok: false,
-        error: expect.stringContaining(
-          'The user hasn\'t allowed agents to read comments on the "Main connection" connection.',
-        ),
-      },
-    );
+    expect(
+      await call("list_work_item_comments", { item: workItemId }),
+    ).toMatchObject({
+      ok: false,
+      error: expect.stringContaining(
+        'The user hasn\'t allowed agents to read comments on the "Main connection" connection.',
+      ),
+    });
 
     fetchPluginsOverview.mockResolvedValue(pluginsOverview("read"));
     listItemComments.mockResolvedValue({ viewer: me, comments: [] });
-    expect(await call("list_work_item_comments", { workItemId })).toMatchObject(
-      { ok: true, output: { comments: [] } },
-    );
     expect(
-      await call("post_work_item_comment", { workItemId, body: "Done" }),
+      await call("list_work_item_comments", { item: workItemId }),
+    ).toMatchObject({ ok: true, output: { comments: [] } });
+    expect(
+      await call("post_work_item_comment", { item: workItemId, body: "Done" }),
     ).toMatchObject({
       ok: false,
       error: expect.stringContaining("hasn't allowed agents to post comments"),
@@ -2074,7 +2088,7 @@ describe("agent comment tools", () => {
     });
 
     const result = await call("list_work_item_comments", {
-      workItemId,
+      item: workItemId,
       limit: 5,
       cursor: "page-1",
     });
@@ -2129,7 +2143,7 @@ describe("agent comment tools", () => {
 
     expect(
       await call("post_work_item_comment", {
-        workItemId,
+        item: workItemId,
         body: "Fixed in 1.2",
       }),
     ).toMatchObject({
@@ -2155,7 +2169,10 @@ describe("agent comment tools", () => {
     );
     toast.onClose();
 
-    await call("post_work_item_comment", { workItemId, body: "Never mind" });
+    await call("post_work_item_comment", {
+      item: workItemId,
+      body: "Never mind",
+    });
     const undone = showUndoToast.mock.calls.at(-1)![0];
     undone.onUndo();
     undone.onClose();
@@ -2179,7 +2196,7 @@ describe("agent comment tools", () => {
           {
             requestId: "r1",
             tool: "post_work_item_comment",
-            input: { workItemId, body: "Canary text" },
+            input: { item: workItemId, body: "Canary text" },
             client,
           },
           unit,
@@ -2203,7 +2220,10 @@ describe("agent comment tools", () => {
     fetchPluginsOverview.mockResolvedValue(pluginsOverview("readWrite"));
     postItemComment.mockRejectedValue(new Error("No access."));
 
-    await call("post_work_item_comment", { workItemId, body: "Fixed in 1.2" });
+    await call("post_work_item_comment", {
+      item: workItemId,
+      body: "Fixed in 1.2",
+    });
     showUndoToast.mock.calls.at(-1)![0].onClose();
 
     await vi.waitFor(() =>
@@ -2223,7 +2243,7 @@ describe("agent comment tools", () => {
 
     expect(
       await call("post_work_item_comment", {
-        workItemId,
+        item: workItemId,
         body: "x".repeat(41),
       }),
     ).toMatchObject({
@@ -2240,7 +2260,7 @@ describe("agent comment tools", () => {
 
     expect(
       await call("settle_work_item", {
-        workItemId,
+        item: workItemId,
         sourceState: "In QA",
         comment: "Waiting on QA",
       }),
@@ -2257,7 +2277,7 @@ describe("agent comment tools", () => {
     fetchPluginsOverview.mockResolvedValue(pluginsOverview("readWrite"));
     expect(
       await call("settle_work_item", {
-        workItemId,
+        item: workItemId,
         sourceState: "In QA",
         comment: "Waiting on QA",
       }),
@@ -2284,7 +2304,10 @@ describe("agent comment tools", () => {
     const { call, localStore } = await setup();
     const workItemId = importSyncedItem(localStore);
     fetchPluginsOverview.mockResolvedValue(pluginsOverview("readWrite"));
-    await call("post_work_item_comment", { workItemId, body: "Fixed in 1.2" });
+    await call("post_work_item_comment", {
+      item: workItemId,
+      body: "Fixed in 1.2",
+    });
 
     fetchPluginsOverview.mockResolvedValue(pluginsOverview("read"));
     showUndoToast.mock.calls.at(-1)![0].onClose();
@@ -2305,7 +2328,10 @@ describe("agent comment tools", () => {
     const { call, localStore } = await setup();
     const workItemId = importSyncedItem(localStore);
     fetchPluginsOverview.mockResolvedValue(pluginsOverview("readWrite"));
-    await call("post_work_item_comment", { workItemId, body: "Fixed in 1.2" });
+    await call("post_work_item_comment", {
+      item: workItemId,
+      body: "Fixed in 1.2",
+    });
 
     localStore.deleteWorkItem(workItemId);
     showUndoToast.mock.calls.at(-1)![0].onClose();
@@ -2321,7 +2347,7 @@ describe("agent comment tools", () => {
     fetchPluginsOverview.mockResolvedValue(pluginsOverview("readWrite"));
 
     await call("settle_work_item", {
-      workItemId,
+      item: workItemId,
       sourceState: "In QA",
       comment: "Waiting on QA",
     });
@@ -2336,7 +2362,10 @@ describe("agent comment tools", () => {
     const { call, localStore } = await setup();
     const workItemId = importSyncedItem(localStore);
     fetchPluginsOverview.mockResolvedValue(pluginsOverview("readWrite"));
-    await call("post_work_item_comment", { workItemId, body: "Fixed in 1.2" });
+    await call("post_work_item_comment", {
+      item: workItemId,
+      body: "Fixed in 1.2",
+    });
 
     let answer!: (overview: unknown) => void;
     fetchPluginsOverview.mockReturnValueOnce(
@@ -2415,7 +2444,7 @@ describe("an agent's change to a synced description", () => {
     const mine = "Goal\n\nMy steps\n\nDone when";
     sink.events.length = 0;
     expect(
-      await call("edit_work_item", { workItemId, description: mine }),
+      await call("edit_work_item", { item: workItemId, description: mine }),
     ).toMatchObject({
       ok: true,
       output: { descriptionSave: { outcome: "written" } },
@@ -2455,7 +2484,7 @@ describe("an agent's change to a synced description", () => {
 
     const mine = "---\ntimelog:\n  project: Acme\n  task: Build\n---\nMine";
     const result = await call("edit_work_item", {
-      workItemId,
+      item: workItemId,
       title: "Renamed",
       description: mine,
     });
@@ -2481,7 +2510,7 @@ describe("an agent's change to a synced description", () => {
 
     expect(
       await call("edit_work_item", {
-        workItemId,
+        item: workItemId,
         description: "Goal\n\nMy steps\n\nDone when",
       }),
     ).toMatchObject({
@@ -2503,7 +2532,7 @@ describe("an agent's change to a synced description", () => {
 
     expect(
       await call("edit_work_item", {
-        workItemId,
+        item: workItemId,
         description: "Goal\n\nMy steps\n\nDone when",
       }),
     ).toMatchObject({
@@ -2542,7 +2571,7 @@ describe("an agent's change to a synced description", () => {
 
     expect(
       await call("edit_work_item", {
-        workItemId,
+        item: workItemId,
         description: "Goal\n\nMy steps\n\nDone when",
       }),
     ).toMatchObject({
@@ -2570,7 +2599,7 @@ describe("an agent's change to a synced description", () => {
       fetchPluginsOverview.mockResolvedValue(descriptionOverview(access));
       expect(
         await call("edit_work_item", {
-          workItemId,
+          item: workItemId,
           title: "Renamed",
           description: "Mine",
         }),
@@ -2595,7 +2624,7 @@ describe("an agent's change to a synced description", () => {
       descriptionOverview("readWrite", { write: false }),
     );
     expect(
-      await call("edit_work_item", { workItemId, description: "Mine" }),
+      await call("edit_work_item", { item: workItemId, description: "Mine" }),
     ).toMatchObject({
       ok: false,
       error: expect.stringContaining("Ajour can't write to"),
@@ -2607,7 +2636,7 @@ describe("an agent's change to a synced description", () => {
       descriptionSync: { ...item.descriptionSync!, cut: true },
     }));
     expect(
-      await call("edit_work_item", { workItemId, description: "Mine" }),
+      await call("edit_work_item", { item: workItemId, description: "Mine" }),
     ).toMatchObject({
       ok: false,
       error: expect.stringContaining("longer than Ajour keeps"),
@@ -2621,7 +2650,7 @@ describe("an agent's change to a synced description", () => {
 
     fetchPluginsOverview.mockResolvedValue(descriptionOverview("readWrite"));
     expect(
-      await call("edit_work_item", { workItemId, description: "Mine" }),
+      await call("edit_work_item", { item: workItemId, description: "Mine" }),
     ).toMatchObject({
       ok: false,
       error: expect.stringContaining("lose its underline"),
@@ -2631,7 +2660,7 @@ describe("an agent's change to a synced description", () => {
       descriptionOverview("readWrite", { allowLossy: true }),
     );
     expect(
-      await call("edit_work_item", { workItemId, description: "Mine" }),
+      await call("edit_work_item", { item: workItemId, description: "Mine" }),
     ).toMatchObject({
       ok: true,
       output: { descriptionSave: { outcome: "written" } },
@@ -2659,7 +2688,7 @@ describe("an agent's change to a synced description", () => {
 
     expect(
       await call("edit_work_item", {
-        workItemId,
+        item: workItemId,
         title: "Renamed",
         description: "Goal\n\nMy steps\n\nDone when",
       }),
@@ -2685,7 +2714,7 @@ describe("an agent's change to a synced description", () => {
     source(BASE);
 
     expect(
-      await call("edit_work_item", { workItemId, description: "Mine" }),
+      await call("edit_work_item", { item: workItemId, description: "Mine" }),
     ).toMatchObject({
       ok: false,
     });
@@ -2711,7 +2740,7 @@ describe("an agent's change to a synced description", () => {
     source("Theirs");
 
     expect(
-      await call("edit_work_item", { workItemId, description: "Mine" }),
+      await call("edit_work_item", { item: workItemId, description: "Mine" }),
     ).toMatchObject({
       ok: true,
       output: {
@@ -2733,7 +2762,7 @@ describe("an agent's change to a synced description", () => {
     sink.events.length = 0;
 
     expect(
-      await call("edit_work_item", { workItemId, description: "Mine" }),
+      await call("edit_work_item", { item: workItemId, description: "Mine" }),
     ).toMatchObject({
       ok: true,
       output: {
@@ -2765,7 +2794,10 @@ describe("an agent's change to a synced description", () => {
     fetchPluginsOverview.mockResolvedValue(descriptionOverview("readWrite"));
 
     expect(
-      await call("edit_work_item", { workItemId, description: "Local notes" }),
+      await call("edit_work_item", {
+        item: workItemId,
+        description: "Local notes",
+      }),
     ).toMatchObject({
       ok: true,
     });
@@ -3644,7 +3676,7 @@ describe("a timesheet chat's comment on a backlog item", () => {
     const result = await runAgentToolCall({
       requestId: "req-comment",
       tool: "post_work_item_comment",
-      input: { workItemId, body: "Fixed in 1.2" },
+      input: { item: workItemId, body: "Fixed in 1.2" },
       client: { id: "chat", name: "Claude Code, timesheet chat" },
       turn,
     });
@@ -3667,5 +3699,261 @@ describe("a timesheet chat's comment on a backlog item", () => {
     );
     // Dropped, so nothing is left to post after the test.
     showUndoToast.mock.calls.at(-1)![0].onUndo();
+  });
+});
+
+describe("tracker references in work item tools (#1068)", () => {
+  const ADO_URL = "https://dev.azure.com/contoso/Mercury/_workitems/edit";
+  const candidate = (values: {
+    source: string;
+    connectionId: string;
+    connectionLabel: string;
+    sourceId: string;
+    externalId: string;
+    sourceUrl?: string;
+    title: string;
+  }) => ({
+    id: `connector-${values.externalId}`,
+    tenantLabel: "Contoso",
+    projectName: "Mercury",
+    workItemType: "Task",
+    state: "Active",
+    depth: 0 as const,
+    selectable: true,
+    selected: true,
+    childCount: 0,
+    pushedAt: 1,
+    ...values,
+  });
+  const adoItem = (number: number, title: string) =>
+    candidate({
+      source: "azure_devops",
+      connectionId: "ado-1",
+      connectionLabel: "Contoso boards",
+      sourceId: `${ADO_URL}/${number}`,
+      externalId: String(number),
+      sourceUrl: `${ADO_URL}/${number}`,
+      title,
+    });
+  const githubItem = (repository: string, number: number, title: string) =>
+    candidate({
+      source: "github",
+      connectionId: "gh-1",
+      connectionLabel: "GitHub",
+      sourceId: `https://github.com/${repository}/issues/${number}`,
+      externalId: `${repository}#${number}`,
+      sourceUrl: `https://github.com/${repository}/issues/${number}`,
+      title,
+    });
+
+  /** An Azure DevOps item, a GitHub issue and a Jira issue, by title. */
+  async function setupTrackers() {
+    const context = await setup();
+    context.localStore.importSyncedWorkItems([
+      adoItem(4123, "Board item"),
+      githubItem("acme/api", 12, "Issue"),
+      candidate({
+        source: "jira",
+        connectionId: "jira-1",
+        connectionLabel: "Jira",
+        sourceId: "10023",
+        externalId: "PAY-12",
+        sourceUrl: "https://acme.atlassian.net/browse/PAY-12",
+        title: "Jira issue",
+      }),
+    ]);
+    const idOf = (title: string) =>
+      context.localStore
+        .snapshot()
+        .workItems.find((item) => item.title === title)!._id;
+    return { ...context, idOf };
+  }
+
+  /** The fake host's one-item sync: imports `items`, as the source returns them. */
+  function sourceReturns(...items: ReturnType<typeof candidate>[]) {
+    syncBacklogConnection.mockImplementation(async () => {
+      const { localStore } = await import("@/lib/local-store");
+      localStore.importSyncedWorkItems(items);
+      return {};
+    });
+  }
+
+  it.each([
+    ["Ajour's id", undefined],
+    ["AB#4123", undefined],
+    ["ab#4123", undefined],
+    [`${ADO_URL}/4123`, undefined],
+    [`${ADO_URL}/4123/`, undefined],
+    ["4123", "Contoso boards"],
+    ["#4123", "ado-1"],
+  ])("finds the board item by %s", async (reference, connection) => {
+    const { call, idOf } = await setupTrackers();
+    const item = reference === "Ajour's id" ? idOf("Board item") : reference;
+
+    const result = await call("get_work_item", {
+      item,
+      ...(connection ? { connection } : {}),
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        workItemId: idOf("Board item"),
+        externalId: "4123",
+        sourceUrl: `${ADO_URL}/4123`,
+      },
+    });
+    expect(syncBacklogConnection).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["acme/api#12", "Issue"],
+    ["Acme/API#12", "Issue"],
+    ["https://github.com/acme/api/issues/12", "Issue"],
+    ["PAY-12", "Jira issue"],
+    ["pay-12", "Jira issue"],
+    ["https://acme.atlassian.net/browse/PAY-12", "Jira issue"],
+  ])("finds %s", async (item, title) => {
+    const { call, idOf } = await setupTrackers();
+
+    const result = await call("get_work_item", { item });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: { workItemId: idOf(title) },
+    });
+  });
+
+  it("takes a reference in a write, and its result names the item in its source", async () => {
+    const { call, idOf } = await setupTrackers();
+
+    const result = await call("snooze_work_item", {
+      item: "acme/api#12",
+      until: "2099-01-01T09:00:00Z",
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        workItemId: idOf("Issue"),
+        externalId: "acme/api#12",
+        sourceUrl: "https://github.com/acme/api/issues/12",
+      },
+    });
+  });
+
+  it("asks for the connection when a number names items on two connections", async () => {
+    const { call, localStore } = await setupTrackers();
+    localStore.importSyncedWorkItems([
+      { ...adoItem(4123, "Other board item"), connectionId: "ado-2" },
+    ]);
+
+    const result = await call("get_work_item", { item: "AB#4123" });
+
+    expect(result).toEqual({
+      requestId: expect.any(String),
+      ok: false,
+      error: expect.stringMatching(/AB#4123.*connection/),
+    });
+    expect(syncBacklogConnection).not.toHaveBeenCalled();
+  });
+
+  it("refreshes an unknown Azure DevOps reference once on its connection, then uses the item", async () => {
+    const { call, localStore } = await setupTrackers();
+    sourceReturns(adoItem(4200, "Just created"));
+
+    const result = await call("get_work_item", { item: "AB#4200" });
+
+    expect(syncBacklogConnection).toHaveBeenCalledTimes(1);
+    expect(syncBacklogConnection).toHaveBeenCalledWith(
+      "azure_devops",
+      "ado-1",
+      {
+        refresh: true,
+        sourceId: `${ADO_URL}/4200`,
+        externalId: "4200",
+      },
+    );
+    const created = localStore
+      .snapshot()
+      .workItems.find((item) => item.title === "Just created")!;
+    expect(result).toMatchObject({
+      ok: true,
+      output: { workItemId: created._id, externalId: "4200" },
+    });
+  });
+
+  it("refreshes an unknown GitHub reference at the issue's address", async () => {
+    const { call } = await setupTrackers();
+    sourceReturns(githubItem("acme/web", 3, "New issue"));
+
+    const result = await call("get_work_item", { item: "acme/web#3" });
+
+    expect(syncBacklogConnection).toHaveBeenCalledWith("github", "gh-1", {
+      refresh: true,
+      sourceId: "https://github.com/acme/web/issues/3",
+      externalId: "acme/web#3",
+    });
+    expect(result).toMatchObject({ ok: true });
+  });
+
+  it("refreshes an unknown URL on the connection whose items share its address", async () => {
+    const { call } = await setupTrackers();
+    sourceReturns(adoItem(4300, "From a link"));
+
+    const result = await call("get_work_item", { item: `${ADO_URL}/4300` });
+
+    expect(syncBacklogConnection).toHaveBeenCalledWith(
+      "azure_devops",
+      "ado-1",
+      { refresh: true, sourceId: `${ADO_URL}/4300` },
+    );
+    expect(result).toMatchObject({ ok: true });
+  });
+
+  it("refuses after one refresh that doesn't find it, naming the reference", async () => {
+    const { call } = await setupTrackers();
+    sourceReturns();
+
+    const result = await call("move_work_item", {
+      item: "AB#4999",
+      workflowStateId: "any",
+    });
+
+    expect(syncBacklogConnection).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({
+      requestId: expect.any(String),
+      ok: false,
+      error: expect.stringMatching(/AB#4999.*Contoso boards/),
+    });
+  });
+
+  it("refuses with the source's reason when the refresh fails", async () => {
+    const { call } = await setupTrackers();
+    syncBacklogConnection.mockRejectedValue(
+      new Error("The source did not return this item."),
+    );
+
+    const result = await call("get_work_item", { item: "PAY-99" });
+
+    expect(syncBacklogConnection).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(
+        /PAY-99.*The source did not return this item\./,
+      ),
+    });
+  });
+
+  it("refuses an unknown id without a refresh", async () => {
+    const { call } = await setupTrackers();
+
+    const result = await call("get_work_item", { item: "not-an-item" });
+
+    expect(syncBacklogConnection).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("not-an-item"),
+    });
   });
 });

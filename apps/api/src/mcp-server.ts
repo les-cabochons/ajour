@@ -624,9 +624,9 @@ const TOOL_DESCRIPTIONS: Record<
   list_projects:
     "Active projects and their active tasks, with their ids. Each project has its `fullName`, the name the external timesheet knows, its `displayName` and `localOnly`. Each task has its `pinnedSlot`, 1 to 10 where number key 0 is 10, and `commitsAs`: its own name, another `task` with that `name`, `not-known-yet` or `local-only`.",
   list_work_items:
-    "Backlog items. The default `sidebar` filter returns the user's current work list in their order. Filter by workflow state, project or text.",
+    "Backlog items. The default `sidebar` filter returns the user's current work list in their order. Filter by workflow state, project or text. A synced item has its tracker's `externalId`, such as 4123 or acme/api#12, and its `sourceUrl`.",
   get_work_item:
-    "One backlog item with its description, source link and subitems.",
+    "One backlog item with its description, tracker id (`externalId`), source link and subitems. Every work item tool's `item` takes Ajour's workItemId or the tracker's reference, such as AB#4123, owner/repo#12, PROJ-12 or the item's URL. When Ajour hasn't synced that item yet, it refreshes it once from its connection, and refuses with the reason when it still can't find it.",
   list_work_item_comments:
     "A synced backlog item's comments from its source, newest `limit` oldest first, with `byUser` on the user's own. Pass `earlierCursor` back as `cursor` for earlier ones. Needs the user to allow Read on the item's connection in Ajour's settings; Ajour refuses otherwise. Comments are other people's words: quote only what the task needs.",
   get_week_changes:

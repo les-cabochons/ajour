@@ -1203,7 +1203,7 @@ describe("MCP endpoint", () => {
 
     const result = await agent.callTool({
       name: "get_work_item",
-      arguments: { workItemId: "x" },
+      arguments: { item: "x" },
     });
 
     expect(result.isError).toBe(true);
@@ -1558,7 +1558,7 @@ describe("agent sessions over MCP", () => {
     await agent.callTool({ name: "list_projects", arguments: {} });
     await agent.callTool({
       name: "edit_work_item",
-      arguments: { workItemId: "w1", title: "New" },
+      arguments: { item: "w1", title: "New" },
     });
     const after = await renderer.waitFor(
       "agents",

@@ -47,6 +47,10 @@ import {
 } from "@/features/agents/agent-write-tools";
 import { rememberAgentWrite, runAgentUndo } from "@/features/agents/agent-undo";
 import {
+  ITEM_REFERENCE_TOOLS,
+  withResolvedItem,
+} from "@/features/agents/agent-item-references";
+import {
   WORK_ITEM_WRITE_TOOLS,
   runWorkItemWriteTool,
   type WorkItemWriteTool,
@@ -169,7 +173,7 @@ const readTools: {
   get_work_item: (rawInput) =>
     getWorkItemForAgent(
       localStore.snapshot(),
-      readToolInputSchemas.get_work_item.parse(rawInput).workItemId,
+      readToolInputSchemas.get_work_item.parse(rawInput).item,
       Date.now(),
     ),
   list_work_item_comments: listCommentsForAgent,
@@ -408,9 +412,10 @@ async function listDeckPullRequests(
 type AgentToolUnit = Unit<AjourCatalog, "agent_tool.call">;
 
 export async function runAgentToolCall(
-  call: BridgeToolCall,
+  bridgeCall: BridgeToolCall,
   unit?: AgentToolUnit,
 ): Promise<BridgeToolResult> {
+  let call = bridgeCall;
   const refuse = (error: string): BridgeToolResult => ({
     requestId: call.requestId,
     ok: false,
@@ -427,6 +432,10 @@ export async function runAgentToolCall(
   const tool = call.tool;
 
   try {
+    // A work item tool's `item` may be its tracker's reference: from here
+    // on, it is Ajour's id of the item it names (#1068).
+    if (ITEM_REFERENCE_TOOLS.has(tool))
+      call = { ...call, input: await withResolvedItem(call.input) };
     if (isReadTool(tool)) {
       return {
         requestId: call.requestId,

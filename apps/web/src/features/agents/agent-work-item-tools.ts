@@ -392,7 +392,7 @@ export async function runWorkItemWriteTool(
 
     case "edit_work_item": {
       const input = writeToolInputSchemas.edit_work_item.parse(rawInput);
-      const item = findWorkItemOrRefuse(state, input.workItemId);
+      const item = findWorkItemOrRefuse(state, input.item);
       assertAllowed(actionsFor(item), "edit");
 
       const patch: WorkItemPatch = {};
@@ -489,7 +489,7 @@ export async function runWorkItemWriteTool(
 
     case "move_work_item": {
       const input = writeToolInputSchemas.move_work_item.parse(rawInput);
-      const item = findWorkItemOrRefuse(state, input.workItemId);
+      const item = findWorkItemOrRefuse(state, input.item);
       const destination = requireWorkflowState(state, input.workflowStateId);
       let result;
       try {
@@ -531,7 +531,7 @@ export async function runWorkItemWriteTool(
 
     case "settle_work_item": {
       const input = writeToolInputSchemas.settle_work_item.parse(rawInput);
-      const item = findWorkItemOrRefuse(state, input.workItemId);
+      const item = findWorkItemOrRefuse(state, input.item);
       assertAllowed(actionsFor(item), "settle");
       // Checked first, so a refused comment leaves the item as it was.
       const commentSource = input.comment
@@ -583,7 +583,7 @@ export async function runWorkItemWriteTool(
 
     case "snooze_work_item": {
       const input = writeToolInputSchemas.snooze_work_item.parse(rawInput);
-      const item = findWorkItemOrRefuse(state, input.workItemId);
+      const item = findWorkItemOrRefuse(state, input.item);
       assertAllowed(actionsFor(item), "snooze");
       const until = Date.parse(input.until);
       if (until <= now) {
@@ -597,7 +597,7 @@ export async function runWorkItemWriteTool(
 
     case "archive_work_item": {
       const input = writeToolInputSchemas.archive_work_item.parse(rawInput);
-      const item = findWorkItemOrRefuse(state, input.workItemId);
+      const item = findWorkItemOrRefuse(state, input.item);
       assertAllowed(actionsFor(item), "archive");
       const undoToken = asAgent(() => localStore.archiveWorkItem(item._id));
       return outcome(item._id, undoToken, "Archived a backlog item");
@@ -607,7 +607,7 @@ export async function runWorkItemWriteTool(
     case "unsnooze_work_item":
     case "restore_work_item": {
       const input = writeToolInputSchemas[tool].parse(rawInput);
-      const item = findWorkItemOrRefuse(state, input.workItemId);
+      const item = findWorkItemOrRefuse(state, input.item);
       // These store commands keep no undo of their own.
       const reverse = {
         unsettle_work_item: {

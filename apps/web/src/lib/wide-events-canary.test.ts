@@ -1324,8 +1324,8 @@ describe("the privacy canary", () => {
     try {
       await vi.waitFor(() => expect(statuses).toContain("connected"));
       await call("list_work_items", { text: MARKER });
-      await call("get_work_item", { workItemId: synced._id });
-      await call("list_work_item_comments", { workItemId: synced._id });
+      await call("get_work_item", { item: synced._id });
+      await call("list_work_item_comments", { item: synced._id });
       await call("create_work_item", {
         title: `Agent item ${MARKER}`,
         description: `Agent description ${MARKER}`,
@@ -1337,7 +1337,7 @@ describe("the privacy canary", () => {
         minutes: 30,
       });
       await call("post_work_item_comment", {
-        workItemId: synced._id,
+        item: synced._id,
         body: `Agent comment ${MARKER}`,
       });
       // Its Undo window closes: the comment goes.
@@ -1345,7 +1345,7 @@ describe("the privacy canary", () => {
         await app.agentCommentTools.sendAgentComment(commentId);
       }
       await call("edit_work_item", {
-        workItemId: synced._id,
+        item: synced._id,
         description: `Description ${MARKER}\n\nAgent ${MARKER}`,
       });
       // Scheduled tasks and the user's commits, which the local API answers

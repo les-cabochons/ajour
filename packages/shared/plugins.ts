@@ -1196,6 +1196,13 @@ export const backlogSyncRequestSchema = z.object({
   refresh: z.boolean().optional(),
   /** Refresh only this source item. Never archives other items. */
   sourceId: z.string().trim().min(1).max(400).optional(),
+  /**
+   * With `sourceId`: the item's id as its tracker shows it, such as "4123".
+   * The source's answer counts when either one matches, so an agent's
+   * reference finds an item Ajour hasn't synced yet, whose source id it
+   * could only guess.
+   */
+  externalId: z.string().trim().min(1).max(400).optional(),
   trigger: z.enum(["manual", "auto", "source_write"]).default("manual"),
   workItems: z.array(backlogSyncRequestWorkItemSchema).max(1000).default([]),
 });

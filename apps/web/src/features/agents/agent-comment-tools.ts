@@ -89,7 +89,7 @@ export async function listCommentsForAgent(
   rawInput: unknown,
 ): Promise<DataToolOutput<"list_work_item_comments">> {
   const input = readToolInputSchemas.list_work_item_comments.parse(rawInput);
-  const item = findWorkItemOrRefuse(localStore.snapshot(), input.workItemId);
+  const item = findWorkItemOrRefuse(localStore.snapshot(), input.item);
   // The tool call's unit, which the call after the access check joins.
   const enter = reentry();
   const source = await requireAgentCommentAccess(item, "read");
@@ -149,7 +149,7 @@ export async function postCommentForAgent(
   unit?: Unit<AjourCatalog, "agent_tool.call">,
 ): Promise<BridgeToolResult> {
   const input = writeToolInputSchemas.post_work_item_comment.parse(call.input);
-  const item = findWorkItemOrRefuse(localStore.snapshot(), input.workItemId);
+  const item = findWorkItemOrRefuse(localStore.snapshot(), input.item);
   const source = await requireAgentCommentAccess(item, "readWrite");
   assertCommentFits(source, input.body);
 
@@ -184,6 +184,8 @@ export async function postCommentForAgent(
     ok: true,
     output: {
       workItemId: item._id,
+      ...(item.sourceExternalId ? { externalId: item.sourceExternalId } : {}),
+      ...(item.sourceUrl ? { sourceUrl: item.sourceUrl } : {}),
       queued: true,
       // Only the toast's Undo drops a queued comment.
       undoToken: null,
