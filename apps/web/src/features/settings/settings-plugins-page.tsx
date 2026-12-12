@@ -58,6 +58,7 @@ import {
 } from "./plugin-settings-workflow";
 import { useLocalState } from "@/lib/local-hooks";
 import { countSourceItemTypes } from "@/domain/backlog/source-item-types";
+import { overridableSourceProjects } from "@/domain/backlog/process-profiles";
 import type {
   PluginConnectionSummary,
   PluginFieldValues,
@@ -84,6 +85,8 @@ import {
   connectionSaveBlock,
   createPluginFormState,
   expiryForSave,
+  hasConnectionChanges,
+  hasProcessChange,
   secretFieldIds,
   type PluginFormState,
 } from "./plugin-form-state";
@@ -675,6 +678,18 @@ export function SettingsPluginsPage({
     [state.workItems],
   );
 
+  // The edited connection's source projects, which can override its process.
+  const formSourceProjects = useMemo(
+    () =>
+      formState?.editingConnectionId
+        ? overridableSourceProjects(
+            state.workItems,
+            formState.editingConnectionId,
+          )
+        : [],
+    [state.workItems, formState?.editingConnectionId],
+  );
+
   // The item types of the edited connection's items, for its fields by type.
   const formItemTypes = useMemo(
     () =>
@@ -754,6 +769,7 @@ export function SettingsPluginsPage({
           connection.secretFields?.find((secret) => secret.state === "rejected")
             ?.id,
         accessChoicesOf(plugin.id),
+        state.processProfiles?.[connection.id],
       ),
     );
   };
@@ -803,6 +819,13 @@ export function SettingsPluginsPage({
       onHeldForReview: (connectionId) => {
         heldForReview = connectionId;
       },
+      // The process lives in the local data: changing only it runs no plugin.
+      ...(hasProcessChange(formState)
+        ? {
+            process: { settings: formState.process },
+            processOnly: !hasConnectionChanges(activePlugin, formState),
+          }
+        : {}),
     });
     if (!completed) return;
     setFormState(null);
@@ -947,6 +970,7 @@ export function SettingsPluginsPage({
         group={group}
         form={groupFormState}
         itemTypes={formItemTypes}
+        sourceProjects={formSourceProjects}
         setForm={setFormState}
         connection={editedConnection}
         vault={overview?.vault}

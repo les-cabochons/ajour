@@ -6,6 +6,7 @@ import {
 import type { SourceWaitingQuestion } from "@/domain/projects/source-sync";
 import type * as appApi from "@/lib/app-api";
 import type { LocalAppState } from "@/domain/local-state";
+import type { ProcessSettings } from "@/domain/backlog/process-profiles";
 import { connectionSaveBlock } from "./plugin-form-state";
 import {
   connectionAllowsOperation,
@@ -104,6 +105,11 @@ export type PluginSettingsDependencies = Pick<
   holdPendingEstimates(connection: HeldConnection): void;
   connectionHeldEditCount(connection: HeldConnection): number;
   discardConnectionHeldEdits(connection: HeldConnection): void;
+  /** From the local store: the process profiles a connection turns on. */
+  setProcessSettings(
+    connectionId: string,
+    settings: ProcessSettings | undefined,
+  ): void;
   subscribeCatalog(
     listener: (catalog: PluginCatalogResponse) => void,
   ): () => void;
@@ -133,6 +139,13 @@ type PluginSettingsCommand =
        * changes: they wait for review, where the caller takes the user.
        */
       onHeldForReview?: (connectionId: string) => void;
+      /**
+       * The connection's process profiles, when the form changed them
+       * (#1074). They live in the local data, saved once the plugin saved
+       * the connection, or alone with `processOnly`, which asks no plugin.
+       */
+      process?: { settings: ProcessSettings | undefined };
+      processOnly?: boolean;
     }
   /** Saves the Advanced section: Start and Memory ceiling. */
   | {
@@ -526,6 +539,14 @@ export function createPluginSettingsWorkflow(deps: PluginSettingsDependencies) {
           break;
         }
         case "save": {
+          if (command.processOnly && command.connectionId && command.process) {
+            deps.setProcessSettings(
+              command.connectionId,
+              command.process.settings,
+            );
+            finish("Process saved.");
+            break;
+          }
           // Turning editing on is not approval to send what was held. Every
           // estimate the connection would upload is held before the save
           // goes, so a sync during it, or a quit, sends none of them. A save
@@ -552,6 +573,12 @@ export function createPluginSettingsWorkflow(deps: PluginSettingsDependencies) {
             `${result.connection.label} connection ${command.connectionId ? "updated" : "added"}.`,
             result.overview,
           );
+          if (command.process) {
+            deps.setProcessSettings(
+              result.connection.id,
+              command.process.settings,
+            );
+          }
           if (isCurrent()) command.onSaved?.(result.connection);
           // The changes held, those just now and before, wait in Sync review.
           if (isCurrent() && held && deps.connectionHeldEditCount(held) > 0) {

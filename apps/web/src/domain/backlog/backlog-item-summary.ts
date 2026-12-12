@@ -4,6 +4,11 @@ import {
   getDirectChildWorkItems,
   getParentWorkItem,
 } from "./work-item-hierarchy";
+import {
+  getWorkItemSubitemProgress,
+  isClosedSubitem,
+  type SubitemProgress,
+} from "./subitem-progress";
 
 /**
  * Where a synced backlog item lives in its source tool, such as the
@@ -26,8 +31,8 @@ export interface BacklogItemSummary {
     workflowState?: LocalWorkflowState;
     closed: boolean;
   }[];
-  subitemCount: number;
-  closedSubitemCount: number;
+  /** Closed and total over all direct subitems, and their hours left. */
+  subitemProgress: SubitemProgress | null;
   /** Open pull requests first, then the most recently updated, up to the limit. */
   pullRequests: LocalPullRequest[];
   pullRequestCount: number;
@@ -240,7 +245,7 @@ export function summarizeBacklogItem(
   },
 ): BacklogItemSummary {
   const children = getDirectChildWorkItems(workItem, context.workItems);
-  const closed = (child: LocalWorkItem) => child.status === "archived";
+  const closed = isClosedSubitem;
   const subitems = [
     ...children.filter((child) => !closed(child)),
     ...children.filter(closed),
@@ -268,8 +273,7 @@ export function summarizeBacklogItem(
         : undefined,
       closed: closed(child),
     })),
-    subitemCount: subitems.length,
-    closedSubitemCount: children.filter(closed).length,
+    subitemProgress: getWorkItemSubitemProgress(children),
     pullRequests: pullRequests.slice(0, SUMMARY_PULL_REQUEST_LIMIT),
     pullRequestCount: pullRequests.length,
   };

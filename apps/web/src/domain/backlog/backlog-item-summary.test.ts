@@ -366,8 +366,10 @@ describe("backlog item summary", () => {
       pullRequests: [],
     });
 
-    expect(summary.subitemCount).toBe(SUMMARY_SUBITEM_LIMIT + 2);
-    expect(summary.closedSubitemCount).toBe(2);
+    expect(summary.subitemProgress).toMatchObject({
+      closed: 2,
+      total: SUMMARY_SUBITEM_LIMIT + 2,
+    });
     expect(summary.subitems).toHaveLength(SUMMARY_SUBITEM_LIMIT);
     expect(summary.subitems.every((subitem) => !subitem.closed)).toBe(true);
     expect(summary.subitems[0]?.workflowState?.name).toBe("To do");
@@ -382,7 +384,7 @@ describe("backlog item summary", () => {
       pullRequests: [],
     });
     expect(summary.parent).toBe(parent);
-    expect(summary.subitemCount).toBe(0);
+    expect(summary.subitemProgress).toBeNull();
   });
 
   it("names the parent and counts the subitems of its own connection", () => {
@@ -414,7 +416,7 @@ describe("backlog item summary", () => {
 
     expect(summarizeBacklogItem(childA, context).parent).toBe(parentA);
     expect(summarizeBacklogItem(parentA, context)).toMatchObject({
-      subitemCount: 1,
+      subitemProgress: { closed: 0, total: 1 },
       subitems: [expect.objectContaining({ workItem: childA })],
     });
   });

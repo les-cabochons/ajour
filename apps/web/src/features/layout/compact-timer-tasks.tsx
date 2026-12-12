@@ -1,3 +1,4 @@
+import { readBacklogItemActionOptions } from "@/features/backlog/backlog-item-action-options";
 import { memo, useMemo } from "react";
 import { RiAddLine, RiPlayFill, RiStopFill } from "@remixicon/react";
 import { Value } from "@/components/ui/value";
@@ -62,11 +63,10 @@ export const PanelTasks = memo(function PanelTasks({
     const isRunning = Boolean(expectedTimerId);
     const action =
       kind === "entry" ? "new-entry" : isRunning ? "stop-entry" : "start-entry";
-    const allowed = getBacklogItemActions(current, {
-      isRunning,
-      subitemCount: 0,
-      isSubitem: Boolean(current.parentWorkItemId),
-    }).find((value) => value.id === action);
+    const allowed = getBacklogItemActions(
+      current,
+      readBacklogItemActionOptions(current, localStore.snapshot(), Date.now()),
+    ).find((value) => value.id === action);
     if (!allowed || allowed.disabledReason) return;
     if (kind === "entry")
       onEdit({

@@ -4,7 +4,10 @@
  * listing and ranking rules stay testable. See "Command palette" in
  * docs/agents/ux-spec.md.
  */
-import { isBacklogItemSnoozed } from "@/domain/backlog/backlog-item-lifecycle";
+import {
+  getBacklogItemActionOptions,
+  type BacklogItemActionFacts,
+} from "@/domain/backlog/backlog-item-action-options";
 import { getWorkItemKey } from "@/domain/backlog/backlog-item-summary";
 import {
   getBacklogItemActions,
@@ -19,10 +22,7 @@ import {
   type TaskActionId,
   type TimeEntryActionId,
 } from "@/domain/actions/object-actions";
-import {
-  getDirectChildWorkItems,
-  isSubitem,
-} from "@/domain/backlog/work-item-hierarchy";
+import { isSubitem } from "@/domain/backlog/work-item-hierarchy";
 import { getDateLockReason } from "@/domain/time/locked-weeks";
 import { isTimesheetEntryCommitted } from "@/domain/time/timesheet-commit";
 import {
@@ -137,6 +137,8 @@ export interface PaletteInput {
   chooseHandoffTools?: boolean;
   /** Whether a hand off of the backlog item is on its way. */
   isHandoffStarting?: (workItemId: string) => boolean;
+  /** The plugins, for the tool a backlog item's Open in names. */
+  plugins?: BacklogItemActionFacts["plugins"];
 }
 
 /** Search results stop here; typing more narrows them. */
@@ -402,28 +404,28 @@ function taskSection(
 function backlogItemSection(
   prefix: string,
   workItem: LocalWorkItem,
-  workItems: readonly LocalWorkItem[],
-  runningWorkItemId: string | undefined,
-  settleOpensDialog: PaletteInput["settleOpensDialog"],
+  input: PaletteInput,
   keysPlatform?: ShortcutPlatform,
-  handoffTools?: PaletteInput["handoffTools"],
-  isHandoffStarting?: PaletteInput["isHandoffStarting"],
-  chooseHandoffTools?: boolean,
 ): PaletteSection {
-  const itemIsSubitem = isSubitem(workItem);
-  const actions = getBacklogItemActions(workItem, {
-    isRunning: runningWorkItemId === workItem._id,
-    isSubitem: itemIsSubitem,
-    isSnoozed: isBacklogItemSnoozed(workItem, Date.now()),
-    subitemCount: itemIsSubitem
-      ? 0
-      : getDirectChildWorkItems(workItem, workItems).length,
-    settleOpensDialog: settleOpensDialog?.(workItem),
-    otherSourceStateCount: getOtherSourceStates(workItem).length,
-    handoffTools,
-    chooseHandoffTools,
-    handoffStarting: isHandoffStarting?.(workItem._id),
-  });
+  const actions = getBacklogItemActions(
+    workItem,
+    getBacklogItemActionOptions(
+      workItem,
+      {
+        workItems: input.workItems,
+        timers: input.timer ? [input.timer] : [],
+        now: Date.now(),
+        plugins: input.plugins,
+      },
+      {
+        settleOpensDialog: input.settleOpensDialog?.(workItem),
+        otherSourceStateCount: getOtherSourceStates(workItem).length,
+        handoffTools: input.handoffTools,
+        chooseHandoffTools: input.chooseHandoffTools,
+        handoffStarting: input.isHandoffStarting?.(workItem._id),
+      },
+    ),
+  );
 
   return {
     id: prefix,
@@ -551,17 +553,7 @@ function focusedSection(input: PaletteInput): PaletteSection | null {
         (item) => item._id === focused.workItemId,
       );
       if (!workItem) return null;
-      const section = backlogItemSection(
-        prefix,
-        workItem,
-        input.workItems,
-        input.timer?.workItemId,
-        input.settleOpensDialog,
-        platform,
-        input.handoffTools,
-        input.isHandoffStarting,
-        input.chooseHandoffTools,
-      );
+      const section = backlogItemSection(prefix, workItem, input, platform);
       // Subitems follow their parent; only top-level items are sortable.
       return isSubitem(workItem)
         ? section

@@ -7,6 +7,7 @@ import {
 } from "@/components/property-list";
 import { TooltipButton } from "@/components/tooltip-button";
 import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
 import { showToast } from "@/components/ui/toast";
 import { Value } from "@/components/ui/value";
 import { getWorkItemKey } from "@/domain/backlog/backlog-item-summary";
@@ -28,13 +29,15 @@ import {
 } from "@/lib/backlog-item-cards";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { safeSourceUrl } from "@/lib/source-navigation";
+import { getSourceToolName } from "@/domain/backlog/source-tool-name";
+import { OpenInSourceLink } from "@/features/backlog/open-in-source-link";
 import { useNow } from "@/lib/use-now";
 
 /**
  * The source's facts on a synced item, as a section at the end of the
  * properties card (#653), on the item page and in the peek: the item's
  * number with Copy, its type, its source state, who the source assigns it
- * to, the connection and the last sync with the refresh control. The section
+ * to, its labels, the connection and the last sync with the refresh control. The section
  * is titled by the source project, else by the plugin, so core never names a
  * product, and the plugin's icon and the item's number open it in the
  * source. It starts open and this device remembers it closed.
@@ -53,6 +56,7 @@ export function BacklogItemSourceSection({ item }: { item: LocalWorkItem }) {
     <SourceSection
       item={item}
       pluginName={plugin?.displayName ?? item.sourceConnectionLabel ?? "Source"}
+      toolName={getSourceToolName(item, overview?.plugins)}
       pluginIconSvg={plugin?.iconSvg}
       now={now}
       open={sourceOpen}
@@ -65,14 +69,17 @@ export function BacklogItemSourceSection({ item }: { item: LocalWorkItem }) {
 export function SourceSection({
   item,
   pluginName,
+  toolName = pluginName,
   pluginIconSvg,
   now,
   open,
   onOpenChange,
 }: {
   item: LocalWorkItem;
-  /** The plugin's display name, as the plugins overview gives it. */
+  /** What titles the section without a source project: the plugin's display name, else the connection's label. */
   pluginName: string;
+  /** The tool the number's link names: `getSourceToolName`. */
+  toolName?: string;
   /** The plugin's icon, shown before the item's number. */
   pluginIconSvg?: string;
   now: number;
@@ -94,16 +101,15 @@ export function SourceSection({
       title={item.sourceProjectName ?? pluginName}
       action={
         number && sourceUrl ? (
-          <a
-            href={sourceUrl}
-            target="_blank"
-            rel="noreferrer"
-            aria-label={`Open ${number} in ${pluginName}`}
+          <OpenInSourceLink
+            url={sourceUrl}
+            toolName={toolName}
+            aria-label={`Open ${number} in ${toolName}`}
             className="inline-flex shrink-0 items-center gap-1 text-source-link hover:underline"
           >
             {icon}
             <Value className="text-source-link">{number}</Value>
-          </a>
+          </OpenInSourceLink>
         ) : number ? (
           <span className="inline-flex shrink-0 items-center gap-1">
             {icon}
@@ -153,6 +159,35 @@ export function SourceSection({
               <span className="truncate">{item.assignee.displayName}</span>
             ) : (
               <span className="text-muted-foreground">No one</span>
+            )}
+          </PropertyRow>
+        ) : null}
+        {/* Absent when the plugin doesn't send labels; empty when it has none. */}
+        {item.labels !== undefined ? (
+          <PropertyRow
+            label="Labels"
+            // On the first line of chips, as the list wraps.
+            className={item.labels.length ? "self-start" : undefined}
+          >
+            {item.labels.length ? (
+              <ul
+                aria-label="Labels"
+                className="flex min-w-0 flex-wrap gap-1 py-1"
+              >
+                {item.labels.map((label, index) => (
+                  // Two labels can share a name once trimmed.
+                  <li key={`${index}:${label.name}`} className="min-w-0">
+                    <Chip
+                      color={label.color ? `#${label.color}` : undefined}
+                      title={label.name}
+                    >
+                      {label.name}
+                    </Chip>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <span className="text-muted-foreground">None</span>
             )}
           </PropertyRow>
         ) : null}

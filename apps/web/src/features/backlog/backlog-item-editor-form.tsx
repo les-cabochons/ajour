@@ -1,4 +1,10 @@
 import {
+  OpenInSourceLink,
+  useSourceToolName,
+} from "@/features/backlog/open-in-source-link";
+import { safeSourceUrl } from "@/lib/source-navigation";
+import { readBacklogItemActionOptions } from "@/features/backlog/backlog-item-action-options";
+import {
   useEffect,
   useId,
   useImperativeHandle,
@@ -40,15 +46,11 @@ import {
   SearchableSelect,
   type SearchableSelectOption,
 } from "@/components/ui/searchable-select";
-import {
-  getPriorityRefusal,
-  isBacklogItemSnoozed,
-} from "@/domain/backlog/backlog-item-lifecycle";
+import { getPriorityRefusal } from "@/domain/backlog/backlog-item-lifecycle";
 import {
   getBacklogItemActions,
   type BacklogItemActionId,
 } from "@/domain/actions/object-actions";
-import { getDirectChildWorkItems } from "@/domain/backlog/work-item-hierarchy";
 import {
   getLocalProjectDisplayName,
   hasWorkItemEstimateSyncIssue,
@@ -59,7 +61,6 @@ import { buildWorkflowStateOptions } from "@/features/backlog/workflow-states";
 import { isDoneWorkflowState } from "@/domain/backlog/workflow-states";
 import { NO_PRIORITY_NAME, PRIORITY_LEVELS } from "@/domain/backlog/priority";
 import { PriorityIcon } from "@/features/backlog/priority-icon";
-import { findWorkItemTimer } from "@/domain/time/running-entry";
 import {
   OptionSelect,
   type SelectOption,
@@ -465,10 +466,8 @@ export function BacklogItemEditorForm({
   const titleInputRef = useRef<HTMLInputElement>(null);
   const pendingCommitRef = useRef<Promise<boolean> | null>(null);
 
-  const subitems = useMemo(
-    () => (workItem ? getDirectChildWorkItems(workItem, workItems) : []),
-    [workItem, workItems],
-  );
+  const sourceToolName = useSourceToolName(workItem ?? { source: "manual" });
+  const sourceUrl = safeSourceUrl(workItem?.sourceUrl);
   const editor = evaluateBacklogTaskEditor(fields, target, {
     descriptionReadOnly: !descriptionEditable,
     base,
@@ -642,16 +641,15 @@ export function BacklogItemEditorForm({
         )
           ? result.draft.workflowStateId
           : undefined;
-        const { workItemId, undoToken, createdUndoToken } = withEventAttribution(
-          { surface: editorSurface },
-          () =>
+        const { workItemId, undoToken, createdUndoToken } =
+          withEventAttribution({ surface: editorSurface }, () =>
             localStore.saveNewWorkItem(
               closeIn
                 ? { ...result.draft, workflowStateId: undefined }
                 : result.draft,
               closeIn,
             ),
-        );
+          );
         const doneName = workflowStates.find(
           (state) => state._id === closeIn,
         )?.name;
@@ -883,15 +881,14 @@ export function BacklogItemEditorForm({
         ) : null}
         {workItem ? (
           <ObjectActionsButton
-            actions={getBacklogItemActions(workItem, {
-              isRunning: Boolean(findWorkItemTimer(state.timers, workItem._id)),
-              isSubitem: editor.isSubitem,
-              isSnoozed: isBacklogItemSnoozed(workItem, Date.now()),
-              subitemCount: subitems.length,
-              isEditing: true,
-              settleOpensDialog: settleOpensDialog(workItem),
-              otherSourceStateCount: getOtherSourceStates(workItem).length,
-            })}
+            actions={getBacklogItemActions(
+              workItem,
+              readBacklogItemActionOptions(workItem, state, Date.now(), {
+                isEditing: true,
+                settleOpensDialog: settleOpensDialog(workItem),
+                otherSourceStateCount: getOtherSourceStates(workItem).length,
+              }),
+            )}
             onAction={(actionId) =>
               withEventAttribution({ surface: editorSurface }, () =>
                 handleAction(actionId),
@@ -923,14 +920,13 @@ export function BacklogItemEditorForm({
               <span className="backlog-task-meta truncate">
                 {sourceMetaLabel}
               </span>
-              {workItem?.sourceUrl ? (
+              {sourceUrl ? (
                 <TooltipButton
-                  label="Open in source"
+                  label={`Open in ${sourceToolName}`}
                   render={
-                    <a
-                      href={workItem.sourceUrl}
-                      target="_blank"
-                      rel="noreferrer"
+                    <OpenInSourceLink
+                      url={sourceUrl}
+                      toolName={sourceToolName}
                       className="backlog-task-meta backlog-task-meta-link inline-flex shrink-0 items-center"
                     />
                   }

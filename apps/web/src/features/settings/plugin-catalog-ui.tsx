@@ -26,6 +26,8 @@ const featureDescriptions: Record<string, string> = {
   "calendar-events":
     "Suggest your calendar's meetings as time entries. Read-only.",
   "work-item-sync": "Bring remote items into Ajour's local backlog.",
+  "process-profiles":
+    "Process profiles that read specs, backlog items and who has each one.",
   "agent-handoff":
     "Hand off backlog items to coding tools and follow their threads.",
 };

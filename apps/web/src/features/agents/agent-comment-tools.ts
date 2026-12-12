@@ -5,7 +5,7 @@ import {
   type BridgeToolResult,
   type DataToolOutput,
 } from "@ajour/shared/agent-tools";
-import { showErrorToast, showUndoToast } from "@/components/ui/toast";
+import { showErrorToast } from "@/components/ui/toast";
 import { findWorkItemOrRefuse } from "@/domain/agents/agent-read-model";
 import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
 import { chatAgentName } from "@/domain/agents/chat-client";
@@ -20,10 +20,13 @@ import type { AjourCatalog } from "@ajour/wide-events/catalog.ts";
 import type { Unit } from "@ajour/wide-events";
 import {
   agentCommentIds,
-  queueAgentComment,
   takeAgentComment,
   type PendingAgentComment,
 } from "@/lib/agent-comments";
+import {
+  postCommentAtOnce,
+  trackerNameOf,
+} from "@/features/agents/agent-tracker-writes";
 
 import {
   agentAccessAllows,
@@ -40,7 +43,8 @@ import { reentry, wideEvents } from "@/lib/wide-events";
  * Comment tools for agents (map #234). The user allows them per connection:
  * None, the default, Read, or Read and write. Each call checks it against the
  * connection as the local API has it now, so a change in Settings counts at
- * once. A posted comment waits for its Undo toast, like a deleted one.
+ * once. A posted comment goes to the tracker at once (ADR 0034). Comments an
+ * older Ajour queued behind their Undo toast still go at the next launch.
  */
 
 const errorMessage = (error: unknown) =>
@@ -141,8 +145,10 @@ export async function listCommentsForAgent(
 }
 
 /**
- * Queues an agent's comment behind an Undo toast named after the agent. It
- * goes to the source when the toast closes; Undo drops it.
+ * Posts an agent's comment on the item's tracker at once, with no Undo
+ * (ADR 0034), and says where it went. A connection whose edits are held
+ * keeps it for Sync review; any other failure refuses, keeping nothing, so
+ * the agent can post again.
  */
 export async function postCommentForAgent(
   call: BridgeToolCall,
@@ -150,45 +156,36 @@ export async function postCommentForAgent(
 ): Promise<BridgeToolResult> {
   const input = writeToolInputSchemas.post_work_item_comment.parse(call.input);
   const item = findWorkItemOrRefuse(localStore.snapshot(), input.workItemId);
+  // The tool call's unit, which the post after the access check joins.
+  const enter = reentry();
   const source = await requireAgentCommentAccess(item, "readWrite");
   assertCommentFits(source, input.body);
 
-  // A chat's comment is named by its agent alone, as its other writes are.
-  const clientName = chatAgentName(call.client);
-  const id = crypto.randomUUID();
-  queueAgentComment({
-    id,
-    itemId: item._id,
-    pluginId: source.pluginId,
-    connectionId: source.connectionId,
-    sourceId: source.sourceId,
-    body: input.body,
-    clientName,
-    at: Date.now(),
-  });
-  const action = "Commented on a backlog item";
-  unit?.set({ agent_tool: { undo_offered: true } });
-  let undone = false;
-  showUndoToast({
-    title: `${clientName}: ${action}`,
-    onUndo: () => {
-      undone = true;
-      takeAgentComment(id);
-    },
-    onClose: () => {
-      if (!undone) void sendAgentComment(id);
-    },
-  });
+  unit?.set({ agent_tool: { undo_offered: false } });
+  let trackerWrite;
+  try {
+    trackerWrite = await enter(() =>
+      // A chat's comment is named by its agent alone, as its other writes are.
+      postCommentAtOnce(item, source, input.body, chatAgentName(call.client)),
+    );
+  } catch (error) {
+    throw new AgentToolRefusal(
+      `Ajour couldn't post the comment to ${trackerNameOf(item)}: ${errorMessage(error)}`,
+    );
+  }
   return {
     requestId: call.requestId,
     ok: true,
     output: {
       workItemId: item._id,
-      queued: true,
-      // Only the toast's Undo drops a queued comment.
+      trackerWrite,
       undoToken: null,
     } satisfies DataToolOutput<"post_work_item_comment">,
-    activity: { action, objectId: item._id, objectTitle: item.title },
+    activity: {
+      action: "Commented on a backlog item",
+      objectId: item._id,
+      objectTitle: item.title,
+    },
   };
 }
 

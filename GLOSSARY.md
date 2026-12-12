@@ -90,6 +90,30 @@ _Avoid_: Downgrade, simplification
 An item nested directly under a backlog item, at any depth. A subitem is a backlog item when it is in the user's backlog, and a source item otherwise.
 _Avoid_: Subtask, child item
 
+**Spec**:
+A backlog item that a process profile places at the top of a tree of planned work, such as an Azure DevOps Feature. It stays a backlog item, with its own source state, and also shows the progress of the backlog items under it. Its whole tree is in the user's backlog, including items that aren't theirs. A spec's own parent, such as an Epic, is context only.
+_Avoid_: Feature, epic, PRD (as Ajour's term)
+
+**Spec progress**:
+The state Ajour works out for a spec from the states of the backlog items under it: not started, in progress, in review or done. It sits beside the spec's own source state and never replaces it.
+_Avoid_: Rolled-up state, computed status
+
+**With**:
+Who a backlog item in a spec is waiting on now: you, an agent, someone else, or no one. A handoff that is working or waiting on the user decides it first, then the process profile's rules.
+_Avoid_: Who has it, owner, holder, assignee (the assignee can be the user while an agent works on the item)
+
+**Needs you**:
+A backlog item in a spec that is with the user, usually with the agent's reason for handing it over. It stops needing the user as soon as it is with someone else, and settling it hands it back. A handoff waiting on the user is also Needs you.
+_Avoid_: Your move, action required, assigned to me
+
+**Process profile**:
+How Ajour reads one way of working out of synced backlog items: which items are specs, backlog items and subitems, who each item is with, and what change puts an item with the user, an agent or no one. A backlog plugin supplies it, and the user turns it on for a connection, or copies and edits it.
+_Avoid_: Methodology, template, process (alone)
+
+**Agent account**:
+A person in a tracker that the user marks as an agent for one connection, such as a bot user agents sign in as. An item assigned to an agent account is with an agent.
+_Avoid_: Bot, service account, agent identity
+
 **Parent**:
 The item a backlog item is nested directly under: a backlog item or a source item. Ajour shows the direct parent only, never the chain above it.
 _Avoid_: Ancestor, container, epic (that is one item type)
@@ -97,6 +121,10 @@ _Avoid_: Ancestor, container, epic (that is one item type)
 **Source item**:
 An item in a source tool, as the last sync saw it, with its title, type, state, owner, parent and remaining estimate. A source item in the user's backlog opens as its backlog item. Any other source item opens in its source tool, and Ajour never changes it.
 _Avoid_: Context item, external item, linked item
+
+**Source tool**:
+The tool a synced backlog item comes from and is written back to, such as Azure DevOps, GitHub or Jira. Text for agents, such as MCP tool results, calls it the item's tracker: an agent's tracker write goes to it at once (ADR 0034).
+_Avoid_: Remote, backend
 
 **Workflow**:
 The ordered set of workflow states the user defines for their backlog.
@@ -169,7 +197,7 @@ One section of Deck's list: a name, filters, a sort and whether its pull request
 _Avoid_: Group, bucket, view, shelf
 
 **Label**:
-A name the code host puts on a pull request to sort it: a GitHub label, with its color, or an Azure DevOps tag. Deck lists, searches and filters pull requests by their labels. Ajour adds none of its own.
+A name the source puts on a pull request or a synced backlog item to sort it: a GitHub label, with its color, or an Azure DevOps tag. Deck lists, searches and filters pull requests by their labels. A backlog item shows its source's labels in its properties, from a plugin with `connector.labels`, and process profiles read them. Ajour adds none of its own.
 _Avoid_: Tag (except for Azure DevOps' own), category
 
 **Merging**:

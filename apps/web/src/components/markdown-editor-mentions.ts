@@ -16,7 +16,7 @@ import {
   type TooltipView,
   type ViewUpdate,
 } from "@codemirror/view";
-import { personInitials } from "@/domain/backlog/comments";
+import { createInitialsBadge } from "@/components/initials-badge";
 
 export type PeopleSearch = (query: string) => Promise<BacklogPerson[]>;
 
@@ -471,10 +471,7 @@ class PickerView implements TooltipView {
           option.setAttribute("role", "option");
           option.dataset.index = String(index);
           const name = person.displayName || person.id;
-          const avatar = document.createElement("span");
-          avatar.className = "cm-mention-avatar";
-          avatar.setAttribute("aria-hidden", "true");
-          avatar.textContent = personInitials(name);
+          const avatar = createInitialsBadge(name, "cm-mention-avatar");
           const text = document.createElement("span");
           text.className = "cm-mention-person";
           const nameLine = document.createElement("span");
@@ -568,18 +565,6 @@ const pickerTheme = EditorView.theme({
   },
   ".cm-mention-option:hover, .cm-mention-option[aria-selected=true]": {
     backgroundColor: "var(--hover-bg)",
-  },
-  ".cm-mention-avatar": {
-    display: "grid",
-    flex: "none",
-    width: "1.75rem",
-    height: "1.75rem",
-    placeItems: "center",
-    borderRadius: "50%",
-    backgroundColor: "var(--surface-highest)",
-    color: "var(--text-secondary)",
-    fontSize: "var(--text-2xs)",
-    fontWeight: "600",
   },
   ".cm-mention-person": {
     display: "flex",

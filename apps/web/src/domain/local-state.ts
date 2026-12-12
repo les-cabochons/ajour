@@ -2,6 +2,7 @@ import type {
   ActivityBlockRecord,
   ActivitySegmentRecord,
   AssignmentSource,
+  BacklogLabel,
   BacklogPerson,
   BucketEvidenceItem,
   CaptureSettings,
@@ -17,6 +18,7 @@ import type {
   TeamTaskFields,
   TimeSyncEntryValues,
 } from "@ajour/shared";
+import type { ProcessSettings } from "@/domain/backlog/process-profiles";
 import type { PriorityLevel } from "@/domain/backlog/priority";
 import type { LocalProjectIcon } from "@/domain/projects/project-icon";
 import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
@@ -944,6 +946,12 @@ export interface LocalWorkItem {
    */
   settledAssigneeId?: string | null;
   /**
+   * The item's labels in its source (GitHub labels, Azure DevOps tags), from
+   * a plugin with `connector.labels`: empty when it has none, absent when
+   * the plugin doesn't say. They always follow the source.
+   */
+  labels?: BacklogLabel[];
+  /**
    * A settle's change waiting to be written to the source tool. It is sent when
    * the Undo toast closes, or at the next launch. See ADR 0001.
    */
@@ -1199,6 +1207,12 @@ export interface LocalAppState {
   projectSources?: Record<string, LocalProjectSource>;
   /** What each time sync connection keeps, by connection ID. */
   timeSyncs?: Record<string, LocalTimeSync>;
+  /**
+   * The process profiles each backlog connection turns on, by connection
+   * ID (ADR 0035). Absent for a connection with none on, which is how
+   * every connection starts. See `domain/backlog/process-profiles.ts`.
+   */
+  processProfiles?: Record<string, ProcessSettings>;
   /**
    * Shared projects the last action changed while its Undo is open, so a team
    * sync in any window waits for them. The acting window clears it when the
