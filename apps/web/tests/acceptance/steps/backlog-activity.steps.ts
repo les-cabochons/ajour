@@ -74,6 +74,8 @@ Given(
             connectionId: "fixture",
             sourceId: "source-parent",
             changes: ["state"],
+            // Activity matches a change by the values the write set.
+            values: { state: { from: "Active", to: "Resolved" } },
             client: "Claude Code",
             at,
           },

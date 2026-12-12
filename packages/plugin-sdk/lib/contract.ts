@@ -868,6 +868,7 @@ export type SettleWriteRequest = {
 
 export type SettleWriteResult = {
   state?: string | undefined;
+  revision?: string | undefined;
   stateCategory?: string | undefined;
   stateDone?: boolean | undefined;
   priority?: "urgent" | "high" | "medium" | "low" | undefined;
@@ -937,6 +938,7 @@ export type ItemActivityResult = {
       | { id: string; displayName: string; email?: string | undefined }
       | undefined;
     to?: string | undefined;
+    revision?: string | undefined;
   }[];
   viewer?:
     { id: string; displayName: string; email?: string | undefined } | undefined;

@@ -46,10 +46,27 @@ export function activitySourceOf(
  */
 export type McpMarkableKind = Exclude<BacklogActivityKind, "created">;
 
+/**
+ * A field's value as an MCP write set it: a state's name, an assignee's
+ * display name. Null is none, as an unassign leaves. `from` is the value
+ * before the write, undefined when Ajour didn't know it.
+ */
+export interface ActivityMcpWriteValue {
+  to: string | null;
+  from?: string | null;
+}
+
 /** A write in Ajour's record of its MCP writes (`lib/mcp-writes.ts`). */
 export interface ActivityMcpWrite {
   /** The fields it changed, such as "state" or "assignee", among others. */
   changes: readonly string[];
+  /**
+   * What it set the fields Activity shows to. A field without one marks
+   * nothing, as in a write recorded before Ajour kept them.
+   */
+  values?: Partial<Record<McpMarkableKind, ActivityMcpWriteValue>>;
+  /** The tracker's id for the change, when its write answer gave one. */
+  revision?: string;
   /** When the tracker took it, in Unix milliseconds. */
   at: number;
   /** The agent client's name, such as "Claude Code". */
@@ -64,65 +81,98 @@ export interface ItemActivityRow {
 
 /**
  * How far apart the tracker's time for a change and Ajour's time for its
- * write may be: Ajour records the write once the tracker answered, by its
- * own clock.
+ * write may be, when no revision names the change: Ajour records the write
+ * once the tracker answered, by its own clock.
  */
 export const MCP_WRITE_MATCH_MS = 2 * 60_000;
 
+/** Whether the change's values are the ones the write set. */
+function hasWriteValues(
+  change: BacklogActivityChange,
+  value: ActivityMcpWriteValue,
+) {
+  if ((change.to ?? null) !== value.to) return false;
+  // A change that names no previous value can't disagree with one: GitHub
+  // records a reassignment as an Assigned event with no previous assignee.
+  return (
+    value.from === undefined ||
+    change.from === undefined ||
+    change.from === value.from
+  );
+}
+
 /**
- * The plugin's changes, in its order, each marked when an MCP write of the
- * same field made it. A write marks one change per field, the nearest in
- * time, with the changes of that field the tracker recorded at the same
- * moment by the same person, and only changes the user made when the
- * tracker says who made it and who the user is.
+ * The plugin's changes, in its order, each marked when an MCP write made it.
+ * Marking is conservative: a wrong mark is worse than a missing one. A write
+ * matches a change of a field it set, to the value it set, by the tracker's
+ * revision when the write's answer gave one and the changes carry them, else
+ * by the user's changes near the write in time. A change is marked only when
+ * it is the one change a write's field could have made, and that write's
+ * field is the only one that could have made it. Changes the tracker
+ * recorded for the same write at the same moment are marked with it, such as
+ * GitHub's Unassigned beside its Assigned.
  */
 export function readItemActivity(
   result: BacklogItemActivityResult,
   writes: readonly ActivityMcpWrite[],
 ): ItemActivityRow[] {
   const { viewer, changes } = result;
-  const candidates: {
-    change: number;
-    write: number;
-    kind: McpMarkableKind;
-    distance: number;
-  }[] = [];
-  changes.forEach((change, changeIndex) => {
-    const kind = change.kind;
-    if (kind === "created") return;
-    if (viewer && change.actor && change.actor.id !== viewer.id) return;
-    const changedAt = Date.parse(change.at);
-    if (Number.isNaN(changedAt)) return;
-    writes.forEach((write, writeIndex) => {
-      const distance = Math.abs(changedAt - write.at);
-      if (write.changes.includes(kind) && distance <= MCP_WRITE_MATCH_MS) {
-        candidates.push({
-          change: changeIndex,
-          write: writeIndex,
-          kind,
-          distance,
-        });
+  const byRevision = changes.some((change) => change.revision !== undefined);
+  const isTheUsers = (change: BacklogActivityChange) =>
+    !viewer || !change.actor || change.actor.id === viewer.id;
+  /** For each write's field, the changes it could have made. */
+  const candidates = new Map<string, number[]>();
+  /** For each change, the writes' fields that could have made it. */
+  const claims = new Map<number, string[]>();
+  writes.forEach((write, writeIndex) => {
+    for (const kind of ["state", "assignee"] as const) {
+      const value = write.values?.[kind];
+      if (!value || !write.changes.includes(kind)) continue;
+      const field = `${writeIndex}:${kind}`;
+      const matching: number[] = [];
+      changes.forEach((change, changeIndex) => {
+        if (change.kind !== kind || !isTheUsers(change)) return;
+        if (!hasWriteValues(change, value)) return;
+        if (byRevision && write.revision !== undefined) {
+          if (change.revision !== write.revision) return;
+        } else {
+          const changedAt = Date.parse(change.at);
+          if (Number.isNaN(changedAt)) return;
+          if (Math.abs(changedAt - write.at) > MCP_WRITE_MATCH_MS) return;
+        }
+        matching.push(changeIndex);
+      });
+      candidates.set(field, matching);
+      for (const changeIndex of matching) {
+        claims.set(changeIndex, [...(claims.get(changeIndex) ?? []), field]);
       }
-    });
+    }
   });
-  candidates.sort((left, right) => left.distance - right.distance);
   const marked = new Map<number, string>();
-  const used = new Set<string>();
-  for (const candidate of candidates) {
-    const writeField = `${candidate.write}:${candidate.kind}`;
-    if (marked.has(candidate.change) || used.has(writeField)) continue;
-    used.add(writeField);
-    // A tracker can record one write as several events at the same moment,
-    // such as GitHub's Unassigned and Assigned for one reassignment.
-    const nearest = changes[candidate.change]!;
-    changes.forEach((change, index) => {
+  for (const [field, matching] of candidates) {
+    if (matching.length !== 1) continue;
+    const changeIndex = matching[0]!;
+    if (claims.get(changeIndex)?.length !== 1) continue;
+    const write = writes[Number(field.split(":")[0])]!;
+    marked.set(changeIndex, write.client);
+    // GitHub records a reassignment as Unassigned and Assigned at once: the
+    // Unassigned names the person the write took off.
+    const change = changes[changeIndex]!;
+    const from = write.values?.assignee?.from;
+    if (change.kind !== "assignee" || change.to === undefined || !from) {
+      continue;
+    }
+    changes.forEach((other, otherIndex) => {
       if (
-        !marked.has(index) &&
-        change.kind === nearest.kind &&
-        change.at === nearest.at &&
-        change.actor?.id === nearest.actor?.id
+        otherIndex !== changeIndex &&
+        !claims.has(otherIndex) &&
+        other.kind === "assignee" &&
+        other.at === change.at &&
+        other.actor?.id === change.actor?.id &&
+        other.to === undefined &&
+        other.from === from
       ) {
-        marked.set(index, writes[candidate.write]!.client);
+        marked.set(otherIndex, write.client);
       }
     });
   }

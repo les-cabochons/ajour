@@ -41,6 +41,12 @@ export const backlogActivityChangeSchema = z.object({
    */
   from: z.string().max(400).optional(),
   to: z.string().max(400).optional(),
+  /**
+   * The tracker's id for the write that made it, when it has one, such as an
+   * Azure DevOps revision. A settle write's result names the same id, so
+   * Ajour can tell its MCP server's writes for certain.
+   */
+  revision: z.string().min(1).max(100).optional(),
 });
 export type BacklogActivityChange = z.infer<typeof backlogActivityChangeSchema>;
 

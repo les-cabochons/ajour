@@ -1633,6 +1633,12 @@ export const backlogSettleWriteResultSchema = z.object({
   stateCategory: z.string().trim().max(120).optional(),
   stateDone: z.boolean().optional(),
   priority: backlogPriorityLevelSchema.optional(),
+  /**
+   * The tracker's id for the change the write made, when it gives one, such
+   * as the item's Azure DevOps revision after it. Activity names the change
+   * by the same `revision`.
+   */
+  revision: z.string().trim().min(1).max(100).optional(),
 });
 export type BacklogSettleWriteResult = z.infer<
   typeof backlogSettleWriteResultSchema

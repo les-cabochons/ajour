@@ -98,6 +98,7 @@ describe("the peek's Activity", () => {
       connectionId: "ado-1",
       sourceId: "4123",
       changes: ["state"],
+      values: { state: { from: "Active", to: "Resolved" } },
       client: "Claude Code",
       at: Date.parse("2026-12-12T10:00:00Z"),
     });

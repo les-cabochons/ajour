@@ -2048,6 +2048,8 @@ describe("an agent's tracker writes (ADR 0034)", () => {
     const { call, localStore } = await setup();
     const workItemId = importSyncedItem(localStore);
     const done = mapClosedToDone(localStore);
+    // Azure DevOps answers with the item's revision after the write.
+    writeBacklogSettle.mockResolvedValue({ state: "Closed", revision: "7" });
 
     const result = await call("move_work_item", {
       item: workItemId,
@@ -2083,6 +2085,9 @@ describe("an agent's tracker writes (ADR 0034)", () => {
         connectionId: "ado-1",
         sourceId: "101",
         changes: ["state"],
+        // Activity matches the change by these, never by time alone.
+        values: { state: { from: "Active", to: "Closed" } },
+        revision: "7",
         client: "Claude Code",
       }),
     ]);
