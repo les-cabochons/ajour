@@ -905,9 +905,18 @@ Then(
   },
 );
 
+/**
+ * The `commentsSince` the parent's syncs asked for, kept here rather than
+ * in the page: the Backlog page's own refresh can go out while the next
+ * step navigates, and a page call then would fail the route.
+ */
+const commentsSinceAsked = new WeakMap<Page, string[]>();
+
 Given(
   "the Backlog parent is settled and its next sync reports a comment from Ana",
   async ({ page }) => {
+    const asked: string[] = [];
+    commentsSinceAsked.set(page, asked);
     await page.route(`${apiUrl}/api/plugins`, (route) =>
       route.fulfill({ json: autoSyncOverview, headers: cors }),
     );
@@ -920,9 +929,7 @@ Given(
         const parent = request.workItems.find(
           (workItem) => workItem.localWorkItemId === "parent",
         );
-        await page.evaluate((since) => {
-          sessionStorage.setItem("comments-since", since ?? "none");
-        }, parent?.commentsSince);
+        asked.push(parent?.commentsSince ?? "none");
         await route.fulfill({ json: syncWithAnaComment, headers: cors });
       },
     );
@@ -941,8 +948,8 @@ Then(
   "the sync asked for the comments since the parent was settled",
   async ({ page }) => {
     await expect
-      .poll(() => page.evaluate(() => sessionStorage.getItem("comments-since")))
-      .toBe(new Date(parentSettledAt).toISOString());
+      .poll(() => commentsSinceAsked.get(page) ?? [])
+      .toContain(new Date(parentSettledAt).toISOString());
   },
 );
 
