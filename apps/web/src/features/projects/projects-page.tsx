@@ -126,10 +126,8 @@ import {
   type ProjectTaskValues,
 } from "@/features/projects/project-task-editor";
 import { ProjectTaskEditorForm } from "@/features/projects/project-task-editor-form";
-import {
-  describeTaskTimeSyncOverrides,
-  useActiveTimeSyncConnections,
-} from "@/features/projects/time-sync-target-row";
+import { describeTaskTimeSyncOverrides } from "@/features/projects/time-sync-target-row";
+import { useActiveTimeSyncConnections } from "@/lib/use-active-time-sync-connections";
 import { useTaskPropertyPlugins } from "@/features/projects/commits-as";
 import { TaskMappingHints } from "@/features/projects/task-property-fields";
 import type { TaskPropertyPlugin } from "@/domain/projects/plugin-properties";

@@ -1,5 +1,4 @@
-import { useEffect, useState } from "react";
-import type { PluginsOverview } from "@ajour/shared";
+import { useMemo } from "react";
 import { PropertyRow } from "@/components/property-list";
 import { FieldLegend, FieldSet, FieldWarning } from "@/components/ui/field";
 import {
@@ -24,12 +23,8 @@ import {
   type ResolvedTimeSyncTarget,
 } from "@/domain/projects/time-sync";
 import { offerUndo } from "@/features/feedback/undo-toast";
-import { getPluginsOverview, subscribePluginsOverview } from "@/lib/app-api";
 import { localStore } from "@/lib/local-store";
-import {
-  activeTimeSyncConnections,
-  type ActiveTimeSyncConnection,
-} from "@/lib/time-sync";
+import type { ActiveTimeSyncConnection } from "@/lib/time-sync";
 
 /*
  * Time sync targets on the project page's Properties card (#1099): where a
@@ -205,10 +200,9 @@ function TimeSyncTargetRow({
   readOnly: boolean;
 }) {
   const target = getTimeSyncTarget(project, connection);
-  const { choices, options, targetLabel, warning } = readTargetPicker(
-    projects,
-    connection,
-    target,
+  const { choices, options, targetLabel, warning } = useMemo(
+    () => readTargetPicker(projects, connection, target),
+    [projects, connection, target],
   );
   const currentLabel = targetLabel ?? DONT_SEND;
 
@@ -254,32 +248,6 @@ function TimeSyncTargetRow({
   );
 }
 
-/**
- * The active time sync connections, following the plugins overview, so a
- * connection turned on, off or removed elsewhere shows at once.
- */
-export function useActiveTimeSyncConnections() {
-  const [connections, setConnections] = useState<ActiveTimeSyncConnection[]>(
-    [],
-  );
-  useEffect(() => {
-    let active = true;
-    const follow = (overview: PluginsOverview) => {
-      if (active) setConnections(activeTimeSyncConnections(overview));
-    };
-    void getPluginsOverview()
-      .then(follow)
-      // The overview call's own event records the failure.
-      .catch(() => undefined);
-    const unsubscribe = subscribePluginsOverview(follow);
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, []);
-  return connections;
-}
-
 /** The task picker's value for Don't send. Encoded targets start with "[". */
 const DONT_SEND_VALUE = "dontSend";
 
@@ -316,59 +284,98 @@ export function TaskTimeSyncTargetFields({
   overrides: LocalTaskTimeSyncOverrides | undefined;
   onChange: (overrides: LocalTaskTimeSyncOverrides | undefined) => void;
 }) {
-  return connectionsNotManaging(project, connections).map((connection) => {
-    const label = rowLabel(connection, connections);
-    const override = getTaskTimeSyncOverride(
-      { timeSyncTargets: overrides },
-      connection,
-    );
-    const target = override === "dontSend" ? undefined : override;
-    const { options, warning } = readTargetPicker(projects, connection, target);
-    const sameAsProject = sameAsProjectLabel(project, projects, connection);
-    const value =
-      override === "dontSend"
-        ? DONT_SEND_VALUE
-        : override
-          ? encodeTarget(override)
-          : "";
-    return (
-      // A plain border on the fieldset would draw through its legend, as
-      // the plugin sections' above.
-      <div
-        key={`${connection.pluginId}\u0000${connection.connectionId}`}
-        className="border-t border-border pt-4"
-      >
-        <FieldSet className="gap-2">
-          <FieldLegend
-            variant="label"
-            className="mb-0 text-xs text-muted-foreground"
-          >
-            {label}
-          </FieldLegend>
-          <SearchableSelect
-            value={value}
-            options={[{ value: DONT_SEND_VALUE, label: DONT_SEND }, ...options]}
-            placeholder={sameAsProject}
-            clearLabel={sameAsProject}
-            emptyMessage="No tasks to send to"
-            ariaLabel={label}
-            popoverMinWidth={TARGET_LIST_WIDTH}
-            onChange={(next) => {
-              if (next === value) return;
-              onChange(
-                withTaskTimeSyncOverride(
-                  overrides,
-                  connection,
-                  next === DONT_SEND_VALUE ? "dontSend" : decodeTarget(next),
-                ),
-              );
-            }}
-          />
-          <FieldWarning>{warning}</FieldWarning>
-        </FieldSet>
-      </div>
-    );
-  });
+  return connectionsNotManaging(project, connections).map((connection) => (
+    <TaskTimeSyncTargetField
+      key={`${connection.pluginId}\u0000${connection.connectionId}`}
+      label={rowLabel(connection, connections)}
+      project={project}
+      projects={projects}
+      connection={connection}
+      overrides={overrides}
+      onChange={onChange}
+    />
+  ));
+}
+
+/**
+ * One connection's field set in the task editor. Its choices are read again
+ * only when the projects, the connection or the pick change, not on every
+ * keystroke in the editor.
+ */
+function TaskTimeSyncTargetField({
+  label,
+  project,
+  projects,
+  connection,
+  overrides,
+  onChange,
+}: {
+  label: string;
+  project: LocalProject;
+  projects: readonly LocalProject[];
+  connection: ActiveTimeSyncConnection;
+  overrides: LocalTaskTimeSyncOverrides | undefined;
+  onChange: (overrides: LocalTaskTimeSyncOverrides | undefined) => void;
+}) {
+  const override = getTaskTimeSyncOverride(
+    { timeSyncTargets: overrides },
+    connection,
+  );
+  const target = override === "dontSend" ? undefined : override;
+  const { options, warning } = useMemo(() => {
+    const picker = readTargetPicker(projects, connection, target);
+    return {
+      options: [
+        { value: DONT_SEND_VALUE, label: DONT_SEND },
+        ...picker.options,
+      ],
+      warning: picker.warning,
+    };
+  }, [projects, connection, target]);
+  const sameAsProject = useMemo(
+    () => sameAsProjectLabel(project, projects, connection),
+    [project, projects, connection],
+  );
+  const value =
+    override === "dontSend"
+      ? DONT_SEND_VALUE
+      : override
+        ? encodeTarget(override)
+        : "";
+  return (
+    // A plain border on the fieldset would draw through its legend, as the
+    // plugin sections' above.
+    <div className="border-t border-border pt-4">
+      <FieldSet className="gap-2">
+        <FieldLegend
+          variant="label"
+          className="mb-0 text-xs text-muted-foreground"
+        >
+          {label}
+        </FieldLegend>
+        <SearchableSelect
+          value={value}
+          options={options}
+          placeholder={sameAsProject}
+          clearLabel={sameAsProject}
+          emptyMessage="No tasks to send to"
+          ariaLabel={label}
+          popoverMinWidth={TARGET_LIST_WIDTH}
+          onChange={(next) => {
+            if (next === value) return;
+            onChange(
+              withTaskTimeSyncOverride(
+                overrides,
+                connection,
+                next === DONT_SEND_VALUE ? "dontSend" : decodeTarget(next),
+              ),
+            );
+          }}
+        />
+        <FieldWarning>{warning}</FieldWarning>
+      </FieldSet>
+    </div>
+  );
 }
 
 /**

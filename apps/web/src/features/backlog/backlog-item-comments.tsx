@@ -56,7 +56,7 @@ import {
   listItemComments,
   setItemCommentReaction,
 } from "@/lib/app-api";
-import { usePluginsOverview } from "@/features/backlog/plugins-overview";
+import { usePluginsOverview } from "@/lib/use-plugins-overview";
 import {
   settleBacklogItem,
   settleOpensDialog,

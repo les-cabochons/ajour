@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import type { PluginsOverview, ProjectPropertyField } from "@ajour/shared";
+import type { ProjectPropertyField } from "@ajour/shared";
 import {
   RiArchiveLine as ArchiveIcon,
   RiDownloadLine as Download,
@@ -73,13 +73,14 @@ import { localStore } from "@/lib/local-store";
 import { useLocalState, useUserPreferences } from "@/lib/local-hooks";
 import { useTodayIsoDate } from "@/lib/use-now";
 import { listProjectPropertyPlugins } from "@/lib/plugin-project-properties";
-import { getPluginsOverview, subscribePluginsOverview } from "@/lib/app-api";
-import {
-  activeTimeSyncConnections,
-  type ActiveTimeSyncConnection,
-} from "@/lib/time-sync";
+import { subscribePluginsOverview } from "@/lib/app-api";
+import { useActiveTimeSyncConnections } from "@/lib/use-active-time-sync-connections";
 import { TimeSyncTargetRows } from "@/features/projects/time-sync-target-row";
-import { teamConnectionsOf, type TeamConnectionChoice } from "@/lib/team-sync";
+import {
+  listTeamConnections,
+  teamConnectionsOf,
+  type TeamConnectionChoice,
+} from "@/lib/team-sync";
 import { PROJECT_ICON_PRESETS, ProjectIcon } from "@/lib/project-icons";
 import { cn } from "@/lib/utils";
 import { PickerChevron } from "@/components/picker-chevron";
@@ -528,7 +529,7 @@ export function ProjectPropertiesCard({
     getTaskNameField(plugin),
   );
   const [teams, setTeams] = useState<TeamConnectionChoice[]>([]);
-  const [timeSyncs, setTimeSyncs] = useState<ActiveTimeSyncConnection[]>([]);
+  const timeSyncs = useActiveTimeSyncConnections();
   useEffect(() => {
     let active = true;
     // A failed overview shows no plugin sections and no team actions; the
@@ -537,17 +538,13 @@ export function ProjectPropertiesCard({
       .then((next) => active && setPlugins(next))
       // The overview call's own event records the failure.
       .catch(() => undefined);
-    const followOverview = (overview: PluginsOverview) => {
-      if (!active) return;
-      setTeams(teamConnectionsOf(overview));
-      setTimeSyncs(activeTimeSyncConnections(overview));
-    };
-    void getPluginsOverview()
-      .then(followOverview)
+    void listTeamConnections()
+      .then((next) => active && setTeams(next))
       .catch(() => undefined);
-    // A team or time sync connection removed, added or turned off elsewhere
-    // shows here.
-    const unsubscribe = subscribePluginsOverview(followOverview);
+    // A team connection removed, added or turned off elsewhere shows here.
+    const unsubscribe = subscribePluginsOverview((overview) => {
+      if (active) setTeams(teamConnectionsOf(overview));
+    });
     return () => {
       active = false;
       unsubscribe();
