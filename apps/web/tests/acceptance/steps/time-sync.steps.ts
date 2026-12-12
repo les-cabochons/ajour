@@ -250,6 +250,16 @@ Given(
                 held: [],
               },
             },
+            // The steps log time on the real today. With hours on Saturday
+            // and Sunday too, today is a working day whenever CI runs, so
+            // its time reaches the commit (#1096). The other days keep
+            // their default.
+            userPreferences: {
+              weeklyCapacityTargets: {
+                saturday: 8 * 60 * 60 * 1000,
+                sunday: 8 * 60 * 60 * 1000,
+              },
+            },
           }),
         );
       },
