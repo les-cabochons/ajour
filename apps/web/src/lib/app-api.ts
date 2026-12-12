@@ -168,6 +168,10 @@ import {
   type ClientEventName,
 } from "@ajour/wide-events/catalog.ts";
 import type { Trigger, Unit } from "@ajour/wide-events";
+import {
+  recordSyncedSourceItems,
+  removeConnectionSourceItems,
+} from "@/lib/source-items";
 import { localStore, startStoreCommandFor } from "@/lib/local-store";
 import { traceCarrier, wideEvents } from "@/lib/wide-events";
 import { describeConnectionDelete } from "@/lib/store-command-fields";
@@ -1989,6 +1993,7 @@ export async function deletePluginConnection(
       localStore.removeConnectionProjectSource(pluginId, connectionId);
       localStore.removeConnectionTimeSync(connectionId);
       localStore.setProcessSettings(connectionId, undefined);
+      removeConnectionSourceItems(pluginId, connectionId);
       describeConnectionDelete(
         before,
         localStore.snapshot(),
@@ -2306,11 +2311,15 @@ const BACKLOG_SYNC_TRIGGERS = {
 /**
  * Syncs a connection's backlog as one `backlog.sync` job: the local API
  * call, then the store commands that apply the answer, which fold into it.
+ * `byAgent` records a sync an agent's tool call asked for as the agent's.
  */
 export function syncBacklogConnection(
   pluginId: string,
   connectionId: string,
-  input?: Partial<Pick<BacklogSyncRequest, "trigger" | "refresh" | "sourceId">>,
+  input?: Partial<
+    Pick<BacklogSyncRequest, "trigger" | "refresh" | "sourceId" | "externalId">
+  >,
+  options?: { byAgent?: boolean },
 ): Promise<SyncBacklogConnectionResult> {
   const trigger = input?.trigger ?? "manual";
   // An upload of one item's changes shows as that item's running sync, so
@@ -2327,7 +2336,11 @@ export function syncBacklogConnection(
   return wideEvents
     .run(
       "backlog.sync",
-      { kind: "job", trigger: BACKLOG_SYNC_TRIGGERS[trigger], detached: true },
+      {
+        kind: "job",
+        trigger: options?.byAgent ? "agent" : BACKLOG_SYNC_TRIGGERS[trigger],
+        detached: true,
+      },
       (job) => runBacklogSync(job, pluginId, connectionId, trigger, input),
     )
     .then(
@@ -2364,8 +2377,9 @@ async function runBacklogSync(
   pluginId: string,
   connectionId: string,
   trigger: BacklogSyncRequest["trigger"],
-  input?: Pick<BacklogSyncRequest, "refresh" | "sourceId">,
+  input?: Pick<BacklogSyncRequest, "refresh" | "sourceId" | "externalId">,
 ): Promise<SyncBacklogConnectionResult> {
+  const generation = connectionGeneration(pluginId, connectionId);
   const syncedWorkItems = localStore
     .snapshot()
     .workItems.filter(
@@ -2499,6 +2513,12 @@ async function runBacklogSync(
       result.workItemUpdates,
       payload.workItems,
     );
+    // Not for a connection removed while the sync ran.
+    if (connectionGeneration(pluginId, connectionId) === generation)
+      recordSyncedSourceItems(
+        { source: pluginId, connectionId, scoped: Boolean(payload.sourceId) },
+        result.sourceItems,
+      );
     // The estimate changes the connection didn't upload stay, held for
     // review: editing work items is off, or the user hasn't approved them.
     // After the answer, so a field it uploaded no longer differs and loses a

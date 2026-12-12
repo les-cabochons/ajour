@@ -786,6 +786,20 @@ export type BacklogSyncResult = {
   }[];
   viewer?:
     { id: string; displayName: string; email?: string | undefined } | undefined;
+  contextItems?:
+    | {
+        title: string;
+        sourceId: string;
+        externalId: string;
+        workItemType: string;
+        state?: string | undefined;
+        sourceUrl?: string | undefined;
+        remainingEstimateHours?: number | undefined;
+        stateDone?: boolean | undefined;
+        assignedTo?: string | undefined;
+        parentSourceId?: string | undefined;
+      }[]
+    | undefined;
   workItemUpdates?:
     | {
         fields: {
