@@ -21,7 +21,7 @@ import {
 } from "@/domain/actions/object-actions";
 import {
   getDirectChildWorkItems,
-  isSubtaskWorkItem,
+  isSubitem,
 } from "@/domain/backlog/work-item-hierarchy";
 import { getDateLockReason } from "@/domain/time/locked-weeks";
 import { isTimesheetEntryCommitted } from "@/domain/time/timesheet-commit";
@@ -410,12 +410,12 @@ function backlogItemSection(
   isHandoffStarting?: PaletteInput["isHandoffStarting"],
   chooseHandoffTools?: boolean,
 ): PaletteSection {
-  const isSubitem = isSubtaskWorkItem(workItem);
+  const itemIsSubitem = isSubitem(workItem);
   const actions = getBacklogItemActions(workItem, {
     isRunning: runningWorkItemId === workItem._id,
-    isSubitem,
+    isSubitem: itemIsSubitem,
     isSnoozed: isBacklogItemSnoozed(workItem, Date.now()),
-    subitemCount: isSubitem
+    subitemCount: itemIsSubitem
       ? 0
       : getDirectChildWorkItems(workItem, workItems).length,
     settleOpensDialog: settleOpensDialog?.(workItem),
@@ -563,7 +563,7 @@ function focusedSection(input: PaletteInput): PaletteSection | null {
         input.chooseHandoffTools,
       );
       // Subitems follow their parent; only top-level items are sortable.
-      return isSubtaskWorkItem(workItem)
+      return isSubitem(workItem)
         ? section
         : withReorderItems(section, focused, platform);
     }
