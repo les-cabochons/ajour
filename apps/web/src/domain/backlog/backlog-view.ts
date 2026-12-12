@@ -537,7 +537,10 @@ export type BacklogGroup =
       /** The profile's name for the spec, such as "Map". */
       showAs?: string;
       items: LocalWorkItem[];
-      /** Each row's depth below the spec's items: 0 for an item, 1 and more for subitems. */
+      /**
+       * Each row's indent under the spec: 0 for an item, one more for each
+       * shown row it sits below. A hidden parent adds none.
+       */
       depths: ReadonlyMap<string, number>;
     }
   | { kind: "all"; key: string; label: string; items: LocalWorkItem[] };
@@ -666,8 +669,12 @@ function groupBySpec(
         rows.push(node.workItem);
         depths.set(node.workItem._id, depth);
       }
+      // Only shown rows indent their subitems: below a hidden parent, a
+      // subitem sits at the parent's depth, so it never reads as the
+      // subitem of the row shown above it.
+      const below = node.shown ? depth + 1 : depth;
       for (let index = node.children.length - 1; index >= 0; index -= 1) {
-        walk.push({ node: node.children[index]!, depth: depth + 1 });
+        walk.push({ node: node.children[index]!, depth: below });
       }
     }
     return {
