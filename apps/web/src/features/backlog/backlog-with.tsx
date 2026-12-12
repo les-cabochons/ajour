@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { RiChatSmile2Line } from "@remixicon/react";
 import type { ProcessWithReading } from "@/domain/backlog/process-profiles";
 import { cn } from "@/lib/utils";
@@ -40,34 +41,50 @@ export function withSentence(reading: ProcessWithReading): string {
   }
 }
 
-/**
- * A list row's With cell. An item outside every spec has no With, so its
- * cell stays empty and the column keeps its place.
- */
-export function WithCell({
-  reading,
-}: {
-  reading: ProcessWithReading | undefined;
-}) {
+/** Whether two readings word the same: a new reading after a write often does. */
+function wordsTheSame(
+  left: ProcessWithReading | undefined,
+  right: ProcessWithReading | undefined,
+) {
   return (
-    <span
-      className={cn(
-        "backlog-item-with",
-        reading?.with === "you" && "is-you",
-        reading?.with === "nobody" && "is-nobody",
-      )}
-      // A plain title: rows mount no tooltip until hovered (code standards).
-      title={reading ? withSentence(reading) : undefined}
-    >
-      {reading ? (
-        <>
-          <span className="sr-only">{withSentence(reading)}</span>
-          <span aria-hidden>{withLabel(reading)}</span>
-        </>
-      ) : null}
-    </span>
+    left === right ||
+    (left !== undefined &&
+      right !== undefined &&
+      left.with === right.with &&
+      left.by === right.by &&
+      left.person?.displayName === right.person?.displayName)
   );
 }
+
+/**
+ * A list row's With cell. An item outside every spec has no With, so its
+ * cell stays empty and the column keeps its place. Memoized on what it
+ * says: every row renders again on a store write, and the cell rarely
+ * changes with it (`just ui-perf`).
+ */
+export const WithCell = memo(
+  function WithCell({ reading }: { reading: ProcessWithReading | undefined }) {
+    return (
+      <span
+        className={cn(
+          "backlog-item-with",
+          reading?.with === "you" && "is-you",
+          reading?.with === "nobody" && "is-nobody",
+        )}
+        // A plain title: rows mount no tooltip until hovered (code standards).
+        title={reading ? withSentence(reading) : undefined}
+      >
+        {reading ? (
+          <>
+            <span className="sr-only">{withSentence(reading)}</span>
+            <span aria-hidden>{withLabel(reading)}</span>
+          </>
+        ) : null}
+      </span>
+    );
+  },
+  (previous, next) => wordsTheSame(previous.reading, next.reading),
+);
 
 /** "1 needs you", "3 need you": the items under it with the user. */
 export function needYouText(count: number) {
@@ -75,7 +92,11 @@ export function needYouText(count: number) {
 }
 
 /** A parent's or a spec's count of items with the user; nothing at zero. */
-export function NeedYouCount({ count }: { count: number }) {
+export const NeedYouCount = memo(function NeedYouCount({
+  count,
+}: {
+  count: number;
+}) {
   if (count <= 0) return null;
   return (
     <span className="backlog-item-marker is-need-you">
@@ -83,4 +104,4 @@ export function NeedYouCount({ count }: { count: number }) {
       {needYouText(count)}
     </span>
   );
-}
+});
