@@ -565,11 +565,14 @@ function createReader(
   context: TimeSyncContext,
   now: number,
 ) {
-  const { valuesOf } = createValuesReader(
+  const { valuesOf, isManagedHere } = createValuesReader(
     state.projects,
     connection,
     record,
     context,
+  );
+  const projectsById = new Map(
+    state.projects.map((project) => [project._id, project] as const),
   );
 
   const savedById = new Map(
@@ -602,6 +605,16 @@ function createReader(
    * when a copy exists, or a create whose answer never came, and the entry
    * is gone or no longer takes part.
    */
+  /**
+   * Whether an entry's remote id can be this connection's: its project is
+   * managed here or by no connection. Another connection's project holds
+   * that connection's ids.
+   */
+  const remoteIdIsHere = (projectId: string | undefined) => {
+    const project = projectId ? projectsById.get(projectId) : undefined;
+    return !project?.source || isManagedHere(project);
+  };
+
   const changeFor = (syncKey: string): TimeSyncChange | undefined => {
     const entry = entries.get(syncKey);
     const copy = Object.hasOwn(record.copies, syncKey)
@@ -619,13 +632,11 @@ function createReader(
       // An entry taken from there, whose copy went with Time entries off,
       // still names its remote entry, so Ajour's values go to it. It takes
       // part, so its project is this connection's or has a target for it
-      // (#1099). The id is this
-      // connection's too, unless the entry moved here from a project
-      // another time sync manages. That id then names nothing here when
-      // ids are unique, such as UUIDs, and the plugin handles it as it
-      // handles any entry deleted there.
+      // (#1099). On a project another connection manages, the id is that
+      // connection's, and may name an unrelated entry here, so the entry
+      // goes as a create, found again by its client reference.
       const remote =
-        !copy && entry?.timeSyncRemoteId
+        !copy && entry?.timeSyncRemoteId && remoteIdIsHere(entry.projectId)
           ? { remoteId: entry.timeSyncRemoteId }
           : {};
       return copy && !copy.droppedThere && sameEntryValues(agreed!, values)
@@ -1610,15 +1621,18 @@ function takeListing(
   // entry on a project with a target for this connection, or with a task
   // that overrides it, went there as one of its projects' entries would
   // (#1099, #1100).
+  // A project another connection manages holds that connection's ids.
   const sendsHere = new Set(
     current.projects
       .filter(
         (project) =>
           values.isManagedHere(project) ||
-          getTimeSyncTarget(project, connection) !== undefined ||
-          project.tasks.some(
-            (task) => getTaskTimeSyncOverride(task, connection) !== undefined,
-          ),
+          (!project.source &&
+            (getTimeSyncTarget(project, connection) !== undefined ||
+              project.tasks.some(
+                (task) =>
+                  getTaskTimeSyncOverride(task, connection) !== undefined,
+              ))),
       )
       .map((project) => project._id),
   );

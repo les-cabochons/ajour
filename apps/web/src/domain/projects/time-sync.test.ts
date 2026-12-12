@@ -3937,6 +3937,29 @@ describe("a project's time sync target", () => {
     ]);
   });
 
+  it("never sends another connection's remote id as this one's, so an entry imported there goes as a create", () => {
+    const jira = targetedProject({
+      source: {
+        pluginId: "jira",
+        connectionId: "j1",
+        remoteId: "HOME",
+        syncedAt: 1,
+      },
+    });
+    const imported = targetedEntry("e1", { timeSyncRemoteId: "jira-77" });
+    const round = plan(stateWith([imported], [managedProject(), jira]));
+
+    expect(round.request.changes).toHaveLength(1);
+    expect(round.request.changes[0]).not.toHaveProperty("remoteId");
+
+    // On a local project with a target, the id can only be this
+    // connection's, so the entry still updates its remote entry.
+    const local = plan(
+      stateWith([imported], [managedProject(), targetedProject()]),
+    );
+    expect(local.request.changes[0]).toMatchObject({ remoteId: "jira-77" });
+  });
+
   it("sends nothing for Don't send, a Local only project or task, or a target task that is gone, Local only or Not known yet", () => {
     const acme = managedProject();
     acme.tasks.push(
