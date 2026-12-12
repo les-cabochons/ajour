@@ -364,7 +364,7 @@ describe("localStore workflow state sync", () => {
         ...closed,
         pendingSourceWrite: undefined,
         // The close landed, so a sync that read the item before keeps it.
-        sourceWriteLandedAt: expect.any(Number),
+        landedSourceWriteGeneration: expect.any(Number),
       });
       const child = localStore
         .snapshot()

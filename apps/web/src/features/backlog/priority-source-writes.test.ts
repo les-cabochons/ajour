@@ -449,3 +449,98 @@ describe("a synced item's priority change", () => {
     expect(toasts.undo).toEqual([]);
   });
 });
+
+describe("a synced item's title write", () => {
+  // Transforms Ajour's modules once, as the priority tests do.
+  beforeAll(async () => {
+    installWindow();
+    fakeApi();
+    await load({ restart: true }).catch(() => undefined);
+    vi.unstubAllGlobals();
+  }, 60_000);
+  beforeEach(() => {
+    storage.clear();
+    toasts.undo.length = 0;
+    toasts.errors.length = 0;
+    vi.resetModules();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse("2026-10-30T09:00:00Z"));
+    installWindow();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  /** An agent's rename, written at once (ADR 0034), as its tool does it. */
+  async function renamer() {
+    const loaded = await load();
+    const { sendSourceWritesNow } =
+      await import("@/features/backlog/backlog-source-writes");
+    const id = loaded.item()._id;
+    const item = () =>
+      loaded.localStore.snapshot().workItems.find((entry) => entry._id === id)!;
+    return {
+      ...loaded,
+      item,
+      rename: (title: string) => {
+        loaded.localStore.saveWorkItemEdits(
+          id,
+          { title },
+          { writesTitleToSource: true },
+        );
+        return sendSourceWritesNow([id]);
+      },
+    };
+  }
+
+  it("writes the source's title back when it is picked while the new title is on its way", async () => {
+    const api = fakeApi();
+    const { rename, item } = await renamer();
+    const release = holdWritesOnTheirWay(api);
+
+    const first = rename("Ship the access group today");
+    await vi.waitFor(() => expect(api.received).toBe(1));
+    const back = rename("Ship the access group");
+    release();
+    await Promise.all([first, back]);
+
+    await vi.waitFor(() =>
+      expect(api.sent).toEqual([
+        { sourceId: "42", title: "Ship the access group today" },
+        { sourceId: "42", title: "Ship the access group" },
+      ]),
+    );
+    expect(item()).toMatchObject({ title: "Ship the access group" });
+    expect(item().pendingSourceWrite).toBeUndefined();
+  });
+
+  it("leaves a settled item and the subitems settled with it settled when the rename fails", async () => {
+    const api = fakeApi();
+    const { localStore, rename, item } = await renamer();
+    const parentId = item()._id;
+    localStore.addSubtask(parentId, { title: "Write the runbook" });
+    localStore.settleWorkItem(parentId, undefined, { includeSubitems: true });
+    const child = () =>
+      localStore.snapshot().workItems.find((entry) => entry._id !== parentId)!;
+    expect(item().status).toBe("settled");
+    expect(child()).toMatchObject({
+      status: "settled",
+      settledWithParentId: parentId,
+    });
+
+    api.answer = "fail";
+    const [result] = [...(await rename("Ship the access group today"))];
+
+    expect(result?.[1].kind).toBe("failed");
+    expect(item()).toMatchObject({
+      title: "Ship the access group",
+      status: "settled",
+    });
+    expect(item().pendingSourceWrite).toBeUndefined();
+    expect(child()).toMatchObject({
+      status: "settled",
+      settledWithParentId: parentId,
+    });
+  });
+});

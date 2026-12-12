@@ -260,6 +260,59 @@ describe("a sync answer older than a write the source took", () => {
       localStore.snapshot().workItems.find((item) => item._id === itemId),
     ).toMatchObject({ title: "Agent title" });
   });
+
+  it("keeps it when the clock went back while the sync ran", async () => {
+    const { localStore } = await import("@/lib/local-store");
+    const { syncBacklogConnection } = await import("@/lib/app-api");
+    vi.setSystemTime(Date.parse("2026-10-18T10:00:00Z"));
+    localStore.importSyncedWorkItems([candidate]);
+    const itemId = localStore.snapshot().workItems[0]!._id;
+    const pending = deferred();
+    const fetch = vi.fn().mockReturnValueOnce(pending.promise);
+    vi.stubGlobal("fetch", fetch);
+
+    const sync = syncBacklogConnection("azure_devops", "c1");
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    // The computer's clock is set back a minute before the rename lands.
+    vi.setSystemTime(Date.parse("2026-10-18T09:59:00Z"));
+    localStore.saveWorkItemEdits(
+      itemId,
+      { title: "Agent title" },
+      { writesToSource: true, writesTitleToSource: true },
+    );
+    localStore.completeSourceWrite(itemId);
+    pending.resolve(
+      Response.json(
+        answer(
+          { author: "Ana", at: "2026-10-18T09:00:00Z" },
+          { mode: "backlog", items: [candidate], commentFacts: [] },
+        ),
+      ),
+    );
+    await sync;
+
+    expect(
+      localStore.snapshot().workItems.find((item) => item._id === itemId),
+    ).toMatchObject({ title: "Agent title" });
+  });
+
+  it("remembers how many writes the source took across a reload", async () => {
+    const first = await import("@/lib/local-store");
+    vi.setSystemTime(Date.parse("2026-10-18T10:00:00Z"));
+    first.localStore.importSyncedWorkItems([candidate]);
+    const itemId = first.localStore.snapshot().workItems[0]!._id;
+    first.localStore.saveWorkItemEdits(
+      itemId,
+      { title: "Agent title" },
+      { writesToSource: true, writesTitleToSource: true },
+    );
+    first.localStore.completeSourceWrite(itemId);
+
+    // Ajour reloads; the count of writes the source took comes back with it.
+    vi.resetModules();
+    const { localStore } = await import("@/lib/local-store");
+    expect(localStore.snapshot().sourceWriteGeneration).toBe(1);
+  });
 });
 
 describe("description conflicts a sync or a review import finds", () => {

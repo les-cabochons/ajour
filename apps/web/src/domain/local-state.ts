@@ -957,11 +957,12 @@ export interface LocalWorkItem {
    */
   pendingSourceWrite?: LocalPendingSourceWrite;
   /**
-   * When the source last took a write of this item. A sync that started
-   * before then may have read the item before the write, so its answer
-   * keeps the values the write set, as a pending write's are kept.
+   * The `sourceWriteGeneration` the source's last write of this item
+   * brought. A sync that started at a lower one may have read the item
+   * before the write, so its answer keeps the values the write set, as a
+   * pending write's are kept.
    */
-  sourceWriteLandedAt?: number;
+  landedSourceWriteGeneration?: number;
   createdAt: number;
   archivedAt?: number;
 }
@@ -1184,6 +1185,12 @@ export interface LocalAppState {
    */
   commitPromptedWeeks: string[];
   workItems: LocalWorkItem[];
+  /**
+   * How many item writes the source has taken: one more each time one
+   * lands, never less, so a sync can tell the writes that landed after it
+   * started without trusting the computer's clock. Absent means none.
+   */
+  sourceWriteGeneration?: number;
   pullRequests?: LocalPullRequest[];
   /**
    * Deck's draft reviews, one per pull request with comments in it. Kept
@@ -1259,24 +1266,33 @@ export interface TimelineMutationResult {
   extensionBridgeStatus?: ExtensionBridgeStatus;
 }
 
-/** Pending source moves protect the item and any children reopened with it. */
+/**
+ * Whether the source took a write of the item after a sync started at the
+ * `sourceWriteGeneration` `sinceGeneration`, whose answer may then predate it.
+ */
+export function landedSince(
+  item: Pick<LocalWorkItem, "landedSourceWriteGeneration">,
+  sinceGeneration: number | undefined,
+) {
+  return (
+    sinceGeneration !== undefined &&
+    (item.landedSourceWriteGeneration ?? 0) > sinceGeneration
+  );
+}
+
 /**
  * The items whose source values a sync keeps: those with a write waiting,
- * the subitems it carries, and, for a sync that started at `syncStartedAt`,
- * those whose write the source took since, which its answer may predate.
+ * the subitems it carries, and, for a sync that started at the
+ * `sourceWriteGeneration` `sinceGeneration`, those whose write the source
+ * took since, which its answer may predate.
  */
 export function getPendingSourceWriteItemIds(
   state: Pick<LocalAppState, "workItems">,
-  syncStartedAt?: number,
+  sinceGeneration?: number,
 ) {
   const ids = new Set<string>();
   for (const item of state.workItems) {
-    if (
-      syncStartedAt !== undefined &&
-      (item.sourceWriteLandedAt ?? -Infinity) >= syncStartedAt
-    ) {
-      ids.add(item._id);
-    }
+    if (landedSince(item, sinceGeneration)) ids.add(item._id);
     if (!item.pendingSourceWrite) continue;
     ids.add(item._id);
     for (const child of item.pendingSourceWrite.previous.carriedChildren ??

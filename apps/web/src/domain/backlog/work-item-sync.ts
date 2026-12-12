@@ -16,7 +16,10 @@ import type {
   LocalWorkItemEstimateFieldState,
   LocalWorkItemEstimateSyncState,
 } from "@/domain/local-state";
-import { getPendingSourceWriteItemIds } from "@/domain/local-state";
+import {
+  getPendingSourceWriteItemIds,
+  landedSince,
+} from "@/domain/local-state";
 import {
   applyWorkflowStateLifecycle,
   archiveBacklogItem,
@@ -119,17 +122,6 @@ function createSyncedWorkItem(
   };
 }
 
-/**
- * Whether the source took a write of the item after a sync started at
- * `syncStartedAt`, whose answer may then predate it.
- */
-function landedSince(item: LocalWorkItem, syncStartedAt: number | undefined) {
-  return (
-    syncStartedAt !== undefined &&
-    (item.sourceWriteLandedAt ?? -Infinity) >= syncStartedAt
-  );
-}
-
 function mergeSyncedWorkItem(
   existingWorkItem: LocalWorkItem,
   importedWorkItem: BacklogImportCandidate,
@@ -137,7 +129,7 @@ function mergeSyncedWorkItem(
   factories: SyncedWorkItemFactories,
   changesEndSnoozeEarly: boolean,
   preserveSource: boolean,
-  syncStartedAt: number | undefined,
+  sinceGeneration: number | undefined,
 ): LocalWorkItem {
   const nextImportedState = createSyncedWorkItem(
     importedWorkItem,
@@ -311,7 +303,7 @@ function mergeSyncedWorkItem(
     // A title waiting to be written stays until the source has it, and one
     // the source took after this sync started stays too.
     ...(existingWorkItem.pendingSourceWrite?.title !== undefined ||
-    landedSince(existingWorkItem, syncStartedAt)
+    landedSince(existingWorkItem, sinceGeneration)
       ? { title: existingWorkItem.title }
       : {}),
     ...(reopened
@@ -488,10 +480,11 @@ export function importSyncedWorkItems(
     | {
         archiveMissingFromConnectionId?: string;
         /**
-         * When the sync asked the source. Its answer keeps the values of a
-         * write the source took since, as it keeps a pending write's.
+         * The `sourceWriteGeneration` when the sync asked the source. Its
+         * answer keeps the values of a write the source took since, as it
+         * keeps a pending write's.
          */
-        startedAt?: number;
+        sinceGeneration?: number;
       }
     | undefined,
   factories: SyncedWorkItemFactories,
@@ -517,7 +510,7 @@ export function importSyncedWorkItems(
   );
   const pendingMoveItemIds = getPendingSourceWriteItemIds(
     state,
-    options?.startedAt,
+    options?.sinceGeneration,
   );
   const importedKeysForConnection = new Set<string>();
   const importedItems: LocalWorkItem[] = [];
@@ -550,7 +543,7 @@ export function importSyncedWorkItems(
         factories,
         state.userPreferences.changesEndSnoozeEarly === true,
         pendingMoveItemIds.has(existingWorkItem._id),
-        options?.startedAt,
+        options?.sinceGeneration,
       );
       if (JSON.stringify(mergedWorkItem) === JSON.stringify(existingWorkItem)) {
         continue;
@@ -681,20 +674,21 @@ export function importSyncedWorkItems(
  * settled items alike, and the subitems a settle carried go with their parent.
  * Done items Ajour has not imported are ignored. Archived items return only
  * when their changed source state maps to an open workflow state. An item
- * whose write the source took after the sync started (`startedAt`) keeps
- * its state, as one with a write waiting does.
+ * whose write the source took after the sync started (`sinceGeneration`)
+ * keeps its state, as one with a write waiting does, and so does a parent
+ * whose archive would close such a subitem its settle carried.
  */
 export function archiveDoneSyncedWorkItems(
   state: LocalAppState,
   doneItems: BacklogDoneWorkItem[],
   factories: SyncedWorkItemFactories,
-  options: { startedAt?: number } = {},
+  options: { sinceGeneration?: number } = {},
 ): { state: LocalAppState; archivedCount: number } {
   let nextState = state;
   let archivedCount = 0;
   const pendingMoveItemIds = getPendingSourceWriteItemIds(
     state,
-    options.startedAt,
+    options.sinceGeneration,
   );
 
   for (const doneItem of doneItems) {
@@ -734,6 +728,14 @@ export function archiveDoneSyncedWorkItems(
       ),
     };
     if (pendingMoveItemIds.has(target._id)) continue;
+    // The archive closes the subitems the settle carried too: one whose
+    // write is newer than this answer keeps the parent open with it.
+    const carriesProtected = nextState.workItems.some(
+      (workItem) =>
+        workItem.settledWithParentId === target._id &&
+        workItem.status === "settled" &&
+        pendingMoveItemIds.has(workItem._id),
+    );
 
     const stateLabel = doneItem.state?.trim();
     const sourceStatusKey = stateLabel
@@ -808,6 +810,7 @@ export function archiveDoneSyncedWorkItems(
       }
       continue;
     }
+    if (carriesProtected) continue;
     nextState = archiveBacklogItem(withSourceState, target._id, factories);
     archivedCount += 1;
   }

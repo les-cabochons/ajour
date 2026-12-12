@@ -320,6 +320,12 @@ export function renameBacklogItemInSource(
             sourceStatusLabel: workItem.sourceStatusLabel,
             importedPriority: workItem.importedPriority,
             priority: workItem.priority,
+            // As a priority write's: a failure leaves the item settled,
+            // snoozed or archived as it is, with what it carried.
+            lifecycle: {
+              status: workItem.status,
+              settledImportedPriority: workItem.settledImportedPriority,
+            },
           }),
           title: sourceTitle,
         },
@@ -1334,15 +1340,16 @@ export function markSourceWriteSent(
 /**
  * Acknowledges the sent snapshot. A newer pending write keeps its displayed
  * values and deadline, but recovers to this successful snapshot if it fails,
- * and no longer waits on the request that landed. `now` records when the
- * source took it (`sourceWriteLandedAt`), so a sync answer read before then
- * can't bring back the values it replaced.
+ * and no longer waits on the request that landed. `generation` is the
+ * `sourceWriteGeneration` the landing brought: the item keeps it
+ * (`landedSourceWriteGeneration`), so a sync that started at a lower one
+ * can't bring back the values the write replaced.
  */
 export function completeSourceWrite(
   state: LocalAppState,
   workItemId: string,
   sentItems?: readonly LocalWorkItem[],
-  now?: number,
+  generation?: number,
 ): LocalAppState {
   const target = state.workItems.find(
     (workItem) => workItem._id === workItemId,
@@ -1356,6 +1363,15 @@ export function completeSourceWrite(
     ? sentItems.find((item) => item._id === workItemId)
     : target;
   if (!sent?.pendingSourceWrite) return state;
+  if (generation !== undefined) {
+    state = {
+      ...state,
+      sourceWriteGeneration: Math.max(
+        state.sourceWriteGeneration ?? 0,
+        generation,
+      ),
+    };
+  }
   if (sent.pendingSourceWrite.state !== undefined) {
     // A child's accepted source state is now its recovery baseline, even if
     // the parent's independently dispatched write later fails.
@@ -1410,7 +1426,7 @@ export function completeSourceWrite(
     } = currentWrite;
     return updateOne(state, workItemId, (item) => ({
       ...item,
-      ...landedAt(now),
+      ...landedAt(generation),
       pendingSourceWrite: {
         ...newerWrite,
         previous: {
@@ -1450,15 +1466,15 @@ export function completeSourceWrite(
 
   return updateOne(state, workItemId, (workItem) => ({
     ...workItem,
-    ...landedAt(now),
+    ...landedAt(generation),
     pendingSourceWrite: undefined,
   }));
 }
 
 const landedAt = (
-  now: number | undefined,
-): Pick<LocalWorkItem, "sourceWriteLandedAt"> =>
-  now === undefined ? {} : { sourceWriteLandedAt: now };
+  generation: number | undefined,
+): Pick<LocalWorkItem, "landedSourceWriteGeneration"> =>
+  generation === undefined ? {} : { landedSourceWriteGeneration: generation };
 
 /**
  * Applies mapping changes deferred while a source write protected an item or

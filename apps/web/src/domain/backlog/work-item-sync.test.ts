@@ -849,8 +849,8 @@ describe("backlog sync of settled items", () => {
   });
 
   describe("an answer older than a write the source took", () => {
-    /** The imported item, renamed, re-levelled and moved in its source, and the write landed at 2,000. */
-    function landedAt2000() {
+    /** The imported item, renamed, re-levelled and moved in its source, and the write landed as the source's first. */
+    function landedFirst() {
       const imported = importSyncedWorkItems(
         createState(),
         [createCandidate()],
@@ -873,14 +873,21 @@ describe("backlog sync of settled items", () => {
         "Resolved",
         500,
       );
-      return completeSourceWrite(moved, "work-item-1", undefined, 2_000);
+      return completeSourceWrite(moved, "work-item-1", undefined, 1);
     }
+
+    it("counts the writes the source took", () => {
+      expect(landedFirst()).toMatchObject({ sourceWriteGeneration: 1 });
+      expect(landedFirst().workItems[0]).toMatchObject({
+        landedSourceWriteGeneration: 1,
+      });
+    });
 
     it("keeps the title, level and state the write set when the sync started before it landed", () => {
       const stale = importSyncedWorkItems(
-        landedAt2000(),
+        landedFirst(),
         [createCandidate()],
-        { startedAt: 1_500 },
+        { sinceGeneration: 0 },
         factories,
       ).state;
 
@@ -894,9 +901,9 @@ describe("backlog sync of settled items", () => {
 
     it("follows the source again in a sync that started after the write landed", () => {
       const fresh = importSyncedWorkItems(
-        landedAt2000(),
+        landedFirst(),
         [createCandidate({ title: "Theirs", priority: "low", state: "New" })],
-        { startedAt: 2_500 },
+        { sinceGeneration: 1 },
         factories,
       ).state;
 
@@ -908,11 +915,11 @@ describe("backlog sync of settled items", () => {
     });
 
     it("neither archives it as missing nor as done", () => {
-      const landed = landedAt2000();
+      const landed = landedFirst();
       const missing = importSyncedWorkItems(
         landed,
         [],
-        { archiveMissingFromConnectionId: "connection-1", startedAt: 1_500 },
+        { archiveMissingFromConnectionId: "connection-1", sinceGeneration: 0 },
         factories,
       ).state;
       expect(missing.workItems[0]?.status).toBe("active");
@@ -928,9 +935,82 @@ describe("backlog sync of settled items", () => {
           },
         ],
         factories,
-        { startedAt: 1_500 },
+        { sinceGeneration: 0 },
       ).state;
       expect(done.workItems[0]?.status).toBe("active");
+    });
+
+    it("archives neither a done parent nor what its settle carried while a carried subitem's write is newer than the answer", () => {
+      const imported = importSyncedWorkItems(
+        createState(),
+        [
+          createCandidate(),
+          createCandidate({
+            id: "candidate-2",
+            sourceId: "source-2",
+            externalId: "43",
+            title: "Write the runbook",
+          }),
+        ],
+        undefined,
+        factories,
+      ).state;
+      const parentId = "work-item-1";
+      const childId = "child";
+      const nested = {
+        ...imported,
+        workItems: imported.workItems.map((item) =>
+          item.sourceId === "source-2"
+            ? { ...item, _id: childId, parentWorkItemId: parentId }
+            : item,
+        ),
+      };
+      const settled = settleBacklogItem(
+        nested,
+        parentId,
+        factories,
+        undefined,
+        {
+          includeSubitems: true,
+        },
+      );
+      expect(
+        settled.workItems.find((item) => item._id === childId),
+      ).toMatchObject({ status: "settled", settledWithParentId: parentId });
+      const renamed = renameBacklogItemInSource(
+        settled,
+        childId,
+        "Write the runbook first",
+        { now: 500 },
+      );
+      const landed = completeSourceWrite(renamed, childId, undefined, 1);
+      const parentDone = [
+        {
+          source: "azure_devops" as const,
+          connectionId: "connection-1",
+          sourceId: "source-1",
+          state: "Closed",
+        },
+      ];
+
+      const stale = archiveDoneSyncedWorkItems(landed, parentDone, factories, {
+        sinceGeneration: 0,
+      });
+      expect(stale.archivedCount).toBe(0);
+      expect(
+        [parentId, childId].map(
+          (id) => stale.state.workItems.find((item) => item._id === id)?.status,
+        ),
+      ).toEqual(["settled", "settled"]);
+
+      const fresh = archiveDoneSyncedWorkItems(landed, parentDone, factories, {
+        sinceGeneration: 1,
+      });
+      expect(
+        [parentId, childId].map(
+          (id) => fresh.state.workItems.find((item) => item._id === id)?.status,
+        ),
+      ).toEqual(["archived", "archived"]);
     });
   });
 

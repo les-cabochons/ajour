@@ -511,6 +511,15 @@ let cachedState: LocalAppState | undefined;
 /** The revision of the stored state this window last read or wrote. */
 let cachedRevision: string | null = null;
 
+/** The count of writes the source took, kept across a reload. */
+function normalizeSourceWriteGeneration(
+  value: unknown,
+): Pick<LocalAppState, "sourceWriteGeneration"> {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+    ? { sourceWriteGeneration: value }
+    : {};
+}
+
 function arrayOrDefault<T>(value: unknown, fallback: T[]): T[] {
   return Array.isArray(value) ? (value as T[]) : fallback;
 }
@@ -676,6 +685,7 @@ function normalizeState(state: Partial<LocalAppState>): LocalAppState {
         persistedState.commitPromptedWeeks,
       ),
       workItems,
+      ...normalizeSourceWriteGeneration(persistedState.sourceWriteGeneration),
       pullRequests: normalizePullRequests(persistedState.pullRequests),
       deckDraftReviews: normalizeDraftReviews(persistedState.deckDraftReviews),
       deckReviewPolicy: normalizeReviewPolicy(persistedState.deckReviewPolicy),
@@ -3158,8 +3168,11 @@ const store = {
     workItems: BacklogImportCandidate[],
     options?: {
       archiveMissingFromConnectionId?: string;
-      /** When the sync asked the source, so writes it took since stand. */
-      startedAt?: number;
+      /**
+       * The `sourceWriteGeneration` when the sync asked the source, so the
+       * writes it took since stand.
+       */
+      sinceGeneration?: number;
     },
   ) {
     const imported = updateStateWithResult((state) => {
@@ -3203,7 +3216,7 @@ const store = {
   /** Archives the synced items a sync reports in a done category. */
   archiveDoneSyncedWorkItems(
     doneItems: BacklogDoneWorkItem[],
-    options: { startedAt?: number } = {},
+    options: { sinceGeneration?: number } = {},
   ) {
     if (doneItems.length === 0) {
       return 0;
@@ -3605,12 +3618,14 @@ const store = {
     sentItems?: readonly LocalWorkItem[],
   ) {
     updateState((state) => {
-      const landedAt = Date.now();
+      // The source took one more write: a sync that started before reads
+      // a lower count, whatever the clock says.
+      const generation = (state.sourceWriteGeneration ?? 0) + 1;
       const acknowledged = applyCompleteSourceWrite(
         state,
         workItemId,
         sentItems,
-        landedAt,
+        generation,
       );
       const next = reconcileSourceWriteMappings(state, acknowledged, {
         createId,
@@ -3624,7 +3639,7 @@ const store = {
             state,
             workItemId,
             sentItems,
-            landedAt,
+            generation,
           ),
         }));
       }
