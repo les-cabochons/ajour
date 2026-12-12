@@ -11,7 +11,9 @@ const base = {
   lastFullSyncAt: NOW - 3 * MINUTE,
   lastSyncAt: NOW - 2 * MINUTE,
   rateLimitedAt: undefined,
+  retryAfterAt: undefined,
   lastErrorAt: undefined,
+  failureCount: undefined,
   changedSince: true,
   watching: false,
   agentWorking: false,
@@ -70,6 +72,81 @@ describe("which backlog sync a connection is due", () => {
         lastErrorAt: NOW - 2.5 * MINUTE,
       }),
     ).toBe("changedSince");
+  });
+
+  it("backs off after syncs that fail in a row, from the last attempt: 1, 2, 4, then 8 minutes", () => {
+    // A full sync long overdue, failing on each attempt, such as with a 503.
+    const failing = {
+      ...base,
+      watching: true,
+      lastFullSyncAt: NOW - 60 * MINUTE,
+      lastSyncAt: NOW - 60 * MINUTE,
+      intervalMs: 60 * MINUTE,
+    };
+    for (const [failureCount, delay] of [
+      [1, 1],
+      [2, 2],
+      [3, 4],
+      [4, 8],
+    ] as const) {
+      const after = (minutes: number) =>
+        planBacklogSync({
+          ...failing,
+          failureCount,
+          lastErrorAt: NOW - minutes * MINUTE,
+        });
+      expect(after(delay - 0.5)).toBeUndefined();
+      expect(after(delay)).toBe("full");
+    }
+  });
+
+  it("caps the back-off at the connection's interval, and counts an unknown number of failures as one", () => {
+    const failing = {
+      ...base,
+      lastFullSyncAt: NOW - 30 * MINUTE,
+      lastSyncAt: NOW - 30 * MINUTE,
+    };
+    expect(
+      planBacklogSync({
+        ...failing,
+        failureCount: 12,
+        lastErrorAt: NOW - 14 * MINUTE,
+      }),
+    ).toBeUndefined();
+    expect(
+      planBacklogSync({
+        ...failing,
+        failureCount: 12,
+        lastErrorAt: NOW - 15 * MINUTE,
+      }),
+    ).toBe("full");
+    expect(
+      planBacklogSync({ ...failing, lastErrorAt: NOW - 0.5 * MINUTE }),
+    ).toBeUndefined();
+    expect(planBacklogSync({ ...failing, lastErrorAt: NOW - MINUTE })).toBe(
+      "full",
+    );
+  });
+
+  it("waits until the time a rate limit's Retry-After named", () => {
+    const due = {
+      ...base,
+      lastFullSyncAt: NOW - 30 * MINUTE,
+      lastSyncAt: NOW - 30 * MINUTE,
+      failureCount: 1,
+      lastErrorAt: NOW - 5 * MINUTE,
+    };
+    expect(
+      planBacklogSync({ ...due, retryAfterAt: NOW + MINUTE }),
+    ).toBeUndefined();
+    expect(planBacklogSync({ ...due, retryAfterAt: NOW })).toBe("full");
+    expect(
+      planBacklogSync({
+        ...due,
+        rateLimitedAt: NOW - 20 * MINUTE,
+        retryAfterAt: NOW + MINUTE,
+      }),
+    ).toBeUndefined();
   });
 
   it("waits for the interval when nobody watches and no agent works", () => {

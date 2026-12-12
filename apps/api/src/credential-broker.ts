@@ -169,6 +169,33 @@ export function isRateLimitAnswer(response: {
   );
 }
 
+/**
+ * When a rate-limit answer says the service takes requests again (#1073):
+ * its `Retry-After`, in seconds or as a date, or GitHub's
+ * `X-RateLimit-Reset`, in epoch seconds, once `X-RateLimit-Remaining` is 0.
+ */
+export function retryAfterOf(
+  response: { headers: Readonly<Record<string, string>> },
+  now: number,
+): number | undefined {
+  const header = (name: string) =>
+    Object.entries(response.headers).find(
+      ([key]) => key.toLowerCase() === name,
+    )?.[1];
+  const retryAfter = header("retry-after")?.trim();
+  if (retryAfter) {
+    if (/^\d+$/.test(retryAfter)) return now + Number(retryAfter) * 1000;
+    const at = Date.parse(retryAfter);
+    return Number.isFinite(at) ? at : undefined;
+  }
+  const reset = header("x-ratelimit-reset")?.trim();
+  return header("x-ratelimit-remaining") === "0" &&
+    reset !== undefined &&
+    /^\d+$/.test(reset)
+    ? Number(reset) * 1000
+    : undefined;
+}
+
 /** The service's own time, from an answer's `Date` header (#1073). */
 export function serviceTimeOf(response: {
   headers: Readonly<Record<string, string>>;
@@ -226,6 +253,8 @@ interface Exchange {
   status?: number;
   /** The answer was a rate limit. See `isRateLimitAnswer`. */
   rateLimited?: boolean;
+  /** When the rate limit said the service takes requests again. */
+  retryAfterAt?: number;
   requestBytes: number;
   responseBytes: number;
   onPremises: boolean;
@@ -343,6 +372,8 @@ export class CredentialBroker implements CredentialBrokerPort {
       const response = await send(signal, exchange);
       exchange.status = response.status;
       exchange.rateLimited = isRateLimitAnswer(response);
+      if (exchange.rateLimited)
+        exchange.retryAfterAt = retryAfterOf(response, this.now());
       const serviceTime = serviceTimeOf(response);
       if (serviceTime !== undefined && exchange.connectionId)
         this.options.activity?.recordServiceTime?.(
@@ -409,6 +440,7 @@ export class CredentialBroker implements CredentialBrokerPort {
           exchange.pluginId,
           exchange.connectionId,
           at,
+          exchange.retryAfterAt,
         );
       await (blocked
         ? activity.recordBlocked(exchange.pluginId, exchange.connectionId, at)

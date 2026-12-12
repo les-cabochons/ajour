@@ -1925,8 +1925,13 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         storage.recordBrokerActivity(pluginId, connectionId, "request", at),
       recordBlocked: (pluginId, connectionId, at) =>
         storage.recordBrokerActivity(pluginId, connectionId, "blocked", at),
-      recordRateLimited: (pluginId, connectionId, at) =>
-        storage.recordBacklogRateLimit(pluginId, connectionId, at),
+      recordRateLimited: (pluginId, connectionId, at, retryAfterAt) =>
+        storage.recordBacklogRateLimit(
+          pluginId,
+          connectionId,
+          at,
+          retryAfterAt,
+        ),
       recordServiceTime: (pluginId, connectionId, at, serviceTime) =>
         void serviceTimes.set(serviceTimeKey(pluginId, connectionId), {
           at,

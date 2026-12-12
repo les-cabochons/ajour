@@ -56,7 +56,8 @@ function describeFailures(failures: Map<AutoSyncCapability, string>) {
  * connection: a later failure of that connection, of the same or another
  * capability, replaces the toast's text instead of stacking a new toast. A
  * due connection retries on every poll, so the same failure again shows
- * nothing new until the capability syncs or fails differently.
+ * nothing new until the capability syncs or fails differently. The backlog
+ * waits longer after each failure instead (`backlog-sync-tiers.ts`).
  * The tick emits no event of its own; each sync it starts is one job.
  */
 export function BacklogAutoSyncScheduler() {
@@ -151,7 +152,9 @@ export function BacklogAutoSyncScheduler() {
             lastFullSyncAt: connection.backlogLastFullSyncAt,
             lastSyncAt: connection.backlogLastSyncAt,
             rateLimitedAt: connection.backlogRateLimitedAt,
+            retryAfterAt: connection.backlogRetryAfterAt,
             lastErrorAt: connection.backlogLastErrorAt,
+            failureCount: connection.backlogFailureCount,
             // A check asks in the tracker's time, which only a full sync
             // that read it can give.
             changedSince:

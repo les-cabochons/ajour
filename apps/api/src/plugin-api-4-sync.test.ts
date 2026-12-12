@@ -729,7 +729,9 @@ export async function syncConnection(connection, workItems) {
       backlogLastSyncAt?: number;
       backlogLastFullSyncAt?: number;
       backlogRateLimitedAt?: number;
+      backlogRetryAfterAt?: number;
       backlogTrackerWatermark?: number;
+      backlogFailureCount?: number;
     };
     const syncOf = (
       server: ReturnType<typeof createAppApiServer>,
@@ -932,9 +934,11 @@ export async function syncConnection(connection, workItems) {
           .backlogRateLimitedAt,
       ).toBeGreaterThanOrEqual(limitedAt!);
 
-      // A refused answer with Retry-After fails the sync and keeps the mark.
+      // A refused answer with Retry-After fails the sync and keeps the mark,
+      // with the time the service takes requests again.
       service.searchHeaders = { "Retry-After": "60" };
       service.searchStatus = 429;
+      const before = Date.now();
       const refused = await syncOf(server, connectionId, { trigger: "auto" });
       expect(refused.status).toBe(502);
       const refusedSummary = (refused.body as { connection: Summary })
@@ -942,14 +946,70 @@ export async function syncConnection(connection, workItems) {
       expect(refusedSummary.backlogRateLimitedAt).toBeGreaterThanOrEqual(
         limitedAt!,
       );
+      expect(refusedSummary.backlogRetryAfterAt).toBeGreaterThanOrEqual(
+        before + 60_000,
+      );
+      expect(refusedSummary.backlogRetryAfterAt).toBeLessThanOrEqual(
+        Date.now() + 60_000,
+      );
+
+      // GitHub's refusal once its quota is spent names the reset time.
+      const resetAt = Math.ceil(Date.now() / 1000) + 600;
+      service.searchHeaders = {
+        "X-RateLimit-Remaining": "0",
+        "X-RateLimit-Reset": String(resetAt),
+      };
+      service.searchStatus = 403;
+      const spent = await syncOf(server, connectionId, { trigger: "auto" });
+      expect(
+        (spent.body as { connection: Summary }).connection.backlogRetryAfterAt,
+      ).toBe(resetAt * 1000);
 
       service.searchHeaders = undefined;
       service.searchStatus = undefined;
       const cleared = await syncOf(server, connectionId, { trigger: "auto" });
       expect(cleared.status).toBe(200);
+      const clearedSummary = (cleared.body as { connection: Summary })
+        .connection;
+      expect(clearedSummary.backlogRateLimitedAt).toBeUndefined();
+      expect(clearedSummary.backlogRetryAfterAt).toBeUndefined();
+    });
+
+    it("counts the backlog syncs that fail in a row, so the scheduler can back off, and a success resets the count", async () => {
+      const { server, service } = await setup(
+        PLUGIN_SOURCE,
+        CHANGED_SINCE_MANIFEST,
+      );
+      const saved = await saveConnection(server, service.baseUrl);
+      const connectionId = (saved.body as { connection: { id: string } })
+        .connection.id;
+      await syncOf(server, connectionId, { trigger: "auto" });
+
+      service.failSearch = true;
+      const counts = [];
+      for (const body of [
+        { trigger: "auto" },
+        { trigger: "auto", changedSince: true },
+        { trigger: "manual" },
+      ]) {
+        const failed = await syncOf(server, connectionId, body);
+        expect(failed.status).toBe(502);
+        counts.push(
+          (failed.body as { connection: Summary }).connection
+            .backlogFailureCount,
+        );
+      }
+      expect(counts).toEqual([1, 2, 3]);
+
+      service.failSearch = false;
+      const succeeded = await syncOf(server, connectionId, {
+        trigger: "auto",
+        changedSince: true,
+      });
+      expect(succeeded.status).toBe(200);
       expect(
-        (cleared.body as { connection: Summary }).connection
-          .backlogRateLimitedAt,
+        (succeeded.body as { connection: Summary }).connection
+          .backlogFailureCount,
       ).toBeUndefined();
     });
   });

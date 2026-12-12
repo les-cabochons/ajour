@@ -176,12 +176,14 @@ export interface BrokerActivity {
   ): Promise<void>;
   /**
    * The service answered a saved connection's request with a rate limit
-   * (#1073). See `isRateLimitAnswer`.
+   * (#1073). See `isRateLimitAnswer`. `retryAfterAt` is when the answer
+   * said the service takes requests again, if it said so (`retryAfterOf`).
    */
   recordRateLimited?(
     pluginId: string,
     connectionId: string,
     at: number,
+    retryAfterAt?: number,
   ): Promise<void>;
   /**
    * A saved connection's service answered at `at` with a `Date` header of

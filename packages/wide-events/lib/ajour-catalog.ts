@@ -1432,6 +1432,11 @@ export const catalog = defineCatalog({
           held_estimate_count: operational<number>(),
           /** In the renderer: the items the answer added straight to the backlog. */
           imported_count: operational<number>(),
+          /**
+           * In the renderer: a check's answer was dropped, as a full sync
+           * started after it had already applied its own (#1073).
+           */
+          superseded: operational<boolean>(),
         },
         /** In the renderer: the item a one-item sync, such as a refresh, was scoped to. */
         backlog_item: { id: operational() },

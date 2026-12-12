@@ -271,7 +271,11 @@ interface StoredConnection {
    * succeeds without one (#1073).
    */
   backlogRateLimitedAt?: number;
+  /** When a rate limit said the service takes requests again (#1073). */
+  backlogRetryAfterAt?: number;
   backlogLastErrorAt?: number;
+  /** The backlog syncs and checks that failed in a row (#1073). */
+  backlogFailureCount?: number;
   backlogLastErrorTrigger?: "manual" | "auto";
   backlogLastError?: string;
   lastError?: string;
@@ -1418,7 +1422,9 @@ function buildConnectionSummary(
     backlogLastFullSyncAt: connection.backlogLastFullSyncAt,
     backlogTrackerWatermark: connection.backlogTrackerWatermark,
     backlogRateLimitedAt: connection.backlogRateLimitedAt,
+    backlogRetryAfterAt: connection.backlogRetryAfterAt,
     backlogLastErrorAt: connection.backlogLastErrorAt,
+    backlogFailureCount: connection.backlogFailureCount,
     backlogLastErrorTrigger: connection.backlogLastErrorTrigger,
     backlogLastError: connection.backlogLastError
       ? installed
@@ -1836,13 +1842,16 @@ function fullBacklogSync(
   startedAt: number,
   trackerWatermark: number | undefined,
 ) {
+  const limitedSince = (connection.backlogRateLimitedAt ?? 0) >= startedAt;
   return {
     backlogLastFullSyncAt: startedAt,
     backlogTrackerWatermark: trackerWatermark,
-    backlogRateLimitedAt:
-      (connection.backlogRateLimitedAt ?? 0) >= startedAt
-        ? connection.backlogRateLimitedAt
-        : undefined,
+    backlogRateLimitedAt: limitedSince
+      ? connection.backlogRateLimitedAt
+      : undefined,
+    backlogRetryAfterAt: limitedSince
+      ? connection.backlogRetryAfterAt
+      : undefined,
   };
 }
 
@@ -4347,7 +4356,9 @@ export class AppApiStorage {
         backlogLastFullSyncAt: existing?.backlogLastFullSyncAt,
         backlogTrackerWatermark: existing?.backlogTrackerWatermark,
         backlogRateLimitedAt: existing?.backlogRateLimitedAt,
+        backlogRetryAfterAt: existing?.backlogRetryAfterAt,
         backlogLastErrorAt: existing?.backlogLastErrorAt,
+        backlogFailureCount: existing?.backlogFailureCount,
         backlogLastErrorTrigger: existing?.backlogLastErrorTrigger,
         backlogLastError: existing?.backlogLastError,
         lastError: undefined,
@@ -4583,6 +4594,7 @@ export class AppApiStorage {
                   )
                 : {}),
               backlogLastErrorAt: undefined,
+              backlogFailureCount: undefined,
               backlogLastErrorTrigger: undefined,
               backlogLastError: undefined,
             }
@@ -4641,12 +4653,14 @@ export class AppApiStorage {
 
   /**
    * Records that a backlog sync met a rate limit at `at`, so the connection
-   * keeps to its interval until a full sync succeeds without one (#1073).
+   * keeps to its interval until a full sync succeeds without one (#1073),
+   * and when it said the service takes requests again, if it said so.
    */
   async recordBacklogRateLimit(
     pluginId: string,
     connectionId: string,
     at: number,
+    retryAfterAt?: number,
   ): Promise<void> {
     await this.mutate(async (state) => {
       const connection = state.connections.find(
@@ -4661,6 +4675,14 @@ export class AppApiStorage {
             connection.backlogRateLimitedAt ?? 0,
             at,
           ),
+          ...(retryAfterAt !== undefined
+            ? {
+                backlogRetryAfterAt: Math.max(
+                  connection.backlogRetryAfterAt ?? 0,
+                  retryAfterAt,
+                ),
+              }
+            : {}),
         }),
         result: undefined,
       };
@@ -4689,6 +4711,7 @@ export class AppApiStorage {
         ...(backlog
           ? {
               backlogLastErrorAt: Date.now(),
+              backlogFailureCount: (connection.backlogFailureCount ?? 0) + 1,
               backlogLastErrorTrigger: backlog,
               backlogLastError: boundConnectionError(message),
             }

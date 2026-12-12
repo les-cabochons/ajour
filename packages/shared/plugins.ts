@@ -881,7 +881,19 @@ export const pluginConnectionSummarySchema = z.object({
    * full sync succeeds without one, which clears it.
    */
   backlogRateLimitedAt: z.number().int().positive().optional(),
+  /**
+   * When the rate limit said the service takes requests again: its
+   * `Retry-After`, or GitHub's `X-RateLimit-Reset`. No sync runs before it.
+   * A full sync that clears the rate limit clears it.
+   */
+  backlogRetryAfterAt: z.number().int().positive().optional(),
   backlogLastErrorAt: z.number().int().positive().optional(),
+  /**
+   * The backlog syncs and checks that failed in a row, until one succeeds.
+   * The scheduler waits longer after each (1, 2, 4, 8 minutes, up to the
+   * interval).
+   */
+  backlogFailureCount: z.number().int().positive().optional(),
   backlogLastErrorTrigger: z.enum(["manual", "auto"]).optional(),
   backlogLastError: z.string().max(1000).optional(),
   lastError: z.string().max(1000).optional(),

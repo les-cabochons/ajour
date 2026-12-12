@@ -432,12 +432,18 @@ describe("the scheduler's backlog tiers (#1073)", () => {
     fullMinutesAgo = 3,
     checkedMinutesAgo = 2,
     rateLimitedMinutesAgo,
+    failed,
+    retryAfterMinutes,
   }: {
     changedSince?: boolean;
     trackerTime?: boolean;
     fullMinutesAgo?: number;
     checkedMinutesAgo?: number;
     rateLimitedMinutesAgo?: number;
+    /** Syncs failed `count` times in a row, the last `minutesAgo`. */
+    failed?: { count: number; minutesAgo: number };
+    /** A rate limit's Retry-After, from now. */
+    retryAfterMinutes?: number;
   } = {}): PluginsOverview {
     const overview = structuredClone(codeHostOverview);
     const group = overview.connectionGroups[0]!;
@@ -454,6 +460,12 @@ describe("the scheduler's backlog tiers (#1073)", () => {
     if (rateLimitedMinutesAgo !== undefined)
       connection.backlogRateLimitedAt =
         Date.now() - rateLimitedMinutesAgo * MINUTE;
+    if (failed) {
+      connection.backlogFailureCount = failed.count;
+      connection.backlogLastErrorAt = Date.now() - failed.minutesAgo * MINUTE;
+    }
+    if (retryAfterMinutes !== undefined)
+      connection.backlogRetryAfterAt = Date.now() + retryAfterMinutes * MINUTE;
     return overview;
   }
 
@@ -577,6 +589,40 @@ describe("the scheduler's backlog tiers (#1073)", () => {
       expect(backlogSyncs(working)[0]).not.toHaveProperty("changedSince");
     },
   );
+
+  it("backs off after failed syncs instead of starting a full sync on every poll", async () => {
+    // A full sync overdue and failing, such as with a 503: three failures in
+    // a row wait 4 minutes from the last one.
+    const failing = { fullMinutesAgo: 20, checkedMinutesAgo: 20 };
+    const early = stubBacklogApi(
+      backlogOverview({ ...failing, failed: { count: 3, minutesAgo: 3 } }),
+    );
+    await tick(early, true);
+    expect(backlogSyncs(early)).toEqual([]);
+    cleanup();
+
+    const due = stubBacklogApi(
+      backlogOverview({ ...failing, failed: { count: 3, minutesAgo: 4 } }),
+    );
+    await tick(due, true);
+    await waitFor(() => expect(backlogSyncs(due)).toHaveLength(1));
+    expect(backlogSyncs(due)[0]).not.toHaveProperty("changedSince");
+  });
+
+  it("starts no sync before the time a rate limit's Retry-After named", async () => {
+    const fetch = stubBacklogApi(
+      backlogOverview({
+        fullMinutesAgo: 20,
+        checkedMinutesAgo: 20,
+        failed: { count: 1, minutesAgo: 5 },
+        retryAfterMinutes: 1,
+      }),
+    );
+
+    await tick(fetch, true);
+
+    expect(backlogSyncs(fetch)).toEqual([]);
+  });
 
   it("keeps a rate-limited connection to its interval from the rate limit, even on screen and past its full sync's interval", async () => {
     const fetch = stubBacklogApi(
