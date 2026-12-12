@@ -956,7 +956,8 @@ function CommentItem({
 
   const save = async (value: string) => {
     if (!value.trim() || saving) return;
-    if (value.trim() === comment.body.trim()) {
+    // Compared as written: adding indentation is a change.
+    if (value === comment.body) {
       setEditing(false);
       return;
     }

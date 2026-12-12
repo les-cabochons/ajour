@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   settle: vi.fn(),
   snooze: vi.fn(),
   post: vi.fn(),
+  edit: vi.fn(),
   error: vi.fn(),
 }));
 
@@ -65,6 +66,7 @@ vi.mock("@/features/backlog/comment-threads", async (importOriginal) => ({
     typeof import("@/features/backlog/comment-threads")
   >()),
   postThreadComment: mocks.post,
+  saveThreadCommentEdit: mocks.edit,
 }));
 vi.mock("@/lib/local-hooks", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/local-hooks")>()),
@@ -239,6 +241,69 @@ describe("a comment with indented lines", () => {
     submit(editor);
 
     expect(mocks.post).not.toHaveBeenCalled();
+  });
+});
+
+describe("editing a comment", () => {
+  async function openEdit(body: string) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          viewer,
+          comments: [
+            {
+              id: "c1",
+              author: viewer,
+              body,
+              createdAt: "2026-11-02T10:00:00Z",
+            },
+          ],
+        }),
+      ),
+    );
+    render(
+      <BacklogItemComments
+        itemId="item-1"
+        source={{
+          pluginId: "azure_devops",
+          connectionId: "ado-1",
+          sourceId: `source-${(thread += 1)}`,
+          capability: { edit: true },
+        }}
+      />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Comment actions" }),
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    return screen.getByRole("textbox", { name: "Edit comment" });
+  }
+
+  it("saves a change that only adds indentation, as written", async () => {
+    mocks.edit.mockResolvedValue("held");
+    const editor = await openEdit("code");
+
+    fireEvent.change(editor, { target: { value: "    code" } });
+    fireEvent.click(button("Save"));
+
+    await waitFor(() =>
+      expect(mocks.edit).toHaveBeenCalledWith(
+        expect.objectContaining({ pluginId: "azure_devops" }),
+        "item-1",
+        "c1",
+        "    code",
+      ),
+    );
+  });
+
+  it("saves nothing when the text is as it was", async () => {
+    const editor = await openEdit("    code");
+
+    fireEvent.change(editor, { target: { value: "    code" } });
+    fireEvent.click(button("Save"));
+
+    expect(mocks.edit).not.toHaveBeenCalled();
   });
 });
 
