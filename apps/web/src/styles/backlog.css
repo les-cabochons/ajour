@@ -375,6 +375,26 @@
       grid-template-columns: 52px 36px;
     }
 
+    /* The With column comes first, wide enough for "Agent" or a short
+       name; a longer name is cut. */
+    .backlog-list-row .backlog-item-properties[data-with] {
+      grid-template-columns: 88px minmax(0, 160px) 52px 36px;
+    }
+
+    .backlog-list-row .backlog-item-properties[data-with][data-no-project] {
+      grid-template-columns: 88px 52px 36px;
+    }
+
+    .backlog-list-row .backlog-item-with {
+      grid-column: 1;
+    }
+
+    .backlog-list-row
+      .backlog-item-properties[data-with]
+      .backlog-item-project {
+      grid-column: 2;
+    }
+
     /* The chip's max-w-40 utility outranks this layer; its track, not
        160px, bounds it here. */
     .backlog-list-row .backlog-item-project {
@@ -461,6 +481,32 @@
 
   .backlog-item-marker.is-running {
     color: var(--success);
+  }
+
+  /* Who has an item in a spec (#1079): "You" reads first, no one recedes. */
+  .backlog-item-with {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text-secondary);
+    font-size: var(--text-xs);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .backlog-item-with.is-you {
+    color: var(--text);
+    font-weight: 500;
+  }
+
+  .backlog-item-with.is-nobody {
+    color: var(--text-tertiary);
+  }
+
+  .backlog-spec-with {
+    flex: none;
+    color: var(--text-secondary);
+    font-size: var(--text-xs);
+    white-space: nowrap;
   }
 
   .backlog-subitem-progress {
@@ -1278,7 +1324,8 @@
     color: var(--success);
   }
 
-  .backlog-item-marker.is-handoff-needs-you {
+  .backlog-item-marker.is-handoff-needs-you,
+  .backlog-item-marker.is-need-you {
     color: var(--warning);
   }
 
@@ -1742,6 +1789,7 @@
 
   .backlog-list-row > .backlog-item-content > :not(.backlog-item-title),
   .backlog-list-row .backlog-item-project,
+  .backlog-list-row .backlog-item-with,
   .backlog-list-row > .backlog-item-source-state {
     grid-row: 2;
     margin-right: 0.375rem;
@@ -1798,6 +1846,7 @@
      source state follow the project after a tertiary " · " (council
      round 22). */
   .backlog-list-row .backlog-item-marker::before,
+  .backlog-list-row .backlog-item-with:not(:empty)::before,
   .backlog-list-row > .backlog-item-source-state::before {
     content: "·";
     margin-right: 0.125rem;

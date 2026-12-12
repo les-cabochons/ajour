@@ -10,12 +10,14 @@ import {
   getCachedPluginsOverview,
   subscribePluginsOverview,
 } from "@/lib/app-api";
+import { useHandoffMarks } from "@/lib/handoffs";
 
 /**
  * The process reading of the stored items (`readProcess`), kept current with
- * the plugins' shipped profiles and the user's process settings, and the
- * connections whose plugin ships any profile, and whether any is on. One reading per render of the
- * items, so each row asks it instead of applying a profile's rules.
+ * the plugins' shipped profiles, the user's process settings and the live
+ * handoffs, and the connections whose plugin ships any profile, and whether
+ * any is on. One reading per render of the items, so each row asks it
+ * instead of applying a profile's rules.
  */
 export function useProcessReading(
   state: Pick<LocalAppState, "workItems" | "processProfiles">,
@@ -34,9 +36,11 @@ export function useProcessReading(
     () => processConnectionsOf(overview, state.processProfiles),
     [overview, state.processProfiles],
   );
+  // The one map every row's handoff mark comes from: With reads it first.
+  const handoffs = useHandoffMarks();
   const process = useMemo(
-    () => readProcess({ connections, items: state.workItems }),
-    [connections, state.workItems],
+    () => readProcess({ connections, items: state.workItems, handoffs }),
+    [connections, state.workItems, handoffs],
   );
   const anyOn = useMemo(
     () =>

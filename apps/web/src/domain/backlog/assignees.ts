@@ -59,3 +59,34 @@ export function assigneeSourceOf(
       : { peopleSearchOff: true as const }),
   };
 }
+
+/**
+ * A connection's people, for its agent accounts: whether its plugin
+ * assigns, and the source to search from, through one of the connection's
+ * synced items, since a plugin searches an item's people. No source until
+ * the connection syncs an item.
+ */
+export function connectionPeopleSource(
+  items: readonly Pick<
+    LocalWorkItem,
+    "source" | "sourceId" | "sourceConnectionId"
+  >[],
+  connection: { pluginId: string; connectionId: string },
+  overview: PluginsOverview | null | undefined,
+): { assigns: false } | { assigns: true; source?: AssigneeSource } {
+  const group = overview?.connectionGroups.find(
+    (candidate) => candidate.plugin.id === connection.pluginId,
+  );
+  if (!group?.plugin.capabilities.connector?.assign) return { assigns: false };
+  for (const item of items) {
+    if (
+      item.source !== connection.pluginId ||
+      item.sourceConnectionId !== connection.connectionId
+    ) {
+      continue;
+    }
+    const source = assigneeSourceOf(item, overview);
+    if (source) return { assigns: true, source };
+  }
+  return { assigns: true };
+}

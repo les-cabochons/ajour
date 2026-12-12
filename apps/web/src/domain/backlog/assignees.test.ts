@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { PluginsOverview } from "@ajour/shared";
-import { assigneeSourceOf } from "@/domain/backlog/assignees";
+import {
+  assigneeSourceOf,
+  connectionPeopleSource,
+} from "@/domain/backlog/assignees";
 
 function overview(
   connector: object,
@@ -84,5 +87,41 @@ describe("assignees", () => {
     ["no plugin overview yet", synced, null],
   ])("has no assignees for %s", (_label, item, current) => {
     expect(assigneeSourceOf(item, current)).toBeUndefined();
+  });
+});
+
+describe("a connection's people, for its agent accounts", () => {
+  const assigns = { settle: true, assign: true };
+  const connection = { pluginId: "azure_devops", connectionId: "conn-1" };
+
+  it("searches from one of the connection's synced items", () => {
+    const items = [
+      { source: "manual" },
+      { ...synced, sourceConnectionId: "conn-2", sourceId: "1" },
+      synced,
+    ];
+    expect(
+      connectionPeopleSource(items, connection, overview(assigns)),
+    ).toEqual({
+      assigns: true,
+      source: {
+        pluginId: "azure_devops",
+        connectionId: "conn-1",
+        sourceId: "4821",
+        peopleSearchOff: true,
+      },
+    });
+  });
+
+  it("has nothing to search from before the connection syncs an item", () => {
+    expect(connectionPeopleSource([], connection, overview(assigns))).toEqual({
+      assigns: true,
+    });
+  });
+
+  it("offers nothing when the plugin doesn't assign", () => {
+    expect(
+      connectionPeopleSource([synced], connection, overview({ settle: true })),
+    ).toEqual({ assigns: false });
   });
 });

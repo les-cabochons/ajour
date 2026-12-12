@@ -116,6 +116,7 @@ import {
   type SecretFieldSummary,
   type SwitchableCapability,
 } from "../../../packages/shared/plugins.ts";
+import type { BacklogPerson } from "../../../packages/shared/backlog-comments.ts";
 import {
   parentSourceIdentityKey,
   sourceIdentityKey,
@@ -258,6 +259,11 @@ interface StoredConnection {
   connectedAt: number;
   lastSyncAt?: number;
   backlogLastSyncAt?: number;
+  /**
+   * The user's own account as an assignee, from the last full backlog sync
+   * whose plugin sent one. Kept until a sync names another.
+   */
+  backlogViewerAssignee?: BacklogPerson;
   backlogLastErrorAt?: number;
   backlogLastErrorTrigger?: "manual" | "auto";
   backlogLastError?: string;
@@ -1402,6 +1408,9 @@ function buildConnectionSummary(
     connectedAt: connection.connectedAt,
     lastSyncAt: connection.lastSyncAt,
     backlogLastSyncAt: connection.backlogLastSyncAt,
+    ...(connection.backlogViewerAssignee
+      ? { backlogViewerAssignee: connection.backlogViewerAssignee }
+      : {}),
     backlogLastErrorAt: connection.backlogLastErrorAt,
     backlogLastErrorTrigger: connection.backlogLastErrorTrigger,
     backlogLastError: connection.backlogLastError
@@ -4308,6 +4317,9 @@ export class AppApiStorage {
         connectedAt: existing?.connectedAt ?? Date.now(),
         lastSyncAt: existing?.lastSyncAt,
         backlogLastSyncAt: existing?.backlogLastSyncAt,
+        ...(existing?.backlogViewerAssignee
+          ? { backlogViewerAssignee: existing.backlogViewerAssignee }
+          : {}),
         backlogLastErrorAt: existing?.backlogLastErrorAt,
         backlogLastErrorTrigger: existing?.backlogLastErrorTrigger,
         backlogLastError: existing?.backlogLastError,
@@ -4503,6 +4515,8 @@ export class AppApiStorage {
     connectionId: string,
     timestamp: number,
     backlog = false,
+    /** The user as an assignee, from a full backlog sync's plugin. */
+    viewerAssignee?: BacklogPerson,
   ): Promise<StoredConnection> {
     return this.mutate(async (state) => {
       const connection = state.connections.find(
@@ -4519,6 +4533,9 @@ export class AppApiStorage {
         ...(backlog
           ? {
               backlogLastSyncAt: timestamp,
+              ...(viewerAssignee
+                ? { backlogViewerAssignee: viewerAssignee }
+                : {}),
               backlogLastErrorAt: undefined,
               backlogLastErrorTrigger: undefined,
               backlogLastError: undefined,

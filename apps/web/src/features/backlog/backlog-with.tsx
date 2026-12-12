@@ -1,0 +1,86 @@
+import { RiChatSmile2Line } from "@remixicon/react";
+import type { ProcessWithReading } from "@/domain/backlog/process-profiles";
+import { cn } from "@/lib/utils";
+
+/**
+ * Who has an item in a spec (ADR 0033, #1079), as Backlog's With column and
+ * spec headers say it, and how many items under a parent or a spec wait on
+ * the user. The process profile module decides both; these only word them.
+ */
+
+/** The column's word: You, Agent, the person's name, Someone else or —. */
+export function withLabel(reading: ProcessWithReading): string {
+  switch (reading.with) {
+    case "you":
+      return "You";
+    case "agent":
+      return "Agent";
+    case "someoneElse":
+      return reading.person?.displayName || "Someone else";
+    case "nobody":
+      return "—";
+  }
+}
+
+/** The sentence a spec header and the cell's tooltip use. */
+export function withSentence(reading: ProcessWithReading): string {
+  switch (reading.with) {
+    case "you":
+      return reading.by === "handoff"
+        ? "With you: its handoff needs you"
+        : "With you";
+    case "agent":
+      return reading.by === "handoff"
+        ? "With an agent: its handoff is working"
+        : "With an agent";
+    case "someoneElse":
+      return `With ${reading.person?.displayName || "someone else"}`;
+    case "nobody":
+      return "With no one";
+  }
+}
+
+/**
+ * A list row's With cell. An item outside every spec has no With, so its
+ * cell stays empty and the column keeps its place.
+ */
+export function WithCell({
+  reading,
+}: {
+  reading: ProcessWithReading | undefined;
+}) {
+  return (
+    <span
+      className={cn(
+        "backlog-item-with",
+        reading?.with === "you" && "is-you",
+        reading?.with === "nobody" && "is-nobody",
+      )}
+      // A plain title: rows mount no tooltip until hovered (code standards).
+      title={reading ? withSentence(reading) : undefined}
+    >
+      {reading ? (
+        <>
+          <span className="sr-only">{withSentence(reading)}</span>
+          <span aria-hidden>{withLabel(reading)}</span>
+        </>
+      ) : null}
+    </span>
+  );
+}
+
+/** "1 needs you", "3 need you": the items under it with the user. */
+export function needYouText(count: number) {
+  return `${count} ${count === 1 ? "needs" : "need"} you`;
+}
+
+/** A parent's or a spec's count of items with the user; nothing at zero. */
+export function NeedYouCount({ count }: { count: number }) {
+  if (count <= 0) return null;
+  return (
+    <span className="backlog-item-marker is-need-you">
+      <RiChatSmile2Line className="size-3" aria-hidden />
+      {needYouText(count)}
+    </span>
+  );
+}

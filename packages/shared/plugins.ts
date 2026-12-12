@@ -843,6 +843,11 @@ export const pluginConnectionSummarySchema = z.object({
   lastSyncAt: z.number().int().positive().optional(),
   /** Backlog-only freshness. Other capabilities cannot advance it. */
   backlogLastSyncAt: z.number().int().positive().optional(),
+  /**
+   * The user's own account as an assignee, from the last full backlog sync
+   * whose plugin sent `viewerAssignee`, for process profiles' `assignee: me`.
+   */
+  backlogViewerAssignee: backlogPersonSchema.optional(),
   backlogLastErrorAt: z.number().int().positive().optional(),
   backlogLastErrorTrigger: z.enum(["manual", "auto"]).optional(),
   backlogLastError: z.string().max(1000).optional(),
@@ -1713,6 +1718,13 @@ export const backlogPluginSyncResultSchema = z.object({
   workItemUpdates: z.array(backlogSyncWorkItemUpdateSchema).default([]),
   /** The user, in the id space of comment authors. Needed with `commentFacts`. */
   viewer: backlogPersonSchema.optional(),
+  /**
+   * The user, in the id space of each item's `assignee` (ADR 0017), so a
+   * process profile's `assignee: me` rule finds the user's items. A plugin
+   * with `connector.assign` sends it on a full sync; without it, Ajour can't
+   * tell the user's items from someone else's.
+   */
+  viewerAssignee: backlogPersonSchema.optional(),
   /** New comments on the settled items that had `commentsSince`. */
   commentFacts: z.array(backlogItemCommentFactsSchema).max(1000).default([]),
 });

@@ -3,7 +3,11 @@ import { Link } from "@tanstack/react-router";
 import type { MouseEvent } from "react";
 import { TooltipButton } from "@/components/tooltip-button";
 import { Chip } from "@/components/ui/chip";
-import type { ProcessOffer } from "@/domain/backlog/process-profiles";
+import type {
+  ProcessOffer,
+  ProcessWithReading,
+} from "@/domain/backlog/process-profiles";
+import { NeedYouCount, withSentence } from "@/features/backlog/backlog-with";
 import type { LocalWorkItem } from "@/domain/local-state";
 import { SettingsLink } from "@/features/settings/settings-link";
 import { useSourceToolPlugins } from "@/features/backlog/open-in-source-link";
@@ -42,15 +46,20 @@ export function GroupFoldButton({
 
 /**
  * A spec header's own parts: the spec's title, opening its item page, the
- * profile's label such as Map, and the spec's source state, "Active in
- * Azure DevOps", or the state alone before the plugin's name is known.
+ * profile's label such as Map, the spec's source state, "Active in Azure
+ * DevOps", or the state alone before the plugin's name is known, its With
+ * unless no one has it, and how many of its items need the user (#1079).
  */
 export function SpecHeading({
   spec,
   label,
+  withReading,
+  needYou = 0,
 }: {
   spec: LocalWorkItem;
   label?: string;
+  withReading?: ProcessWithReading;
+  needYou?: number;
 }) {
   const plugins = useSourceToolPlugins();
   const tool = plugins?.find(
@@ -75,6 +84,10 @@ export function SpecHeading({
             : spec.sourceStatusLabel}
         </span>
       ) : null}
+      {withReading && withReading.with !== "nobody" ? (
+        <span className="backlog-spec-with">{withSentence(withReading)}</span>
+      ) : null}
+      <NeedYouCount count={needYou} />
     </>
   );
 }

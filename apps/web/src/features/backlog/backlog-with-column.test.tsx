@@ -1,0 +1,212 @@
+// @vitest-environment jsdom
+import { cleanup, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type {
+  BacklogImportCandidate,
+  PluginsOverview,
+  ProcessProfile,
+} from "@ajour/shared";
+import { BacklogPage } from "./backlog-page";
+import { cachePluginsOverview } from "@/lib/app-api";
+import { updateBacklogView } from "@/lib/backlog-view-settings";
+import { localStore } from "@/lib/local-store";
+import { ShortcutProvider } from "@/lib/shortcut-handlers";
+import { installDomShims, renderRoutes } from "@/test-support/dom";
+
+/** The With column, and "n need you" on parents and spec headers (#1079). */
+
+const skills: ProcessProfile = {
+  id: "matt-pocock-skills",
+  name: "Matt Pocock skills",
+  spec: { treeTop: true },
+  with: [
+    { when: { labels: ["ready-for-human"] }, with: "you" },
+    { when: { labels: ["needs-info"] }, with: "someoneElse" },
+    { when: { labels: ["ready-for-agent"] }, with: "agent" },
+    { when: { assignee: "agent" }, with: "agent" },
+  ],
+};
+
+const sam = { id: "sam", displayName: "Sam" };
+const bot = { id: "ajour-bot", displayName: "Ajour bot" };
+
+function issue(
+  number: string,
+  title: string,
+  extra: Partial<BacklogImportCandidate> = {},
+): BacklogImportCandidate {
+  return {
+    id: `candidate-${number}`,
+    source: "github",
+    connectionId: "github-1",
+    connectionLabel: "Work GitHub",
+    tenantLabel: "GitHub",
+    sourceId: number,
+    externalId: number,
+    title,
+    workItemType: "Issue",
+    state: "Open",
+    depth: 0,
+    selectable: true,
+    selected: true,
+    childCount: 0,
+    pushedAt: 1,
+    labels: [],
+    assignee: null,
+    ...extra,
+  };
+}
+
+const plugin = {
+  id: "github",
+  displayName: "GitHub",
+  capabilities: { connector: { assign: true, processProfiles: [skills] } },
+};
+const overview = {
+  pluginsEnabled: true,
+  plugins: [plugin],
+  connectionGroups: [
+    {
+      plugin,
+      enabled: true,
+      connections: [
+        {
+          id: "github-1",
+          label: "Work GitHub",
+          backlogViewerAssignee: { id: "alex", displayName: "Alex" },
+        },
+      ],
+    },
+  ],
+} as unknown as PluginsOverview;
+
+let seeded = false;
+beforeEach(() => {
+  installDomShims();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() => Promise.reject(new Error("offline"))),
+  );
+  if (!seeded) {
+    seeded = true;
+    localStore.importSyncedWorkItems([
+      issue("1", "Invoice export to PDF", {
+        labels: [{ name: "ready-for-agent" }],
+      }),
+      issue("2", "Export one invoice", { parentSourceId: "1" }),
+      issue("3", "Pick the paper size", {
+        parentSourceId: "2",
+        labels: [{ name: "ready-for-human" }],
+      }),
+      issue("4", "Write the footer", {
+        parentSourceId: "1",
+        labels: [{ name: "ready-for-human" }],
+      }),
+      issue("5", "Check the fonts", {
+        parentSourceId: "1",
+        assignee: bot,
+      }),
+      issue("6", "Ask about margins", {
+        parentSourceId: "1",
+        labels: [{ name: "needs-info" }],
+        assignee: sam,
+      }),
+      issue("20", "Fix the login typo", {
+        labels: [{ name: "ready-for-human" }],
+      }),
+    ]);
+  }
+  cachePluginsOverview(overview);
+  updateBacklogView({ grouping: "spec", layout: "list" });
+});
+afterEach(() => {
+  cleanup();
+  localStore.setProcessSettings("github-1", undefined);
+  updateBacklogView({
+    grouping: "state",
+    properties: {
+      id: true,
+      priority: true,
+      project: true,
+      estimate: true,
+      sourceState: false,
+      with: true,
+    },
+  });
+  vi.unstubAllGlobals();
+});
+
+async function renderBacklog() {
+  await renderRoutes({
+    shell: ({ children }) => <ShortcutProvider>{children}</ShortcutProvider>,
+    routes: { "/backlog": BacklogPage },
+    path: "/backlog",
+  });
+  await screen.findByText("Fix the login typo");
+}
+
+function row(title: string) {
+  return screen
+    .getAllByRole("listitem")
+    .find(
+      (item) =>
+        item.querySelector(".backlog-item-title")?.textContent === title,
+    )!;
+}
+
+const withOf = (title: string) =>
+  row(title).querySelector(".backlog-item-with")?.textContent;
+
+it("shows who has each item in a spec: You, Agent, a name or —", async () => {
+  localStore.setProcessSettings("github-1", {
+    profileIds: ["matt-pocock-skills"],
+    agentAccounts: [bot],
+  });
+  await renderBacklog();
+
+  expect(withOf("Pick the paper size")).toBe("With youYou");
+  expect(withOf("Check the fonts")).toBe("With an agentAgent");
+  expect(withOf("Ask about margins")).toBe("With SamSam");
+  expect(withOf("Export one invoice")).toBe("With no one—");
+  // An item outside every spec has no With: its cell stays empty.
+  expect(withOf("Fix the login typo")).toBe("");
+});
+
+it("counts a parent's and a spec's items that need the user", async () => {
+  localStore.setProcessSettings("github-1", {
+    profileIds: ["matt-pocock-skills"],
+  });
+  await renderBacklog();
+
+  expect(
+    within(row("Export one invoice")).getByText("1 needs you"),
+  ).toBeTruthy();
+  const spec = screen.getByRole("region", { name: "Invoice export to PDF" });
+  const header = spec.querySelector(".backlog-group-header") as HTMLElement;
+  expect(within(header).getByText("2 need you")).toBeTruthy();
+  expect(within(header).getByText("With an agent")).toBeTruthy();
+  // A spec's item that needs no one counts nothing.
+  expect(within(row("Check the fonts")).queryByText(/need/)).toBeNull();
+});
+
+it("hides the column while no process is on, or Display hides it", async () => {
+  await renderBacklog();
+  expect(document.querySelector(".backlog-item-with")).toBeNull();
+  cleanup();
+
+  localStore.setProcessSettings("github-1", {
+    profileIds: ["matt-pocock-skills"],
+  });
+  updateBacklogView({
+    properties: {
+      id: true,
+      priority: true,
+      project: true,
+      estimate: true,
+      sourceState: false,
+      with: false,
+    },
+  });
+  await renderBacklog();
+  expect(document.querySelector(".backlog-item-with")).toBeNull();
+});

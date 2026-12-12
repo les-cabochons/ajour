@@ -6005,6 +6005,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             connectionId,
             Date.now(),
             true,
+            fetched.viewerAssignee,
           );
         const { summary } = await findConnectionSummary(
           storage,

@@ -9,7 +9,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import type { ProcessProfile } from "@ajour/shared";
+import type { BacklogPerson, ProcessProfile } from "@ajour/shared";
 import {
   copyProfile,
   type ProcessSettings,
@@ -42,10 +42,12 @@ function Harness({
   initial,
   sourceProjects = ["acme/site", "les-cabochons/ajour"],
   shipped = profiles,
+  agentAccounts,
 }: {
   initial?: ProcessSettings;
   sourceProjects?: string[];
   shipped?: ProcessProfile[];
+  agentAccounts?: { search?: (query: string) => Promise<BacklogPerson[]> };
 }) {
   const [value, setValue] = useState(initial);
   latest = value;
@@ -54,6 +56,7 @@ function Harness({
       profiles={shipped}
       value={value}
       sourceProjects={sourceProjects}
+      agentAccounts={agentAccounts}
       disabled={false}
       onChange={(next) => {
         latest = next;
@@ -385,4 +388,57 @@ it("still moves a profile after the row mounts its tooltips", () => {
   reveal("Wayfinder");
   fireEvent.click(screen.getByRole("button", { name: "Move Wayfinder up" }));
   expect(latest).toEqual({ profileIds: ["wayfinder", "matt-pocock-skills"] });
+});
+
+const bot: BacklogPerson = { id: "ajour-bot", displayName: "Ajour bot" };
+const sam: BacklogPerson = { id: "sam", displayName: "Sam" };
+
+it("adds agent accounts picked from the tracker's people, and removes one", async () => {
+  const asked: string[] = [];
+  render(
+    <Harness
+      initial={{ profileIds: ["matt-pocock-skills"] }}
+      agentAccounts={{
+        search: async (query) => {
+          asked.push(query);
+          return [bot, sam];
+        },
+      }}
+    />,
+  );
+  const group = screen.getByRole("group", { name: "Agent accounts" });
+  fireEvent.click(
+    within(group).getByRole("combobox", { name: "Add agent account" }),
+  );
+  fireEvent.click(await screen.findByRole("option", { name: /Ajour bot/ }));
+  expect(latest?.agentAccounts).toEqual([bot]);
+  expect(asked).toEqual([""]);
+  expect(within(group).getByText("Ajour bot")).toBeTruthy();
+
+  // Someone already listed isn't offered again.
+  fireEvent.click(
+    within(group).getByRole("combobox", { name: "Add agent account" }),
+  );
+  await screen.findByRole("option", { name: /Sam/ });
+  expect(screen.queryByRole("option", { name: /Ajour bot/ })).toBeNull();
+  expect(screen.queryByRole("option", { name: /Unassigned/ })).toBeNull();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+
+  fireEvent.click(
+    within(group).getByRole("button", { name: "Remove Ajour bot" }),
+  );
+  expect(latest?.agentAccounts).toBeUndefined();
+  expect(latest?.profileIds).toEqual(["matt-pocock-skills"]);
+});
+
+it("asks for a sync before agent accounts can be picked", () => {
+  render(<Harness agentAccounts={{}} />);
+  const group = screen.getByRole("group", { name: "Agent accounts" });
+  expect(within(group).getByText(/Sync this connection/)).toBeTruthy();
+  expect(within(group).queryByRole("combobox")).toBeNull();
+});
+
+it("offers no agent accounts when the plugin doesn't assign", () => {
+  render(<Harness />);
+  expect(screen.queryByRole("group", { name: "Agent accounts" })).toBeNull();
 });

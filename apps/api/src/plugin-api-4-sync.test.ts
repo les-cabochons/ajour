@@ -104,6 +104,7 @@ export async function syncConnection(connection, workItems, syncOptions) {
       workItemType: "Task",
       depth: 0,
     })),
+    viewerAssignee: { id: "ada@acme.test", displayName: "Ada" },
   };
 }
 `;
@@ -692,6 +693,12 @@ export async function syncConnection(connection, workItems) {
     const last = (success.body as { connection: { backlogLastSyncAt: number } })
       .connection.backlogLastSyncAt;
     expect(last).toBeGreaterThan(0);
+    // The full sync names the user as an assignee, for process profiles.
+    expect(success.body).toMatchObject({
+      connection: {
+        backlogViewerAssignee: { id: "ada@acme.test", displayName: "Ada" },
+      },
+    });
     service.failSearch = true;
     const failed = await sync();
     expect(failed.status).toBe(502);

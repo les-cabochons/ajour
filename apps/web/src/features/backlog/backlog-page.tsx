@@ -189,6 +189,8 @@ export function BacklogPage() {
   // Group: Spec reads specs from turned-on profiles; with none on, the list
   // says so and links to each connection's Process section.
   const processOff = grouping === "spec" && !processOn;
+  // The With column speaks only where a process does (#1079).
+  const showsWith = processOn && view.properties.with;
   // The page's search narrows the rows on top of the filters (#652).
   const { query } = useBacklogSearch();
   const search = useMemo(
@@ -960,6 +962,8 @@ export function BacklogPage() {
           view={view}
           icons={icons}
           handoffMark={handoffMarks.get(item._id)}
+          withColumn={showsWith ? { reading: process.withOf(item) } : undefined}
+          needYou={process.needYouCount(item)}
           board={asCard}
           column={asCard ? place.column : 0}
           now={now}
@@ -1155,6 +1159,8 @@ export function BacklogPage() {
                               <SpecHeading
                                 spec={group.spec}
                                 label={group.showAs}
+                                withReading={process.withOf(group.spec)}
+                                needYou={process.needYouCount(group.spec)}
                               />
                             ) : (
                               <h2>{group.label}</h2>
