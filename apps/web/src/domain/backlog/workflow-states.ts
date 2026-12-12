@@ -1,4 +1,8 @@
-import { normalizeSourceStatusKey, type BacklogSource } from "@ajour/shared";
+import {
+  normalizeSourceStatusKey,
+  type BacklogSource,
+  type ProcessStateBucket,
+} from "@ajour/shared";
 import type {
   LocalAppState,
   LocalWorkflowState,
@@ -345,13 +349,44 @@ export interface ReportedSourceState {
   sourceProjectName?: string;
   label: string;
   done?: boolean;
+  /** The state's bucket in the source project's process profile (#1078). */
+  bucket?: ProcessStateBucket;
+}
+
+/** The workflow state's name each open bucket looks for. */
+const BUCKET_STATE_NAMES: Partial<Record<ProcessStateBucket, string>> = {
+  inProgress: "in progress",
+  inReview: "in review",
+};
+
+/**
+ * The workflow state a process profile's state bucket fills an unmapped
+ * source state with: the open state named for it ("In progress", "In
+ * review"), the first open state for not started, the first done state for
+ * done and dropped. A bucket the workflow has no state for fills nothing.
+ */
+function workflowStateForBucket(
+  workflowStates: readonly LocalWorkflowState[],
+  bucket: ProcessStateBucket,
+) {
+  if (bucket === "done" || bucket === "dropped") {
+    return workflowStates.find((state) => state.done);
+  }
+  const open = workflowStates.filter((state) => !state.done);
+  if (bucket === "notStarted") return open[0];
+  const name = BUCKET_STATE_NAMES[bucket];
+  return open.find(
+    (state) => normalizeWorkflowStateName(state.name).toLowerCase() === name,
+  );
 }
 
 /**
  * Maps new source states the user hasn't mapped yet, for the whole
  * connection: one whose name matches a workflow state, ignoring case, maps to
- * it, and one in the tool's done category maps to the first done state.
- * Anything else stays unmapped.
+ * it; then one the source project's process profile buckets maps as its
+ * bucket says; then one in the tool's done category maps to the first done
+ * state. Anything else stays unmapped, and a mapping that exists, the
+ * user's included, never changes.
  */
 export function autoMapSourceStates(
   state: LocalAppState,
@@ -382,7 +417,11 @@ export function autoMapSourceStates(
         normalizeWorkflowStateName(label).toLowerCase(),
     );
     const workflowStateId =
-      sameName?._id ?? (entry.done ? firstDone?._id : undefined);
+      sameName?._id ??
+      (entry.bucket
+        ? workflowStateForBucket(state.workflowStates, entry.bucket)?._id
+        : undefined) ??
+      (entry.done ? firstDone?._id : undefined);
     if (workflowStateId) {
       added.push({
         source: entry.source,

@@ -1155,6 +1155,7 @@ export function BacklogPage() {
                               <SpecHeading
                                 spec={group.spec}
                                 label={group.showAs}
+                                progress={process.specProgressOf(group.spec)}
                               />
                             ) : (
                               <h2>{group.label}</h2>

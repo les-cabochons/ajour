@@ -182,3 +182,72 @@ Then(
     await expect(link).toHaveAttribute("href", /section=process/);
   },
 );
+
+/** Spec progress (#1078). */
+
+Given(
+  "the profiles count Open as not started and Closed as done",
+  async ({ page }) => {
+    const stateBuckets = { Open: "notStarted", Closed: "done" };
+    const overview = structuredClone(commentsOverview);
+    overview.connectionGroups[0]!.plugin.capabilities.connector = {
+      processProfiles: [
+        { ...skills, stateBuckets },
+        { ...wayfinder, stateBuckets },
+      ],
+      settle: true,
+    } as never;
+    overview.plugins = overview.connectionGroups.map((group) => group.plugin);
+    // Registered last, so it answers before the background's route.
+    await page.route("**/api/plugins", (route) =>
+      route.fulfill({ json: overview, headers: cors }),
+    );
+    await page.route("**/connections/fixture/settle-states", (route) =>
+      route.fulfill({
+        json: {
+          states: [
+            { name: "Open", category: "Open", done: false },
+            { name: "Closed", category: "Closed", done: true },
+          ],
+        },
+        headers: cors,
+      }),
+    );
+  },
+);
+
+Given("{string} is Closed in the source", async ({ page }, title: string) => {
+  await page.addInitScript((closed) => {
+    if (sessionStorage.getItem("agent-work-closed")) return;
+    sessionStorage.setItem("agent-work-closed", "true");
+    const state = JSON.parse(localStorage.getItem("ajour.local-state.v2")!);
+    for (const item of state.workItems) {
+      if (item.title === closed) {
+        item.sourceStatusKey = "closed";
+        item.sourceStatusLabel = "Closed";
+      }
+    }
+    localStorage.setItem("ajour.local-state.v2", JSON.stringify(state));
+  }, title);
+});
+
+Then(
+  "the spec {string} reads {string} and {string}",
+  async ({ page }, spec: string, sourceState: string, progress: string) => {
+    const region = group(page, spec);
+    await expect(region.locator(".backlog-spec-state")).toHaveText(sourceState);
+    await expect(region.locator(".backlog-spec-progress")).toHaveText(progress);
+  },
+);
+
+When(
+  "I move the spec {string} to {string} from its hint",
+  async ({ page }, spec: string, sourceState: string) => {
+    await group(page, spec)
+      .getByRole("button", { name: `Move to ${sourceState}` })
+      .click();
+    await expect(
+      page.getByText(`Moved to ${sourceState} in Example`),
+    ).toBeVisible();
+  },
+);

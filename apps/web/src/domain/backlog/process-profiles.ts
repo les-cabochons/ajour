@@ -1,7 +1,9 @@
 import {
+  normalizeSourceStatusKey,
   processProfileSchema,
   type PluginsOverview,
   type ProcessProfile,
+  type ProcessStateBucket,
   type ProcessWith,
   type ProcessWithChange,
 } from "@ajour/shared";
@@ -9,7 +11,7 @@ import {
   getWorkItemHierarchy,
   type WorkItemHierarchy,
 } from "@/domain/backlog/work-item-hierarchy";
-import type { LocalWorkItem } from "@/domain/local-state";
+import type { LocalWorkflowState, LocalWorkItem } from "@/domain/local-state";
 
 /**
  * The process profile module (ADR 0035, spec #1067). It is the one place
@@ -21,9 +23,9 @@ import type { LocalWorkItem } from "@/domain/local-state";
  * It answers which profiles are on where, the user's copies of the
  * plugin's profiles included (#1089), and, from the stored items, which
  * items are specs, backlog items and subitems and each item's spec at any
- * depth (#1075). The later parts of the spec (With, Needs you, Spec
- * progress, blocking order, With changes and create-as) extend the reading
- * `readProcess` returns.
+ * depth (#1075), and each spec's Spec progress (#1078). The later parts of
+ * the spec (With, Needs you, blocking order, With changes and create-as)
+ * extend the reading `readProcess` returns.
  */
 
 /**
@@ -113,6 +115,31 @@ export interface ProcessSpec {
 /** Spec → Backlog item → Subitem. The UI never says ticket or task. */
 export type ProcessLevel = "spec" | "item" | "subitem";
 
+/** How far along a spec is: a state bucket, never dropped. */
+export type SpecProgressState = Exclude<ProcessStateBucket, "dropped">;
+
+/**
+ * A spec's Spec progress (#1078), from the state buckets of its backlog
+ * items, beside the spec's own source state, which it never replaces.
+ */
+export interface SpecProgress {
+  progress: SpecProgressState;
+  /** The items done, out of `total`, the items that aren't dropped. */
+  done: number;
+  total: number;
+  /**
+   * Whether the spec's own source state sits in another bucket, such as a
+   * Feature left in New while its items are in progress. A dropped spec
+   * never disagrees.
+   */
+  disagrees: boolean;
+  /**
+   * The source state that would agree, the profile's first state in the
+   * progress's bucket, for a one-click move. Nothing moves on its own.
+   */
+  moveTo?: string;
+}
+
 export interface ProcessReading {
   /** Whether the connection turns any profile on, for any source project. */
   isOn(connectionId: string): boolean;
@@ -126,6 +153,20 @@ export interface ProcessReading {
   specOf(item: LocalWorkItem): ProcessSpec | undefined;
   /** Where the item sits in its spec's tree; undefined outside every spec. */
   levelOf(item: LocalWorkItem): ProcessLevel | undefined;
+  /**
+   * A spec's Spec progress; undefined for an item that isn't a spec and for
+   * a spec with no backlog items.
+   */
+  specProgressOf(spec: LocalWorkItem): SpecProgress | undefined;
+  /**
+   * The bucket of a source state where an item sits: the first profile on
+   * its source project's list that names the state. Settings › Workflow
+   * fills only unmapped states with it.
+   */
+  stateBucketOf(
+    ref: ProcessItemRef,
+    sourceState: string,
+  ): ProcessStateBucket | undefined;
 }
 
 const NONE: readonly ProcessProfile[] = [];
@@ -183,10 +224,56 @@ function levelAtDepth(
   return leavesOut(subitemTypes) && lists(itemTypes) ? "item" : "subitem";
 }
 
+/** The bucket a profile names for a source state, whatever its case. */
+export function namedStateBucket(
+  profile: ProcessProfile,
+  sourceState: string | undefined,
+): ProcessStateBucket | undefined {
+  if (!sourceState || !profile.stateBuckets) return undefined;
+  const key = normalizeSourceStatusKey(sourceState);
+  for (const [name, bucket] of Object.entries(profile.stateBuckets)) {
+    if (normalizeSourceStatusKey(name) === key) return bucket;
+  }
+  return undefined;
+}
+
+/** The profile's first source state in a bucket, in the order it names them. */
+function firstStateIn(profile: ProcessProfile, bucket: ProcessStateBucket) {
+  return Object.entries(profile.stateBuckets ?? {}).find(
+    ([, named]) => named === bucket,
+  )?.[0];
+}
+
+/**
+ * Where Spec progress lands from its items' buckets (dropped ones left
+ * out): not started while none has started, done when all are done, in
+ * review when every remaining one is in review, else in progress.
+ */
+function progressFrom(buckets: readonly ProcessStateBucket[]) {
+  const counted = buckets.filter((bucket) => bucket !== "dropped");
+  const done = counted.filter((bucket) => bucket === "done").length;
+  const remaining = counted.filter((bucket) => bucket !== "done");
+  const progress: SpecProgressState =
+    remaining.length === 0
+      ? "done"
+      : counted.every((bucket) => bucket === "notStarted")
+        ? "notStarted"
+        : remaining.every((bucket) => bucket === "inReview")
+          ? "inReview"
+          : "inProgress";
+  return { progress, done, total: counted.length };
+}
+
 export function readProcess(input: {
   connections: readonly ProcessConnection[];
   /** The stored backlog items specs and levels are read from. */
   items?: readonly LocalWorkItem[];
+  /**
+   * The workflow, for a source state no profile names: an item closed or
+   * in a done state is done, one in a later open state than the first is
+   * in progress, and any other not started.
+   */
+  workflowStates?: readonly LocalWorkflowState[];
 }): ProcessReading {
   const connections = new Map(
     input.connections.map((connection) => [
@@ -272,9 +359,73 @@ export function readProcess(input: {
     return place;
   }
 
+  const workflowStates = input.workflowStates ?? [];
+  const firstOpenStateId = workflowStates.find((state) => !state.done)?._id;
+  /** An item's bucket under its spec's profile. */
+  function bucketOf(profile: ProcessProfile, item: LocalWorkItem) {
+    const named = namedStateBucket(profile, item.sourceStatusLabel);
+    if (named) return named;
+    const workflowState = workflowStates.find(
+      (state) => state._id === item.workflowStateId,
+    );
+    if (item.status === "archived" || workflowState?.done) return "done";
+    return workflowState && workflowState._id !== firstOpenStateId
+      ? "inProgress"
+      : "notStarted";
+  }
+  let itemsBySpec: Map<LocalWorkItem, LocalWorkItem[]> | undefined;
+  /** Each spec's backlog items, those gone from the sync left out. */
+  function specItems(spec: LocalWorkItem) {
+    if (!itemsBySpec) {
+      itemsBySpec = new Map();
+      for (const item of items) {
+        if (item.archivedByMissingSync) continue;
+        const place = placeOf(item);
+        if (!place || place.depth === 0) continue;
+        if (levelAtDepth(place.spec.profile, item, place.depth) !== "item") {
+          continue;
+        }
+        const list = itemsBySpec.get(place.spec.spec);
+        if (list) list.push(item);
+        else itemsBySpec.set(place.spec.spec, [item]);
+      }
+    }
+    return itemsBySpec.get(spec) ?? NO_ITEMS;
+  }
+  const progresses = new Map<LocalWorkItem, SpecProgress | null>();
+  function specProgressOf(spec: LocalWorkItem): SpecProgress | undefined {
+    const cached = progresses.get(spec);
+    if (cached !== undefined) return cached ?? undefined;
+    const place = placeOf(spec);
+    const members = place?.depth === 0 ? specItems(spec) : NO_ITEMS;
+    let result: SpecProgress | null = null;
+    if (place && members.length > 0) {
+      const { profile } = place.spec;
+      const counts = progressFrom(
+        members.map((item) => bucketOf(profile, item)),
+      );
+      const own = bucketOf(profile, spec);
+      const disagrees = own !== "dropped" && own !== counts.progress;
+      const moveTo = disagrees
+        ? firstStateIn(profile, counts.progress)
+        : undefined;
+      result = { ...counts, disagrees, ...(moveTo ? { moveTo } : {}) };
+    }
+    progresses.set(spec, result);
+    return result ?? undefined;
+  }
+
   return {
     specOf(item) {
       return placeOf(item)?.spec;
+    },
+    specProgressOf,
+    stateBucketOf(ref, sourceState) {
+      for (const profile of profilesFor(ref)) {
+        const bucket = namedStateBucket(profile, sourceState);
+        if (bucket) return bucket;
+      }
+      return undefined;
     },
     levelOf(item) {
       const place = placeOf(item);

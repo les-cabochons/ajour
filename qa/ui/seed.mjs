@@ -2,7 +2,8 @@
 // localStorage before the app loads. `large` adds 600 backlog items and
 // 1,800 entries, the workspace the performance budgets in docs/agents/code-standards.md are measured on.
 // Its items are 10 Azure DevOps specs (Features) of 60 items each, PBIs with
-// some Tasks below them, and a turned-on Feature → PBI → Task profile (#1075);
+// some Tasks below them, and a turned-on Feature → PBI → Task profile (#1075,
+// with state buckets for the spec headers' Spec progress, #1078);
 // `empty` leaves storage clear, as on a fresh install. `now`, in Unix
 // milliseconds, places the workspace around that time instead of the clock's.
 export function seedScript(options = {}) {
@@ -112,7 +113,7 @@ export function seedScript(options = {}) {
   // hint key; without them the first write reloads the state once.
   // The large workspace's specs read through a turned-on profile, kept as
   // the user's copy so no plugin needs to ship it.
-  const featureProfile = { id:"feature-pbi-task", name:"Feature → PBI → Task", spec:{ itemTypes:["Feature"] }, levels:{ subitemTypes:["Task"] }, with:[] };
+  const featureProfile = { id:"feature-pbi-task", name:"Feature → PBI → Task", spec:{ itemTypes:["Feature"] }, levels:{ subitemTypes:["Task"] }, with:[], stateBuckets:{ New:"notStarted", Active:"inProgress", Resolved:"inReview", Closed:"done", Removed:"dropped" } };
   const processProfiles = options.large ? { "ado-work": { profileIds:["copy:feature-pbi-task"], copies:[{ from:"feature-pbi-task", base:featureProfile, profile:{ ...featureProfile, id:"copy:feature-pbi-task" } }] } } : undefined;
   localStorage.setItem("ajour.local-state.v2", JSON.stringify({ projects, workflowStates, workItems, timesheetEntries, timesheetTombstones, timers, userPreferences, ...(processProfiles ? { processProfiles } : {}), revision: "seed" }));
   localStorage.setItem("ajour.local-state.revision", "seed");

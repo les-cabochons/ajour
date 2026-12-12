@@ -557,3 +557,46 @@ export async function changeSourceStateWithUndo(workItem: LocalWorkItem) {
     onWindowClosed: () => void sendPendingSourceWrites([workItem._id]),
   });
 }
+
+/**
+ * Moves a spec to the source state its Spec progress says (#1078), from the
+ * spec header's hint. The spec keeps its workflow state; the new source
+ * state is written when the Undo toast closes. Nothing happens when the
+ * plugin doesn't list the state for the spec.
+ */
+export async function moveSpecToSourceStateWithUndo(
+  spec: LocalWorkItem,
+  sourceStatusLabel: string,
+  toolName: string,
+) {
+  const current = () => {
+    const item = readUnchangedItem(spec);
+    return item && canWriteToSource(item) ? item : undefined;
+  };
+  if (!current()) return;
+  let available: string[];
+  try {
+    available = await loadSourceStates(spec);
+  } catch (error) {
+    if (!(error instanceof SourceStatesLoadError)) throw error;
+    showSourceStatesError(error);
+    return;
+  }
+  const wanted = sourceStatusLabel.trim().toLowerCase();
+  const label = available.find(
+    (candidate) => candidate.trim().toLowerCase() === wanted,
+  );
+  if (!label) {
+    showErrorToast({
+      title: "Couldn't move the spec",
+      description: `${toolName} has no state ${sourceStatusLabel} for it.`,
+    });
+    return;
+  }
+  if (!current()) return;
+  offerUndo(localStore.changeWorkItemSourceState(spec._id, label), {
+    title: `Moved to ${label} in ${toolName}`,
+    subject: "spec",
+    onWindowClosed: () => void sendPendingSourceWrites([spec._id]),
+  });
+}

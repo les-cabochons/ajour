@@ -17,3 +17,15 @@ Feature: Agent work in Backlog
     When I open the Backlog grouped by spec
     Then the Backlog asks to turn on a process
     And the link "Process for Work" leads to the connection's Process section
+
+  Scenario: A spec header shows its source state beside its Spec progress, and moves a spec that disagrees in one click
+    Given the connection turns on the Wayfinder and Matt Pocock skills profiles
+    And the profiles count Open as not started and Closed as done
+    And "Which surfaces show specs" is Closed in the source
+    When I open the Backlog grouped by spec
+    Then the spec "Invoice export to PDF" reads "Open in Example" and "Not started 0/1"
+    And the spec "Agent work in Backlog" reads "Open in Example" and "Done 1/1"
+    When I move the spec "Agent work in Backlog" to "Closed" from its hint
+    Then the spec "Agent work in Backlog" reads "Closed in Example" and "Done 1/1"
+    When I undo with the toast button
+    Then the spec "Agent work in Backlog" reads "Open in Example" and "Done 1/1"

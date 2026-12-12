@@ -2,10 +2,17 @@ import { RiArrowDownSLine, RiArrowRightSLine } from "@remixicon/react";
 import { Link } from "@tanstack/react-router";
 import type { MouseEvent } from "react";
 import { TooltipButton } from "@/components/tooltip-button";
+import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import type { ProcessOffer } from "@/domain/backlog/process-profiles";
+import type {
+  ProcessOffer,
+  SpecProgress,
+  SpecProgressState,
+} from "@/domain/backlog/process-profiles";
 import type { LocalWorkItem } from "@/domain/local-state";
 import { SettingsLink } from "@/features/settings/settings-link";
+import { moveSpecToSourceStateWithUndo } from "@/features/backlog/backlog-item-moves";
+import { canWriteToSource } from "@/features/backlog/backlog-source-writes";
 import { useSourceToolPlugins } from "@/features/backlog/open-in-source-link";
 
 /**
@@ -40,17 +47,35 @@ export function GroupFoldButton({
   );
 }
 
+const SPEC_PROGRESS_WORDS: Record<SpecProgressState, string> = {
+  notStarted: "Not started",
+  inProgress: "In progress",
+  inReview: "In review",
+  done: "Done",
+};
+
+/** "In progress 3/6": the progress and its items done out of those counted. */
+export function formatSpecProgress({ progress, done, total }: SpecProgress) {
+  const word = SPEC_PROGRESS_WORDS[progress];
+  return total > 0 ? `${word} ${done}/${total}` : word;
+}
+
 /**
  * A spec header's own parts: the spec's title, opening its item page, the
- * profile's label such as Map, and the spec's source state, "Active in
- * Azure DevOps", or the state alone before the plugin's name is known.
+ * profile's label such as Map, the spec's source state, "Active in Azure
+ * DevOps", or the state alone before the plugin's name is known, then its
+ * Spec progress (#1078). When the two disagree and the spec can write to
+ * its source, a quiet hint moves the spec's state in one click, with the
+ * Undo window.
  */
 export function SpecHeading({
   spec,
   label,
+  progress,
 }: {
   spec: LocalWorkItem;
   label?: string;
+  progress?: SpecProgress;
 }) {
   const plugins = useSourceToolPlugins();
   const tool = plugins?.find(
@@ -74,6 +99,27 @@ export function SpecHeading({
             ? `${spec.sourceStatusLabel} in ${tool}`
             : spec.sourceStatusLabel}
         </span>
+      ) : null}
+      {progress ? (
+        <span className="backlog-spec-progress">
+          {formatSpecProgress(progress)}
+        </span>
+      ) : null}
+      {progress?.moveTo && canWriteToSource(spec) ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="backlog-spec-hint"
+          onClick={() =>
+            void moveSpecToSourceStateWithUndo(
+              spec,
+              progress.moveTo!,
+              tool ?? "the source",
+            )
+          }
+        >
+          Move to {progress.moveTo}
+        </Button>
       ) : null}
     </>
   );

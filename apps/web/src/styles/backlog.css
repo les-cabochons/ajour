@@ -781,11 +781,26 @@
     text-decoration: underline;
   }
 
-  .backlog-spec-state {
+  .backlog-spec-state,
+  .backlog-spec-progress {
     flex: none;
     color: var(--text-tertiary);
     font-size: var(--text-xs);
     white-space: nowrap;
+  }
+
+  /* "Active in Azure DevOps · In progress 3/6" (#1078). */
+  .backlog-spec-state + .backlog-spec-progress::before {
+    content: "· ";
+  }
+
+  .backlog-spec-progress {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .backlog-spec-hint {
+    flex: none;
+    color: var(--text-secondary);
   }
 
   .backlog-spec-notice {

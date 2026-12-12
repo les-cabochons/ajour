@@ -8,6 +8,7 @@ import {
 import type { LocalAppState, LocalWorkItem } from "@/domain/local-state";
 import {
   addWorkflowState,
+  autoMapSourceStates,
   countWorkItemsInWorkflowState,
   getWorkflowStateMoveTargets,
   deleteWorkflowState,
@@ -928,5 +929,94 @@ describe("deleting a workflow state that items use", () => {
     );
 
     expect(deleted.workItems[0]?.workflowStateId).toBeUndefined();
+  });
+});
+
+describe("a process profile's state buckets filling unmapped source states (#1078)", () => {
+  const workflow = normalizeWorkflowStates([], () => 0);
+  const idOf = (name: string) =>
+    workflow.find((state) => state.name === name)!._id;
+  const reported = (
+    label: string,
+    bucket?: "notStarted" | "inProgress" | "inReview" | "done" | "dropped",
+  ) => ({
+    source: "azure_devops" as const,
+    connectionId: "c1",
+    sourceProjectName: "Billing",
+    label,
+    ...(bucket ? { bucket } : {}),
+  });
+  const mappedTo = (state: LocalAppState, key: string) =>
+    findMappedWorkflowStateId(
+      state.workflowStateMappings,
+      "azure_devops",
+      "c1",
+      key,
+      "Billing",
+    );
+
+  it("maps a bucketed state to the workflow state the bucket names, else not started to the first open state and done or dropped to the first done state", () => {
+    const state = autoMapSourceStates(
+      createState({ workflowStates: workflow }),
+      [
+        reported("Active", "inProgress"),
+        reported("Resolved", "inReview"),
+        reported("Approved", "notStarted"),
+        reported("Closed", "done"),
+        reported("Removed", "dropped"),
+      ],
+    );
+    expect(mappedTo(state, "active")).toBe(idOf("In progress"));
+    expect(mappedTo(state, "resolved")).toBe(idOf("In review"));
+    expect(mappedTo(state, "approved")).toBe(idOf("To do"));
+    expect(mappedTo(state, "closed")).toBe(idOf("Done"));
+    expect(mappedTo(state, "removed")).toBe(idOf("Done"));
+  });
+
+  it("never changes a mapping the user made, for the connection or the source project", () => {
+    const state = createState({
+      workflowStates: workflow,
+      workflowStateMappings: [
+        {
+          source: "azure_devops",
+          connectionId: "c1",
+          sourceStatusKey: "active",
+          sourceStatusLabel: "Active",
+          workflowStateId: idOf("To do"),
+        },
+        {
+          source: "azure_devops",
+          connectionId: "c1",
+          sourceProjectName: "Billing",
+          sourceStatusKey: "committed",
+          sourceStatusLabel: "Committed",
+          workflowStateId: null,
+        },
+      ],
+    });
+    const next = autoMapSourceStates(state, [
+      reported("Active", "inProgress"),
+      reported("Committed", "inProgress"),
+    ]);
+    expect(next.workflowStateMappings).toEqual(state.workflowStateMappings);
+  });
+
+  it("keeps a same-named workflow state first, and leaves a bucket the workflow has no state for unmapped", () => {
+    const custom = normalizeWorkflowStates(
+      [
+        { _id: "backlog", name: "Backlog" },
+        { _id: "doing", name: "Doing" },
+        { _id: "shipped", name: "Shipped", done: true },
+      ],
+      () => 0,
+    );
+    const state = autoMapSourceStates(createState({ workflowStates: custom }), [
+      reported("Doing", "inReview"),
+      reported("Active", "inProgress"),
+      reported("New", "notStarted"),
+    ]);
+    expect(mappedTo(state, "doing")).toBe("doing");
+    expect(mappedTo(state, "active")).toBeUndefined();
+    expect(mappedTo(state, "new")).toBe("backlog");
   });
 });

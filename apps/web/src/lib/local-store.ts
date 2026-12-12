@@ -103,6 +103,7 @@ import type { DeckSectionDefinition } from "@/domain/deck/deck-sections";
 import { normalizeDeckSections } from "@/domain/deck/deck-section-edits";
 import {
   normalizeProcessSettings,
+  type ProcessReading,
   type ProcessSettings,
 } from "@/domain/backlog/process-profiles";
 import type { DeckPullRequestDiff } from "@ajour/shared/deck";
@@ -3150,37 +3151,50 @@ const store = {
       parentWorkItemId,
     });
   },
-  /** Imports synced items. */
+  /**
+   * Imports synced items. `stateBucketOf` gives a source state's bucket in
+   * the source project's process profile, which maps a state the user
+   * hasn't mapped.
+   */
   importSyncedWorkItems(
     workItems: BacklogImportCandidate[],
     options?: {
       archiveMissingFromConnectionId?: string;
+      stateBucketOf?: ProcessReading["stateBucketOf"];
     },
   ) {
+    const { stateBucketOf, ...importOptions } = options ?? {};
     const imported = updateStateWithResult((state) => {
       const imported = applySyncedWorkItemImport(
         applyWorkflowStateLifecycle(
           state,
           autoMapSourceStates(
             state,
-            workItems.flatMap((workItem) =>
-              workItem.state
-                ? [
-                    {
-                      source: workItem.source,
-                      connectionId: workItem.connectionId,
-                      sourceProjectName: workItem.projectName,
-                      label: workItem.state,
-                      done: workItem.stateDone,
-                    },
-                  ]
-                : [],
-            ),
+            workItems.flatMap((workItem) => {
+              if (!workItem.state) return [];
+              const bucket = stateBucketOf?.(
+                {
+                  sourceConnectionId: workItem.connectionId,
+                  sourceProjectName: workItem.projectName,
+                },
+                workItem.state,
+              );
+              return [
+                {
+                  source: workItem.source,
+                  connectionId: workItem.connectionId,
+                  sourceProjectName: workItem.projectName,
+                  label: workItem.state,
+                  done: workItem.stateDone,
+                  ...(bucket ? { bucket } : {}),
+                },
+              ];
+            }),
           ),
           { createId, now: Date.now },
         ),
         workItems,
-        options,
+        importOptions,
         {
           createId,
           now: Date.now,

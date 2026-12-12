@@ -1382,6 +1382,29 @@ describe("localStore workflow state sync", () => {
     );
   });
 
+  it("maps an imported item's unmapped source state as the process profile buckets it", async () => {
+    const { localStore } = await import("./local-store");
+    const asked: unknown[] = [];
+    localStore.importSyncedWorkItems([buildImportCandidate()], {
+      stateBucketOf: (ref, sourceState) => {
+        asked.push({ ...ref, sourceState });
+        return sourceState === "Active" ? "inProgress" : undefined;
+      },
+    });
+    const snapshot = localStore.snapshot();
+    expect(asked).toEqual([
+      {
+        sourceConnectionId: "ado-1",
+        sourceProjectName: "Project Mercury",
+        sourceState: "Active",
+      },
+    ]);
+    expect(snapshot.workItems[0]!.workflowStateId).toBe(
+      snapshot.workflowStates.find((state) => state.name === "In progress")!
+        ._id,
+    );
+  });
+
   it("preserves a local open-state override when automatic mapping discovers Done", async () => {
     const { localStore } = await import("./local-store");
     const candidate = buildImportCandidate({ state: "Resolved" });
