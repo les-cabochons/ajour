@@ -1,7 +1,8 @@
-import type {
-  ProcessProfile,
-  ProcessWith,
-  ProcessWithChange,
+import {
+  processProfileSchema,
+  type ProcessProfile,
+  type ProcessWith,
+  type ProcessWithChange,
 } from "@ajour/shared";
 
 /**
@@ -11,7 +12,8 @@ import type {
  * tools all ask `readProcess`, and never apply a profile's rules
  * themselves.
  *
- * This first part answers which profiles are on where. The later parts of
+ * This first part answers which profiles are on where, the user's copies
+ * of the plugin's profiles included (#1089). The later parts of
  * the spec (levels and specs, With, Needs you, Spec progress, blocking
  * order, With changes and create-as) extend the reading `readProcess`
  * returns.
@@ -32,6 +34,33 @@ export interface ProcessSettings {
    * record free of a prototype.
    */
   projects?: Record<string, string[]>;
+  /**
+   * The user's copies of the plugin's profiles, kept on this computer.
+   * The lists name a copy by its id, `copy:…`, which no plugin profile id
+   * can be.
+   */
+  copies?: ProcessProfileCopy[];
+}
+
+/** Starts every copy's id; a plugin's profile ids can't hold a colon. */
+export const COPY_ID_PREFIX = "copy:";
+
+/**
+ * A copy of a plugin's profile (#1089): marked Customized, with Reset. It
+ * keeps the plugin's version it started from, so Settings can say when
+ * the plugin's version changes.
+ */
+export interface ProcessProfileCopy {
+  /** The copied profile's id in the plugin. */
+  from: string;
+  /** The plugin's version when the user copied it, reset it or kept the copy. */
+  base: ProcessProfile;
+  /** The user's profile; its id is the copy's, `copy:…`. */
+  profile: ProcessProfile;
+}
+
+export function isCopyId(profileId: string) {
+  return profileId.startsWith(COPY_ID_PREFIX);
 }
 
 /** A record without a prototype, so any project name is a plain key. */
@@ -74,6 +103,10 @@ export interface ProcessReading {
 
 const NONE: readonly ProcessProfile[] = [];
 
+function copiesOf(settings: ProcessSettings | undefined) {
+  return (settings?.copies ?? []).map((copy) => copy.profile);
+}
+
 export function readProcess(input: {
   connections: readonly ProcessConnection[];
 }): ProcessReading {
@@ -102,7 +135,10 @@ export function readProcess(input: {
         ? projectOverride(settings, sourceProjectName)
         : undefined) ?? settings.profileIds;
     const byId = new Map(
-      connection.available.map((entry) => [entry.id, entry]),
+      [...connection.available, ...copiesOf(settings)].map((entry) => [
+        entry.id,
+        entry,
+      ]),
     );
     const profiles = ids.flatMap((id) => {
       const entry = byId.get(id);
@@ -117,7 +153,11 @@ export function readProcess(input: {
       const connection = connections.get(connectionId);
       if (!connection?.settings) return false;
       const { profileIds, projects = {} } = connection.settings;
-      const shipped = new Set(connection.available.map((entry) => entry.id));
+      const shipped = new Set(
+        [...connection.available, ...copiesOf(connection.settings)].map(
+          (entry) => entry.id,
+        ),
+      );
       return [profileIds, ...Object.values(projects)]
         .flat()
         .some((id) => shipped.has(id));
@@ -155,10 +195,14 @@ function uniqueIds(ids: readonly string[]) {
 function compact(settings: ProcessSettings): ProcessSettings | undefined {
   const projects = settings.projects ?? emptyRecord<string[]>();
   const hasProjects = Object.keys(projects).length > 0;
-  if (settings.profileIds.length === 0 && !hasProjects) return undefined;
+  const copies = settings.copies ?? [];
+  if (settings.profileIds.length === 0 && !hasProjects && copies.length === 0) {
+    return undefined;
+  }
   return {
     profileIds: settings.profileIds,
     ...(hasProjects ? { projects } : {}),
+    ...(copies.length > 0 ? { copies } : {}),
   };
 }
 
@@ -214,6 +258,435 @@ export function moveTurnedOnProfile(
   );
 }
 
+/** Every list of the settings, the connection's and each override, mapped. */
+function mapLists(
+  settings: ProcessSettings,
+  map: (ids: readonly string[]) => string[],
+): ProcessSettings {
+  const projects = emptyRecord<string[]>();
+  for (const [name, ids] of Object.entries(settings.projects ?? {})) {
+    projects[name] = map(ids);
+  }
+  return {
+    ...settings,
+    profileIds: map(settings.profileIds),
+    ...(settings.projects ? { projects } : {}),
+  };
+}
+
+/**
+ * A copy id no copy and no list holds: a list can still name a copy that
+ * was dropped, and a new copy must not turn on there by taking its id.
+ */
+function freshCopyId(settings: ProcessSettings | undefined, from: string) {
+  const taken = new Set([
+    ...(settings?.copies ?? []).map((copy) => copy.profile.id),
+    ...(settings?.profileIds ?? []),
+    ...Object.values(settings?.projects ?? {}).flat(),
+  ]);
+  for (let n = 1; ; n += 1) {
+    const id = `${COPY_ID_PREFIX}${from}${n === 1 ? "" : `-${n}`}`;
+    if (!taken.has(id)) return id;
+  }
+}
+
+/**
+ * Copies a plugin's profile to edit it. The copy takes the profile's place
+ * wherever it is on, so the user's version is the one that reads the
+ * backlog; the plugin's profile stays listed, off there.
+ */
+export function copyProfile(
+  settings: ProcessSettings | undefined,
+  available: readonly ProcessProfile[],
+  from: string,
+): { settings: ProcessSettings; copyId: string } {
+  const base = available.find((entry) => entry.id === from);
+  if (!base) throw new Error(`The plugin ships no profile ${from}.`);
+  const copyId = freshCopyId(settings, from);
+  const current: ProcessSettings = settings ?? { profileIds: [] };
+  const swapped = mapLists(current, (ids) =>
+    ids.map((id) => (id === from ? copyId : id)),
+  );
+  return {
+    settings: {
+      ...swapped,
+      copies: [
+        ...(current.copies ?? []),
+        { from, base, profile: { ...base, id: copyId } },
+      ],
+    },
+    copyId,
+  };
+}
+
+/**
+ * What the Process section lists: the plugin's profiles in its order, each
+ * followed by the user's copies of it, then copies of profiles the plugin
+ * no longer ships.
+ */
+export function listedProfiles(
+  available: readonly ProcessProfile[],
+  settings: ProcessSettings | undefined,
+): ProcessProfile[] {
+  const copies = settings?.copies ?? [];
+  const shipped = new Set(available.map((entry) => entry.id));
+  return [
+    ...available.flatMap((entry) => [
+      entry,
+      ...copies
+        .filter((copy) => copy.from === entry.id)
+        .map((copy) => copy.profile),
+    ]),
+    ...copies
+      .filter((copy) => !shipped.has(copy.from))
+      .map((copy) => copy.profile),
+  ];
+}
+
+/** The parts of a profile the editor shows apart from its rules. */
+const NAMED_KEYS = new Set(["id", "name", "description"]);
+
+/** A profile's rules, everything but its id, name and description, as JSON. */
+export function profileRulesText(profile: ProcessProfile): string {
+  const rules = Object.fromEntries(
+    Object.entries(profile).filter(([key]) => !NAMED_KEYS.has(key)),
+  );
+  return JSON.stringify(rules, null, 2);
+}
+
+/** What the copy editor holds. */
+export interface ProcessCopyEdit {
+  name: string;
+  description: string;
+  /** The rules as JSON, as `profileRulesText` writes them. */
+  rules: string;
+}
+
+/** What keeps an edit from saving, and the editor's field it's about. */
+export interface ProcessCopyProblem {
+  field: keyof ProcessCopyEdit;
+  message: string;
+}
+
+export type ProcessCopyEditResult =
+  | { kind: "saved"; settings: ProcessSettings }
+  | { kind: "invalid"; problems: ProcessCopyProblem[] };
+
+/**
+ * Saves the user's edit of a copy. The copy must still be a profile a
+ * plugin could ship, so it is read with the manifest's own shape; each
+ * problem names where it is.
+ */
+export function editCopy(
+  settings: ProcessSettings,
+  copyId: string,
+  edit: ProcessCopyEdit,
+): ProcessCopyEditResult {
+  const copy = findCopy(settings, copyId);
+  const problems: ProcessCopyProblem[] = [];
+  const name = edit.name.trim();
+  const description = edit.description.trim();
+  if (name === "") {
+    problems.push({ field: "name", message: "Give the profile a name." });
+  }
+  let rules: unknown;
+  try {
+    rules = JSON.parse(edit.rules);
+  } catch (error) {
+    problems.push({
+      field: "rules",
+      message: `Not valid JSON (${error instanceof Error ? error.message : String(error)}).`,
+    });
+  }
+  if (problems.length > 0) return { kind: "invalid", problems };
+  if (!isRecord(rules)) {
+    return {
+      kind: "invalid",
+      problems: [{ field: "rules", message: "Write one JSON object." }],
+    };
+  }
+  const parsed = processProfileSchema.safeParse({
+    ...rules,
+    // The plugin's id stands in for the copy's, which the shape refuses.
+    id: copy.from,
+    name,
+    ...(description ? { description } : {}),
+  });
+  if (!parsed.success) {
+    return {
+      kind: "invalid",
+      problems: parsed.error.issues.map((issue): ProcessCopyProblem => {
+        const [top] = issue.path;
+        if (top === "name" || top === "description") {
+          return { field: top, message: issue.message };
+        }
+        return {
+          field: "rules",
+          message: `${issue.path.length > 0 ? issue.path.join(".") : "Rules"}: ${issue.message}`,
+        };
+      }),
+    };
+  }
+  return {
+    kind: "saved",
+    settings: replaceCopy(settings, copy, {
+      ...copy,
+      profile: { ...parsed.data, id: copyId },
+    }),
+  };
+}
+
+function findCopy(settings: ProcessSettings, copyId: string) {
+  const copy = settings.copies?.find((entry) => entry.profile.id === copyId);
+  if (!copy) throw new Error(`No copy ${copyId}.`);
+  return copy;
+}
+
+function replaceCopy(
+  settings: ProcessSettings,
+  copy: ProcessProfileCopy,
+  next: ProcessProfileCopy,
+): ProcessSettings {
+  return {
+    ...settings,
+    copies: (settings.copies ?? []).map((entry) =>
+      entry === copy ? next : entry,
+    ),
+  };
+}
+
+/** JSON with keys in order and undefined left out, to compare profiles. */
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, part: unknown) =>
+    isRecord(part)
+      ? Object.fromEntries(
+          Object.keys(part)
+            .sort()
+            .map((key) => [key, part[key]]),
+        )
+      : part,
+  );
+}
+
+/**
+ * A profile with the manifest's defaults filled in, as a stored copy reads
+ * after a restart, so a default alone never counts as a change.
+ */
+function withDefaults(profile: ProcessProfile): ProcessProfile {
+  const parsed = processProfileSchema.safeParse(profile);
+  return parsed.success ? parsed.data : profile;
+}
+
+function sameProfile(left: ProcessProfile, right: ProcessProfile) {
+  return (
+    canonicalJson(withDefaults(left)) === canonicalJson(withDefaults(right))
+  );
+}
+
+/** Where a copy stands against the plugin's profile it came from. */
+export type ProcessCopyStatus =
+  | { kind: "unchanged"; plugin: ProcessProfile }
+  /** The plugin's version changed since the user copied, reset or kept it. */
+  | { kind: "pluginChanged"; was: ProcessProfile; plugin: ProcessProfile }
+  /** The plugin no longer ships it: nothing to reset to. */
+  | { kind: "gone" };
+
+export function copyStatus(
+  settings: ProcessSettings,
+  copyId: string,
+  available: readonly ProcessProfile[],
+): ProcessCopyStatus {
+  const copy = findCopy(settings, copyId);
+  const plugin = available.find((entry) => entry.id === copy.from);
+  if (!plugin) return { kind: "gone" };
+  return sameProfile(plugin, copy.base)
+    ? { kind: "unchanged", plugin }
+    : { kind: "pluginChanged", was: copy.base, plugin };
+}
+
+/** The copies whose plugin version changed, for the connection's row. */
+export function copiesThePluginChanged(
+  settings: ProcessSettings | undefined,
+  available: readonly ProcessProfile[],
+): ProcessProfile[] {
+  if (!settings) return [];
+  return (settings.copies ?? [])
+    .filter(
+      (copy) =>
+        copyStatus(settings, copy.profile.id, available).kind ===
+        "pluginChanged",
+    )
+    .map((copy) => copy.profile);
+}
+
+function shippedFrom(
+  copy: ProcessProfileCopy,
+  available: readonly ProcessProfile[],
+) {
+  const plugin = available.find((entry) => entry.id === copy.from);
+  if (!plugin) throw new Error(`The plugin ships no profile ${copy.from}.`);
+  return plugin;
+}
+
+/** Reset: the copy becomes the plugin's version again, and stays on. */
+export function resetCopy(
+  settings: ProcessSettings,
+  copyId: string,
+  available: readonly ProcessProfile[],
+): ProcessSettings {
+  const copy = findCopy(settings, copyId);
+  const plugin = shippedFrom(copy, available);
+  return replaceCopy(settings, copy, {
+    ...copy,
+    base: plugin,
+    profile: { ...plugin, id: copyId },
+  });
+}
+
+/** Keeps the user's copy as it is, taking the plugin's version as seen. */
+export function keepCopy(
+  settings: ProcessSettings,
+  copyId: string,
+  available: readonly ProcessProfile[],
+): ProcessSettings {
+  const copy = findCopy(settings, copyId);
+  return replaceCopy(settings, copy, {
+    ...copy,
+    base: shippedFrom(copy, available),
+  });
+}
+
+/**
+ * Deletes a copy. The plugin's profile takes its place wherever the copy
+ * was on, unless it is on there already, where only the copy goes and the
+ * profile keeps its place, or the plugin no longer ships it.
+ */
+export function deleteCopy(
+  settings: ProcessSettings,
+  copyId: string,
+  available: readonly ProcessProfile[],
+): ProcessSettings | undefined {
+  const copy = findCopy(settings, copyId);
+  // A retired id put back would turn on by itself if the plugin shipped it again.
+  const shipped = available.some((entry) => entry.id === copy.from);
+  const swapped = mapLists(settings, (ids) =>
+    uniqueIds(
+      shipped && !ids.includes(copy.from)
+        ? ids.map((id) => (id === copyId ? copy.from : id))
+        : ids.filter((id) => id !== copyId),
+    ),
+  );
+  return compact({
+    ...swapped,
+    copies: (settings.copies ?? []).filter((entry) => entry !== copy),
+  });
+}
+
+/** One line of a comparison between two versions of a profile. */
+export interface ProcessCompareLine {
+  kind: "same" | "added" | "removed";
+  text: string;
+}
+
+const PROFILE_KEYS = Object.keys(processProfileSchema.shape);
+
+/** A profile as the comparison shows it: JSON in the manifest's order, no id. */
+function compareText(profile: ProcessProfile): string[] {
+  const entries = Object.entries(profile).filter(([key]) => key !== "id");
+  entries.sort(
+    ([left], [right]) =>
+      PROFILE_KEYS.indexOf(left) - PROFILE_KEYS.indexOf(right),
+  );
+  return JSON.stringify(Object.fromEntries(entries), null, 2).split("\n");
+}
+
+/**
+ * The lines one version of a profile adds and removes from another, between
+ * the lines both share. A line that only gains or loses its trailing comma
+ * counts as unchanged. Profiles are short, so a plain longest common
+ * subsequence does.
+ */
+export function compareProfiles(
+  before: ProcessProfile,
+  after: ProcessProfile,
+): ProcessCompareLine[] {
+  const left = compareText(withDefaults(before));
+  const right = compareText(withDefaults(after));
+  const key = (line: string) => line.replace(/,$/, "");
+  // common[i][j]: the longest common run of left[i..] and right[j..].
+  const common = Array.from({ length: left.length + 1 }, () =>
+    new Array<number>(right.length + 1).fill(0),
+  );
+  for (let i = left.length - 1; i >= 0; i -= 1) {
+    for (let j = right.length - 1; j >= 0; j -= 1) {
+      common[i]![j] =
+        key(left[i]!) === key(right[j]!)
+          ? common[i + 1]![j + 1]! + 1
+          : Math.max(common[i + 1]![j]!, common[i]![j + 1]!);
+    }
+  }
+  const lines: ProcessCompareLine[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < left.length || j < right.length) {
+    if (
+      i < left.length &&
+      j < right.length &&
+      key(left[i]!) === key(right[j]!)
+    ) {
+      lines.push({ kind: "same", text: right[j]! });
+      i += 1;
+      j += 1;
+    } else if (
+      j < right.length &&
+      (i === left.length || common[i]![j + 1]! > common[i + 1]![j]!)
+    ) {
+      lines.push({ kind: "added", text: right[j]! });
+      j += 1;
+    } else {
+      lines.push({ kind: "removed", text: left[i]! });
+      i += 1;
+    }
+  }
+  return lines;
+}
+
+/** A comparison line, or a run of unchanged lines folded away. */
+export type ProcessCompareRow =
+  ProcessCompareLine | { kind: "folded"; count: number };
+
+/**
+ * A comparison with only `context` unchanged lines kept on each side of a
+ * change, so a change deep in a long profile shows at once.
+ */
+export function foldUnchanged(
+  lines: readonly ProcessCompareLine[],
+  context = 3,
+): ProcessCompareRow[] {
+  const near = lines.map(() => false);
+  lines.forEach((line, index) => {
+    if (line.kind === "same") return;
+    for (
+      let at = Math.max(0, index - context);
+      at <= Math.min(lines.length - 1, index + context);
+      at += 1
+    ) {
+      near[at] = true;
+    }
+  });
+  const rows: ProcessCompareRow[] = [];
+  lines.forEach((line, index) => {
+    if (near[index]) {
+      rows.push(line);
+      return;
+    }
+    const last = rows.at(-1);
+    if (last?.kind === "folded") last.count += 1;
+    else rows.push({ kind: "folded", count: 1 });
+  });
+  return rows;
+}
+
 function readIds(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   return uniqueIds(
@@ -223,6 +696,38 @@ function readIds(value: unknown): string[] | undefined {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A stored copy, or undefined when it isn't one this Ajour can read. */
+function readCopy(value: unknown): ProcessProfileCopy | undefined {
+  if (!isRecord(value) || typeof value.from !== "string") return undefined;
+  if (!isRecord(value.profile)) return undefined;
+  const copyId = value.profile.id;
+  if (typeof copyId !== "string" || !isCopyId(copyId)) return undefined;
+  const base = processProfileSchema.safeParse(value.base);
+  const profile = processProfileSchema.safeParse({
+    ...value.profile,
+    id: value.from,
+  });
+  if (!base.success || !profile.success || base.data.id !== value.from) {
+    return undefined;
+  }
+  return {
+    from: value.from,
+    base: base.data,
+    profile: { ...profile.data, id: copyId },
+  };
+}
+
+function readCopies(value: unknown): ProcessProfileCopy[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  return value.flatMap((raw) => {
+    const copy = readCopy(raw);
+    if (!copy || seen.has(copy.profile.id)) return [];
+    seen.add(copy.profile.id);
+    return [copy];
+  });
 }
 
 /**
@@ -246,6 +751,7 @@ export function normalizeProcessSettings(
     const settings = compact({
       profileIds: readIds(raw.profileIds) ?? [],
       projects,
+      copies: readCopies(raw.copies),
     });
     if (settings) result[connectionId] = settings;
   }

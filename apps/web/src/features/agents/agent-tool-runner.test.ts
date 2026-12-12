@@ -2613,6 +2613,65 @@ describe("agent comment tools", () => {
     });
   });
 
+  it("posts an agent's comment exactly as written, indented code and all", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    fetchPluginsOverview.mockResolvedValue(pluginsOverview("readWrite"));
+    postItemComment.mockResolvedValue({
+      comment: { id: "c9", author: me, body: "", createdAt: "" },
+    });
+
+    expect(
+      await call("post_work_item_comment", {
+        item: workItemId,
+        body: "    code\n",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(postItemComment).toHaveBeenCalledExactlyOnceWith(
+      "azure_devops",
+      "ado-1",
+      { sourceId: "101", body: "    code\n" },
+      { agent: true },
+    );
+  });
+
+  it("settles with a comment exactly as written", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    fetchPluginsOverview.mockResolvedValue(pluginsOverview("readWrite"));
+    postItemComment.mockResolvedValue({
+      comment: { id: "c9", author: me, body: "", createdAt: "" },
+    });
+
+    expect(
+      await call("settle_work_item", {
+        item: workItemId,
+        sourceState: "In QA",
+        comment: "    code\n",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(postItemComment).toHaveBeenCalledExactlyOnceWith(
+      "azure_devops",
+      "ado-1",
+      { sourceId: "101", body: "    code\n" },
+      { agent: true },
+    );
+  });
+
+  it("refuses a comment with only blanks, posting nothing", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    fetchPluginsOverview.mockResolvedValue(pluginsOverview("readWrite"));
+
+    expect(
+      await call("post_work_item_comment", {
+        item: workItemId,
+        body: " \n\t ",
+      }),
+    ).toMatchObject({ ok: false });
+    expect(postItemComment).not.toHaveBeenCalled();
+  });
+
   it("settles with a comment, posted at once after the settle's write", async () => {
     const { call, localStore } = await setup();
     const workItemId = importSyncedItem(localStore);
