@@ -27,6 +27,8 @@ export function appPluginSettingsDependencies(): PluginSettingsDependencies {
       localStore.holdPendingEstimates(connection),
     connectionHeldEditCount,
     discardConnectionHeldEdits,
+    setProcessSettings: (connectionId, settings) =>
+      localStore.setProcessSettings(connectionId, settings),
   };
 }
 

@@ -10,6 +10,9 @@ import {
   buildPluginFormValues,
   connectionSaveBlock,
   canSubmitPluginForm,
+  createPluginFormState,
+  hasConnectionChanges,
+  isPluginFormDirty,
   expiryForSave,
   isPluginFieldShown,
   secretFieldsKey,
@@ -550,5 +553,34 @@ describe("sectionConnectionBlocks", () => {
       ]),
     );
     expect(sections.map((section) => section.title)).toEqual(["Sync"]);
+  });
+});
+
+describe("a connection form's process draft", () => {
+  const opened = () =>
+    createPluginFormState(
+      1,
+      plugin,
+      { id: "connection-1", editableValues: {} },
+      undefined,
+      [],
+      { profileIds: ["wayfinder"] },
+    );
+
+  it("starts from the profiles the connection turns on, unchanged", () => {
+    const form = opened();
+    expect(form.process).toEqual({ profileIds: ["wayfinder"] });
+    expect(isPluginFormDirty(plugin, form)).toBe(false);
+  });
+
+  it("holds a change to the process alone, which needs no plugin check", () => {
+    const form = { ...opened(), process: undefined };
+    expect(isPluginFormDirty(plugin, form)).toBe(true);
+    expect(hasConnectionChanges(plugin, form)).toBe(false);
+  });
+
+  it("counts the same profiles in the same order as no change", () => {
+    const form = { ...opened(), process: { profileIds: ["wayfinder"] } };
+    expect(isPluginFormDirty(plugin, form)).toBe(false);
   });
 });
