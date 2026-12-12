@@ -3203,6 +3203,318 @@ describe("the connection's status line", () => {
   });
 });
 
+describe("notes, while the connection sends them", () => {
+  /** The plugin syncs notes and the user turned Send notes on (#1101). */
+  const NOTES: TimeSyncContext = { ...CONTEXT, sendsNotes: true };
+
+  /** Plans a round under `context`, answers it with `answer`, and applies it. */
+  function runUnder(
+    context: TimeSyncContext,
+    state: TimeSyncState,
+    answer: (
+      round: TimeSyncPlan,
+      state: TimeSyncState,
+    ) => TimeSyncResult = syncEverything,
+    now = 300,
+  ) {
+    const round = plan(state, context);
+    const applied = applyTimeSyncRound(
+      state,
+      round,
+      answer(round, state),
+      context,
+      factoriesAt(now),
+    );
+    return { round, result: applied.result, state: applied.state };
+  }
+
+  it("sends the entry's note only while the connection sends notes", () => {
+    const state = stateWith([entry("e1")]);
+
+    const [withoutNotes] = plan(state).request.changes;
+    expect(withoutNotes).toMatchObject({ kind: "upsert" });
+    expect(
+      withoutNotes?.kind === "upsert" && withoutNotes.values,
+    ).not.toHaveProperty("note");
+    expect(plan(state, NOTES).request.changes).toEqual([
+      expect.objectContaining({
+        values: expect.objectContaining({
+          note: "Fixed the redirect for ACME",
+        }),
+      }),
+    ]);
+  });
+
+  it("sends a note edit as a change, and an empty note to clear the one there", () => {
+    const synced = runUnder(NOTES, stateWith([entry("e1")])).state;
+    expect(plan(synced, NOTES).request.changes).toEqual([]);
+
+    const edited = {
+      ...synced,
+      timesheetEntries: [entry("e1", { note: "Redirect and logout" })],
+    };
+    expect(plan(edited, NOTES).request.changes).toEqual([
+      expect.objectContaining({
+        kind: "upsert",
+        values: expect.objectContaining({ note: "Redirect and logout" }),
+      }),
+    ]);
+
+    const cleared = {
+      ...synced,
+      timesheetEntries: [entry("e1", { note: undefined })],
+    };
+    expect(plan(cleared, NOTES).request.changes).toEqual([
+      expect.objectContaining({
+        kind: "upsert",
+        values: expect.objectContaining({ note: "" }),
+      }),
+    ]);
+  });
+
+  describe("when Send notes turns on", () => {
+    /**
+     * e1 with a note and e2 without one, synced while notes stayed in
+     * Ajour. The other system holds a description on each.
+     */
+    const syncedWithoutNotes = () =>
+      runUnder(
+        CONTEXT,
+        stateWith([entry("e1"), entry("e2", { note: undefined })]),
+      ).state;
+
+    /** The plugin's answer, listing each entry with the description there. */
+    const withDescriptions =
+      (descriptions: Record<string, string>) =>
+      (round: TimeSyncPlan, state: TimeSyncState): TimeSyncResult => {
+        const answer = syncEverything(round, state);
+        return {
+          ...answer,
+          entries: answer.entries.map((remote) => ({
+            ...remote,
+            note: remote.note ?? descriptions[remote.clientRef ?? ""] ?? "",
+          })),
+        };
+      };
+
+    it("sends Ajour's note, and leaves the description of an entry without one alone", () => {
+      const synced = syncedWithoutNotes();
+
+      expect(plan(synced, NOTES).request.changes).toEqual([
+        expect.objectContaining({
+          syncKey: "e1",
+          values: expect.objectContaining({
+            note: "Fixed the redirect for ACME",
+          }),
+        }),
+      ]);
+
+      // Another change to e2 carries no note, so the plugin keeps the
+      // description there.
+      const longer = {
+        ...synced,
+        timesheetEntries: [
+          entry("e1"),
+          entry("e2", { note: undefined, durationMs: 2 * HOUR }),
+        ],
+      };
+      const e2 = plan(longer, NOTES).request.changes.find(
+        (change) => change.syncKey === "e2",
+      );
+      expect(e2).toMatchObject({ kind: "upsert" });
+      expect(e2?.kind === "upsert" && e2.values).not.toHaveProperty("note");
+    });
+
+    it("takes the description there as the note of an entry without one", () => {
+      const { state, result } = runUnder(
+        NOTES,
+        syncedWithoutNotes(),
+        withDescriptions({ e1: "Old description", e2: "Standup" }),
+      );
+
+      expect(entriesOf(state).map((item) => item.note)).toEqual([
+        "Fixed the redirect for ACME",
+        "Standup",
+      ]);
+      expect(result).toMatchObject({ synced: 1, received: 1 });
+      expect(plan(state, NOTES).request.changes).toEqual([]);
+    });
+  });
+
+  it("sends nothing when Send notes turns off, drops the notes from the copies, and leaves the descriptions there", () => {
+    const synced = runUnder(NOTES, stateWith([entry("e1")])).state;
+    expect(recordIn(synced).copies.e1!.agreed.note).toBe(
+      "Fixed the redirect for ACME",
+    );
+
+    expect(plan(synced).request.changes).toEqual([]);
+    // The plugin still lists the description: it changes nothing.
+    const { state, result } = runUnder(CONTEXT, synced);
+    expect(result).toMatchObject({ synced: 0, received: 0 });
+    expect(recordIn(state).copies.e1!.agreed).not.toHaveProperty("note");
+    expect(entriesOf(state)[0]!.note).toBe("Fixed the redirect for ACME");
+    expect(plan(state).request.changes).toEqual([]);
+  });
+
+  it("takes a description edited there as the note", () => {
+    const synced = runUnder(NOTES, stateWith([entry("e1")])).state;
+
+    const { state, result } = runUnder(
+      NOTES,
+      synced,
+      listing(remoteE1({ note: "Redirect, as reviewed" })),
+    );
+
+    expect(result).toMatchObject({ received: 1 });
+    expect(entriesOf(state)[0]).toMatchObject({
+      note: "Redirect, as reviewed",
+      durationMs: 90 * MINUTE,
+    });
+    expect(plan(state, NOTES).request.changes).toEqual([]);
+  });
+
+  describe("when both sides changed the note", () => {
+    /** e1 synced with its note, then its note edited in Ajour, first seen at `changedAt`. */
+    function editedBothWays(changedAt: string) {
+      const synced = runUnder(NOTES, stateWith([entry("e1")])).state;
+      const record = recordIn(synced);
+      const edited: TimeSyncState = {
+        ...synced,
+        timesheetEntries: [entry("e1", { note: "Edited in Ajour" })],
+        timeSyncs: {
+          [CONNECTION.connectionId]: {
+            ...record,
+            copies: {
+              e1: { ...record.copies.e1!, changedAt: Date.parse(changedAt) },
+            },
+          },
+        },
+      };
+      const round = plan(synced, NOTES);
+      return applyTimeSyncRound(
+        edited,
+        round,
+        listing(remoteE1({ note: "Edited there" }))(round),
+        NOTES,
+        factoriesAt(Date.parse("2026-11-12T17:00:00.000Z")),
+      );
+    }
+
+    it("keeps Ajour's note when it is the later change, and sends it", () => {
+      const { state } = editedBothWays("2026-11-12T16:00:00.000Z");
+
+      expect(entriesOf(state)[0]!.note).toBe("Edited in Ajour");
+      expect(plan(state, NOTES).request.changes).toEqual([
+        expect.objectContaining({
+          values: expect.objectContaining({ note: "Edited in Ajour" }),
+        }),
+      ]);
+    });
+
+    it("takes the note there when it is the later change", () => {
+      const { state } = editedBothWays("2026-11-12T14:30:00.000Z");
+
+      expect(entriesOf(state)[0]!.note).toBe("Edited there");
+      expect(plan(state, NOTES).request.changes).toEqual([]);
+    });
+  });
+
+  it("gives an entry logged there its description as the note", () => {
+    const { state } = runUnder(
+      NOTES,
+      stateWith([]),
+      listing(remoteEntry("logged", { note: "Standup" })),
+    );
+
+    expect(entriesOf(state)).toEqual([
+      expect.objectContaining({ note: "Standup", durationMs: 45 * MINUTE }),
+    ]);
+    expect(plan(state, NOTES).request.changes).toEqual([]);
+  });
+
+  it("leaves the note of an entry logged there out while notes stay in Ajour", () => {
+    const { state } = runUnder(
+      CONTEXT,
+      stateWith([]),
+      listing(remoteEntry("logged", { note: "Standup" })),
+    );
+
+    expect(entriesOf(state)[0]!.note).toBeUndefined();
+  });
+
+  describe("the running entry", () => {
+    const NOW = Date.parse("2026-11-12T15:00:00.000Z");
+    const t1: LocalTimer = {
+      _id: "t1",
+      startedAt: NOW,
+      localDate: TODAY,
+      projectId: "acme",
+      taskId: "login",
+      note: "Fixed the redirect for ACME",
+      accumulatedDurationMs: 0,
+    };
+
+    function roundAt(
+      state: TimeSyncState,
+      now: number,
+      answer: (round: TimeSyncPlan) => TimeSyncResult = (round) =>
+        syncEverything(round, state),
+    ) {
+      const round = planTimeSyncRound(state, CONNECTION, NOTES, now)!;
+      return applyTimeSyncRound(
+        state,
+        round,
+        answer(round),
+        NOTES,
+        factoriesAt(now),
+      ).state;
+    }
+    const changesAt = (state: TimeSyncState, now: number) =>
+      planTimeSyncRound(state, CONNECTION, NOTES, now)!.request.changes;
+
+    it("sends a note edit of the running entry", () => {
+      const sent = roundAt({ ...stateWith([]), timers: [t1] }, NOW + MINUTE);
+      expect(changesAt(sent, NOW + 2 * MINUTE)).toEqual([]);
+
+      const edited = {
+        ...sent,
+        timers: [{ ...t1, note: "Redirect and logout" }],
+      };
+      expect(changesAt(edited, NOW + 2 * MINUTE)).toEqual([
+        expect.objectContaining({
+          syncKey: "t1",
+          values: expect.objectContaining({
+            running: true,
+            note: "Redirect and logout",
+          }),
+        }),
+      ]);
+    });
+
+    it("gives a timer started there its description as the note", () => {
+      const state = roundAt(stateWith([]), NOW + MINUTE, () => ({
+        results: [],
+        entries: [
+          remoteEntry("started", {
+            running: true,
+            minutes: 1,
+            countingSince: new Date(NOW).toISOString(),
+            note: "Pairing on the redirect",
+          }),
+        ],
+      }));
+
+      expect(state.timers).toEqual([
+        expect.objectContaining({
+          timeSyncRemoteId: "started",
+          note: "Pairing on the redirect",
+        }),
+      ]);
+      expect(changesAt(state, NOW + 2 * MINUTE)).toEqual([]);
+    });
+  });
+});
+
 describe("reading stored time syncs back", () => {
   it("keeps what a round stored, reads an older state as none, and drops what it can't read", () => {
     const stored = runRound(stateWith([entry("e1")])).state.timeSyncs;
@@ -3321,6 +3633,29 @@ describe("a project's time sync target", () => {
       },
     ]);
     expect(JSON.stringify(round.request)).not.toContain("redirect");
+  });
+
+  it("sends the note of an entry on a project with a target while the connection sends notes", () => {
+    const round = plan(
+      stateWith([targetedEntry("e1")], [managedProject(), targetedProject()]),
+      { ...CONTEXT, sendsNotes: true },
+    );
+
+    expect(round.request.changes).toEqual([
+      {
+        kind: "upsert",
+        syncKey: "e1",
+        values: {
+          localDate: TODAY,
+          minutes: 90,
+          running: false,
+          projectRemoteId: "ACME-SUP",
+          taskName: "Ticket #101 - Login",
+          taskRemoteId: "1001",
+          note: "Fixed the redirect for ACME",
+        },
+      },
+    ]);
   });
 
   it("sends an entry on a project another connection manages, by its target for this one", () => {

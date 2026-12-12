@@ -54,10 +54,16 @@ function findEntry(remote: Remote, change: TimeSyncChange) {
   );
 }
 
+/**
+ * The entry as the remote stores it. The planner syncs notes, so it keeps a
+ * description and answers it as the note on every entry: a change without
+ * a note keeps the one there, and an empty one clears it.
+ */
 function stored(
   remoteId: string,
   clientRef: string | undefined,
   values: TimeSyncEntryValues,
+  existing?: TimeSyncRemoteEntry,
 ): TimeSyncRemoteEntry {
   return {
     remoteId,
@@ -69,6 +75,7 @@ function stored(
     projectRemoteId: values.projectRemoteId,
     taskName: values.taskName,
     ...(values.taskRemoteId ? { taskRemoteId: values.taskRemoteId } : {}),
+    note: values.note ?? existing?.note ?? "",
     updatedAt: new Date().toISOString(),
   };
 }
@@ -106,6 +113,7 @@ function apply(remote: Remote, change: TimeSyncChange): TimeSyncChangeResult {
     remoteId,
     existing ? existing.clientRef : change.syncKey,
     change.values,
+    existing,
   );
   remote.entries.set(remoteId, entry);
   written(remote);
@@ -171,10 +179,12 @@ export function editElsewhere(
   const remote = remoteOf(connectionId);
   const existing = remote.entries.get(remoteId);
   if (!existing) throw new Error(`The remote has no entry ${remoteId}.`);
-  const entry = stored(remoteId, existing.clientRef, {
-    ...existing,
-    ...values,
-  });
+  const entry = stored(
+    remoteId,
+    existing.clientRef,
+    { ...existing, ...values },
+    existing,
+  );
   remote.entries.set(remoteId, entry);
   written(remote);
   return entry;
@@ -193,11 +203,12 @@ function stopRunning(remote: Remote, at: number) {
     const minutes = Math.round((at - Date.parse(entry.countingSince)) / 60_000);
     remote.entries.set(
       entry.remoteId,
-      stored(entry.remoteId, entry.clientRef, {
-        ...entry,
-        running: false,
-        minutes: Math.max(0, minutes),
-      }),
+      stored(
+        entry.remoteId,
+        entry.clientRef,
+        { ...entry, running: false, minutes: Math.max(0, minutes) },
+        entry,
+      ),
     );
     written(remote);
   }

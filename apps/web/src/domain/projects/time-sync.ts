@@ -1,6 +1,7 @@
 import {
   isCapabilitySwitchedOn,
   TIME_SYNC_MAX_CHANGES,
+  TIME_SYNC_MAX_NOTE_LENGTH,
   type PluginsOverview,
   type TimeSyncChange,
   type TimeSyncChangeResult,
@@ -111,6 +112,12 @@ export interface TimeSyncContext {
   plugins: PropertyPlugins;
   /** The Commit page's saved Names choice (`commitLinesNameSource`). */
   namesSource: string | undefined;
+  /**
+   * Whether the connection sends notes: its plugin syncs notes and its Send
+   * notes switch is on (#1101). Notes then sync both ways as the other
+   * system's description, under the same rules as the other values.
+   */
+  sendsNotes?: boolean;
 }
 
 /**
@@ -232,7 +239,9 @@ function sameCountingSince(
 /**
  * Whether two sets of entry values agree, field by field. Two running
  * entries compare when their count started, not their minutes, which grow
- * as time passes; so a running entry is not sent again every round.
+ * as time passes; so a running entry is not sent again every round. A note
+ * one side doesn't carry reads as none, so values without notes compare as
+ * before (#1101).
  */
 export function sameEntryValues(
   left: TimeSyncEntryValues,
@@ -245,7 +254,8 @@ export function sameEntryValues(
     sameCountingSince(left.countingSince, right.countingSince) &&
     left.projectRemoteId === right.projectRemoteId &&
     left.taskName === right.taskName &&
-    left.taskRemoteId === right.taskRemoteId
+    left.taskRemoteId === right.taskRemoteId &&
+    (left.note ?? "") === (right.note ?? "")
   );
 }
 
@@ -263,6 +273,7 @@ interface SyncSource {
   countingSince?: number;
   /** Only for a saved entry a time sync took from there. */
   timeSyncRemoteId?: string;
+  note?: string;
 }
 
 /**
@@ -281,6 +292,7 @@ function runningSourceOf(
     localDate: timer.localDate,
     projectId: timer.projectId,
     taskId: timer.taskId,
+    note: timer.note,
     durationMs:
       timer.accumulatedDurationMs + Math.max(0, now - timer.startedAt),
     countingSince: timer.startedAt - timer.accumulatedDurationMs,
@@ -444,7 +456,8 @@ function createValuesReader(
    * entry lasts at least 30 seconds. A running entry takes part from its
    * Start, so the other system shows it in the next round (#840). An entry
    * on a project with a target goes as an entry on the target task would.
-   * The note never leaves Ajour.
+   * The note goes only while the connection sends notes, empty when the
+   * entry has none.
    */
   const valuesOf = (entry: SyncSource): TimeSyncEntryValues | undefined => {
     const own = entry.projectId ? projects.get(entry.projectId) : undefined;
@@ -475,10 +488,33 @@ function createValuesReader(
       projectRemoteId: project.source.remoteId,
       taskName,
       ...(task.source ? { taskRemoteId: task.source.remoteId } : {}),
+      ...(context.sendsNotes ? { note: sentNote(entry.note) } : {}),
     };
   };
 
   return { isManagedHere, sentTaskName, valuesOf };
+}
+
+/** An entry's note as a time sync sends it: trimmed, and cut to the bound. */
+function sentNote(note: string | undefined) {
+  return (note ?? "").trim().slice(0, TIME_SYNC_MAX_NOTE_LENGTH);
+}
+
+/** Values without their note, as a connection that doesn't send notes keeps them. */
+function withoutNote(values: TimeSyncEntryValues): TimeSyncEntryValues {
+  const { note: _note, ...rest } = values;
+  return rest;
+}
+
+/**
+ * The values both sides agreed on, as the round compares them: without a
+ * note while the connection doesn't send notes, so turning Send notes off
+ * sends nothing (#1101).
+ */
+function agreedOf(copy: LocalSyncedCopy, context: TimeSyncContext) {
+  return context.sendsNotes || copy.agreed.note === undefined
+    ? copy.agreed
+    : withoutNote(copy.agreed);
 }
 
 /**
@@ -542,8 +578,14 @@ function createReader(
     const copy = Object.hasOwn(record.copies, syncKey)
       ? record.copies[syncKey]
       : undefined;
-    const values = entry ? valuesOf(entry) : undefined;
-    const known = copy ? { remoteId: copy.remoteId, agreed: copy.agreed } : {};
+    const own = entry ? valuesOf(entry) : undefined;
+    const agreed = copy ? agreedOf(copy, context) : undefined;
+    // An empty note clears the description there, so it goes only to clear
+    // a note both sides agreed on. Otherwise the plugin keeps the
+    // description, which the listing then takes as the note (#1101).
+    const values =
+      own?.note === "" && agreed?.note === undefined ? withoutNote(own) : own;
+    const known = copy ? { remoteId: copy.remoteId, agreed: agreed! } : {};
     if (values) {
       // An entry taken from there, whose copy went with Time entries off,
       // still names its remote entry, so Ajour's values go to it. It takes
@@ -557,7 +599,7 @@ function createReader(
         !copy && entry?.timeSyncRemoteId
           ? { remoteId: entry.timeSyncRemoteId }
           : {};
-      return copy && !copy.droppedThere && sameEntryValues(copy.agreed, values)
+      return copy && !copy.droppedThere && sameEntryValues(agreed!, values)
         ? undefined
         : { kind: "upsert", syncKey, ...known, ...remote, values };
     }
@@ -870,28 +912,57 @@ export type TimeSyncRoundResult =
   /** Time entries went off, or off and on, while the round ran. */
   | { kind: "discarded" };
 
-/** The values of a remote entry, as Ajour compares and sends them. */
-function remoteValuesOf(remote: TimeSyncRemoteEntry): TimeSyncEntryValues {
+/**
+ * The values of a remote entry, as Ajour compares and sends them: with its
+ * note only while the connection sends notes.
+ */
+function remoteValuesOf(
+  remote: TimeSyncRemoteEntry,
+  context: Pick<TimeSyncContext, "sendsNotes">,
+): TimeSyncEntryValues {
   const { remoteId: _id, clientRef: _ref, updatedAt: _at, ...values } = remote;
-  return values;
+  return context.sendsNotes ? values : withoutNote(values);
 }
 
 /**
  * Whether the other system's entry holds what both sides agreed on, for
- * what Ajour takes from it: the day, the whole minutes, the project, and
- * the task's name as task names compare. A task id it doesn't keep, or a
- * name in another case, is not a change.
+ * what Ajour takes from it: the day, the whole minutes, the project, the
+ * task's name as task names compare, and, while the connection sends notes,
+ * the note it lists. A task id it doesn't keep, a name in another case, or
+ * a note it doesn't list, is not a change.
  */
 function sameAsAgreed(
   agreed: TimeSyncEntryValues,
   remote: TimeSyncRemoteEntry,
+  context: Pick<TimeSyncContext, "sendsNotes">,
 ) {
   return (
     agreed.localDate === remote.localDate &&
     agreed.minutes === remote.minutes &&
     agreed.projectRemoteId === remote.projectRemoteId &&
     normalizeTaskImportName(agreed.taskName) ===
-      normalizeTaskImportName(remote.taskName)
+      normalizeTaskImportName(remote.taskName) &&
+    (!context.sendsNotes ||
+      remote.note === undefined ||
+      (agreed.note ?? "") === remote.note)
+  );
+}
+
+/**
+ * Whether the copy, made before the connection sent notes, holds no note
+ * while the other system lists a description: Ajour reads it once, even
+ * when the entry there didn't change since, so an entry without a note
+ * takes it (#1101).
+ */
+function descriptionToRead(
+  copy: LocalSyncedCopy,
+  remote: TimeSyncRemoteEntry,
+  context: Pick<TimeSyncContext, "sendsNotes">,
+) {
+  return (
+    context.sendsNotes === true &&
+    copy.agreed.note === undefined &&
+    Boolean(remote.note)
   );
 }
 
@@ -1080,6 +1151,15 @@ function takeListing(
   let received = 0;
 
   /**
+   * The note an entry takes from the other system: the description there
+   * while the connection sends notes, none for an empty one, else `kept`.
+   */
+  const takenNote = (remote: TimeSyncRemoteEntry, kept?: string) =>
+    context.sendsNotes && remote.note !== undefined
+      ? remote.note || undefined
+      : kept;
+
+  /**
    * The copy of a taken entry: Ajour's values for it, so nothing goes back,
    * except minutes rounding changed, which the copy keeps as the other
    * system's so the rounded time goes back once.
@@ -1096,7 +1176,7 @@ function takeListing(
         ? entry.exactDurationMs !== undefined
           ? { ...own, minutes: remote.minutes }
           : own
-        : remoteValuesOf(remote),
+        : remoteValuesOf(remote, context),
       remoteUpdatedAt: remote.updatedAt,
     };
   };
@@ -1189,6 +1269,7 @@ function takeListing(
       return false;
     }
     placeIn(placement);
+    const note = takenNote(remote, entry.note);
     const edit = {
       projectId: placement.projectId,
       taskId: placement.taskId,
@@ -1196,11 +1277,13 @@ function takeListing(
         wholeMinutes(entry.durationMs) === remote.minutes
           ? entry.durationMs
           : remote.minutes * MINUTE_MS,
+      note,
     };
     const changed =
       edit.projectId !== entry.projectId ||
       edit.taskId !== entry.taskId ||
       edit.durationMs !== entry.durationMs ||
+      (note ?? "") !== (entry.note ?? "") ||
       remote.localDate !== entry.localDate;
     if (changed) {
       current =
@@ -1209,7 +1292,7 @@ function takeListing(
           : moveTimesheetEntry(
               current,
               entry._id,
-              { ...edit, localDate: remote.localDate, note: entry.note },
+              { ...edit, localDate: remote.localDate },
               factories,
             );
     }
@@ -1329,25 +1412,42 @@ function takeListing(
       received += 1;
       continue;
     }
-    if (remote.running || remote.updatedAt === copy.remoteUpdatedAt) continue;
-    if (sameAsAgreed(copy.agreed, remote)) {
+    if (
+      remote.running ||
+      (remote.updatedAt === copy.remoteUpdatedAt &&
+        !descriptionToRead(copy, remote, context))
+    ) {
+      continue;
+    }
+    if (sameAsAgreed(copy.agreed, remote, context)) {
       copies[syncKey] = { ...copy, remoteUpdatedAt: remote.updatedAt };
       continue;
     }
     // Ajour deleted it, or it stopped taking part: the delete wins.
     if (deletedHere) continue;
     if (locked(entry.localDate) || locked(remote.localDate)) {
+      // A description read for the first time is no edit there: a submitted
+      // week keeps it until the week is reopened.
+      if (
+        descriptionToRead(copy, remote, context) &&
+        sameAsAgreed(copy.agreed, remote, {})
+      ) {
+        continue;
+      }
       // Put back. When this round just sent the entry, a listing with the
       // values the plugin answered it stored is how it stores Ajour's, not
       // an edit there: they count as agreed, or every round would send them
       // again. Other values are an edit made there since, put back as well.
       const answered = outcome?.status === "synced" ? outcome.entry : undefined;
-      if (answered && sameAsAgreed(remoteValuesOf(answered), remote)) {
+      if (
+        answered &&
+        sameAsAgreed(remoteValuesOf(answered, context), remote, context)
+      ) {
         copies[syncKey] = { ...copy, remoteUpdatedAt: remote.updatedAt };
       } else {
         copies[syncKey] = {
           remoteId: copy.remoteId,
-          agreed: remoteValuesOf(remote),
+          agreed: remoteValuesOf(remote, context),
           remoteUpdatedAt: remote.updatedAt,
         };
         puttingBack.add(syncKey);
@@ -1486,6 +1586,7 @@ function takeListing(
       {
         projectId: placement.projectId,
         taskId: placement.taskId,
+        note: takenNote(remote),
         timeSyncRemoteId: remote.remoteId,
       },
       context.today,
@@ -1497,7 +1598,7 @@ function takeListing(
       remoteId: remote.remoteId,
       agreed:
         values.valuesOf(runningSourceOf(timer, now, undefined)) ??
-        remoteValuesOf(remote),
+        remoteValuesOf(remote, context),
       remoteUpdatedAt: remote.updatedAt,
     };
     received += 1;
@@ -1540,6 +1641,7 @@ function takeListing(
         localDate: remote.localDate,
         projectId: placement.projectId,
         taskId: placement.taskId,
+        note: takenNote(remote),
         durationMs: remote.minutes * MINUTE_MS,
       },
       factories,
@@ -1658,7 +1760,18 @@ export function applyTimeSyncRound(
   const sent = new Map(
     plan.request.changes.map((change) => [change.syncKey, change]),
   );
-  const copies: Record<string, LocalSyncedCopy> = { ...record.copies };
+  // Send notes off: the copies drop the notes they agreed on, so turning it
+  // on again reads the descriptions there as at first (#1101).
+  const copies: Record<string, LocalSyncedCopy> = context.sendsNotes
+    ? { ...record.copies }
+    : Object.fromEntries(
+        Object.entries(record.copies).map(([syncKey, copy]) => [
+          syncKey,
+          copy.agreed.note === undefined
+            ? copy
+            : { ...copy, agreed: withoutNote(copy.agreed) },
+        ]),
+      );
   const refusals: Record<string, LocalTimeSyncRefusal> = {
     ...record.refusals,
   };

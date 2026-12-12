@@ -22,11 +22,11 @@ Ajour sends a saved or running entry when all of these hold:
 - Its day is in the week you turned **Time entries** on or later, and not after today. An entry for tomorrow waits for its day.
 - It lasts at least 30 seconds, so a mis-click stays in Ajour.
 
-For each entry, the other system gets its day, its time rounded to the nearest minute, its project and its task under the name your [commit](/time/commit) would use. A **Not known yet** task goes under its own name. Your notes never leave Ajour.
+For each entry, the other system gets its day, its time rounded to the nearest minute, its project and its task under the name your [commit](/time/commit) would use. A **Not known yet** task goes under its own name. Your notes stay in Ajour, unless you turn on [Send notes](#notes).
 
 | Sent                                       | Stays in Ajour                                                       |
 | ------------------------------------------ | -------------------------------------------------------------------- |
-| Day                                        | Notes                                                                |
+| Day                                        | Notes, unless Send notes is on                                       |
 | Time, in whole minutes                     | Entries under 30 seconds                                             |
 | Project                                    | Entries on Local only tasks                                          |
 | Task, under the name your commit would use | Entries on projects it doesn't manage, unless you pick where they go |
@@ -95,6 +95,19 @@ If the other system refuses to take Ajour's values back, the connection shows it
 ### Held entries
 
 Ajour doesn't take an entry logged there on a project the connection doesn't manage, on a **Local only** project or task, or in a week you submitted. It doesn't take a timer there that started before today either, since your running entry in Ajour is always on today: once it stops, Ajour takes it as a saved entry. Ajour holds these entries instead, and **Settings › Sync review** lists each one with its day, the project's code, its task, its duration and why. Nothing there changes it: the list follows the other system, so an entry leaves it once Ajour can take it.
+
+## Notes
+
+A plugin that syncs notes gives its connections a **Send notes** switch. It is off until you turn it on, and it shows only while **Time entries** is on. To turn it on, open the connection with **Edit** in **Settings › Plugins**, turn on **Send notes**, and save.
+
+While it is on:
+
+- Each entry's note goes to the other system as its description, and a description written there comes back as the note. That holds for your running entry too.
+- A note you edit is sent like any other change, about 2 seconds later. If the note changed on both sides, the later change wins.
+- An entry logged there, or a timer started there, arrives with its description as the note.
+- A note longer than the other system takes is refused, and the connection shows its reason.
+
+Turning it on never clears a description there: an entry with a note in Ajour sends it, and an entry without one takes the description there. Turning it off sends nothing, and every description there stays as it is.
 
 ## On the connection
 

@@ -1,5 +1,7 @@
 import {
+  connectionSendsNotes,
   isCapabilityActive,
+  pluginSyncsNotes,
   type PluginsOverview,
   type TimeSyncResult,
 } from "@ajour/shared";
@@ -125,12 +127,35 @@ export function followTimeSyncSwitches(overview: PluginsOverview) {
   }
 }
 
-function contextFor(overview: PluginsOverview): TimeSyncContext {
+/**
+ * Whether the connection sends notes (#1101): its plugin syncs notes and
+ * the user turned its Send notes switch on.
+ */
+function sendsNotes(overview: PluginsOverview, ref: TimeSyncConnectionRef) {
+  const group = overview.connectionGroups.find(
+    (candidate) => candidate.plugin.id === ref.pluginId,
+  );
+  const connection = group?.connections.find(
+    (candidate) => candidate.id === ref.connectionId,
+  );
+  return Boolean(
+    group &&
+    connection &&
+    pluginSyncsNotes(group.plugin) &&
+    connectionSendsNotes(connection),
+  );
+}
+
+function contextFor(
+  overview: PluginsOverview,
+  ref: TimeSyncConnectionRef,
+): TimeSyncContext {
   return {
     today: formatLocalDateFromTimestamp(Date.now()),
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
     plugins: propertyPluginsOf(overview),
     namesSource: localStore.snapshot().userPreferences.commitLinesNameSource,
+    ...(sendsNotes(overview, ref) ? { sendsNotes: true } : {}),
   };
 }
 
@@ -138,7 +163,7 @@ function planFor(
   ref: TimeSyncConnectionRef,
   overview: PluginsOverview,
 ): PlannedTimeSyncRound | undefined {
-  const context = contextFor(overview);
+  const context = contextFor(overview, ref);
   const plan = planTimeSyncRound(
     timeSyncStateOf(localStore.snapshot()),
     ref,

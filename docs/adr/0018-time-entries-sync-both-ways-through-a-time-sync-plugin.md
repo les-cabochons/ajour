@@ -1,6 +1,6 @@
 # Time entries sync both ways through a time sync plugin
 
-Amended by [ADR 0021](0021-time-sync-checks-send-a-cursor-that-stays-in-the-windows-memory.md): a round can be a check that sends the plugin's cursor and lists nothing when nothing changed. Everything else here stands.
+Amended by [ADR 0021](0021-time-sync-checks-send-a-cursor-that-stays-in-the-windows-memory.md): a round can be a check that sends the plugin's cursor and lists nothing when nothing changed. Amended by [ADR 0038](0038-time-sync-notes-go-there-as-the-description-behind-send-notes.md): a plugin that declares notes sends them both ways as the description there, while the connection's Send notes switch is on. Everything else here stands.
 
 Amended by [ADR 0037](0037-a-project-sends-its-time-sync-time-as-a-task-the-connection-manages.md): a project the connection doesn't manage can send its entries as a task the connection manages, through a time sync target. An entry takes part on a project the same connection manages, or on a project with a target for that connection. The manifest still refuses `timeSync` without `projectSource`, since a target is one of the connection's managed tasks.
 
