@@ -12,6 +12,7 @@ You need a team plugin and a connection to a team. Both are set up in **Settings
 | Tasks: name, status, billable, budget              | Tracked time and budget used        |
 |                                                    | Pinned tasks and the order of lists |
 |                                                    | Budget adjustments                  |
+|                                                    | The project's budget and format     |
 |                                                    | Plugin properties, such as Workday  |
 
 When two people change the same field, the change that reaches the team last wins. Changes to different fields both stand. Archiving a shared project or task archives it for the whole team. Nothing is ever deleted from a team.

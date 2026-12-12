@@ -1,4 +1,8 @@
-import type { ProjectSourceMe } from "@ajour/shared";
+import {
+  projectBudgetFormatSchema,
+  type ProjectBudgetFormat,
+  type ProjectSourceMe,
+} from "@ajour/shared";
 import type {
   LocalProject,
   LocalProjectSourceBudget,
@@ -6,11 +10,17 @@ import type {
   LocalTimesheetEntryCommit,
   LocalTimesheetTombstone,
 } from "@/domain/local-state";
+import {
+  normalizeProjectTaskAdjustmentMs,
+  normalizeProjectTaskBudgetMs,
+  sameBudgetMs,
+} from "@/domain/projects/task-budget";
+import { formatLocalDateFromTimestamp } from "@/domain/time/duration";
 
 export const HOUR_MS = 3_600_000;
 
 /*
- * A managed project's budget card (#509, ADR 0016). The source writes the
+ * A project's budget figures (#509, #1007, ADR 0016). The source writes the
  * budget and the consumed hours as of a time it gives; Ajour computes what
  * the source can't have yet from the entries and their committed copies.
  * Every function is pure and nothing it returns is stored.
@@ -325,5 +335,348 @@ export function reconciliation(
         Math.abs(task.committedMs - task.sourceMs) >=
         RECONCILIATION_TOLERANCE_MS,
     ),
+  };
+}
+
+/*
+ * A project's own budget, in one of three formats: per task, monthly or
+ * fixed. The source writes a managed project's, and the user may type their
+ * own over it, as on a task (#816). The user's adjustment adds to the used
+ * hours, as a task's does, and a monthly or per task budget counts it in its
+ * month only. Shared projects keep all of it personal.
+ */
+
+/** The fields a project's budget reads. */
+export type ProjectBudgetFields = Pick<
+  LocalProject,
+  | "_id"
+  | "source"
+  | "budget"
+  | "budgetFormat"
+  | "budgetMs"
+  | "budgetAdjustment"
+  | "startsOn"
+>;
+
+/** What the user reads for each format. */
+export const PROJECT_BUDGET_FORMAT_LABELS: Record<ProjectBudgetFormat, string> =
+  {
+    perTask: "Per task",
+    monthly: "Monthly",
+    fixed: "Fixed cost",
+  };
+
+/** What a format's budget is called: the month's retainer or forecast, or the total. */
+export const PROJECT_BUDGET_AMOUNT_LABELS: Record<ProjectBudgetFormat, string> =
+  {
+    perTask: "Forecast",
+    monthly: "Retainer",
+    fixed: "Total",
+  };
+
+/** Whether a budget of this format covers a month. */
+export function isMonthlyFormat(format: ProjectBudgetFormat) {
+  return format !== "fixed";
+}
+
+/**
+ * How the project's budget counts: the source's format on a managed
+ * project, else the user's. A source budget from before formats reads as
+ * fixed, so an adjustment never drops out of it at a month's end.
+ */
+export function projectBudgetFormat(
+  project: Pick<ProjectBudgetFields, "source" | "budget" | "budgetFormat">,
+): ProjectBudgetFormat | undefined {
+  const sourceBudget = project.source ? project.budget : undefined;
+  if (sourceBudget?.format) return sourceBudget.format;
+  if (project.budgetFormat) return project.budgetFormat;
+  return sourceBudget ? "fixed" : undefined;
+}
+
+/** The source's hours budget on a managed project, if it gives one. */
+function sourceHoursBudget(project: ProjectBudgetFields) {
+  return project.source && project.budget?.unit === "hours"
+    ? project.budget
+    : undefined;
+}
+
+/**
+ * The month a monthly or per task budget covers, `YYYY-MM`: the source's
+ * period on a managed project, which ends when its figures do, else today's.
+ */
+export function projectBudgetMonth(
+  project: ProjectBudgetFields,
+  today: string,
+): string {
+  const sourceBudget = sourceHoursBudget(project);
+  if (!sourceBudget) return today.slice(0, 7);
+  return (
+    sourceBudget.since ??
+    formatLocalDateFromTimestamp(Date.parse(sourceBudget.asOf))
+  ).slice(0, 7);
+}
+
+/** A project's budget figures, as the page reads them. Nothing here is stored. */
+export interface ProjectBudgetFigures {
+  format: ProjectBudgetFormat;
+  /** The month a monthly or per task budget covers, `YYYY-MM`. */
+  month?: string;
+  /** The budget the figures read against: the user's own, else the source's. */
+  budgetMs?: number;
+  /** Whether the user typed their own budget over the source's. */
+  overridden: boolean;
+  /** The source's budget, on a managed project that gives one. */
+  sourceBudgetMs?: number;
+  /**
+   * The time counted before what Ajour adds: the source's, as of `asOf`, on
+   * a managed project, else the time logged in Ajour in the budget's period.
+   */
+  consumedMs: number;
+  /** When the source's figures are from. Absent when Ajour counts the time. */
+  asOf?: string;
+  /** The user's time the source can't have yet. Absent when Ajour counts the time. */
+  notCountedMs?: number;
+  /** The user's adjustment that counts in this period, 0 without one. */
+  adjustmentMs: number;
+  /** Consumed, plus Not counted yet, plus the adjustment. */
+  usedMs: number;
+  /**
+   * What Remaining starts from: the source's remaining, or the budget less
+   * consumed when the user typed their own or Ajour counts the time.
+   */
+  baseRemainingMs?: number;
+  /** The base less Not counted yet and the adjustment. */
+  remainingMs?: number;
+}
+
+/** Whether a day falls in the budget's period. */
+function inBudgetPeriod(
+  localDate: string,
+  month: string | undefined,
+  startsOn: string | undefined,
+) {
+  if (month) return localDate.startsWith(`${month}-`);
+  return !startsOn || localDate >= startsOn;
+}
+
+/**
+ * A project's budget figures, or undefined without a format. On a managed
+ * project with the source's hours budget, the source's consumed hours as of
+ * its time plus Not counted yet; on any other, the time logged in Ajour in
+ * the budget's period: the month for a monthly or per task budget, from the
+ * project's first day for a fixed one. A managed project whose source gives
+ * only a money budget, and no budget of the user's, has no figures here: the
+ * page shows only the source's status.
+ *
+ * `entries` are the project's: a managed project's `budgetEntries`, so an
+ * entry moved off it counts. `today` is the local date.
+ */
+export function projectBudgetFigures(
+  project: ProjectBudgetFields,
+  entries: readonly LocalTimesheetEntry[],
+  today: string,
+): ProjectBudgetFigures | undefined {
+  const format = projectBudgetFormat(project);
+  if (!format) return undefined;
+  const sourceBudget = sourceHoursBudget(project);
+  const overridden = Boolean(sourceBudget) && project.budgetMs !== undefined;
+  const sourceBudgetMs = sourceBudget
+    ? budgetHoursMs(sourceBudget).totalMs
+    : undefined;
+  const budgetMs =
+    sourceBudget && !overridden
+      ? sourceBudgetMs
+      : normalizeProjectTaskBudgetMs(project.budgetMs);
+  if (
+    project.source &&
+    project.budget &&
+    !sourceBudget &&
+    budgetMs === undefined
+  ) {
+    return undefined;
+  }
+  const month = isMonthlyFormat(format)
+    ? projectBudgetMonth(project, today)
+    : undefined;
+  const adjustment = project.budgetAdjustment;
+  const adjustmentMs =
+    adjustment && (!month || adjustment.month === month)
+      ? (normalizeProjectTaskAdjustmentMs(adjustment.ms) ?? 0)
+      : 0;
+
+  if (sourceBudget) {
+    const { consumedMs } = budgetHoursMs(sourceBudget);
+    const notCounted = notCountedMs(
+      project,
+      entries,
+      sourceBudget.asOf,
+      sourceBudget.since,
+    );
+    const baseRemainingMs = overridden
+      ? budgetMs === undefined
+        ? undefined
+        : budgetMs - consumedMs
+      : sourceRemainingMs(sourceBudget);
+    return {
+      format,
+      ...(month ? { month } : {}),
+      ...(budgetMs === undefined ? {} : { budgetMs }),
+      overridden,
+      ...(sourceBudgetMs === undefined ? {} : { sourceBudgetMs }),
+      consumedMs,
+      asOf: sourceBudget.asOf,
+      notCountedMs: notCounted,
+      adjustmentMs,
+      usedMs: consumedMs + notCounted + adjustmentMs,
+      ...(baseRemainingMs === undefined
+        ? {}
+        : {
+            baseRemainingMs,
+            remainingMs: baseRemainingMs - notCounted - adjustmentMs,
+          }),
+    };
+  }
+
+  let consumedMs = 0;
+  for (const entry of entries) {
+    if (
+      entry.projectId === project._id &&
+      inBudgetPeriod(entry.localDate, month, project.startsOn)
+    ) {
+      consumedMs += entry.durationMs;
+    }
+  }
+  const baseRemainingMs =
+    budgetMs === undefined ? undefined : budgetMs - consumedMs;
+  return {
+    format,
+    ...(month ? { month } : {}),
+    ...(budgetMs === undefined ? {} : { budgetMs }),
+    overridden: false,
+    consumedMs,
+    adjustmentMs,
+    usedMs: consumedMs + adjustmentMs,
+    ...(baseRemainingMs === undefined
+      ? {}
+      : { baseRemainingMs, remainingMs: baseRemainingMs - adjustmentMs }),
+  };
+}
+
+/** What the user changes about a project's budget. Undefined leaves a field as it is. */
+export interface ProjectBudgetChange {
+  /** Null takes the budget off a project of the user's own. */
+  format?: ProjectBudgetFormat | null;
+  /** The typed budget. Undefined in `budgetMs` clears it. */
+  budget?: { budgetMs: number | undefined };
+  /** The typed adjustment, for the budget's period. Undefined clears it. */
+  adjustment?: { adjustmentMs: number | undefined };
+}
+
+/**
+ * The patch a budget change makes. On a managed project whose source gives
+ * an hours budget, a typed budget that reads as the source's, to the minute,
+ * saves none, and a cleared one saves 0, no budget, as on a task (#816).
+ * An adjustment is stored with the month it is for. Taking the format off
+ * clears the budget and the adjustment too.
+ */
+export function projectBudgetPatch(
+  project: ProjectBudgetFields,
+  change: ProjectBudgetChange,
+  today: string,
+): Partial<
+  Pick<LocalProject, "budgetFormat" | "budgetMs" | "budgetAdjustment">
+> {
+  const patch: Partial<
+    Pick<LocalProject, "budgetFormat" | "budgetMs" | "budgetAdjustment">
+  > = {};
+  if (change.format === null) {
+    return {
+      budgetFormat: undefined,
+      budgetMs: undefined,
+      budgetAdjustment: undefined,
+    };
+  }
+  if (change.format) patch.budgetFormat = change.format;
+  if (change.budget) {
+    const typedMs = normalizeProjectTaskBudgetMs(change.budget.budgetMs);
+    const sourceBudget = sourceHoursBudget(project);
+    if (sourceBudget) {
+      const sourceMs = budgetHoursMs(sourceBudget).totalMs;
+      patch.budgetMs = sameBudgetMs(typedMs, sourceMs)
+        ? undefined
+        : (typedMs ?? 0);
+    } else {
+      patch.budgetMs = typedMs;
+    }
+  }
+  if (change.adjustment) {
+    const adjustmentMs = normalizeProjectTaskAdjustmentMs(
+      change.adjustment.adjustmentMs,
+    );
+    const format = change.format ?? projectBudgetFormat(project) ?? "fixed";
+    patch.budgetAdjustment =
+      adjustmentMs === undefined
+        ? undefined
+        : {
+            ms: adjustmentMs,
+            month: isMonthlyFormat(format)
+              ? projectBudgetMonth(project, today)
+              : today.slice(0, 7),
+          };
+  }
+  return patch;
+}
+
+/**
+ * The project without the source's budget, which becomes its own: for a
+ * project whose connection is removed. The user's budget wins over the
+ * source's, and a cleared one leaves none.
+ */
+export function withProjectBudgetFolded<T extends ProjectBudgetFields>(
+  project: T,
+): T {
+  if (!project.source || !project.budget) return project;
+  const sourceBudget = sourceHoursBudget(project);
+  const format = projectBudgetFormat(project);
+  const budgetMs =
+    project.budgetMs !== undefined
+      ? normalizeProjectTaskBudgetMs(project.budgetMs)
+      : sourceBudget
+        ? budgetHoursMs(sourceBudget).totalMs
+        : undefined;
+  return {
+    ...project,
+    budgetFormat: format,
+    budgetMs,
+  };
+}
+
+/**
+ * A project's stored budget fields, cleaned. An unknown format goes, and so
+ * do an adjustment of 0 and one without a month. A budget of 0 stays on a
+ * managed project only, where it clears the source's; elsewhere it is none.
+ */
+export function normalizeProjectBudgetFields(
+  project: Pick<LocalProject, "budgetFormat" | "budgetMs" | "budgetAdjustment">,
+  managed: boolean,
+): Pick<LocalProject, "budgetFormat" | "budgetMs" | "budgetAdjustment"> {
+  const format = projectBudgetFormatSchema.safeParse(project.budgetFormat);
+  const budgetMs =
+    typeof project.budgetMs === "number" &&
+    Number.isFinite(project.budgetMs) &&
+    project.budgetMs >= 0
+      ? Math.round(project.budgetMs)
+      : undefined;
+  const adjustment = project.budgetAdjustment;
+  const adjustmentMs = normalizeProjectTaskAdjustmentMs(adjustment?.ms);
+  return {
+    budgetFormat: format.success ? format.data : undefined,
+    budgetMs: managed ? budgetMs : normalizeProjectTaskBudgetMs(budgetMs),
+    budgetAdjustment:
+      adjustment &&
+      adjustmentMs !== undefined &&
+      /^\d{4}-\d{2}$/.test(String(adjustment.month))
+        ? { ms: adjustmentMs, month: adjustment.month }
+        : undefined,
   };
 }

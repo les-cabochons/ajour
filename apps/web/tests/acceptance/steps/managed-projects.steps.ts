@@ -327,6 +327,27 @@ Then(
   },
 );
 
+Then(
+  "the Budget row says {string}, locked by {string}",
+  async ({ page }, format: string, label: string) => {
+    const value = propertyValue(page, "Budget");
+    await expect(value.getByText(format, { exact: true })).toBeVisible();
+    await expect(value.getByText(`Locked. ${label} sets it.`)).toBeAttached();
+  },
+);
+
+When(
+  "I type {string} in the project's {string} row",
+  async ({ page }, text: string, row: string) => {
+    await propertyValue(page, row)
+      .getByRole("button", { name: /^Edit / })
+      .click();
+    const field = propertyValue(page, row).getByRole("textbox");
+    await field.fill(text);
+    await field.press("Enter");
+  },
+);
+
 Then("the card says {string}", async ({ page }, text: string) => {
   await expect(
     page
@@ -522,7 +543,7 @@ When(
   },
 );
 
-// The task's name also shows in the budget card's hidden reconciliation
+// The task's name also shows in the hours note's hidden reconciliation
 // list, so the double click goes to its row in the task list.
 When("I open the task row {string}", async ({ page }, task: string) => {
   await page
@@ -545,26 +566,50 @@ Then(
   },
 );
 
-/** A figure's value on the budget card, by its label. */
-function budgetFigure(page: Page, label: string) {
-  return page
-    .getByRole("region", { name: "Budget" })
-    .locator("dt", { hasText: label })
-    .locator("xpath=following-sibling::dd[1]");
+/** The figures under the project's title, budget group included. */
+function projectFigures(page: Page) {
+  return page.locator('.project-detail [data-slot="figure-row"]').first();
+}
+
+/** A figure's value under the project's title, by its label. */
+function projectFigure(page: Page, label: string) {
+  return projectFigures(page)
+    .getByText(label, { exact: true })
+    .locator("xpath=ancestor::div[1]")
+    .locator('[data-slot="value"]');
 }
 
 Then(
-  "the budget card reads {string} Not counted yet and {string} Remaining",
-  async ({ page }, notCounted: string, remaining: string) => {
-    await expect(budgetFigure(page, "Not counted yet")).toHaveText(notCounted);
-    await expect(budgetFigure(page, "≈ Remaining")).toHaveText(
-      new RegExp(`^${remaining}Estimate`),
-    );
+  "the project's budget reads {string} used and {string} left",
+  async ({ page }, used: string, left: string) => {
+    await expect(projectFigure(page, "Budget used")).toHaveText(used);
+    await expect(projectFigure(page, "Budget left")).toHaveText(left);
   },
 );
 
-Then("the budget card says {string}", async ({ page }, text: string) => {
-  await expect(page.getByRole("region", { name: "Budget" })).toContainText(
+Then(
+  "the project's {string} figure reads {string}",
+  async ({ page }, label: string, value: string) => {
+    await expect(projectFigure(page, label)).toHaveText(value);
+  },
+);
+
+// What Budget used adds up, one line each, in its label's tooltip.
+Then(
+  "Budget used counts {string} {string}",
+  async ({ page }, value: string, line: string) => {
+    await projectFigures(page)
+      .getByText("Budget used", { exact: true })
+      .hover();
+    await expect(
+      page.locator('[data-slot="tooltip-content"][data-open]'),
+    ).toContainText(`${line}${value}`);
+    await page.mouse.move(0, 0);
+  },
+);
+
+Then("the note on my hours says {string}", async ({ page }, text: string) => {
+  await expect(page.getByRole("region", { name: "Your hours" })).toContainText(
     text,
   );
 });

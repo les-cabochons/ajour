@@ -5,6 +5,7 @@ import type {
   BacklogPerson,
   BucketEvidenceItem,
   CaptureSettings,
+  ProjectBudgetFormat,
   ProjectSourceBudget,
   ProjectSourceMe,
   ProjectSourceProject,
@@ -68,6 +69,26 @@ export interface LocalProject {
   endsOn?: string;
   /** The budget as the project source counts it at `asOf`. Source-owned. */
   budget?: LocalProjectSourceBudget;
+  /**
+   * How the user's budget for the project counts: on a project of their own,
+   * or on a managed one whose source gives no format. A source's format wins.
+   * Personal, like `timeRounding`: team sync and source sync never send it.
+   * See `projectBudgetFigures` in domain/projects/project-budget.ts.
+   */
+  budgetFormat?: ProjectBudgetFormat;
+  /**
+   * The user's budget for the project: the month's hours for a monthly or
+   * per task budget, the whole for a fixed one. On a managed project whose
+   * source gives a budget, the user's own over it, as a task's
+   * `budgetOverrideMs`: 0 means no budget. Personal.
+   */
+  budgetMs?: number;
+  /**
+   * Hours the user adds to the project's used hours, or takes off when
+   * negative, as a task's adjustment. A monthly or per task budget counts it
+   * in `month` (`YYYY-MM`) only; a fixed one always. Personal.
+   */
+  budgetAdjustment?: LocalProjectBudgetAdjustment;
   /** A project source sync archived it because the snapshot lacked it. */
   archivedByMissingSync?: true;
   /** A project source sync archived it because the source marked it complete. */
@@ -84,6 +105,13 @@ export interface LocalProjectSourceLink {
   url?: string;
   /** When the last sync that carried the project applied. */
   syncedAt: number;
+}
+
+/** The user's adjustment of a project's used hours, and the month it is for. */
+export interface LocalProjectBudgetAdjustment {
+  ms: number;
+  /** The month of the budget it was typed for, `YYYY-MM`. */
+  month: string;
 }
 
 /** The source's budget figures and the time they are from. */

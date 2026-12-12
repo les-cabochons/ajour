@@ -1440,6 +1440,7 @@ export type ProjectSourceSyncResult =
                 status?: "unknown" | "ok" | "warning" | "over" | undefined;
                 since?: string | undefined;
                 total?: number | undefined;
+                format?: "perTask" | "monthly" | "fixed" | undefined;
                 remaining?: number | undefined;
               }
             | undefined;
@@ -1486,6 +1487,7 @@ export type ProjectSourceSnapshot = {
           status?: "unknown" | "ok" | "warning" | "over" | undefined;
           since?: string | undefined;
           total?: number | undefined;
+          format?: "perTask" | "monthly" | "fixed" | undefined;
           remaining?: number | undefined;
         }
       | undefined;
@@ -1527,6 +1529,7 @@ export type ProjectSourceProject = {
         status?: "unknown" | "ok" | "warning" | "over" | undefined;
         since?: string | undefined;
         total?: number | undefined;
+        format?: "perTask" | "monthly" | "fixed" | undefined;
         remaining?: number | undefined;
       }
     | undefined;
@@ -1551,6 +1554,7 @@ export type ProjectSourceBudget = {
   status?: "unknown" | "ok" | "warning" | "over" | undefined;
   since?: string | undefined;
   total?: number | undefined;
+  format?: "perTask" | "monthly" | "fixed" | undefined;
   remaining?: number | undefined;
 };
 

@@ -16,6 +16,7 @@ import {
   type ProjectFactories,
 } from "@/domain/projects/project-transitions";
 import { sameBudgetMs } from "@/domain/projects/task-budget";
+import { withProjectBudgetFolded } from "@/domain/projects/project-budget";
 import {
   findWaitingTaskChoices,
   type WaitingTaskAnswer,
@@ -327,6 +328,22 @@ function displayNameAfter(
 }
 
 /**
+ * The user's budget on a managed project after a sync: gone once the source's
+ * hours budget reads the same, to the minute, as on a task.
+ */
+function keptProjectBudgetMs(
+  budgetMs: number | undefined,
+  sourceBudget: ProjectSourceProject["budget"],
+) {
+  if (budgetMs === undefined || sourceBudget?.unit !== "hours") return budgetMs;
+  const sourceMs =
+    sourceBudget.total === undefined
+      ? undefined
+      : Math.round(sourceBudget.total * HOUR_MS);
+  return sameBudgetMs(budgetMs, sourceMs) ? undefined : budgetMs;
+}
+
+/**
  * The project's source-owned fields and tasks, as the snapshot has them.
  * `linking` is set when a local project becomes managed.
  */
@@ -351,6 +368,8 @@ function withSourceFields(
     budget: sourceProject.budget
       ? { ...sourceProject.budget, asOf }
       : undefined,
+    // The user's budget stays, until the source's reads the same (#816).
+    budgetMs: keptProjectBudgetMs(project.budgetMs, sourceProject.budget),
     tasks: merged.tasks,
     source: {
       pluginId: connection.pluginId,
@@ -772,7 +791,9 @@ export function disconnectProjectSource(
     projects: state.projects.map((project) =>
       project.source?.connectionId === connectionId
         ? {
-            ...withoutSource(project),
+            // The source's budget, or the user's over it, becomes the
+            // project's own, as a task's does.
+            ...withoutSource(withProjectBudgetFolded(project)),
             // An overridden budget becomes the task's own.
             tasks: project.tasks.map((task) =>
               withoutSource(withBudgetOverrideFolded(task)),
