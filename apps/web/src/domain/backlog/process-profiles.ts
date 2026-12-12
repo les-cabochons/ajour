@@ -160,6 +160,35 @@ export function setTurnedOnProfiles(
   return compact({ ...current, projects });
 }
 
+/** A scope's list with one profile turned on, at the end, or off. */
+export function turnProfile(
+  profileIds: readonly string[],
+  profileId: string,
+  on: boolean,
+): string[] {
+  const rest = profileIds.filter((id) => id !== profileId);
+  return on ? [...rest, profileId] : rest;
+}
+
+/**
+ * A scope's list with one profile swapped with the next shipped profile up
+ * (-1) or down (1). Ids the plugin no longer ships keep their place, so a
+ * profile it ships again comes back where the user left it.
+ */
+export function moveTurnedOnProfile(
+  profileIds: readonly string[],
+  shipped: ReadonlySet<string>,
+  profileId: string,
+  step: -1 | 1,
+): string[] {
+  const shown = profileIds.filter((id) => shipped.has(id));
+  const other = shown[shown.indexOf(profileId) + step];
+  if (other === undefined || !shown.includes(profileId)) return [...profileIds];
+  return profileIds.map((id) =>
+    id === profileId ? other : id === other ? profileId : id,
+  );
+}
+
 function readIds(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   return uniqueIds(

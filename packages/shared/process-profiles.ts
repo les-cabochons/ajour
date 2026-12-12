@@ -24,9 +24,6 @@ export const processWithSchema = z.enum([
 ]);
 export type ProcessWith = z.infer<typeof processWithSchema>;
 
-/** The With values a profile can write: no one writes "someone else". */
-export const processWithChangeKeys = ["agent", "you", "nobody"] as const;
-
 /** How a source state counts towards Spec progress. */
 export const processStateBucketSchema = z.enum([
   "notStarted",

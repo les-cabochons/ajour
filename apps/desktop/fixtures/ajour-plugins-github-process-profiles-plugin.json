@@ -14,7 +14,7 @@
         {
           "id": "matt-pocock-skills",
           "name": "Matt Pocock skills",
-          "description": "A spec from /to-spec is the top issue of a tree of sub-issues, and /to-tickets makes its backlog items. The triage labels say who has each one.",
+          "description": "A spec from /to-spec sits at the top of a tree, and /to-tickets makes the backlog items under it. The triage labels say who has each one.",
           "spec": { "treeTop": true },
           "with": [
             { "when": { "labels": ["ready-for-human"] }, "with": "you" },
@@ -52,7 +52,7 @@
         {
           "id": "wayfinder",
           "name": "Wayfinder",
-          "description": "A map is an issue labelled wayfinder:map, and its tickets are sub-issues. Claimed grilling and prototype tickets are yours; research is an agent's.",
+          "description": "A map labelled wayfinder:map is the spec, with its backlog items under it. Grilling and prototype items you claimed are yours; research is an agent's.",
           "spec": { "labels": ["wayfinder:map"], "showAs": "Map" },
           "with": [
             {
@@ -177,7 +177,11 @@
         "id": "rest",
         "label": "GitHub REST API",
         "forms": [
-          { "whenHost": "github.com", "host": "api.github.com", "keepBasePath": false },
+          {
+            "whenHost": "github.com",
+            "host": "api.github.com",
+            "keepBasePath": false
+          },
           { "host": "{host}", "pathPrefix": "/api/v3", "keepBasePath": false }
         ],
         "endpoints": [
@@ -186,28 +190,76 @@
           { "method": "GET", "path": "/repos/*/*/contents/**" },
           { "method": "GET", "path": "/repos/*/*/issues/*" },
           { "method": "PATCH", "path": "/repos/*/*/issues/*" },
-          { "method": "POST", "path": "/repos/*/*/issues/*/comments", "access": "reviewPullRequests" },
+          {
+            "method": "POST",
+            "path": "/repos/*/*/issues/*/comments",
+            "access": "reviewPullRequests"
+          },
           { "method": "GET", "path": "/repos/*/*/pulls/*" },
-          { "method": "PATCH", "path": "/repos/*/*/pulls/*", "access": "reviewPullRequests" },
-          { "method": "POST", "path": "/repos/*/*/pulls/*/comments", "access": "reviewPullRequests" },
-          { "method": "POST", "path": "/repos/*/*/pulls/*/comments/*/replies", "access": "reviewPullRequests" },
+          {
+            "method": "PATCH",
+            "path": "/repos/*/*/pulls/*",
+            "access": "reviewPullRequests"
+          },
+          {
+            "method": "POST",
+            "path": "/repos/*/*/pulls/*/comments",
+            "access": "reviewPullRequests"
+          },
+          {
+            "method": "POST",
+            "path": "/repos/*/*/pulls/*/comments/*/replies",
+            "access": "reviewPullRequests"
+          },
           { "method": "GET", "path": "/repos/*/*/pulls/*/files" },
-          { "method": "PUT", "path": "/repos/*/*/pulls/*/merge", "access": "reviewPullRequests" },
-          { "method": "POST", "path": "/repos/*/*/pulls/*/reviews", "access": "reviewPullRequests" },
+          {
+            "method": "PUT",
+            "path": "/repos/*/*/pulls/*/merge",
+            "access": "reviewPullRequests"
+          },
+          {
+            "method": "POST",
+            "path": "/repos/*/*/pulls/*/reviews",
+            "access": "reviewPullRequests"
+          },
           { "method": "GET", "path": "/repos/*/*/rules/branches/**" },
           { "method": "GET", "path": "/repositories/*/activity" },
           { "method": "GET", "path": "/repositories/*/compare/*" },
           { "method": "GET", "path": "/repositories/*/contents/**" },
           { "method": "GET", "path": "/repositories/*/issues/*" },
           { "method": "PATCH", "path": "/repositories/*/issues/*" },
-          { "method": "POST", "path": "/repositories/*/issues/*/comments", "access": "reviewPullRequests" },
+          {
+            "method": "POST",
+            "path": "/repositories/*/issues/*/comments",
+            "access": "reviewPullRequests"
+          },
           { "method": "GET", "path": "/repositories/*/pulls/*" },
-          { "method": "PATCH", "path": "/repositories/*/pulls/*", "access": "reviewPullRequests" },
-          { "method": "POST", "path": "/repositories/*/pulls/*/comments", "access": "reviewPullRequests" },
-          { "method": "POST", "path": "/repositories/*/pulls/*/comments/*/replies", "access": "reviewPullRequests" },
+          {
+            "method": "PATCH",
+            "path": "/repositories/*/pulls/*",
+            "access": "reviewPullRequests"
+          },
+          {
+            "method": "POST",
+            "path": "/repositories/*/pulls/*/comments",
+            "access": "reviewPullRequests"
+          },
+          {
+            "method": "POST",
+            "path": "/repositories/*/pulls/*/comments/*/replies",
+            "access": "reviewPullRequests"
+          },
           { "method": "GET", "path": "/repositories/*/pulls/*/files" },
-          { "method": "PUT", "path": "/repositories/*/pulls/*/merge", "access": "reviewPullRequests" },
-          { "method": "POST", "path": "/repositories/*/pulls/*/reviews", "access": "reviewPullRequests" },
+          {
+            "method": "PUT",
+            "path": "/repositories/*/pulls/*/merge",
+            "access": "reviewPullRequests"
+          },
+          {
+            "method": "POST",
+            "path": "/repositories/*/pulls/*/reviews",
+            "access": "reviewPullRequests"
+          },
           { "method": "GET", "path": "/repositories/*/rules/branches/**" }
         ]
       },
@@ -215,13 +267,22 @@
         "id": "graphql",
         "label": "GitHub GraphQL API",
         "forms": [
-          { "whenHost": "github.com", "host": "api.github.com", "keepBasePath": false },
+          {
+            "whenHost": "github.com",
+            "host": "api.github.com",
+            "keepBasePath": false
+          },
           { "host": "{host}", "pathPrefix": "/api", "keepBasePath": false }
         ],
         "endpoints": [{ "method": "POST", "path": "/graphql" }]
       }
     ],
-    "requestHeaders": ["Accept", "Content-Type", "User-Agent", "X-GitHub-Api-Version"]
+    "requestHeaders": [
+      "Accept",
+      "Content-Type",
+      "User-Agent",
+      "X-GitHub-Api-Version"
+    ]
   },
   "connectionAccess": [
     {

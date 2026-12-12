@@ -113,6 +113,7 @@ function dependencies() {
     holdPendingEstimates: vi.fn(),
     connectionHeldEditCount: () => 0,
     discardConnectionHeldEdits: vi.fn(),
+    setProcessSettings: vi.fn(),
   };
   return {
     deps,
@@ -532,6 +533,62 @@ describe("saving a connection", () => {
       ["test-connector", false, undefined, undefined],
       ["test-connector", true, "connector", undefined],
     ]);
+  });
+
+  it("saves a change to the process alone without asking the plugin (#1074)", async () => {
+    const { deps } = dependencies();
+    const workflow = createPluginSettingsWorkflow(deps);
+
+    await expect(
+      workflow.execute({
+        type: "save",
+        pluginId: plugin.id,
+        values: { label: "Acme" },
+        connectionId: "c1",
+        process: { settings: { profileIds: ["wayfinder"] } },
+        processOnly: true,
+      }),
+    ).resolves.toBe(true);
+    expect(deps.savePluginConnection).not.toHaveBeenCalled();
+    expect(deps.setProcessSettings).toHaveBeenCalledWith("c1", {
+      profileIds: ["wayfinder"],
+    });
+  });
+
+  it("saves the process once the plugin saved the connection, and not when it refused", async () => {
+    const { deps } = dependencies();
+    const connection = {
+      id: "c1",
+      pluginId: plugin.id,
+      label: "Acme",
+      tenantLabel: "Acme",
+      autoSync: false,
+      autoSyncIntervalMinutes: 15,
+      connectedAt: 1,
+      pendingImportCount: 0,
+      selectedImportCount: 0,
+      configSummary: {},
+      editableValues: {},
+    };
+    deps.savePluginConnection = vi.fn(async () => ({ overview, connection }));
+    const workflow = createPluginSettingsWorkflow(deps);
+    const save = {
+      type: "save" as const,
+      pluginId: plugin.id,
+      values: { label: "Acme" },
+      connectionId: "c1",
+      process: { settings: undefined },
+    };
+
+    await workflow.execute(save);
+    expect(deps.setProcessSettings).toHaveBeenCalledWith("c1", undefined);
+
+    vi.mocked(deps.setProcessSettings).mockClear();
+    deps.savePluginConnection = vi.fn(async () => {
+      throw new Error("The token was refused.");
+    });
+    await workflow.execute(save);
+    expect(deps.setProcessSettings).not.toHaveBeenCalled();
   });
 
   it("sends the reminder dates with the save", async () => {

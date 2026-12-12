@@ -17,7 +17,7 @@
   },
   "website": "https://github.com/les-cabochons/ajour-plugins/tree/main/plugins/github#readme",
   "status": "available",
-  "commit": "b57bbc2b093a23b311eee3a3863d8ff228f59775",
+  "commit": "f83bc0b9b1bab6beaabb94a39327f78fa36ae6e6",
   "path": "plugins/github",
   "files": [
     {
@@ -32,8 +32,8 @@
     },
     {
       "path": "plugin.json",
-      "sha256": "03b3bce962b2ad0eb2b57ef36b8b73263853d3b8396a77871bee531f09ad1c4b",
-      "size": 10421
+      "sha256": "ce8a9a9caf126e117f2d410574ed539d21feb2e90c3398835fa2bb72cdca5dcc",
+      "size": 10418
     },
     {
       "path": "src/config.ts",

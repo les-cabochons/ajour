@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { ProcessProfile } from "@ajour/shared";
 import {
+  moveTurnedOnProfile,
   normalizeProcessSettings,
   overridableSourceProjects,
   readProcess,
   setTurnedOnProfiles,
+  turnProfile,
   type ProcessConnection,
 } from "@/domain/backlog/process-profiles";
 
@@ -181,5 +183,40 @@ describe("the source projects that can override a connection's list", () => {
         "github-1",
       ),
     ).toEqual(["acme/site", "les-cabochons/ajour"]);
+  });
+});
+
+describe("editing one scope's ordered list", () => {
+  it("turns a profile on at the end, and off where it was", () => {
+    expect(turnProfile(["wayfinder"], "matt-pocock-skills", true)).toEqual([
+      "wayfinder",
+      "matt-pocock-skills",
+    ]);
+    expect(
+      turnProfile(["wayfinder", "matt-pocock-skills"], "wayfinder", false),
+    ).toEqual(["matt-pocock-skills"]);
+    expect(turnProfile(["wayfinder"], "wayfinder", true)).toEqual([
+      "wayfinder",
+    ]);
+  });
+
+  it("moves a profile past the next one the plugin ships, keeping a retired id in place", () => {
+    const shipped = new Set(["matt-pocock-skills", "wayfinder"]);
+    expect(
+      moveTurnedOnProfile(
+        ["matt-pocock-skills", "retired", "wayfinder"],
+        shipped,
+        "wayfinder",
+        -1,
+      ),
+    ).toEqual(["wayfinder", "retired", "matt-pocock-skills"]);
+    expect(
+      moveTurnedOnProfile(
+        ["wayfinder", "matt-pocock-skills"],
+        shipped,
+        "wayfinder",
+        -1,
+      ),
+    ).toEqual(["wayfinder", "matt-pocock-skills"]);
   });
 });

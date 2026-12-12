@@ -151,15 +151,17 @@ export function hasConnectionChanges(
   );
 }
 
+/** Whether the form changes the process profiles the connection turns on. */
+export function hasProcessChange(form: PluginFormState) {
+  return !recordsEqual(form.process, form.initialProcess);
+}
+
 /** Whether the form holds a change, its process included. */
 export function isPluginFormDirty(
   plugin: PluginOverviewItem,
   form: PluginFormState,
 ) {
-  return (
-    hasConnectionChanges(plugin, form) ||
-    !recordsEqual(form.process, form.initialProcess)
-  );
+  return hasConnectionChanges(plugin, form) || hasProcessChange(form);
 }
 
 /** The ids of the secret fields the form can show a state for. */

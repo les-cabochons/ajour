@@ -59,8 +59,6 @@ import {
 import { useLocalState } from "@/lib/local-hooks";
 import { countSourceItemTypes } from "@/domain/backlog/source-item-types";
 import { overridableSourceProjects } from "@/domain/backlog/process-profiles";
-import { recordsEqual } from "@/domain/records-equal";
-import { localStore } from "@/lib/local-store";
 import type {
   PluginConnectionSummary,
   PluginFieldValues,
@@ -88,6 +86,7 @@ import {
   createPluginFormState,
   expiryForSave,
   hasConnectionChanges,
+  hasProcessChange,
   secretFieldIds,
   type PluginFormState,
 } from "./plugin-form-state";
@@ -795,21 +794,6 @@ export function SettingsPluginsPage({
 
   const handleSave = async () => {
     if (!formState || !activePlugin) return;
-    const processConnectionId = formState.editingConnectionId;
-    const saveProcess = () => {
-      if (
-        processConnectionId &&
-        !recordsEqual(formState.process, formState.initialProcess)
-      ) {
-        localStore.setProcessSettings(processConnectionId, formState.process);
-      }
-    };
-    // The process lives in the local data: changing only it runs no plugin.
-    if (processConnectionId && !hasConnectionChanges(activePlugin, formState)) {
-      saveProcess();
-      setFormState(null);
-      return;
-    }
     let saved: PluginConnectionSummary | undefined;
     let heldForReview: string | undefined;
     const completed = await workflow.execute({
@@ -835,9 +819,15 @@ export function SettingsPluginsPage({
       onHeldForReview: (connectionId) => {
         heldForReview = connectionId;
       },
+      // The process lives in the local data: changing only it runs no plugin.
+      ...(hasProcessChange(formState)
+        ? {
+            process: { settings: formState.process },
+            processOnly: !hasConnectionChanges(activePlugin, formState),
+          }
+        : {}),
     });
     if (!completed) return;
-    saveProcess();
     setFormState(null);
     if (heldForReview) {
       void openSettings({
@@ -880,7 +870,6 @@ export function SettingsPluginsPage({
 
   const handleDelete = async (pluginId: string, connectionId: string) => {
     if (await workflow.execute({ type: "delete", pluginId, connectionId })) {
-      localStore.setProcessSettings(connectionId, undefined);
       if (
         formState?.editingConnectionId === connectionId &&
         formState.pluginId === pluginId

@@ -10,7 +10,7 @@ import { pluginCatalogCapabilitySchema } from "../../packages/shared/plugin-cata
 // and the plugin.json that entry lists, from its commit 07f28f2.
 import agentHandoffEntry from "./fixtures/ajour-plugins-agent-handoff-entry.json";
 import agentHandoffManifest from "./fixtures/ajour-plugins-agent-handoff-plugin.json";
-// The GitHub entry built from ajour-plugins commit b57bbc2 (GitHub 0.19.0,
+// The GitHub entry built from ajour-plugins commit f83bc0b (GitHub 0.19.0,
 // its process profiles, ajour#1074) by its own `buildSource`, and that
 // commit's plugin.json.
 import gitHubProfilesEntry from "./fixtures/ajour-plugins-github-process-profiles-entry.json";

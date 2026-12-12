@@ -20,7 +20,9 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import {
+  moveTurnedOnProfile,
   setTurnedOnProfiles,
+  turnProfile,
   type ProcessScope,
   type ProcessSettings,
 } from "@/domain/backlog/process-profiles";
@@ -83,7 +85,7 @@ export function ProcessSection({
           className="flex flex-col gap-2 rounded-md border border-[var(--border-row)] p-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="min-w-0 text-[13px] font-medium break-words text-foreground">
+            <span className="min-w-0 text-sm font-medium break-words text-foreground">
               {name}
             </span>
             <Button
@@ -157,19 +159,9 @@ function ProfileList({
     return profile ? [profile] : [];
   });
   const off = profiles.filter((profile) => !turnedOn.includes(profile.id));
-  // Ids the plugin no longer ships stay in the list, in place.
-  const move = (id: string, step: -1 | 1) => {
-    const shown = on.map((profile) => profile.id);
-    const index = shown.indexOf(id);
-    const swapWith = shown[index + step];
-    if (swapWith === undefined) return;
-    const next = [...turnedOn];
-    const from = next.indexOf(id);
-    const to = next.indexOf(swapWith);
-    next[from] = swapWith;
-    next[to] = id;
-    onChange(next);
-  };
+  const shipped = new Set(profiles.map((profile) => profile.id));
+  const move = (id: string, step: -1 | 1) =>
+    onChange(moveTurnedOnProfile(turnedOn, shipped, id, step));
 
   return (
     <div role="group" aria-label={label} className="flex flex-col gap-3">
@@ -185,11 +177,7 @@ function ProfileList({
               checked={checked}
               disabled={disabled}
               onCheckedChange={(next) =>
-                onChange(
-                  next === true
-                    ? [...turnedOn, profile.id]
-                    : turnedOn.filter((id) => id !== profile.id),
-                )
+                onChange(turnProfile(turnedOn, profile.id, next === true))
               }
               className="mt-0.5"
             />
