@@ -123,3 +123,15 @@ Feature: Time entries sync through a time sync plugin
     Then the planner holds 90 minutes on "Ticket #101 - Login" today
     When I open the example planner's settings
     Then Settings says "Time entries · 1 put back"
+
+  Scenario: With Send notes on, a note reaches the planner as its description, and a description written there comes back as the note
+    Given the example planner manages "Acme - Support", with Time entries on
+    When I open the example planner's settings
+    Then the example planner's Time entries switch says notes follow the Send notes switch
+    When I turn on Send notes for the planner's connection
+    And I log "1:30" on "Ticket #101 - Login" today with the note "Fixed the redirect"
+    Then the planner holds the description "Fixed the redirect" on "Ticket #101 - Login" today
+    When another tool changes the description of the planner's "Ticket #101 - Login" entry to "Redirect, as reviewed"
+    And I open today in the Day view
+    And a minute passes
+    Then today's "Ticket #101 - Login" entry shows "Redirect, as reviewed"
