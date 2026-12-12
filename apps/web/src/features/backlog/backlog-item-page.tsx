@@ -1,3 +1,4 @@
+import { useSourceToolPlugins } from "@/features/backlog/open-in-source-link";
 import { readBacklogItemActionOptions } from "@/features/backlog/backlog-item-action-options";
 import { getCompletedEstimateShare } from "@/domain/backlog/work-item-estimates";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -187,6 +188,7 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
     () => (workItem ? getDirectChildWorkItems(workItem, state.workItems) : []),
     [workItem, state.workItems],
   );
+  const plugins = useSourceToolPlugins();
   const entries = useMemo(
     () =>
       state.timesheetEntries
@@ -218,10 +220,16 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
   const readOnly = item.status === "archived";
   const actions = getBacklogItemActions(
     item,
-    readBacklogItemActionOptions(item, state, now, {
-      settleOpensDialog: settleOpensDialog(item),
-      otherSourceStateCount: getOtherSourceStates(item).length,
-    }),
+    readBacklogItemActionOptions(
+      item,
+      state,
+      now,
+      {
+        settleOpensDialog: settleOpensDialog(item),
+        otherSourceStateCount: getOtherSourceStates(item).length,
+      },
+      plugins,
+    ),
   );
   const startAction = actions.find((action) => action.id === "start-entry");
   /** The split Start entry button's menu: what each way of logging time does. */

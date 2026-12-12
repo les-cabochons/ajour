@@ -1,3 +1,5 @@
+import { getSourceToolName } from "@/domain/backlog/source-tool-name";
+import { useSourceToolPlugins } from "@/features/backlog/open-in-source-link";
 import { readBacklogItemActionOptions } from "@/features/backlog/backlog-item-action-options";
 import {
   memo,
@@ -278,11 +280,12 @@ function useBacklogItemRow(
   state: LocalAppState,
   now: number,
   reorder: RowReorder,
+  plugins: ReturnType<typeof useSourceToolPlugins>,
 ) {
   const navigate = useNavigate();
   const router = useRouter();
-  const latest = useRef({ state, now, reorder });
-  latest.current = { state, now, reorder };
+  const latest = useRef({ state, now, reorder, plugins });
+  latest.current = { state, now, reorder, plugins };
 
   return useMemo(() => {
     // The item page remembers the page it was opened from, so Time or
@@ -300,16 +303,22 @@ function useBacklogItemRow(
     }
 
     function actionsFor(workItem: LocalWorkItem) {
-      const { state, now } = latest.current;
+      const { state, now, plugins } = latest.current;
       return getBacklogItemActions(
         workItem,
-        readBacklogItemActionOptions(workItem, state, now, {
-          settleOpensDialog: settleOpensDialog(workItem),
-          otherSourceStateCount: getOtherSourceStates(workItem).length,
-          handoffTools: getHandOffActionTools(),
-          chooseHandoffTools: Boolean(getHandoffToolsChoiceNow()),
-          handoffStarting: isHandoffStarting(workItem._id),
-        }),
+        readBacklogItemActionOptions(
+          workItem,
+          state,
+          now,
+          {
+            settleOpensDialog: settleOpensDialog(workItem),
+            otherSourceStateCount: getOtherSourceStates(workItem).length,
+            handoffTools: getHandOffActionTools(),
+            chooseHandoffTools: Boolean(getHandoffToolsChoiceNow()),
+            handoffStarting: isHandoffStarting(workItem._id),
+          },
+          plugins,
+        ),
       );
     }
 
@@ -630,6 +639,11 @@ interface ItemRowProps {
    * memoized row draws its menu again when the count changes.
    */
   subitemCount: number;
+  /**
+   * The tool its Open in names, a prop for the same reason: the menu names
+   * it again once the plugins are known.
+   */
+  sourceToolName: string;
   project?: LocalProject;
   workflowState?: LocalWorkflowState;
   /** How full the state's mark is drawn, from `getWorkflowStateFills`. */
@@ -1366,7 +1380,13 @@ export function SidebarBacklogList({
   const showLevels = Boolean(
     dragging && dragging.originKey !== PINNED_BLOCK && !grouped,
   );
-  const rows = useBacklogItemRow(state, now, { targets, canReorder, drag });
+  const plugins = useSourceToolPlugins();
+  const rows = useBacklogItemRow(
+    state,
+    now,
+    { targets, canReorder, drag },
+    plugins,
+  );
 
   const workflowStateById = useMemo(
     () => new Map(state.workflowStates.map((status) => [status._id, status])),
@@ -1383,6 +1403,7 @@ export function SidebarBacklogList({
     workItem,
     parent: parentOf(workItem),
     subitemCount: getDirectChildWorkItems(workItem, state.workItems).length,
+    sourceToolName: getSourceToolName(workItem, plugins),
     project: workItem.projectId
       ? projectById.get(workItem.projectId)
       : undefined,

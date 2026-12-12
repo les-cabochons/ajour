@@ -9,16 +9,20 @@ import {
 import { safeSourceUrl } from "@/lib/source-navigation";
 
 /**
- * The tool a synced item opens in, by its plugin's display name, kept
- * current as the plugins overview changes: `getSourceToolName`.
+ * The plugins Ajour knows of, kept current as the plugins overview changes,
+ * for a surface that names an item's tool. Undefined until they are known.
  */
-export function useSourceToolName(item: Pick<LocalWorkItem, "source">) {
-  const overview = useSyncExternalStore(
+export function useSourceToolPlugins() {
+  return useSyncExternalStore(
     subscribePluginsOverview,
     getCachedPluginsOverview,
     getCachedPluginsOverview,
-  );
-  return getSourceToolName(item, overview?.plugins);
+  )?.plugins;
+}
+
+/** The tool a synced item opens in, kept current: `getSourceToolName`. */
+export function useSourceToolName(item: Pick<LocalWorkItem, "source">) {
+  return getSourceToolName(item, useSourceToolPlugins());
 }
 
 /**

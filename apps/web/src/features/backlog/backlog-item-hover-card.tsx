@@ -229,9 +229,9 @@ function BacklogItemSummaryCard({
                   to="/backlog/$itemId"
                   params={{ itemId: subitem._id }}
                   search={{ from }}
+                  onClick={(event) => follow(event, subitem.sourceUrl)}
                 />
               }
-              onClick={(event) => follow(event, subitem.sourceUrl)}
               leading={
                 <span
                   className="backlog-state-dot size-2.5"

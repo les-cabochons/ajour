@@ -14,7 +14,6 @@ describe("a subitem row", () => {
           closed: false,
           remainingHours: 2,
         }}
-        showHours
         leading={null}
         render={<button type="button" />}
       />,
@@ -28,7 +27,6 @@ describe("a subitem row", () => {
     render(
       <SubitemRow
         subitem={{ title: "Redo", closed: true, remainingHours: 3 }}
-        showHours
         leading={null}
         render={<button type="button" />}
       />,

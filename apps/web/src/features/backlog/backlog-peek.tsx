@@ -231,10 +231,10 @@ export function BacklogPeek({
               <SubitemRow
                 key={child._id}
                 subitem={childEntries[index]!}
-                showHours
                 className="text-left"
-                render={<button type="button" />}
-                onClick={() => onSelect(child)}
+                render={
+                  <button type="button" onClick={() => onSelect(child)} />
+                }
                 leading={
                   <WorkItemIcon icon={resolveWorkItemIcon(child, iconData)} />
                 }

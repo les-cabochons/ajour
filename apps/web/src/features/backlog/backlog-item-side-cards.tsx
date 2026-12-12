@@ -303,7 +303,6 @@ export function SubitemsCard({
             <SubitemRow
               key={subitem._id}
               subitem={entries[index]!}
-              showHours
               className="is-subitem"
               render={
                 <Link
