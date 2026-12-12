@@ -77,7 +77,7 @@ function SourceItemReference({
   const content = (
     <>
       {leading}
-      <span aria-hidden className="source-item-dot narrow:hidden" />
+      <span aria-hidden className="source-item-dot" />
       <span className="source-item-title">{item.title}</span>
       <RiExternalLinkLine aria-hidden className="source-item-icon" />
       {owner ? (

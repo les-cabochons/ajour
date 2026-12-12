@@ -169,6 +169,38 @@ describe("source items from a backlog sync", { timeout: 30_000 }, () => {
     expect(reloaded.getSourceItems()).toEqual(afterUndo);
   });
 
+  it("never closes or re-estimates a backlog item the sync reports as a context item", async () => {
+    const { localStore, connectionId, sync } = await load();
+    // SUB-1 is in the backlog; the sync reports it, done with nothing left,
+    // only as the child of TASK-1.
+    localStore.importSyncedWorkItems([
+      {
+        id: "candidate-sub",
+        source: "tracker",
+        connectionId,
+        connectionLabel: "Work",
+        tenantLabel: "Acme",
+        sourceId: "SUB-1",
+        externalId: "#3",
+        title: "Write the test",
+        workItemType: "Task",
+        state: "Active",
+        remainingEstimateHours: 4,
+        depth: 0,
+        selectable: true,
+        selected: true,
+        childCount: 0,
+        pushedAt: 1,
+      },
+    ]);
+
+    await sync();
+
+    expect(
+      localStore.snapshot().workItems.find((item) => item.sourceId === "SUB-1"),
+    ).toMatchObject({ status: "active", remainingEstimateHours: 4 });
+  });
+
   it("go away with their connection", async () => {
     const { appApi, sourceItems, connectionId, sync } = await load();
     await sync();

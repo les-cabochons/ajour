@@ -37,10 +37,12 @@ export function getSourceItems(): readonly SourceItem[] {
 }
 
 function write(next: readonly SourceItem[]) {
-  if (next.length === 0 && getSourceItems().length === 0) return;
+  // A sync that changed nothing writes nothing and wakes no one.
+  const serialized = JSON.stringify(next);
+  if (serialized === JSON.stringify(getSourceItems())) return;
   items = next;
   try {
-    window.localStorage.setItem(SOURCE_ITEMS_STORAGE_KEY, JSON.stringify(next));
+    window.localStorage.setItem(SOURCE_ITEMS_STORAGE_KEY, serialized);
   } catch {
     // They then last until the app reloads, and the next sync brings them back.
   }

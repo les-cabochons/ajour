@@ -122,6 +122,7 @@ import {
   backlogWriteDescriptionResultSchema,
   backlogSyncRequestSchema,
   backlogSyncResultSchema,
+  backlogContextItemSchema,
   projectSourceSyncRouteRequestSchema,
   projectSourceSyncRouteResponseSchema,
   timeSyncRouteResponseSchema,
@@ -744,24 +745,12 @@ function withLabels(
   );
 }
 
-/** The fields a source item keeps of a candidate or a context item. */
+/**
+ * The fields a source item keeps of a candidate or a context item: the
+ * context item schema's, so a field added there comes along.
+ */
 function sourceItemFields(item: BacklogContextItem): BacklogContextItem {
-  return {
-    sourceId: item.sourceId,
-    externalId: item.externalId,
-    ...(item.sourceUrl !== undefined ? { sourceUrl: item.sourceUrl } : {}),
-    title: item.title,
-    workItemType: item.workItemType,
-    ...(item.state !== undefined ? { state: item.state } : {}),
-    ...(item.stateDone !== undefined ? { stateDone: item.stateDone } : {}),
-    ...(item.assignedTo !== undefined ? { assignedTo: item.assignedTo } : {}),
-    ...(item.parentSourceId !== undefined
-      ? { parentSourceId: item.parentSourceId }
-      : {}),
-    ...(item.remainingEstimateHours !== undefined
-      ? { remainingEstimateHours: item.remainingEstimateHours }
-      : {}),
-  };
+  return backlogContextItemSchema.parse(item);
 }
 
 /**

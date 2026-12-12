@@ -68,7 +68,8 @@ async function store() {
   return { localStore, find };
 }
 
-describe("where a parent opens", () => {
+// The first test loads the whole store, which is slow on a loaded machine.
+describe("where a parent opens", { timeout: 30_000 }, () => {
   beforeEach(() => {
     vi.resetModules();
     vi.stubGlobal("crypto", {

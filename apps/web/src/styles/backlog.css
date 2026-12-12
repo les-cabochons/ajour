@@ -852,7 +852,8 @@
     color: var(--text-tertiary);
   }
 
-  .source-item-reference:hover {
+  .source-item-reference:hover,
+  .source-item-reference:focus-visible {
     color: var(--text);
   }
 
