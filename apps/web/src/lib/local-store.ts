@@ -148,6 +148,7 @@ import {
   failSourceWrite as applyFailSourceWrite,
   markBacklogItemOpened as applyMarkBacklogItemOpened,
   markSourceWriteSent as applyMarkSourceWriteSent,
+  readySourceWritesNow,
   restoreBacklogItem as applyRestoreBacklogItem,
   settleBacklogItem as applySettleBacklogItem,
   moveBacklogItemToState as applyMoveBacklogItemToState,
@@ -3589,6 +3590,18 @@ const store = {
     });
   },
   /**
+   * An agent's tracker write goes at once, with no Undo (ADR 0034): drops
+   * the action's undo, so neither a toast nor Cmd+Z takes it back, and makes
+   * the pending source writes of `workItemIds` ready now. A held write stays
+   * held for Sync review.
+   */
+  writeSourceAtOnce(undoToken: string | null, workItemIds: readonly string[]) {
+    if (undoToken) dropUndo(undoToken);
+    updateState((state) =>
+      readySourceWritesNow(state, workItemIds, Date.now()),
+    );
+  },
+  /**
    * The queue sends the item's write. Its level may land from now on, even
    * if a newer change replaces the write before the source answers.
    */
@@ -4694,6 +4707,13 @@ export const STORE_COMMANDS = {
   markSourceWriteSent: {
     ...backlogItemCommand("backlog_item.send_source_write"),
     trigger: "system",
+  },
+  writeSourceAtOnce: {
+    name: "backlog_item.write_at_once",
+    trigger: "agent",
+    fields: {
+      backlog_item: { count: ([, workItemIds]) => workItemIds.length },
+    },
   },
   holdSourceWrite: {
     name: "backlog_item.hold_edit",

@@ -122,6 +122,10 @@ _Avoid_: Ancestor, container, epic (that is one item type)
 An item in a source tool, as the last sync saw it, with its title, type, state, owner, parent and remaining estimate. A source item in the user's backlog opens as its backlog item. Any other source item opens in its source tool, and Ajour never changes it.
 _Avoid_: Context item, external item, linked item
 
+**Source tool**:
+The tool a synced backlog item comes from and is written back to, such as Azure DevOps, GitHub or Jira. Text for agents, such as MCP tool results, calls it the item's tracker: an agent's tracker write goes to it at once (ADR 0034).
+_Avoid_: Remote, backend
+
 **Workflow**:
 The ordered set of workflow states the user defines for their backlog.
 _Avoid_: Board, process, pipeline
@@ -193,7 +197,7 @@ One section of Deck's list: a name, filters, a sort and whether its pull request
 _Avoid_: Group, bucket, view, shelf
 
 **Label**:
-A name the code host puts on a pull request to sort it: a GitHub label, with its color, or an Azure DevOps tag. Deck lists, searches and filters pull requests by their labels. Ajour adds none of its own.
+A name the source puts on a pull request or a synced backlog item to sort it: a GitHub label, with its color, or an Azure DevOps tag. Deck lists, searches and filters pull requests by their labels. A backlog item shows its source's labels in its properties, from a plugin with `connector.labels`, and process profiles read them. Ajour adds none of its own.
 _Avoid_: Tag (except for Azure DevOps' own), category
 
 **Merging**:

@@ -13,7 +13,7 @@ import gitHubManifest from "../../../../desktop/fixtures/ajour-plugins-github-co
 
 /*
  * A GitHub issue's comments on its item page (#1070), with the plugin.json
- * of the ajour-plugins commit the GitHub 0.20.0 entry was built from: its
+ * of the ajour-plugins commit the GitHub 0.21.0 entry was built from: its
  * `connector.comments` turns the thread on, and declares no reactions, edit
  * or delete, so those show without their controls.
  */

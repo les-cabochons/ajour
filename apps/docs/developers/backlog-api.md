@@ -200,6 +200,15 @@ The ids are yours, and Ajour only hands them back. Use the id your write takes, 
 
 When a connection declares access choices, a typed `query` needs the one that lists `searchAssignees`, as people search does. Without it, Ajour lists the empty query's people and filters them by the typed name itself.
 
+## Labels
+
+Declare `capabilities.connector.labels` (`{}`) when your tool puts labels or tags on items. Return each item's `labels` from `syncConnection`, done items included:
+
+- `name`: the label as your tool shows it, up to 400 characters.
+- `color`: six hex digits, without `#`, when your tool gives the label a color.
+
+Send at most 100 per item. Leave `labels` out, or send `[]`, for an item without any: Ajour records an empty list. Ajour keeps the labels of the last sync, so one you removed in your tool leaves Ajour's item at the next sync. Without the flag, Ajour drops any `labels` you send.
+
 ## describeItemTypes
 
 Declare `capabilities.connector.itemTypes` to tell the connection form about your item types, for its [fields by item type](/developers/manifest#fields-by-item-type). Ajour calls it once each time the user opens the form of a saved connection, while its backlog capability is on. A new connection makes no call.
@@ -360,6 +369,8 @@ export interface BacklogImportCandidateInput {
   assignedTo?: string;
   /** With `connector.assign`. Leave it out, or `null`, for an unassigned item. */
   assignee?: BacklogPerson | null;
+  /** With `connector.labels`. Up to 100. See Labels. */
+  labels?: { name: string; color?: string }[];
   priority?: BacklogPriorityLevel;
   /** Hours, 0 or more. */
   originalEstimateHours?: number;
