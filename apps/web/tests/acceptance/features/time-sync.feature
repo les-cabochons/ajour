@@ -123,3 +123,14 @@ Feature: Time entries sync through a time sync plugin
     Then the planner holds 90 minutes on "Ticket #101 - Login" today
     When I open the example planner's settings
     Then Settings says "Time entries · 1 put back"
+
+  Scenario: An entry on a local project with a time sync target reaches the planner as the target task, and stays on its project
+    Given the example planner manages "Acme - Support", with Time entries on
+    And I have a local project "Home lab" with a task "Tinkering"
+    When I open the "home" project page
+    Then the project's "Time entries to Example planner" row says "Don't send"
+    When I pick "Acme - Support · Ticket #101 - Login" for the project's "Time entries to Example planner" row
+    Then a toast says "Time entries go to Acme - Support · Ticket #101 - Login" with Undo
+    When I log "1:30" on "Tinkering" today
+    Then the planner holds 90 minutes on "Ticket #101 - Login" today
+    And today's "Tinkering" entry is on "Home lab"

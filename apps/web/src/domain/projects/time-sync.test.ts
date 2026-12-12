@@ -23,9 +23,11 @@ import {
   describeTimeSyncStatus,
   failTimeSyncRound,
   listingRoundOf,
+  listTimeSyncTargetChoices,
   normalizeTimeSyncs,
   planTimeSyncRound,
   reconcileTimeSyncs,
+  resolveTimeSyncTarget,
   startTimeSync,
   stopTimeSync,
   type TimeSyncContext,
@@ -3564,5 +3566,101 @@ describe("a project's time sync target", () => {
     })).state;
 
     expect(entriesOf(failed)).toEqual(entriesOf(again));
+  });
+});
+
+describe("picking a time sync target", () => {
+  /** Acme with a Local only, a Not known yet and an archived source task too. */
+  function acmeWithEveryKind() {
+    const acme = managedProject();
+    acme.tasks.push(
+      {
+        _id: "secret",
+        name: "Secret task",
+        status: "active",
+        createdAt: 1,
+        commitAs: "local",
+        source: { remoteId: "1002", assigned: true },
+      },
+      {
+        _id: "unsure",
+        name: "Unsure task",
+        status: "active",
+        createdAt: 1,
+        commitAs: "waiting",
+        source: { remoteId: "1003", assigned: true },
+      },
+      {
+        _id: "closed",
+        name: "Closed task",
+        status: "archived",
+        createdAt: 1,
+        source: { remoteId: "1005", assigned: true },
+      },
+    );
+    return acme;
+  }
+
+  it("offers the active tasks the connection's active projects can send, not Local only or Not known yet", () => {
+    const choices = listTimeSyncTargetChoices(
+      [
+        acmeWithEveryKind(),
+        managedProject({ _id: "private", localOnly: true }),
+        managedProject({ _id: "old", status: "archived" }),
+        managedProject({
+          _id: "globex",
+          source: {
+            ...CONNECTION,
+            connectionId: "another-connection",
+            remoteId: "GLOBEX-INT",
+            syncedAt: 1,
+          },
+        }),
+        targetedProject(),
+      ],
+      CONNECTION,
+    );
+
+    expect(
+      choices.map((choice) => [choice.project._id, choice.task._id]),
+    ).toEqual([["acme", "login"]]);
+    expect(choices[0]!.target).toEqual({
+      projectRemoteId: "ACME-SUP",
+      taskRemoteId: "1001",
+    });
+  });
+
+  it("says why a target sends nothing: its task is gone, Local only or Not known yet", () => {
+    const projects = [acmeWithEveryKind()];
+    const resolve = (projectRemoteId: string, taskRemoteId: string) =>
+      resolveTimeSyncTarget(
+        projects,
+        { projectRemoteId, taskRemoteId },
+        CONNECTION,
+      );
+
+    expect(resolve("ACME-SUP", "1001")).toMatchObject({
+      kind: "sent",
+      project: { _id: "acme" },
+      task: { _id: "login" },
+    });
+    expect(resolve("ACME-SUP", "9999")).toEqual({
+      kind: "unavailable",
+      reason: "gone",
+    });
+    expect(resolve("GONE", "1001")).toEqual({
+      kind: "unavailable",
+      reason: "gone",
+    });
+    expect(resolve("ACME-SUP", "1002")).toMatchObject({
+      kind: "unavailable",
+      reason: "localOnly",
+      task: { _id: "secret" },
+    });
+    expect(resolve("ACME-SUP", "1003")).toMatchObject({
+      kind: "unavailable",
+      reason: "notKnownYet",
+      task: { _id: "unsure" },
+    });
   });
 });

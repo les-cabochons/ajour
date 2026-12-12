@@ -87,6 +87,8 @@ export type TimeSyncRoundOutcome =
 /** A connection whose rounds may run now. */
 export interface ActiveTimeSyncConnection extends TimeSyncConnectionRef {
   label: string;
+  /** The plugin's name, such as "Example planner". */
+  pluginName: string;
 }
 
 /**
@@ -105,6 +107,7 @@ export function activeTimeSyncConnections(
             pluginId: group.plugin.id,
             connectionId: connection.id,
             label: connection.label,
+            pluginName: group.plugin.displayName,
           }))
       : [],
   );

@@ -20,6 +20,7 @@ import type {
   LocalTimeSync,
   LocalTimeSyncHold,
   LocalTimeSyncRefusal,
+  LocalTimeSyncTarget,
   LocalTimesheetEntry,
   TimeSyncHoldReason,
 } from "@/domain/local-state";
@@ -286,6 +287,99 @@ function runningSourceOf(
   };
 }
 
+/** A project a project source manages. */
+type ManagedProject = LocalProject & { source: LocalProjectSourceLink };
+
+/** Whether the connection's project source manages the project. */
+function isManagedBy(
+  project: LocalProject,
+  connection: TimeSyncConnectionRef,
+): project is ManagedProject {
+  return (
+    project.source?.pluginId === connection.pluginId &&
+    project.source.connectionId === connection.connectionId
+  );
+}
+
+/** Where a time sync target sends, or why it sends nothing. */
+export type ResolvedTimeSyncTarget =
+  | { kind: "sent"; project: ManagedProject; task: LocalProjectTask }
+  | { kind: "unavailable"; reason: "gone" }
+  | {
+      kind: "unavailable";
+      reason: "localOnly" | "notKnownYet";
+      project: ManagedProject;
+      task: LocalProjectTask;
+    };
+
+/**
+ * Reads a time sync target against the projects (#1099): the project the
+ * connection manages with its remote id, and its task with the task's.
+ * Either one missing makes it gone. A Local only or Not known yet task, or a
+ * Local only project, sends nothing.
+ */
+export function resolveTimeSyncTarget(
+  projects: readonly LocalProject[],
+  target: LocalTimeSyncTarget,
+  connection: TimeSyncConnectionRef,
+): ResolvedTimeSyncTarget {
+  const project = projects.find(
+    (candidate): candidate is ManagedProject =>
+      isManagedBy(candidate, connection) &&
+      candidate.source.remoteId === target.projectRemoteId,
+  );
+  const task = project?.tasks.find(
+    (candidate) => candidate.source?.remoteId === target.taskRemoteId,
+  );
+  if (!project || !task) return { kind: "unavailable", reason: "gone" };
+  switch (getCommitTarget(project, task)) {
+    case "sent":
+      return { kind: "sent", project, task };
+    case "local":
+      return { kind: "unavailable", reason: "localOnly", project, task };
+    case "waiting":
+      return { kind: "unavailable", reason: "notKnownYet", project, task };
+  }
+}
+
+/** A project and task a time sync target can point to. */
+export interface TimeSyncTargetChoice {
+  project: ManagedProject;
+  task: LocalProjectTask;
+  target: LocalTimeSyncTarget;
+}
+
+/**
+ * What a project's time sync target can pick for the connection (#1099):
+ * the active tasks its source knows on the active projects it manages,
+ * except Local only and Not known yet ones, which would send nothing.
+ */
+export function listTimeSyncTargetChoices(
+  projects: readonly LocalProject[],
+  connection: TimeSyncConnectionRef,
+): TimeSyncTargetChoice[] {
+  return projects.flatMap((project) =>
+    isManagedBy(project, connection) && project.status === "active"
+      ? project.tasks.flatMap((task) =>
+          task.status === "active" &&
+          task.source &&
+          getCommitTarget(project, task) === "sent"
+            ? [
+                {
+                  project,
+                  task,
+                  target: {
+                    projectRemoteId: project.source.remoteId,
+                    taskRemoteId: task.source.remoteId,
+                  },
+                },
+              ]
+            : [],
+        )
+      : [],
+  );
+}
+
 /**
  * Reads what entries send for one connection's time sync, against the
  * projects. Built again once a round adds a task.
@@ -305,11 +399,8 @@ function createValuesReader(
   );
 
   /** Whether the project is managed by this connection's project source. */
-  const isManagedHere = (
-    project: LocalProject,
-  ): project is LocalProject & { source: LocalProjectSourceLink } =>
-    project.source?.pluginId === connection.pluginId &&
-    project.source.connectionId === connection.connectionId;
+  const isManagedHere = (project: LocalProject) =>
+    isManagedBy(project, connection);
 
   /**
    * The name the task goes under: the commit name the Commit page uses, or
@@ -337,26 +428,12 @@ function createValuesReader(
   const sentAs = (
     project: LocalProject,
     task: LocalProjectTask,
-  ):
-    | {
-        project: LocalProject & { source: LocalProjectSourceLink };
-        task: LocalProjectTask;
-      }
-    | undefined => {
+  ): { project: ManagedProject; task: LocalProjectTask } | undefined => {
     if (isManagedHere(project)) return { project, task };
     const target = getTimeSyncTarget(project, connection);
     if (!target) return undefined;
-    const targetProject = projectList
-      .filter(isManagedHere)
-      .find(
-        (candidate) => candidate.source.remoteId === target.projectRemoteId,
-      );
-    const targetTask = targetProject?.tasks.find(
-      (candidate) => candidate.source?.remoteId === target.taskRemoteId,
-    );
-    if (!targetProject || !targetTask) return undefined;
-    if (getCommitTarget(targetProject, targetTask) !== "sent") return undefined;
-    return { project: targetProject, task: targetTask };
+    const resolved = resolveTimeSyncTarget(projectList, target, connection);
+    return resolved.kind === "sent" ? resolved : undefined;
   };
 
   /**

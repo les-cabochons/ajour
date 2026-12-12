@@ -729,3 +729,74 @@ Then(
     await expect(held).toContainText(reason);
   },
 );
+
+Given(
+  "I have a local project {string} with a task {string}",
+  async ({ page }, projectName: string, taskName: string) => {
+    // After the time sync fixture's own script, once per test.
+    await page.addInitScript(
+      ({ projectName, taskName }) => {
+        if (sessionStorage.getItem("time-sync-local-project")) return;
+        sessionStorage.setItem("time-sync-local-project", "true");
+        const state = JSON.parse(
+          localStorage.getItem("ajour.local-state.v2") ?? "{}",
+        );
+        state.projects = [
+          ...(state.projects ?? []),
+          {
+            _id: "home",
+            name: projectName,
+            color: "#654321",
+            icon: { kind: "preset", name: "dot" },
+            status: "active",
+            tasks: [
+              {
+                _id: "tinkering",
+                name: taskName,
+                status: "active",
+                createdAt: 1,
+              },
+            ],
+          },
+        ];
+        localStorage.setItem("ajour.local-state.v2", JSON.stringify(state));
+      },
+      { projectName, taskName },
+    );
+  },
+);
+
+/** A time sync target row's picker on the open project page. */
+function targetPicker(page: Page, label: string) {
+  return page
+    .getByRole("region", { name: "Properties" })
+    .getByRole("combobox", { name: label, exact: true });
+}
+
+Then(
+  "the project's {string} row says {string}",
+  async ({ page }, label: string, value: string) => {
+    const picker = targetPicker(page, label);
+    await expect(picker).toHaveValue("");
+    await expect(picker).toHaveAttribute("placeholder", value);
+  },
+);
+
+When(
+  "I pick {string} for the project's {string} row",
+  async ({ page }, choice: string, label: string) => {
+    await targetPicker(page, label).click();
+    await page.getByRole("option", { name: choice, exact: true }).click();
+    await expect(targetPicker(page, label)).toHaveValue(choice);
+  },
+);
+
+Then(
+  "today's {string} entry is on {string}",
+  async ({ page }, task: string, project: string) => {
+    await page.goto(`/time/${today()}?view=day`);
+    await expect(
+      page.locator(".time-entry-row").filter({ hasText: task }),
+    ).toContainText(project);
+  },
+);
