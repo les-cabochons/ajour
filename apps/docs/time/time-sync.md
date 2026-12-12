@@ -43,6 +43,16 @@ From then on, each entry on the project goes there exactly as an entry on the ta
 - An entry logged in another tool still lands on the connection's own project, never on a project that sends its time there.
 - Turning off **Time entries** or the plugin keeps your choice. Removing the connection forgets it.
 
+### One task elsewhere
+
+A task can send its time somewhere other than its project. Edit the task, and under **Time entries to** _the plugin's name_ pick:
+
+- **Same as project**, the default. It names where the project's time goes, such as **Same as project (Acme - Support · Ticket #101 - Login)**.
+- **Don't send**, to keep this task's time out while the project's other tasks send. Entries already sent are deleted there.
+- Another of the connection's projects and tasks, to send this task's time there.
+
+The choice saves with the task. A task's choice works even when its project is set to **Don't send**, so you can send one task's time and nothing else.
+
 ## Your running entry
 
 Your running entry shows in the other system as running, with the same elapsed time as in Ajour. It goes there about 2 seconds after Start. If you stop or discard it before it has run 30 seconds, Ajour deletes it there again.

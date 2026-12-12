@@ -367,7 +367,7 @@ A plugin capability that keeps a live copy of the user's time entries in another
 _Avoid_: The product's name in Ajour, time push, live commit, sync (alone)
 
 **Time sync target**:
-Where a project that a time sync connection doesn't manage sends its time for that connection: one of the connection's managed projects and one of its tasks, by their ids there. Each entry on the project is sent as an entry on that task would be, and stays on its own project and task in Ajour. Personal, like Local only. No target means the project sends nothing. See ADR 0037.
+Where a project that a time sync connection doesn't manage sends its time for that connection: one of the connection's managed projects and one of its tasks, by their ids there. Each entry on the project is sent as an entry on that task would be, and stays on its own project and task in Ajour. Personal, like Local only. No target means the project sends nothing. A task can override it: Same as project, the default, Don't send, or another of the connection's tasks; the override wins, even when the project sends nothing. See ADR 0037.
 _Avoid_: Mapping, time mapping, Commits as (that is what a commit sends the time as), the product's name
 
 **Check** (time sync):
