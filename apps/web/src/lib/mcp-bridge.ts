@@ -1,6 +1,8 @@
 import {
   agentTurnEventSchema,
+  taskChatStartedSchema,
   type AgentTurnEvent,
+  type TaskChatStarted,
 } from "@ajour/shared/agent-runs";
 import { z } from "zod";
 import { handoffsSnapshotSchema } from "@ajour/shared/handoffs";
@@ -75,6 +77,8 @@ export interface McpBridgeHandlers {
    * Settings shows a task an agent added at once.
    */
   onScheduledTasks?(tasks: ScheduledTask[]): void;
+  /** A task chat an agent started with start_agent_task (#1038). */
+  onTaskChatStarted?(started: TaskChatStarted): void;
 }
 
 /**
@@ -256,6 +260,16 @@ export function connectMcpBridge(
         if (parsed.success) handlers.onScheduledTasks?.(parsed.data);
       } catch {
         /* Ignore an invalid list. */
+      }
+    });
+    stream.addEventListener("task-chat-started", (message) => {
+      try {
+        const parsed = taskChatStartedSchema.safeParse(
+          JSON.parse((message as MessageEvent<string>).data),
+        );
+        if (parsed.success) handlers.onTaskChatStarted?.(parsed.data);
+      } catch {
+        /* Ignore an invalid event. */
       }
     });
     stream.addEventListener("tool-call", (message) => {

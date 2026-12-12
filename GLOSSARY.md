@@ -544,7 +544,7 @@ One chat in the agent panel where the user talks to their agent about their time
 _Avoid_: Assistant, copilot, Deck chat (that is a pull request's)
 
 **Task chat**:
-The timesheet chat Ajour starts for an agent run, which lists with the user's own chats. Ajour's message names the task, and the run streams in as its first reply. Its agent has a timesheet chat's tools, except the local log tools, the session tools for the run and the browser. See ADR 0038.
+The timesheet chat Ajour starts for an agent run, which lists with the user's own chats. Its button starts one, and so can an agent the user asks, from a chat or a client the user added (`start_agent_task`); that client is named in the chat's first message. Ajour's message names the task, and the run streams in as its first reply. Its agent has a timesheet chat's tools, except the local log tools, the scheduled task writes and the task tools, the session tools for the run and the browser. See ADR 0038.
 _Avoid_: Run log, activity
 
 **Scheduled task**:

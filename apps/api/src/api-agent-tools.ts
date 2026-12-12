@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import {
   AGENT_TURN_ACTION_TEXT_MAX,
+  type AgentRun,
+  type AgentRunStarted,
+  type AgentTaskStatus,
+  type AgentTurnAction,
   type AgentTurnEvent,
+  type PluginTaskRunRequest,
+  type TaskChatStarted,
 } from "../../../packages/shared/agent-runs.ts";
 import {
   dayNamesOf,
@@ -15,6 +21,7 @@ import {
   scheduledTaskInputSchema,
   type ScheduledTask,
 } from "../../../packages/shared/scheduled-tasks.ts";
+import { AgentRunError } from "./agent-runner/launch.ts";
 import { listCommits, type ListCommitsOptions } from "./commit-log.ts";
 import type { BridgeCallTurn } from "./mcp-bridge.ts";
 import { ScheduledTaskRefused } from "./scheduled-tasks.ts";
@@ -28,7 +35,10 @@ import type { AppApiStorage } from "./storage.ts";
  * entry write's, and its Undo comes back here by token: Undo of a create
  * removes the task, Undo of a delete puts it back with the same id and
  * last run, its times counting from then. Every change sends the list to the window, so Settings shows
- * a task an agent added at once.
+ * a task an agent added at once. An agent starts a plugin's agent task as
+ * its button does (#1038): the run is a new task chat, which the window
+ * adds to Recent without opening it, and a chat's start shows in it as a
+ * receipt that opens that task chat.
  */
 
 /** A refusal the agent reads, such as an unknown task. */
@@ -46,6 +56,52 @@ export interface ApiAgentToolsOptions {
   /** The computer's time zone, for a task created without one. */
   timeZone?: () => string;
   commits?: ListCommitsOptions;
+  /** The runner's plugin agent tasks, which start_agent_task starts. */
+  agentTasks?: AgentTaskStarter;
+  /** Tells the window about a task chat an agent started. */
+  publishTaskChatStarted?: (event: TaskChatStarted) => void;
+  /** The time now, for the current week. */
+  now?: () => Date;
+}
+
+/** What start_agent_task needs of the runner. */
+export interface AgentTaskStarter {
+  list(): Promise<AgentTaskStatus[]>;
+  current(): AgentRun | null;
+  start(
+    request: PluginTaskRunRequest,
+    startedBy?: AgentRun["startedBy"],
+  ): Promise<AgentRunStarted>;
+}
+
+const SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+/** The Monday of the week `date` falls in: weeks run Monday to Sunday. */
+export function mondayOf(date: string): string {
+  const [year, month, day] = date.split("-").map(Number);
+  const monday = new Date(Date.UTC(year!, month! - 1, day!));
+  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+  return monday.toISOString().slice(0, 10);
+}
+
+/** "Oct 12", or "Oct 12, 2025" outside `currentYear`, as the window says it. */
+function shortDate(date: string, currentYear: number) {
+  const [year, month, day] = date.split("-").map(Number);
+  const monthDay = `${SHORT_MONTHS[month! - 1]} ${day}`;
+  return year === currentYear ? monthDay : `${monthDay}, ${year}`;
 }
 
 type Undo =
@@ -115,20 +171,28 @@ export function createApiAgentTools(options: ApiAgentToolsOptions) {
     options.publishScheduledTasks(await storage.listScheduledTasks());
   };
 
-  /** The receipt of a chat's write, in its turn, with its Undo. */
-  const receipt = (turn: BridgeCallTurn, text: string, undo: Undo) => {
+  /** A receipt in the chat's turn. */
+  const publishAction = (
+    turn: BridgeCallTurn,
+    action: Omit<AgentTurnAction, "id">,
+  ) => {
     options.publishTurnEvent({
       type: "action",
       turnId: turn.turnId,
       conversationId: turn.conversationId,
-      action: {
-        id: randomUUID(),
-        kind: "scheduled_task",
-        text: shorten(text),
-        undoToken: remember(undo),
-      },
+      action: { id: randomUUID(), ...action, text: shorten(action.text) },
     });
   };
+
+  /** The receipt of a chat's scheduled task write, with its Undo. */
+  const receipt = (turn: BridgeCallTurn, text: string, undo: Undo) =>
+    publishAction(turn, {
+      kind: "scheduled_task",
+      text,
+      undoToken: remember(undo),
+    });
+
+  const now = () => options.now?.() ?? new Date();
 
   return {
     async listScheduledTasks(): Promise<ApiToolOutput<"list_scheduled_tasks">> {
@@ -203,6 +267,90 @@ export function createApiAgentTools(options: ApiAgentToolsOptions) {
       }
       await changed();
       return { deleted: { id: removed.id, name: removed.name } };
+    },
+
+    /** The plugin agent tasks the user can start, each with its blockers. */
+    async listAgentTasks(): Promise<ApiToolOutput<"list_agent_tasks">> {
+      const tasks = (await options.agentTasks?.list()) ?? [];
+      return {
+        tasks: tasks.map((task) => ({
+          pluginId: task.pluginId,
+          pluginName: task.pluginName,
+          taskId: task.taskId,
+          label: task.label,
+          estimateMinutes: task.estimateMinutes,
+          blockers: task.blockers,
+        })),
+      };
+    },
+
+    /**
+     * Starts a plugin's agent task for the week `weekOf` falls in, the
+     * current one by default, as a new task chat: the window adds it to
+     * Recent without opening it. `startedBy` is the client the user added
+     * that asked, which the run and its chat name. In a chat's turn, the chat
+     * shows a receipt that opens the task chat.
+     */
+    async startAgentTask(
+      input: ApiToolInput<"start_agent_task">,
+      startedBy: AgentRun["startedBy"],
+      turn?: BridgeCallTurn,
+    ): Promise<ApiToolOutput<"start_agent_task">> {
+      const tasks = (await options.agentTasks?.list()) ?? [];
+      const task = tasks.find(
+        (candidate) =>
+          candidate.pluginId === input.pluginId &&
+          candidate.taskId === input.taskId,
+      );
+      if (!options.agentTasks || !task) {
+        throw new ApiToolRefused(
+          "Ajour has no agent task with that pluginId and taskId. Call list_agent_tasks for them.",
+        );
+      }
+      const current = options.agentTasks.current();
+      if (current) {
+        const running = tasks.find(
+          (candidate) =>
+            candidate.pluginId === current.pluginId &&
+            candidate.taskId === current.taskId,
+        );
+        throw new ApiToolRefused(
+          `${running?.label ?? "An agent task"} is already running. Stop it first.`,
+        );
+      }
+      const today = now();
+      // The computer's today, in its time zone: "en-CA" writes YYYY-MM-DD.
+      const localToday = new Intl.DateTimeFormat("en-CA", {
+        timeZone: (options.timeZone ?? localTimeZone)(),
+      }).format(today);
+      const weekOf = mondayOf(input.weekOf ?? localToday);
+      let started: AgentRunStarted;
+      try {
+        started = await options.agentTasks.start(
+          { pluginId: task.pluginId, taskId: task.taskId, weekOf },
+          startedBy,
+        );
+      } catch (error) {
+        if (error instanceof AgentRunError) {
+          throw new ApiToolRefused(error.message);
+        }
+        throw error;
+      }
+      const { mcpTurnedOn, ...run } = started;
+      options.publishTaskChatStarted?.({
+        run,
+        label: task.label,
+        ...(startedBy ? { startedBy: startedBy.name } : {}),
+        ...(mcpTurnedOn ? { mcpTurnedOn } : {}),
+      });
+      if (turn) {
+        publishAction(turn, {
+          kind: "task_started",
+          text: `Started ${task.label} · Week of ${shortDate(weekOf, today.getFullYear())}`,
+          taskChat: { chat: run.chat, label: task.label, weekOf },
+        });
+      }
+      return { chat: run.chat, label: task.label, weekOf };
     },
 
     listCommits: async (input: ApiToolInput<"list_commits">) =>

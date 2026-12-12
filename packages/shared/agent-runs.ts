@@ -97,6 +97,12 @@ export const agentRunSchema = z.object({
   chat: chatIdSchema,
   turnId: z.string(),
   conversationId: z.string(),
+  /**
+   * The MCP client the user added that started it with start_agent_task
+   * (#1038), which its task chat names. Absent when the user started it, by
+   * a click or from one of Ajour's own chats.
+   */
+  startedBy: z.object({ clientId: z.string(), name: z.string() }).optional(),
 });
 export type AgentRun = z.infer<typeof agentRunSchema>;
 
@@ -105,6 +111,20 @@ export const agentRunStartedSchema = agentRunSchema.extend({
   mcpTurnedOn: z.boolean().optional(),
 });
 export type AgentRunStarted = z.infer<typeof agentRunStartedSchema>;
+
+/**
+ * A task chat an agent started with start_agent_task (#1038), on the
+ * window's event stream: the window adds it to Recent without opening it,
+ * and follows its turn. `startedBy` names the client that started it, when
+ * it isn't one of Ajour's own chats.
+ */
+export const taskChatStartedSchema = z.object({
+  run: agentRunSchema,
+  label: z.string(),
+  startedBy: z.string().optional(),
+  mcpTurnedOn: z.boolean().optional(),
+});
+export type TaskChatStarted = z.infer<typeof taskChatStartedSchema>;
 
 export const agentRunnerOverviewSchema = z.object({
   settings: agentRunnerSettingsSchema,
@@ -368,6 +388,11 @@ export const agentTurnActionSchema = z.object({
      * made and answers Undo for, by `undoToken`.
      */
     "scheduled_task",
+    /**
+     * A plugin's agent task the chat started with start_agent_task
+     * (#1038), whose task chat `taskChat` names: the line opens it.
+     */
+    "task_started",
   ]),
   /** The line as the chat shows it, such as "Commented on src/api.ts:12". */
   text: z.string().min(1).max(AGENT_TURN_ACTION_TEXT_MAX),
@@ -397,6 +422,10 @@ export const agentTurnActionSchema = z.object({
   /** How many entries the write changed in all, when `entries` holds fewer. */
   entryCount: z.number().int().nonnegative().optional(),
   undoToken: z.string().min(1).optional(),
+  /** The task chat a `task_started` line opens. */
+  taskChat: z
+    .object({ chat: chatIdSchema, label: z.string(), weekOf: isoDateSchema })
+    .optional(),
   /** What Delete removes: a comment or reply it posted, or a draft comment it added. */
   posted: z
     .discriminatedUnion("kind", [

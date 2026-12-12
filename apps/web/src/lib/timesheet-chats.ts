@@ -7,6 +7,7 @@ import {
   chatIdSchema,
   type AgentRunStarted,
   type AgentTaskStatus,
+  type TaskChatStarted,
   type ScheduledStart,
   type TimesheetChatContext,
   type TimesheetChatImage,
@@ -570,6 +571,41 @@ export function rememberTaskSessions(
 }
 
 /**
+ * A plugin task's run as its task chat: Ajour's message names the task, or
+ * the client that started it, and the run streams in as the first reply.
+ */
+function taskChatOf(
+  run: AgentRunStarted,
+  label: string,
+  now: number,
+  startedBy?: string,
+) {
+  const week = formatShortLocalDate(run.weekOf, new Date(now).getFullYear());
+  return startedTaskChat({
+    id: run.chat,
+    title: `${label} · Week of ${week}`,
+    task: {
+      pluginId: run.pluginId,
+      taskId: run.taskId,
+      label,
+      weekOf: run.weekOf,
+      runId: run.id,
+      sessionId: run.sessionId,
+    },
+    opener: {
+      id: crypto.randomUUID(),
+      text: startedBy
+        ? `${startedBy} started ${label} for the week of ${week}.`
+        : `${label} for the week of ${week}.`,
+      ...(run.mcpTurnedOn ? { note: mcpTurnedOnNote(label) } : {}),
+    },
+    turnId: run.turnId,
+    conversationId: run.conversationId,
+    now,
+  });
+}
+
+/**
  * Starts a plugin's agent task for the week of `weekOf` as a task chat,
  * and opens it: Ajour's message names the task, and the run streams in as
  * the first reply. A refused start, such as another task running, makes no
@@ -586,32 +622,31 @@ export async function startTaskChat(
     weekOf,
     chat: id,
   });
-  const now = Date.now();
-  const week = formatShortLocalDate(weekOf, new Date(now).getFullYear());
-  const chat = startedTaskChat({
-    id,
-    title: `${task.label} · Week of ${week}`,
-    task: {
-      pluginId: task.pluginId,
-      taskId: task.taskId,
-      label: task.label,
-      weekOf,
-      runId: run.id,
-      sessionId: run.sessionId,
-    },
-    opener: {
-      id: crypto.randomUUID(),
-      text: `${task.label} for the week of ${week}.`,
-      ...(run.mcpTurnedOn ? { note: mcpTurnedOnNote(task.label) } : {}),
-    },
-    turnId: run.turnId,
-    conversationId: run.conversationId,
-    now,
-  });
-  putChat(chat);
+  putChat(taskChatOf(run, task.label, Date.now()));
   publish({ ...getState(), openId: id }, { persist: false });
   watch(id, run.turnId);
   return run;
+}
+
+/**
+ * Adds a task chat an agent started with start_agent_task (#1038) to
+ * Recent, without opening it, and follows its run: its turn's events so
+ * far replay to it. Its first message names the client that started it,
+ * when that isn't one of Ajour's own chats. A chat the window already has
+ * stays as it is.
+ */
+export function adoptTaskChat(started: TaskChatStarted) {
+  const { run, label } = started;
+  if (getState().chats.some((chat) => chat.id === run.chat)) return;
+  putChat(
+    taskChatOf(
+      { ...run, ...(started.mcpTurnedOn ? { mcpTurnedOn: true } : {}) },
+      label,
+      Date.now(),
+      started.startedBy,
+    ),
+  );
+  watch(run.chat, run.turnId);
 }
 
 /** Calls `listener` on each change of the chats, until the returned stop. */

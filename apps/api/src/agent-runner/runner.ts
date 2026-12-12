@@ -519,11 +519,15 @@ export class AgentRunner {
    * Starts a plugin task's run, as the first turn of its task chat. A second
    * one is refused. Its turn waits for the slot while another turn runs.
    * Starting it turns MCP on, and the answer says so. `signal` aborts a
-   * start the request that asked for it no longer wants.
+   * start the request that asked for it no longer wants. `startedBy` is the
+   * MCP client the user added that started it with start_agent_task (#1038).
    */
   async start(
     request: PluginTaskRunRequest,
-    { signal }: { signal?: AbortSignal } = {},
+    {
+      signal,
+      startedBy,
+    }: { signal?: AbortSignal; startedBy?: AgentRun["startedBy"] } = {},
   ): Promise<AgentRunStarted> {
     if (this.active || this.starting) {
       throw new AgentRunError(
@@ -533,7 +537,7 @@ export class AgentRunner {
     }
     // No await between the check and this line: `starting` is set in the
     // same tick, so a second start is refused while this one launches.
-    const attempt = this.launch(request, signal);
+    const attempt = this.launch(request, signal, startedBy);
     this.starting = attempt;
     try {
       return await attempt;
@@ -572,6 +576,7 @@ export class AgentRunner {
   private async launch(
     request: PluginTaskRunRequest,
     signal: AbortSignal | undefined,
+    startedBy: AgentRun["startedBy"],
   ): Promise<AgentRunStarted> {
     const { settings, found, status, adapter, cliStatus } =
       await this.prepareRun(request);
@@ -732,6 +737,7 @@ export class AgentRunner {
         chat,
         turnId: turn.id,
         conversationId: turn.conversationId,
+        ...(startedBy ? { startedBy } : {}),
       };
       const active: ActiveRun = { run, event, client };
       this.active = active;

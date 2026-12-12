@@ -25,6 +25,7 @@ import { ShortcutProvider } from "@/lib/shortcut-handlers";
 import { publishShownEntrySelection } from "@/lib/shown-entry-selection";
 import {
   TIMESHEET_CHATS_STORAGE_KEY,
+  adoptTaskChat,
   resetTimesheetChatsForTests,
 } from "@/lib/timesheet-chats";
 import {
@@ -430,6 +431,104 @@ it("shows a scheduled task the chat added as a line whose Undo the local API ans
     ),
   );
   expect(api.undoScheduledTaskWrite).toHaveBeenLastCalledWith("token-2");
+});
+
+/** A run an agent started with start_agent_task, as the window hears of it. */
+const agentStartedRun = (chat: string) => ({
+  id: "run-7",
+  pluginId: "workday",
+  taskId: "enter",
+  weekOf: WEEK_OF,
+  sessionId: "s7",
+  startedAt: 0,
+  chat,
+  turnId: `${ids.turnId}-task`,
+  conversationId: "conv-task",
+});
+
+it("adds a task chat the chat started to Recent without leaving the chat, and its receipt opens it (#1038)", async () => {
+  const panel = await renderPanel();
+  type("Submit this week to Workday");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  await waitFor(() => expect(api.startTimesheetChat).toHaveBeenCalled());
+  send({ type: "started", ...ids });
+
+  act(() =>
+    adoptTaskChat({
+      run: agentStartedRun("task-chat-7"),
+      label: "Enter in Workday",
+    }),
+  );
+  send({
+    type: "action",
+    ...ids,
+    action: {
+      id: "receipt-7",
+      kind: "task_started",
+      text: "Started Enter in Workday · Week of Nov 23",
+      taskChat: {
+        chat: "task-chat-7",
+        label: "Enter in Workday",
+        weekOf: WEEK_OF,
+      },
+    },
+  });
+
+  // The asking chat stays open, with the receipt in its reply.
+  const log = within(panel).getByRole("log", { name: "Messages" });
+  expect(textOf(log)).toContain("Submit this week to Workday");
+  const receipt = within(log)
+    .getByText("Started Enter in Workday · Week of Nov 23")
+    .closest("li")!;
+  // The run streams into its own chat, which the window follows already.
+  send({
+    type: "text",
+    turnId: `${ids.turnId}-task`,
+    conversationId: "conv-task",
+    index: 0,
+    text: "Opening Workday.",
+  });
+  expect(textOf(log)).not.toContain("Opening Workday.");
+
+  fireEvent.click(
+    within(receipt).getByRole("button", { name: "Open Enter in Workday" }),
+  );
+  const opened = await within(panel).findByRole("log", { name: "Messages" });
+  expect(textOf(opened)).toContain("Enter in Workday for the week of Nov 23.");
+  expect(textOf(opened)).toContain("Opening Workday.");
+  expect(textOf(panel)).toContain("Enter in Workday · Week of Nov 23");
+});
+
+it("names the client that started a task chat in its first message, and keeps the open chat (#1038)", async () => {
+  const panel = await renderPanel();
+
+  act(() =>
+    adoptTaskChat({
+      run: agentStartedRun("task-chat-8"),
+      label: "Enter in Workday",
+      startedBy: "Claude Code",
+    }),
+  );
+  // A second word of the same chat changes nothing.
+  act(() =>
+    adoptTaskChat({
+      run: agentStartedRun("task-chat-8"),
+      label: "Enter in Workday",
+      startedBy: "Claude Code",
+    }),
+  );
+
+  // The home stays, and lists it in Recent.
+  const recent = await within(panel).findByRole("region", { name: "Recent" });
+  expect(within(recent).getAllByRole("button")).toHaveLength(1);
+  expect(textOf(recent)).toContain("Enter in Workday · Week of Nov 23");
+  fireEvent.click(
+    within(recent).getByRole("button", { name: /Enter in Workday/ }),
+  );
+  const log = await within(panel).findByRole("log", { name: "Messages" });
+  expect(textOf(log)).toContain(
+    "Claude Code started Enter in Workday for the week of Nov 23.",
+  );
 });
 
 it("stops a reply, and shows the API's refusal as the reply's failure", async () => {

@@ -2942,13 +2942,21 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     agentRunner.tick();
   }, 15_000);
   stallTimer.unref();
-  // The agent tools the API answers itself (#1023, #1024). A scheduled
-  // task change goes to the window, so Settings shows it at once.
+  // The agent tools the API answers itself (#1023, #1024, #1038). A
+  // scheduled task change goes to the window, so Settings shows it at once,
+  // and so does a task chat an agent started, so Recent lists it.
   const apiAgentTools = createApiAgentTools({
     storage,
     publishTurnEvent: (event) => mcpBridge.publish("agent-turn", event),
     publishScheduledTasks: (tasks) =>
       mcpBridge.publish("scheduled-tasks", tasks),
+    agentTasks: {
+      list: async () => (await agentRunner.overview()).tasks,
+      current: () => agentRunner.currentRun(),
+      start: (request, startedBy) => agentRunner.start(request, { startedBy }),
+    },
+    publishTaskChatStarted: (event) =>
+      mcpBridge.publish("task-chat-started", event),
   });
   const mcpContext = {
     appVersion: options.launch?.appVersion,

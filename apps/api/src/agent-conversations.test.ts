@@ -331,6 +331,8 @@ async function startConversationApi(
       );
     },
     turnEvents,
+    /** The first event named `name` on the window's stream that matches. */
+    waitForWindowEvent: stream.waitFor,
     /** Each process the fake CLI started, in order. */
     async launches(): Promise<Launch[]> {
       return (await reportLines()).filter(
@@ -3140,6 +3142,137 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
 
       expect(refused.status).toBe(400);
       expect(await api.launches()).toEqual([]);
+    },
+  );
+});
+
+describe("a plugin's task a chat starts (#1038)", () => {
+  it(
+    "starts it as a task chat that waits for the chat's turn, with a receipt in the chat that names it",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(({ index }) =>
+        index === 0
+          ? [
+              { readTurn: true },
+              {
+                mcp: {
+                  method: "tools/call",
+                  params: { name: "list_agent_tasks", arguments: {} },
+                },
+              },
+              {
+                mcp: {
+                  method: "tools/call",
+                  params: {
+                    name: "start_agent_task",
+                    arguments: {
+                      pluginId: "ajp-workday-agent",
+                      taskId: "enter-week",
+                      weekOf: "2026-10-14",
+                    },
+                  },
+                },
+              },
+              { stream: ["Started Enter in Workday."] },
+              { result: true },
+              { readTurn: true },
+            ]
+          : [
+              { readTurn: true },
+              { stream: ["Opening Workday"] },
+              { result: true },
+              { readTurn: true },
+            ],
+      );
+
+      const turn = (
+        await api.chat("chat-1", { message: "Submit this week to Workday" })
+      ).body;
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === turn.id && event.outcome === "done",
+      );
+
+      const [listed, started] = await api.mcpReplies();
+      expect(listed!.reply.result.structuredContent.tasks).toEqual([
+        expect.objectContaining({ taskId: "enter-week", blockers: [] }),
+      ]);
+      expect(started!.reply.result.isError).toBeUndefined();
+      const { chat } = started!.reply.result.structuredContent;
+      expect(
+        api
+          .eventsOf(turn.id)
+          .flatMap((event) => (event.type === "action" ? [event.action] : [])),
+      ).toEqual([
+        {
+          id: expect.any(String),
+          kind: "task_started",
+          text: "Started Enter in Workday · Week of Oct 12",
+          taskChat: { chat, label: "Enter in Workday", weekOf: "2026-10-12" },
+        },
+      ]);
+      // Ajour's own chat started it: no client named, and MCP turned on.
+      const adopted = await api.waitForWindowEvent<{
+        run: { chat: string; turnId: string; startedBy?: unknown };
+        label: string;
+        startedBy?: string;
+        mcpTurnedOn?: boolean;
+      }>("task-chat-started");
+      expect(adopted).toEqual({
+        run: expect.objectContaining({ chat, weekOf: "2026-10-12" }),
+        label: "Enter in Workday",
+        mcpTurnedOn: true,
+      });
+      expect(adopted.run.startedBy).toBeUndefined();
+      // Its turn took the slot once the chat's turn ended.
+      await api.waitForTurnEvent(
+        "ended",
+        (event) =>
+          event.turnId === adopted.run.turnId && event.outcome === "done",
+      );
+      expect(api.eventsOf(adopted.run.turnId)[0]).toMatchObject({
+        type: "waiting",
+        waitingFor: "turn",
+      });
+      await vi.waitFor(async () => expect(await api.currentRun()).toBeNull());
+    },
+  );
+
+  it(
+    "refuses a task chat's agent a start, as it does a scheduled task write",
+    { timeout: 30_000 },
+    async () => {
+      const api = await startConversationApi(() => [
+        { readTurn: true },
+        {
+          mcp: {
+            method: "tools/call",
+            params: {
+              name: "start_agent_task",
+              arguments: {
+                pluginId: "ajp-workday-agent",
+                taskId: "enter-week",
+              },
+            },
+          },
+        },
+        { result: true },
+        { readTurn: true },
+      ]);
+      await apiRequest(api.baseUrl, "/api/mcp/settings", { enabled: true });
+
+      const run = (await api.startTimesheetTask()).body;
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === run.turnId,
+      );
+
+      const [refused] = await api.mcpReplies();
+      expect(refused!.reply.result.isError).toBe(true);
+      expect(refused!.reply.result.content[0].text).toBe(
+        "A plugin's agent task started this chat, so Ajour refuses start_agent_task in it: a task never starts another one. The user can start a task from its button, or from a chat they start. Use only the tools that tools/list returns.",
+      );
     },
   );
 });
