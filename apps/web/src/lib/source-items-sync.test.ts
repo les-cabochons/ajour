@@ -1,0 +1,212 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  fetchAsTheApp,
+  startLocalApi,
+  type TestPlugin,
+} from "@/test-support/local-api";
+
+/*
+ * Source items (#362) through a real sync: a fake backlog plugin, the local
+ * API's sync route, and what the web keeps of the items around a backlog
+ * item. TASK-1 is the candidate; STORY-1, its parent, and SUB-1, its child,
+ * are someone else's. The second sync retitles the parent and drops the
+ * child.
+ */
+
+// The runtime loads the plugin afresh for each call, so the rounds are
+// counted per connection on the global object.
+const pluginSource = `
+export async function validateConnection({ config }) {
+  return { normalizedConfig: config, connectionSummary: {} };
+}
+export async function syncConnection(connection) {
+  const rounds = (globalThis.__trackerRounds ??= {});
+  const round = (rounds[connection.id] = (rounds[connection.id] ?? 0) + 1);
+  return {
+    items: [{
+      source: 'tracker', connectionId: connection.id,
+      connectionLabel: connection.label, tenantLabel: connection.tenantLabel,
+      sourceId: 'TASK-1', externalId: '#2', title: 'Fix the paste',
+      workItemType: 'Task', state: 'Active', stateDone: false,
+      parentSourceId: 'STORY-1', depth: 1, selectable: true, childCount: 1,
+    }],
+    contextItems: [
+      { sourceId: 'STORY-1', externalId: '#1', sourceUrl: 'https://tracker.test/1',
+        title: round === 1 ? 'Undo a cell edit' : 'Undo any cell edit',
+        workItemType: 'Story', state: 'Active', stateDone: false, assignedTo: 'Maya Chen' },
+      ...(round === 1
+        ? [{ sourceId: 'SUB-1', externalId: '#3', title: 'Write the test', workItemType: 'Task',
+             state: 'Done', stateDone: true, parentSourceId: 'TASK-1' }]
+        : []),
+    ],
+    workItemUpdates: [],
+  };
+}
+`;
+
+const TRACKER: TestPlugin = {
+  id: "tracker",
+  displayName: "Tracker",
+  capabilities: { connector: {} },
+  connectionFields: [
+    { id: "label", label: "Label", type: "text", required: true },
+    { id: "tenantLabel", label: "Site", type: "text", required: true },
+  ],
+  source: pluginSource,
+};
+
+let api: Awaited<ReturnType<typeof startLocalApi>>;
+let storage: Map<string, string>;
+
+function installWindow() {
+  storage = new Map();
+  vi.stubGlobal("window", {
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+    setTimeout,
+    clearTimeout,
+    localStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => void storage.set(key, value),
+      removeItem: (key: string) => void storage.delete(key),
+    },
+  });
+}
+
+beforeEach(async () => {
+  api = await startLocalApi({ plugin: TRACKER });
+  vi.resetModules();
+  vi.stubEnv("VITE_APP_API_BASE_URL", api.baseUrl);
+  vi.stubGlobal("fetch", fetchAsTheApp);
+  installWindow();
+});
+
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  await api.stop();
+});
+
+async function load() {
+  const appApi = await import("@/lib/app-api");
+  const { localStore } = await import("@/lib/local-store");
+  const sourceItems = await import("@/lib/source-items");
+  const { connection } = await appApi.savePluginConnection("tracker", {
+    label: "Work",
+    tenantLabel: "Acme",
+    autoSync: false,
+    autoSyncIntervalMinutes: 15,
+  });
+  return {
+    appApi,
+    localStore,
+    sourceItems,
+    connectionId: connection.id,
+    sync: (input?: { refresh?: boolean }) =>
+      appApi.syncBacklogConnection("tracker", connection.id, input),
+  };
+}
+
+const titles = (items: readonly { sourceId: string; title: string }[]) =>
+  items
+    .map((item) => [item.sourceId, item.title] as const)
+    .sort(([left], [right]) => left.localeCompare(right));
+
+// The real local API takes a while to start and answer on a loaded machine.
+describe("source items from a backlog sync", { timeout: 30_000 }, () => {
+  it("keeps one for every candidate and context item, and the next sync of the connection replaces them", async () => {
+    const { sourceItems, connectionId, sync } = await load();
+
+    await sync();
+
+    expect(titles(sourceItems.getSourceItems())).toEqual([
+      ["STORY-1", "Undo a cell edit"],
+      ["SUB-1", "Write the test"],
+      ["TASK-1", "Fix the paste"],
+    ]);
+    expect(
+      sourceItems.getSourceItems().find((item) => item.sourceId === "STORY-1"),
+    ).toEqual({
+      source: "tracker",
+      connectionId,
+      sourceId: "STORY-1",
+      externalId: "#1",
+      sourceUrl: "https://tracker.test/1",
+      title: "Undo a cell edit",
+      workItemType: "Story",
+      state: "Active",
+      stateDone: false,
+      assignedTo: "Maya Chen",
+    });
+
+    await sync();
+
+    expect(titles(sourceItems.getSourceItems())).toEqual([
+      ["STORY-1", "Undo any cell edit"],
+      ["TASK-1", "Fix the paste"],
+    ]);
+  });
+
+  it("keeps them out of Undo and through a reload", async () => {
+    const { localStore, sourceItems, sync } = await load();
+    await sync({ refresh: true });
+    const task = localStore
+      .snapshot()
+      .workItems.find((item) => item.sourceId === "TASK-1")!;
+    const undoToken = localStore.archiveWorkItem(task._id)!;
+    await sync({ refresh: true });
+
+    expect(localStore.undo(undoToken)).toBe("restored");
+
+    const afterUndo = sourceItems.getSourceItems();
+    expect(titles(afterUndo)).toEqual([
+      ["STORY-1", "Undo any cell edit"],
+      ["TASK-1", "Fix the paste"],
+    ]);
+    vi.resetModules();
+    const reloaded = await import("@/lib/source-items");
+    expect(reloaded.getSourceItems()).toEqual(afterUndo);
+  });
+
+  it("never closes or re-estimates a backlog item the sync reports as a context item", async () => {
+    const { localStore, connectionId, sync } = await load();
+    // SUB-1 is in the backlog; the sync reports it, done with nothing left,
+    // only as the child of TASK-1.
+    localStore.importSyncedWorkItems([
+      {
+        id: "candidate-sub",
+        source: "tracker",
+        connectionId,
+        connectionLabel: "Work",
+        tenantLabel: "Acme",
+        sourceId: "SUB-1",
+        externalId: "#3",
+        title: "Write the test",
+        workItemType: "Task",
+        state: "Active",
+        remainingEstimateHours: 4,
+        depth: 0,
+        selectable: true,
+        selected: true,
+        childCount: 0,
+        pushedAt: 1,
+      },
+    ]);
+
+    await sync();
+
+    expect(
+      localStore.snapshot().workItems.find((item) => item.sourceId === "SUB-1"),
+    ).toMatchObject({ status: "active", remainingEstimateHours: 4 });
+  });
+
+  it("go away with their connection", async () => {
+    const { appApi, sourceItems, connectionId, sync } = await load();
+    await sync();
+
+    await appApi.deletePluginConnection("tracker", connectionId);
+
+    expect(sourceItems.getSourceItems()).toEqual([]);
+  });
+});

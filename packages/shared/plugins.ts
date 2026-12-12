@@ -1703,8 +1703,49 @@ export const backlogDoneWorkItemSchema = z.object({
 });
 export type BacklogDoneWorkItem = z.infer<typeof backlogDoneWorkItemSchema>;
 
+/**
+ * An item around a candidate that is not a candidate itself: its direct
+ * parent or one of its direct children, in any state, whatever its type or
+ * owner. Ajour shows it as a source item that opens in its tool, and never
+ * stages, archives or writes to it. It carries no description.
+ */
+export const backlogContextItemSchema = z.object({
+  sourceId: z.string().trim().min(1).max(400),
+  externalId: z.string().trim().min(1).max(120),
+  sourceUrl: z.string().url().optional(),
+  title: z.string().trim().min(1).max(240),
+  workItemType: z.string().trim().min(1).max(120),
+  state: z.string().trim().max(120).optional(),
+  /** Whether `state` is in a done category, as on a candidate. */
+  stateDone: z.boolean().optional(),
+  /** The owner's display name; left out when no one is assigned. */
+  assignedTo: z.string().trim().max(240).optional(),
+  parentSourceId: z.string().trim().min(1).max(400).optional(),
+  remainingEstimateHours: z.number().finite().nonnegative().optional(),
+});
+export type BacklogContextItem = z.infer<typeof backlogContextItemSchema>;
+
+/**
+ * An item of a connection as the last sync saw it: a candidate or a context
+ * item, in the same shape. The web keeps one for every item a sync reports,
+ * so a parent or subitem outside the backlog can show and open in its tool.
+ */
+export const backlogSourceItemSchema = backlogContextItemSchema.extend({
+  source: backlogSourceSchema,
+  connectionId: z.string().trim().min(1).max(120),
+});
+export type BacklogSourceItem = z.infer<typeof backlogSourceItemSchema>;
+
 export const backlogPluginSyncResultSchema = z.object({
+  /**
+   * The candidates: the items in the connection's import scope, each with
+   * its parent link. Ajour ignores `depth`, `childCount`, `parentTitle` and
+   * `selectable`, except that a candidate marked not selectable, which is
+   * how older plugins send a context parent, is read as a context item.
+   */
   items: z.array(backlogImportCandidateInputSchema),
+  /** Each candidate's direct parent and direct children that are not candidates. */
+  contextItems: z.array(backlogContextItemSchema).default([]),
   workItemUpdates: z.array(backlogSyncWorkItemUpdateSchema).default([]),
   /** The user, in the id space of comment authors. Needed with `commentFacts`. */
   viewer: backlogPersonSchema.optional(),
@@ -1808,6 +1849,12 @@ export const backlogSyncResultSchema = z.object({
   workItemUpdates: z.array(backlogSyncWorkItemUpdateSchema).default([]),
   /** Items that reached a done category. They are never staged for review. */
   doneItems: z.array(backlogDoneWorkItemSchema).default([]),
+  /**
+   * Every candidate and context item the sync reported, in every mode. A
+   * full sync's set replaces the connection's source items; an item scoped
+   * refresh's set updates the ones it names.
+   */
+  sourceItems: z.array(backlogSourceItemSchema).default([]),
   viewer: backlogPersonSchema.optional(),
   commentFacts: z.array(backlogItemCommentFactsSchema).max(1000).default([]),
   /**

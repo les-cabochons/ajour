@@ -4,7 +4,6 @@ import { getCompletedEstimateShare } from "@/domain/backlog/work-item-estimates"
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import {
-  RiCornerDownRightLine,
   RiAddLine as AddIcon,
   RiArrowGoBackLine as UnsettleIcon,
   RiCheckboxCircleLine as SettleIcon,
@@ -30,7 +29,6 @@ import {
 import { isBacklogItemSnoozed } from "@/domain/backlog/backlog-item-lifecycle";
 import {
   getDirectChildWorkItems,
-  getParentWorkItem,
   isSubitem,
 } from "@/domain/backlog/work-item-hierarchy";
 import { getLocalProjectDisplayName } from "@/domain/local-state";
@@ -63,6 +61,9 @@ import { useActionRequest } from "@/lib/action-request";
 import { BACKLOG_ITEM_ACTION_KEYS, handleItemKeyDown } from "@/lib/item-keys";
 import { useLocalState } from "@/lib/local-hooks";
 import { localStore } from "@/lib/local-store";
+import { useSourceItems } from "@/lib/source-items";
+import { resolveParentReference } from "@/domain/backlog/work-item-references";
+import { WorkItemReferenceLink } from "@/features/backlog/work-item-reference";
 import { ProjectIcon } from "@/lib/project-icons";
 import { getSidebarBacklogItemIds } from "@/lib/sidebar-order";
 import { useNow } from "@/lib/use-now";
@@ -99,6 +100,7 @@ import {
  */
 export function BacklogItemPage({ itemId }: { itemId: string }) {
   const state = useLocalState();
+  const sourceItems = useSourceItems();
   const navigate = useNavigate();
   // The page the item was opened from, such as a Time day, which the back
   // link and the item links below keep.
@@ -249,7 +251,7 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
             ? "Stop the clock on this item"
             : "Start the clock on this item now",
     }));
-  const parent = getParentWorkItem(item, state.workItems);
+  const parent = resolveParentReference(item, state.workItems, sourceItems);
   const project = state.projects.find((entry) => entry._id === item.projectId);
   // The item's project, or Backlog without one, whichever page it was opened
   // from: the back link already returns there.
@@ -461,18 +463,11 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
                   <span>Manual item</span>
                 ) : null}
                 {parent ? (
-                  <Link
-                    to="/backlog/$itemId"
-                    params={{ itemId: parent._id }}
-                    search={{ from }}
-                    className="truncate"
-                  >
-                    <RiCornerDownRightLine
-                      aria-hidden
-                      className="mr-0.5 inline size-3 align-[-2px]"
-                    />
-                    {parent.title}
-                  </Link>
+                  <WorkItemReferenceLink
+                    reference={parent}
+                    parent
+                    from={from}
+                  />
                 ) : null}
               </div>
             </div>
