@@ -44,7 +44,11 @@ import {
   isValidLocalDate,
 } from "@/domain/time/local-date";
 import { isDateLocked } from "@/domain/time/locked-weeks";
-import { saveTimer, startTimer } from "@/domain/time/timer-transitions";
+import {
+  editRunningEntry,
+  saveTimer,
+  startTimer,
+} from "@/domain/time/timer-transitions";
 import {
   deleteTimesheetEntry,
   entrySyncKey,
@@ -1126,8 +1130,9 @@ interface TakenListing {
  * entry, the plugin dropped it on the way, such as Continue's restart: the
  * copy is marked dropped there, so the entry goes again, and is never read
  * as deleted there. The copy of the running entry while it runs on
- * both sides or while a Continue shares today's entry's copy (#693), a
- * saved entry that runs again there, and a remote entry that can't take
+ * both sides, but for a note edited there while the connection sends notes
+ * (`takeRunningNote`, #1101), or while a Continue shares today's entry's
+ * copy (#693), a saved entry that runs again there, and a remote entry that can't take
  * part yet, such as one dated after today, are left for a later round. A
  * taken entry's copy agrees on Ajour's values for it, so nothing is sent
  * back.
@@ -1416,6 +1421,49 @@ function takeListing(
     received += 1;
   };
 
+  /**
+   * Takes a note edited there into Ajour's running entry while both still
+   * run (#1101): the description there when only it changed since both
+   * sides agreed, or when both changed and the change there is the later
+   * one. When Ajour's note change is the later one, it goes over the one
+   * there next round. A running entry without a note in Ajour takes the
+   * description there, as a saved one does when Send notes turns on.
+   */
+  const takeRunningNote = (
+    syncKey: string,
+    copy: LocalSyncedCopy,
+    timer: LocalTimer,
+    remote: TimeSyncRemoteEntry,
+  ) => {
+    if (!context.sendsNotes || remote.note === undefined) return;
+    if (remote.note === (copy.agreed.note ?? "")) return;
+    if (locked(timer.localDate)) return;
+    const local = reader.changeFor(syncKey);
+    if (local?.kind === "delete") return;
+    const ownNote = local?.values.note ?? copy.agreed.note;
+    const changedHere = ownNote !== copy.agreed.note;
+    if (
+      changedHere &&
+      localChangedAt(syncKey, copy, local) >= Date.parse(remote.updatedAt)
+    ) {
+      copies[syncKey] = { ...copy, remoteUpdatedAt: remote.updatedAt };
+      return;
+    }
+    const note = takenNote(remote, timer.note);
+    current = editRunningEntry(
+      current,
+      timer._id,
+      { projectId: timer.projectId, taskId: timer.taskId, note },
+      factories,
+    );
+    copies[syncKey] = {
+      ...copy,
+      agreed: { ...copy.agreed, note: sentNote(note) },
+      remoteUpdatedAt: remote.updatedAt,
+    };
+    received += 1;
+  };
+
   for (const [syncKey, kept] of Object.entries(record.copies)) {
     // Listed there, it wasn't dropped on the way after all, as a failed
     // round may only have feared.
@@ -1436,14 +1484,15 @@ function takeListing(
     const remote = listed.get(copy.remoteId);
     const timer = timers.get(syncKey);
     if (timer) {
-      // The running entry, as #693 sends it: only a stop there is taken.
-      if (
-        remote &&
-        copy.agreed.running &&
-        !remote.running &&
-        remote.updatedAt !== copy.remoteUpdatedAt
-      ) {
-        takeStop(syncKey, copy, timer, remote);
+      // The running entry, as #693 sends it: a stop there is taken, and,
+      // while both still run, a note edited there (#1101).
+      if (remote && copy.agreed.running) {
+        const changedThere = remote.updatedAt !== copy.remoteUpdatedAt;
+        if (!remote.running) {
+          if (changedThere) takeStop(syncKey, copy, timer, remote);
+        } else if (changedThere || descriptionToRead(copy, remote, context)) {
+          takeRunningNote(syncKey, copy, timer, remote);
+        }
       }
       continue;
     }

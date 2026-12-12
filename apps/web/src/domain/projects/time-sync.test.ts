@@ -3607,6 +3607,97 @@ describe("notes, while the connection sends them", () => {
       ]);
     });
 
+    /** t1 as the other system lists it while it runs, with `note` edited there at `updatedAt`. */
+    function t1ListedWith(
+      state: TimeSyncState,
+      note: string,
+      updatedAt: number,
+    ) {
+      const copy = recordIn(state).copies.t1!;
+      return {
+        remoteId: copy.remoteId,
+        clientRef: "t1",
+        ...copy.agreed,
+        note,
+        updatedAt: new Date(updatedAt).toISOString(),
+      };
+    }
+
+    it("takes a description edited there into the running entry while both still run", () => {
+      const sent = roundAt({ ...stateWith([]), timers: [t1] }, NOW + MINUTE);
+      const remote = t1ListedWith(sent, "Edited there", NOW + 2 * MINUTE);
+
+      const state = roundAt(sent, NOW + 3 * MINUTE, listing(remote));
+
+      expect(state.timers).toEqual([
+        expect.objectContaining({ _id: "t1", note: "Edited there" }),
+      ]);
+      expect(recordIn(state).copies.t1).toMatchObject({
+        agreed: { running: true, note: "Edited there" },
+        remoteUpdatedAt: remote.updatedAt,
+      });
+      expect(changesAt(state, NOW + 4 * MINUTE)).toEqual([]);
+      // The same listing again changes nothing.
+      const again = roundAt(state, NOW + 4 * MINUTE, listing(remote));
+      expect(again.timers).toEqual(state.timers);
+      expect(recordIn(again).copies).toEqual(recordIn(state).copies);
+      expect(recordIn(again).lastRound).toMatchObject({ received: 0 });
+    });
+
+    describe("when both sides changed the running entry's note", () => {
+      /**
+       * t1 sent, then its note edited in Ajour, first seen by the round
+       * planned at 15:02, whose listing goes first and shows the note
+       * edited there at `editedThereAt`.
+       */
+      function editedBothWays(editedThereAt: number) {
+        const sent = roundAt({ ...stateWith([]), timers: [t1] }, NOW + MINUTE);
+        const edited = {
+          ...sent,
+          timers: [{ ...t1, note: "Edited in Ajour" }],
+        };
+        const round = listingRoundOf(
+          planTimeSyncRound(edited, CONNECTION, NOTES, NOW + 2 * MINUTE)!,
+        )!;
+        return applyTimeSyncRound(
+          edited,
+          round,
+          listing(t1ListedWith(sent, "Edited there", editedThereAt))(round),
+          NOTES,
+          factoriesAt(NOW + 3 * MINUTE),
+        ).state;
+      }
+
+      it("takes the note there when it is the later change, and sends nothing back", () => {
+        const state = editedBothWays(NOW + 2 * MINUTE + 30_000);
+
+        expect(state.timers).toEqual([
+          expect.objectContaining({ _id: "t1", note: "Edited there" }),
+        ]);
+        expect(changesAt(state, NOW + 4 * MINUTE)).toEqual([]);
+      });
+
+      it("keeps Ajour's note when it is the later change, and sends it over the one there", () => {
+        const state = editedBothWays(NOW + 90_000);
+
+        expect(state.timers).toEqual([
+          expect.objectContaining({ _id: "t1", note: "Edited in Ajour" }),
+        ]);
+        expect(changesAt(state, NOW + 4 * MINUTE)).toEqual([
+          expect.objectContaining({
+            syncKey: "t1",
+            agreed: expect.objectContaining({
+              note: "Fixed the redirect for ACME",
+            }),
+            values: expect.objectContaining({
+              running: true,
+              note: "Edited in Ajour",
+            }),
+          }),
+        ]);
+      });
+    });
+
     it("gives a timer started there its description as the note", () => {
       const state = roundAt(stateWith([]), NOW + MINUTE, () => ({
         results: [],
