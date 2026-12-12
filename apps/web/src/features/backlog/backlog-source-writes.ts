@@ -181,6 +181,7 @@ function sendSourceWrite(
           state_sent: write.state !== undefined,
           priority_sent: write.priority !== undefined,
           assignee_sent: write.assignee !== undefined,
+          title_sent: write.title !== undefined,
         },
       });
       const delay = (write.readyAt ?? 0) - Date.now();
@@ -205,8 +206,9 @@ function sendSourceWrite(
         );
 
       sending.add(workItem._id);
-      // From here its level may land, even if a newer change replaces it.
-      if (write.priority !== undefined) {
+      // From here its level and title may land, even if a newer change
+      // replaces it.
+      if (write.priority !== undefined || write.title !== undefined) {
         job.enter(() => localStore.markSourceWriteSent(workItem._id));
       }
       try {
@@ -224,6 +226,7 @@ function sendSourceWrite(
             ...(write.assignee !== undefined
               ? { assignee: write.assignee?.id ?? null }
               : {}),
+            ...(write.title !== undefined ? { title: write.title } : {}),
           },
         );
         job.set({ source_write: { result: "sent" } });

@@ -956,6 +956,13 @@ export interface LocalWorkItem {
    * the Undo toast closes, or at the next launch. See ADR 0001.
    */
   pendingSourceWrite?: LocalPendingSourceWrite;
+  /**
+   * The `sourceWriteGeneration` the source's last write of this item
+   * brought. A sync that started at a lower one may have read the item
+   * before the write, so its answer keeps the values the write set, as a
+   * pending write's are kept.
+   */
+  landedSourceWriteGeneration?: number;
   createdAt: number;
   archivedAt?: number;
 }
@@ -1001,6 +1008,11 @@ export interface LocalPendingSourceWrite {
    */
   assignee?: BacklogPerson | null;
   /**
+   * The item's new title, written by a plugin with `connector.title.write`.
+   * Only an agent's title edit writes one (#1094); the user's stay local.
+   */
+  title?: string;
+  /**
    * When the connection refused the write because editing work items was
    * off. A held write stays, with the item as the user left it, and goes
    * only once the user approves it in Sync review.
@@ -1014,6 +1026,12 @@ export interface LocalPendingSourceWrite {
    * request on its way when Ajour quit still counts at the next launch.
    */
   priorityInFlight?: PriorityLevel;
+  /**
+   * The title of a request the queue sent for this item and the source has
+   * not answered yet, kept like `priorityInFlight`: a title back at the
+   * source's still needs a write while it may land.
+   */
+  titleInFlight?: string;
   /** The item's source values before the settle, put back if the write fails. */
   previous: {
     sourceStatusKey?: string;
@@ -1022,6 +1040,8 @@ export interface LocalPendingSourceWrite {
     priority?: PriorityLevel;
     /** The item's assignee, put back when a write that assigns fails. */
     assignee?: BacklogPerson | null;
+    /** The item's title, put back when a write that renames it fails. */
+    title?: string;
     /** Set by a move, which a failed write undoes. */
     workflowStateId?: string;
     importedWorkflowStateId?: string;
@@ -1165,6 +1185,12 @@ export interface LocalAppState {
    */
   commitPromptedWeeks: string[];
   workItems: LocalWorkItem[];
+  /**
+   * How many item writes the source has taken: one more each time one
+   * lands, never less, so a sync can tell the writes that landed after it
+   * started without trusting the computer's clock. Absent means none.
+   */
+  sourceWriteGeneration?: number;
   pullRequests?: LocalPullRequest[];
   /**
    * Deck's draft reviews, one per pull request with comments in it. Kept
@@ -1240,18 +1266,51 @@ export interface TimelineMutationResult {
   extensionBridgeStatus?: ExtensionBridgeStatus;
 }
 
-/** Pending source moves protect the item and any children reopened with it. */
+/**
+ * Whether the source took a write of the item after a sync started at the
+ * `sourceWriteGeneration` `sinceGeneration`, whose answer may then predate it.
+ */
+export function landedSince(
+  item: Pick<LocalWorkItem, "landedSourceWriteGeneration">,
+  sinceGeneration: number | undefined,
+) {
+  return (
+    sinceGeneration !== undefined &&
+    (item.landedSourceWriteGeneration ?? 0) > sinceGeneration
+  );
+}
+
+/**
+ * The items whose source values a sync keeps: those with a write waiting,
+ * the subitems it carries, and, for a sync that started at the
+ * `sourceWriteGeneration` `sinceGeneration`, those whose write the source
+ * took since, which its answer may predate. With them go the items they
+ * depend on: the parent whose settle carried one, at any depth, so a sync
+ * archives no parent, as done or as missing, with a subitem it must keep.
+ */
 export function getPendingSourceWriteItemIds(
   state: Pick<LocalAppState, "workItems">,
+  sinceGeneration?: number,
 ) {
   const ids = new Set<string>();
+  const settledWithParentIds = new Map<string, string>();
   for (const item of state.workItems) {
+    if (item.settledWithParentId) {
+      settledWithParentIds.set(item._id, item.settledWithParentId);
+    }
+    if (landedSince(item, sinceGeneration)) ids.add(item._id);
     if (!item.pendingSourceWrite) continue;
     ids.add(item._id);
     for (const child of item.pendingSourceWrite.previous.carriedChildren ??
       []) {
       ids.add(child.id);
     }
+  }
+  // A Set visits what is added while it is iterated, so a parent's own
+  // parent joins too.
+  for (const id of ids) {
+    const parentId = settledWithParentIds.get(id);
+    if (parentId) ids.add(parentId);
   }
   return ids;
 }

@@ -16,7 +16,10 @@ import type {
   LocalWorkItemEstimateFieldState,
   LocalWorkItemEstimateSyncState,
 } from "@/domain/local-state";
-import { getPendingSourceWriteItemIds } from "@/domain/local-state";
+import {
+  getPendingSourceWriteItemIds,
+  landedSince,
+} from "@/domain/local-state";
 import {
   applyWorkflowStateLifecycle,
   archiveBacklogItem,
@@ -126,6 +129,7 @@ function mergeSyncedWorkItem(
   factories: SyncedWorkItemFactories,
   changesEndSnoozeEarly: boolean,
   preserveSource: boolean,
+  sinceGeneration: number | undefined,
 ): LocalWorkItem {
   const nextImportedState = createSyncedWorkItem(
     importedWorkItem,
@@ -295,6 +299,12 @@ function mergeSyncedWorkItem(
           assignee: existingWorkItem.assignee,
           settledAssigneeId: existingWorkItem.settledAssigneeId,
         }
+      : {}),
+    // A title waiting to be written stays until the source has it, and one
+    // the source took after this sync started stays too.
+    ...(existingWorkItem.pendingSourceWrite?.title !== undefined ||
+    landedSince(existingWorkItem, sinceGeneration)
+      ? { title: existingWorkItem.title }
       : {}),
     ...(reopened
       ? {
@@ -466,7 +476,17 @@ function changedSinceSettled(
 export function importSyncedWorkItems(
   state: LocalAppState,
   workItems: BacklogImportCandidate[],
-  options: { archiveMissingFromConnectionId?: string } | undefined,
+  options:
+    | {
+        archiveMissingFromConnectionId?: string;
+        /**
+         * The `sourceWriteGeneration` when the sync asked the source. Its
+         * answer keeps the values of a write the source took since, as it
+         * keeps a pending write's.
+         */
+        sinceGeneration?: number;
+      }
+    | undefined,
   factories: SyncedWorkItemFactories,
 ) {
   const uniqueWorkItems = Array.from(
@@ -488,7 +508,10 @@ export function importSyncedWorkItems(
       )
       .map((workItem) => [getWorkItemSourceKey(workItem), workItem] as const),
   );
-  const pendingMoveItemIds = getPendingSourceWriteItemIds(state);
+  const pendingMoveItemIds = getPendingSourceWriteItemIds(
+    state,
+    options?.sinceGeneration,
+  );
   const importedKeysForConnection = new Set<string>();
   const importedItems: LocalWorkItem[] = [];
   /** Settled items this sync brought back, whose carried subitems return with them. */
@@ -520,6 +543,7 @@ export function importSyncedWorkItems(
         factories,
         state.userPreferences.changesEndSnoozeEarly === true,
         pendingMoveItemIds.has(existingWorkItem._id),
+        options?.sinceGeneration,
       );
       if (JSON.stringify(mergedWorkItem) === JSON.stringify(existingWorkItem)) {
         continue;
@@ -649,16 +673,23 @@ export function importSyncedWorkItems(
  * DevOps Completed or Removed, or Jira Done. This covers active, snoozed and
  * settled items alike, and the subitems a settle carried go with their parent.
  * Done items Ajour has not imported are ignored. Archived items return only
- * when their changed source state maps to an open workflow state.
+ * when their changed source state maps to an open workflow state. An item
+ * whose write the source took after the sync started (`sinceGeneration`)
+ * keeps its state, as one with a write waiting does, and so does a parent
+ * whose archive would close such a subitem its settle carried.
  */
 export function archiveDoneSyncedWorkItems(
   state: LocalAppState,
   doneItems: BacklogDoneWorkItem[],
   factories: SyncedWorkItemFactories,
+  options: { sinceGeneration?: number } = {},
 ): { state: LocalAppState; archivedCount: number } {
   let nextState = state;
   let archivedCount = 0;
-  const pendingMoveItemIds = getPendingSourceWriteItemIds(state);
+  const pendingMoveItemIds = getPendingSourceWriteItemIds(
+    state,
+    options.sinceGeneration,
+  );
 
   for (const doneItem of doneItems) {
     const key = getWorkItemSourceKey(doneItem);
@@ -696,6 +727,8 @@ export function archiveDoneSyncedWorkItems(
           : workItem,
       ),
     };
+    // A parent whose settle carried a protected subitem is protected too:
+    // the archive would close that subitem with it.
     if (pendingMoveItemIds.has(target._id)) continue;
 
     const stateLabel = doneItem.state?.trim();

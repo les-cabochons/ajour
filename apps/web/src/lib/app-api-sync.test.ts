@@ -215,6 +215,182 @@ describe("comment returns through a sync", () => {
   });
 });
 
+describe("a sync answer older than a write the source took", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    installWindow();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps an agent's title the source took while the sync ran", async () => {
+    const { localStore } = await import("@/lib/local-store");
+    const { syncBacklogConnection } = await import("@/lib/app-api");
+    vi.setSystemTime(Date.parse("2026-10-18T10:00:00Z"));
+    localStore.importSyncedWorkItems([candidate]);
+    const itemId = localStore.snapshot().workItems[0]!._id;
+    const pending = deferred();
+    const fetch = vi.fn().mockReturnValueOnce(pending.promise);
+    vi.stubGlobal("fetch", fetch);
+
+    // The sync reads the item as "Synced"; then the rename lands.
+    const sync = syncBacklogConnection("azure_devops", "c1");
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    vi.setSystemTime(Date.parse("2026-10-18T10:00:05Z"));
+    localStore.saveWorkItemEdits(
+      itemId,
+      { title: "Agent title" },
+      { writesToSource: true, writesTitleToSource: true },
+    );
+    localStore.completeSourceWrite(itemId);
+    pending.resolve(
+      Response.json(
+        answer(
+          { author: "Ana", at: "2026-10-18T09:00:00Z" },
+          { mode: "backlog", items: [candidate], commentFacts: [] },
+        ),
+      ),
+    );
+    await sync;
+
+    expect(
+      localStore.snapshot().workItems.find((item) => item._id === itemId),
+    ).toMatchObject({ title: "Agent title" });
+  });
+
+  it("keeps it when the clock went back while the sync ran", async () => {
+    const { localStore } = await import("@/lib/local-store");
+    const { syncBacklogConnection } = await import("@/lib/app-api");
+    vi.setSystemTime(Date.parse("2026-10-18T10:00:00Z"));
+    localStore.importSyncedWorkItems([candidate]);
+    const itemId = localStore.snapshot().workItems[0]!._id;
+    const pending = deferred();
+    const fetch = vi.fn().mockReturnValueOnce(pending.promise);
+    vi.stubGlobal("fetch", fetch);
+
+    const sync = syncBacklogConnection("azure_devops", "c1");
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    // The computer's clock is set back a minute before the rename lands.
+    vi.setSystemTime(Date.parse("2026-10-18T09:59:00Z"));
+    localStore.saveWorkItemEdits(
+      itemId,
+      { title: "Agent title" },
+      { writesToSource: true, writesTitleToSource: true },
+    );
+    localStore.completeSourceWrite(itemId);
+    pending.resolve(
+      Response.json(
+        answer(
+          { author: "Ana", at: "2026-10-18T09:00:00Z" },
+          { mode: "backlog", items: [candidate], commentFacts: [] },
+        ),
+      ),
+    );
+    await sync;
+
+    expect(
+      localStore.snapshot().workItems.find((item) => item._id === itemId),
+    ).toMatchObject({ title: "Agent title" });
+  });
+
+  it("keeps a done parent settled through a full automatic sync while what its settle carried took a newer write, and archives both on the next", async () => {
+    const { localStore } = await import("@/lib/local-store");
+    const { syncBacklogConnection } = await import("@/lib/app-api");
+    vi.setSystemTime(Date.parse("2026-10-18T10:00:00Z"));
+    const child: BacklogImportCandidate = {
+      ...candidate,
+      id: "candidate-2",
+      sourceId: "s2",
+      externalId: "2",
+      title: "Child",
+      parentSourceId: "s1",
+    };
+    localStore.importSyncedWorkItems([candidate, child]);
+    const idOf = (sourceId: string) =>
+      localStore
+        .snapshot()
+        .workItems.find((item) => item.sourceId === sourceId)!._id;
+    const parentId = idOf("s1");
+    const childId = idOf("s2");
+    localStore.settleWorkItem(parentId, undefined, { includeSubitems: true });
+    const statuses = () =>
+      [parentId, childId].map(
+        (id) =>
+          localStore.snapshot().workItems.find((item) => item._id === id)
+            ?.status,
+      );
+    expect(statuses()).toEqual(["settled", "settled"]);
+    // The tracker reports the parent done; it left the open set.
+    const parentDone = () =>
+      Response.json(
+        answer(
+          { author: "Ana", at: "2026-10-18T09:00:00Z" },
+          {
+            mode: "backlog",
+            items: [child],
+            commentFacts: [],
+            doneItems: [
+              {
+                source: "azure_devops",
+                connectionId: "c1",
+                sourceId: "s1",
+                state: "Done",
+              },
+            ],
+          },
+        ),
+      );
+    const pending = deferred();
+    const fetch = vi
+      .fn()
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(parentDone());
+    vi.stubGlobal("fetch", fetch);
+
+    // A full automatic sync asks; then the carried child's rename lands.
+    const sync = syncBacklogConnection("azure_devops", "c1", {
+      trigger: "auto",
+    });
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    localStore.saveWorkItemEdits(
+      childId,
+      { title: "Agent title" },
+      { writesToSource: true, writesTitleToSource: true },
+    );
+    localStore.completeSourceWrite(childId);
+    pending.resolve(parentDone());
+    await sync;
+
+    expect(statuses()).toEqual(["settled", "settled"]);
+
+    // The next sync asked after the rename: it follows the tracker again.
+    await syncBacklogConnection("azure_devops", "c1", { trigger: "auto" });
+
+    expect(statuses()).toEqual(["archived", "archived"]);
+  });
+
+  it("remembers how many writes the source took across a reload", async () => {
+    const first = await import("@/lib/local-store");
+    vi.setSystemTime(Date.parse("2026-10-18T10:00:00Z"));
+    first.localStore.importSyncedWorkItems([candidate]);
+    const itemId = first.localStore.snapshot().workItems[0]!._id;
+    first.localStore.saveWorkItemEdits(
+      itemId,
+      { title: "Agent title" },
+      { writesToSource: true, writesTitleToSource: true },
+    );
+    first.localStore.completeSourceWrite(itemId);
+
+    // Ajour reloads; the count of writes the source took comes back with it.
+    vi.resetModules();
+    const { localStore } = await import("@/lib/local-store");
+    expect(localStore.snapshot().sourceWriteGeneration).toBe(1);
+  });
+});
+
 describe("description conflicts a sync or a review import finds", () => {
   beforeEach(() => {
     vi.resetModules();

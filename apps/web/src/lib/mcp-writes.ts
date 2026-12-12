@@ -19,7 +19,11 @@ export const MCP_WRITES_STORAGE_KEY = "ajour.mcp-writes";
  * shares with the activity read ("state", "assignee").
  */
 export type McpWriteChange =
-  McpMarkableKind | "priority" | "comment" | "description";
+  | McpMarkableKind
+  | "priority"
+  | "comment"
+  | "description"
+  | "title";
 
 const CHANGES: readonly McpWriteChange[] = [
   "state",
@@ -27,6 +31,7 @@ const CHANGES: readonly McpWriteChange[] = [
   "assignee",
   "comment",
   "description",
+  "title",
 ];
 
 export interface McpWrite {

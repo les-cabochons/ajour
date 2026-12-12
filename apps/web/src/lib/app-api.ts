@@ -2461,6 +2461,9 @@ async function runBacklogSync(
   // can be found among its events.
   const scopedItem = input?.sourceId ? payload.workItems[0] : undefined;
   if (scopedItem) job.set({ backlog_item: { id: scopedItem.localWorkItemId } });
+  // The answer may predate a write the source takes from now on, so it
+  // keeps the values of such a write: one that brings a higher count.
+  const sinceGeneration = localStore.snapshot().sourceWriteGeneration ?? 0;
   const result = await appApiRequest(
     "syncBacklogConnection",
     `/api/plugins/${encodeURIComponent(pluginId)}/connections/${encodeURIComponent(connectionId)}/sync`,
@@ -2535,10 +2538,13 @@ async function runBacklogSync(
     const beforeSync = localStore.snapshot().workItems;
     // Done items go first, so a done item that left the open set is archived
     // as done rather than as missing from the sync.
-    localStore.archiveDoneSyncedWorkItems(result.doneItems);
+    localStore.archiveDoneSyncedWorkItems(result.doneItems, {
+      sinceGeneration,
+    });
     const importResult =
       result.mode === "backlog"
         ? localStore.importSyncedWorkItems(result.items, {
+            sinceGeneration,
             // A check lists only changed items: the rest aren't missing.
             archiveMissingFromConnectionId:
               payload.trigger === "auto" &&

@@ -140,10 +140,14 @@ export interface BacklogMoveChoices {
   chooseSourceState: (request: SourceStateRequest) => Promise<string | null>;
   /**
    * Runs after every answer and load, right before the move is saved, with
-   * the items it moves: the item and the subitems it carries. It may throw
-   * to stop the move, which then saves nothing.
+   * the items it moves: the item and the subitems it carries, and those of
+   * them it writes to their source. It may throw to stop the move, which
+   * then saves nothing.
    */
-  beforeCommit?: (workItemIds: readonly string[]) => void;
+  beforeCommit?: (
+    workItemIds: readonly string[],
+    sourceWriteIds: readonly string[],
+  ) => void;
 }
 
 const askUserForSourceState: BacklogMoveChoices["chooseSourceState"] = ({
@@ -404,10 +408,16 @@ async function planMove(
     )
       return cancelled;
   }
-  choices.beforeCommit?.([
-    workItem._id,
-    ...subitems.map((subitem) => subitem._id),
-  ]);
+  const sourceWriteIds = [
+    ...new Set([
+      ...Object.keys(sourceWrites),
+      ...(editsWriteToSource ? [workItem._id] : []),
+    ]),
+  ];
+  choices.beforeCommit?.(
+    [workItem._id, ...subitems.map((subitem) => subitem._id)],
+    sourceWriteIds,
+  );
   // Save the editor's other fields only after every move prompt succeeds.
   // Undo keeps them, and takes back what their timelog set with the move.
   const undoToken = unit.enter(() =>
@@ -426,12 +436,7 @@ async function planMove(
       : reopens
         ? `Reopened in ${name}`
         : `Moved to ${name}`,
-    sourceWriteIds: [
-      ...new Set([
-        ...Object.keys(sourceWrites),
-        ...(editsWriteToSource ? [workItem._id] : []),
-      ]),
-    ],
+    sourceWriteIds,
   };
 }
 

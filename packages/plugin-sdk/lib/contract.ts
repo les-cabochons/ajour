@@ -79,6 +79,9 @@ export type PluginManifest = {
       | undefined;
     connector?:
       | {
+          title?:
+            | { maxLength?: number | undefined; write?: boolean | undefined }
+            | undefined;
           description?:
             | { maxLength?: number | undefined; write?: boolean | undefined }
             | undefined;
@@ -862,6 +865,7 @@ export type SettleStatesResult = {
 
 export type SettleWriteRequest = {
   sourceId: string;
+  title?: string | undefined;
   state?: string | undefined;
   assignee?: string | null | undefined;
   priority?: "urgent" | "high" | "medium" | "low" | undefined;
