@@ -176,7 +176,6 @@ async function startCloneApi() {
       agentCliPath: bin,
       agentCliAdapters: [
         fakeCliAdapter(
-          [{ exit: 0 }],
           report,
           () => mcpUrl,
           // Each process names its session, so a later one resumes it.

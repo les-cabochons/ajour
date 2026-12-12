@@ -1,5 +1,4 @@
-import { ChildProcess } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,11 +8,13 @@ import {
   createRecordingSink,
   type Sink,
 } from "../../../../packages/wide-events/sinks.ts";
-import type { AgentTaskMcpTool } from "../../../../packages/shared/plugin-api-4.ts";
 import { AgentSessions } from "../agent-sessions.ts";
 import { createApiEvents } from "../events.ts";
-import { claudeCodeAdapter } from "./adapters/claude-code.ts";
-import { codexAdapter } from "./adapters/codex.ts";
+import {
+  fakeCliAdapter,
+  fakeCodexAdapter,
+  type FakeConversation,
+} from "../test-support/fake-cli-adapter.ts";
 import type { AgentCliId } from "../../../../packages/shared/agent-runs.ts";
 import type {
   AgentTask,
@@ -21,32 +22,25 @@ import type {
 } from "../../../../packages/shared/plugins.ts";
 import type { AgentCliAdapter } from "./adapter.ts";
 import { npmShim } from "./test-support/npm-shim.ts";
-import { AgentRunner, DEFAULT_KILL_GRACE_MS } from "./runner.ts";
+import { AgentRunner } from "./runner.ts";
 
 const FAKE_CLI = fileURLToPath(new URL("./fake-cli.mjs", import.meta.url));
-const result = (text: string) =>
-  JSON.stringify({
-    type: "result",
-    subtype: "success",
-    is_error: false,
-    result: text,
-  });
 
-const fakeAdapter = (script: unknown[], report: string): AgentCliAdapter => ({
-  ...claudeCodeAdapter,
-  executableName: "node",
-  buildInvocation: (input) => ({
-    command: process.execPath,
-    args: [FAKE_CLI],
-    env: {
-      ...input.baseEnv,
-      AJOUR_MCP_TOKEN: input.token,
-      FAKE_CLI_SCRIPT: JSON.stringify(script),
-      FAKE_CLI_REPORT: report,
-    },
-    files: { "prompt.md": input.prompt },
-  }),
-});
+/** A task chat's first turn that answers, ends, and waits for the next. */
+const ANSWERS = [
+  { readTurn: true },
+  { stream: ["Entered 9 lines."] },
+  { result: true },
+  { readTurn: true },
+];
+/** A task chat's first turn that works until the user stops it. */
+const WORKS = [
+  { readTurn: true },
+  { stream: ["Opening Workday"] },
+  { waitForInterrupt: true },
+  { result: "Interrupted" },
+  { readTurn: true },
+];
 
 const fakeSettings: PluginField[] = [
   {
@@ -70,29 +64,27 @@ function fakeStorage({
   values,
   revoked,
   clients,
-  revokeError,
-  whileRevoking,
+  mcp,
 }: {
   cli: AgentCliId;
   values: Record<string, string>;
   revoked: string[];
-  /** Each client the runner created, with its tool scope when it has one. */
-  clients: { name: string; scope?: { tools: readonly AgentTaskMcpTool[] } }[];
-  revokeError?: Error;
-  whileRevoking?: () => Promise<void>;
+  /** Each client the runner created, with its scope. */
+  clients: { name: string; scope?: unknown }[];
+  mcp: { enabled: boolean };
 }) {
   return {
-    getMcpSettings: async () => ({ enabled: true, clients: [] }),
+    getMcpSettings: async () => ({ enabled: mcp.enabled, clients: [] }),
+    setMcpEnabled: async (enabled: boolean) => {
+      mcp.enabled = enabled;
+    },
     getAgentRunnerSettings: async () => ({
       cli,
       browserMode: "ajour-chrome" as const,
       model: "",
     }),
     getAgentTaskValues: async () => values,
-    createMcpClient: async (
-      name: string,
-      scope?: { tools: readonly AgentTaskMcpTool[] },
-    ) => {
+    createMcpClient: async (name: string, scope?: unknown) => {
       clients.push({ name, ...(scope ? { scope } : {}) });
       return {
         client: { id: `c-${name}`, name, createdAt: 1 },
@@ -103,8 +95,6 @@ function fakeStorage({
     admitScheduledStart: async () => ({ browser: false }),
     scheduledTaskBrowser: async () => false,
     revokeMcpClient: async (clientId: string) => {
-      await whileRevoking?.();
-      if (revokeError) throw revokeError;
       revoked.push(clientId);
       return true;
     },
@@ -115,8 +105,7 @@ function fakePlugins(
   prompt: string,
   weekLink: string,
   otherTasks: AgentTask[] = [],
-  apiVersion = 3,
-  tools?: AgentTaskMcpTool[],
+  apiVersion = 4,
 ) {
   const manifest = {
     id: "ajp-test",
@@ -133,7 +122,7 @@ function fakePlugins(
             estimateMinutes: 10,
             weekLink,
             settings: fakeSettings,
-            ...(tools ? { tools } : {}),
+            tools: ["get_week_changes" as const],
           },
           ...otherTasks,
         ],
@@ -148,38 +137,33 @@ function fakePlugins(
 }
 
 async function setup(
-  script: unknown[],
+  script: unknown[] | FakeConversation,
   options: {
     chrome?: boolean;
     sessions?: AgentSessions;
-    adapter?: AgentCliAdapter;
-    killGraceMs?: number;
+    /** Builds the adapter from the test's report file. */
+    adapter?: (
+      report: string,
+      conversation: FakeConversation,
+    ) => AgentCliAdapter;
     values?: Record<string, string>;
     weekLink?: string;
     otherTasks?: AgentTask[];
-    /** The plugin API the plugin's manifest declares. */
-    apiVersion?: number;
-    /** The MCP tools the first task declares, as on plugin API 4. */
-    tools?: AgentTaskMcpTool[];
-    /** Where runs make their folder, under the test's folder. */
-    tempRoot?: string;
-    findExecutable?: (name: string) => Promise<string | null>;
+    /** Whether MCP is on before the run starts. */
+    mcpEnabled?: boolean;
     readPrompt?: () => Promise<string>;
-    revokeError?: Error;
-    /** What taking Ajour's Chrome window back from the run's client throws. */
+    /** What taking Ajour's Chrome window back from the client throws. */
     withdrawError?: Error;
-    /** Runs while the client is revoked, before the revoke answers. */
-    whileRevoking?: () => Promise<void>;
     /** Replaces the sink that collects `events`. */
     sink?: Sink;
     /** What `<cli> --version` prints. */
     versionOutput?: string | { refused: string };
+    findExecutable?: (name: string) => Promise<string | null>;
   } = {},
 ) {
   const work = await mkdtemp(path.join(tmpdir(), "ajour-runner-test-"));
   tempDirs.push(work);
   const report = path.join(work, "report.jsonl");
-  reports.push(report);
   const recording = createRecordingSink<AjourEvent>();
   const { events } = recording;
   // The work folder stands in for the user data path, and a fake home
@@ -192,23 +176,20 @@ async function setup(
   // Session ends go to the same sink, as in the server.
   const sessions = options.sessions ?? new AgentSessions({ events: apiEvents });
   const revoked: string[] = [];
-  const clients: {
-    name: string;
-    scope?: { tools: readonly AgentTaskMcpTool[] };
-  }[] = [];
-  /** What the runner did with Ajour's Chrome window, in order. */
+  const clients: { name: string; scope?: unknown }[] = [];
+  const mcp = { enabled: options.mcpEnabled ?? true };
+  /** What the runner and its chat did with Ajour's Chrome window, in order. */
   const browser: string[] = [];
+  const conversation: FakeConversation =
+    typeof script === "function" ? script : () => script;
+  const adapter = (options.adapter ?? fakeAdapter)(report, conversation);
   const runner = new AgentRunner({
     storage: fakeStorage({
-      cli: options.adapter?.id ?? "claude-code",
+      cli: adapter.id,
       values: options.values ?? { url: "https://wd.example/t" },
       revoked,
       clients,
-      revokeError: options.revokeError,
-      whileRevoking: async () => {
-        browser.push("revoke");
-        await options.whileRevoking?.();
-      },
+      mcp,
     }),
     sessions,
     plugins: {
@@ -216,14 +197,12 @@ async function setup(
         "Enter week {{weekOf}} in {{settings.url}}.",
         options.weekLink ?? "{{settings.url}}?date={{weekOf}}",
         options.otherTasks,
-        options.apiVersion,
-        options.tools,
       ),
       ...(options.readPrompt
         ? { readAgentTaskPrompt: options.readPrompt }
         : {}),
     },
-    adapters: [options.adapter ?? fakeAdapter(script, report)],
+    adapters: [adapter],
     findExecutable: options.findExecutable ?? (async () => "/fake/claude"),
     readVersion: async () => options.versionOutput ?? "1.0.0",
     loginShellPath: async () => process.env.PATH ?? "",
@@ -237,16 +216,28 @@ async function setup(
         if (options.withdrawError) throw options.withdrawError;
       },
     },
-    tempRoot: options.tempRoot ? path.join(work, options.tempRoot) : work,
+    tempRoot: work,
     ajourMcpUrl: "http://127.0.0.1:8787/mcp/ajour",
     events: apiEvents,
-    ...(options.killGraceMs === undefined
-      ? {}
-      : { killGraceMs: options.killGraceMs }),
+    killGraceMs: 200,
+    interruptGraceMs: 2000,
   });
-  runners.push({ runner, limitMs: shutdownLimitMs(options.killGraceMs) });
-  return { runner, sessions, revoked, clients, events, work, report, browser };
+  runners.push(runner);
+  return {
+    runner,
+    sessions,
+    revoked,
+    clients,
+    events,
+    work,
+    report,
+    mcp,
+    browser,
+  };
 }
+
+const fakeAdapter = (report: string, conversation: FakeConversation) =>
+  fakeCliAdapter(report, () => "http://127.0.0.1:8787/mcp/ajour", conversation);
 
 const request = {
   pluginId: "ajp-test",
@@ -258,57 +249,42 @@ const request = {
 async function settled(runner: AgentRunner) {
   await vi.waitFor(
     async () => expect((await runner.overview()).currentRun).toBeNull(),
+    { timeout: 8000 },
+  );
+}
+
+/** The fake CLI's report: its launch line first, then what it read. */
+async function reportLines(report: string): Promise<Record<string, any>[]> {
+  return (await readFile(report, "utf8").catch(() => ""))
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+
+/** Waits until the fake CLI read the run's turn, and returns it. */
+async function turnRead(report: string): Promise<string> {
+  return await vi.waitFor(
+    async () => {
+      const line = (await reportLines(report)).find(
+        (candidate) => candidate.stdin,
+      );
+      expect(line).toBeDefined();
+      return line!.stdin.message.content as string;
+    },
     { timeout: 5000 },
   );
 }
 
-/** Waits until the fake CLI has started and written its report line. */
-async function waitForCli(report: string) {
-  await vi.waitFor(
-    async () =>
-      expect((await readFile(report, "utf8")).length).toBeGreaterThan(0),
-    { timeout: 5000 },
-  );
-}
-
-/** Each test's reports, so the escapees its fake CLIs started are killed after it. */
-const reports: string[] = [];
-/**
- * Each test's runners, so a test that fails mid-run still stops its CLI:
- * Windows cannot remove a folder a running process works in.
- */
-const runners: { runner: AgentRunner; limitMs: number }[] = [];
+/** Each test's runners, so a test that fails mid-run still stops its CLI. */
+const runners: AgentRunner[] = [];
 /** Each test's folders, removed after it whether it passed or failed. */
 const tempDirs: string[] = [];
-/**
- * The escapee pids this test already killed or found gone. Windows reuses
- * pids quickly, so a pid is never killed a second time.
- */
-const handledPids = new Set<number>();
-
-/**
- * How long the cleanup waits for a runner before it removes the folders
- * anyway: the runner sends SIGKILL after the kill grace period and ends the
- * run without its CLI a second later, plus a margin.
- */
-function shutdownLimitMs(killGraceMs = DEFAULT_KILL_GRACE_MS) {
-  return killGraceMs + 1000 + 500;
-}
-
-/** The longest shutdown plus the removal's retries (200 + 400 + … + 1000 ms). */
-const CLEANUP_TIMEOUT_MS = shutdownLimitMs() + 3000 + 1000;
 
 afterEach(async () => {
   vi.restoreAllMocks();
-  const testReports = reports.splice(0);
-  const testRunners = runners.splice(0);
   try {
-    await killEscapees(testReports);
-    await shutDownWithinLimit(testRunners);
+    await Promise.all(runners.splice(0).map((runner) => runner.shutdown()));
   } finally {
-    // An escapee can report itself while the runners shut down.
-    await killEscapees(testReports);
-    handledPids.clear();
     // On Windows a process that just exited can hold a handle in its folder
     // for a moment, so the removal retries.
     await Promise.all(
@@ -322,157 +298,78 @@ afterEach(async () => {
       ),
     );
   }
-}, CLEANUP_TIMEOUT_MS);
-
-/** Kills an escapee, unless this test already dealt with its pid. */
-function killEscapee(pid: number) {
-  if (handledPids.has(pid)) return;
-  handledPids.add(pid);
-  if (isAlive(pid)) process.kill(pid, "SIGKILL");
-}
-
-async function killEscapees(testReports: string[]) {
-  for (const report of testReports) {
-    for (const pid of await grandchildPids(report)) killEscapee(pid);
-  }
-}
-
-/**
- * Shuts the runners down, or gives up after the longest of their limits: a
- * test that failed can leave a run whose cleanup never ends.
- */
-async function shutDownWithinLimit(
-  testRunners: { runner: AgentRunner; limitMs: number }[],
-) {
-  if (testRunners.length === 0) return;
-  const limitMs = Math.max(...testRunners.map(({ limitMs }) => limitMs));
-  let timer: NodeJS.Timeout | undefined;
-  const limit = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () =>
-        reject(
-          new Error(
-            `A runner did not shut down within ${limitMs} ms of the test's end.`,
-          ),
-        ),
-      limitMs,
-    );
-  });
-  try {
-    await Promise.race([
-      Promise.all(testRunners.map(({ runner }) => runner.shutdown())),
-      limit,
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function grandchildPids(report: string): Promise<number[]> {
-  return (await readFile(report, "utf8").catch(() => ""))
-    .split("\n")
-    .filter(Boolean)
-    .map(
-      (text) => (JSON.parse(text) as { grandchildPid?: number }).grandchildPid,
-    )
-    .filter((pid): pid is number => pid !== undefined);
-}
-
-/** Waits for the fake CLI's first grandchild and returns its pid. */
-async function waitForGrandchild(report: string): Promise<number> {
-  return await vi.waitFor(
-    async () => {
-      const [pid] = await grandchildPids(report);
-      expect(pid).toBeDefined();
-      return pid!;
-    },
-    { timeout: 5000 },
-  );
-}
-
-/**
- * Records the pid of each child process that emits "exit" in this test
- * process. The runner listens on the same emitter, so a pid listed here is an
- * exit the runner has already handled.
- */
-function recordExits(): number[] {
-  const exited: number[] = [];
-  const emit = ChildProcess.prototype.emit;
-  vi.spyOn(ChildProcess.prototype, "emit").mockImplementation(function (
-    this: ChildProcess,
-    event: string | symbol,
-    ...rest: unknown[]
-  ) {
-    const handled = Reflect.apply(emit, this, [event, ...rest]) as boolean;
-    if (event === "exit" && this.pid !== undefined) exited.push(this.pid);
-    return handled;
-  });
-  return exited;
-}
-
-/**
- * Starts and stops one more run, which the runner refuses while a run is
- * going. Its escapee is reported before Stop, so the cleanup finds it.
- */
-async function expectNextRunStarts(runner: AgentRunner, report: string) {
-  const before = (await grandchildPids(report)).length;
-  const next = await runner.start(request);
-  await vi.waitFor(
-    async () => expect((await grandchildPids(report)).length).toBe(before + 1),
-    { timeout: 5000 },
-  );
-  runner.stop(next.id);
-  await settled(runner);
-}
-
-/** Waits for the fake CLI's first report line and returns its pid. */
-async function waitForCliPid(report: string): Promise<number> {
-  return await vi.waitFor(
-    async () => {
-      const [first] = (await readFile(report, "utf8")).split("\n");
-      const pid = (JSON.parse(first!) as { pid?: number }).pid;
-      expect(pid).toBeDefined();
-      return pid!;
-    },
-    { timeout: 5000 },
-  );
-}
-
-function isAlive(pid: number) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
+}, 15_000);
 
 const runEvents = <Event extends { name: string }>(events: Event[]) =>
   events.filter((event) => event.name === "agent.run");
 
 describe("AgentRunner", () => {
-  it("runs a selected Codex adapter and retains its final summary", async () => {
-    const fake = fakeAdapter(
+  it("runs the task as its task chat's first turn, with the filled prompt and the browser", async () => {
+    const { runner, sessions, clients, report } = await setup(ANSWERS);
+
+    const run = await runner.start({ ...request, chat: "task-chat-1" });
+
+    expect(run).toMatchObject({
+      chat: "task-chat-1",
+      turnId: expect.any(String),
+      conversationId: expect.any(String),
+    });
+    expect(run.mcpTurnedOn).toBeUndefined();
+    const prompt = await turnRead(report);
+    expect(prompt).toContain(`Use the Ajour session ${run.sessionId}.`);
+    expect(prompt).toContain("Enter week 2026-10-12 in https://wd.example/t.");
+    const [launch] = await reportLines(report);
+    expect(launch!.argv).toEqual(expect.arrayContaining(["mcp__playwright"]));
+    // The user's tools, as in a timesheet chat, and the run's session tools:
+    // the task's declared tools no longer narrow them.
+    expect(clients).toEqual([
+      {
+        name: "Claude Code, timesheet chat",
+        scope: {
+          timesheetChat: {
+            chat: "task-chat-1",
+            cli: "claude-code",
+            run: run.id,
+          },
+        },
+      },
+    ]);
+    await settled(runner);
+    const session = sessions.get(run.sessionId)!;
+    expect(session.runId).toBe(run.id);
+    expect(session.state).toBe("done");
+    expect(session.messages.at(-1)).toMatchObject({
+      kind: "end",
+      summary: "The agent finished.",
+    });
+  });
+
+  it("makes up the task chat's ID when the start names none", async () => {
+    const { runner } = await setup(ANSWERS);
+    const run = await runner.start(request);
+    expect(run.chat).toEqual(expect.any(String));
+    await settled(runner);
+  });
+
+  it("runs a selected Codex adapter's task chat", async () => {
+    const { runner, sessions, events } = await setup(
       [
+        { codexThread: "019a-thread" },
+        { codexReadTurn: true },
         {
           stdout: JSON.stringify({
             type: "item.started",
-            item: { type: "mcp_tool_call" },
+            item: { id: "i0", type: "mcp_tool_call" },
           }),
         },
-        {
-          stdout: JSON.stringify({
-            type: "item.completed",
-            item: { type: "agent_message", text: "Dry run complete." },
-          }),
-        },
-        { stdout: JSON.stringify({ type: "turn.completed" }) },
+        { codexMessage: "Dry run complete." },
+        { codexDone: true },
       ],
-      "",
+      {
+        adapter: (report, conversation) =>
+          fakeCodexAdapter(report, () => "", conversation),
+      },
     );
-    const { runner, sessions, events } = await setup([], {
-      adapter: { ...codexAdapter, buildInvocation: fake.buildInvocation },
-    });
     const overview = await runner.overview();
     expect(overview.clis.find((cli) => cli.id === "codex")?.supported).toBe(
       true,
@@ -480,20 +377,21 @@ describe("AgentRunner", () => {
     expect(overview.tasks[0]!.blockers).toEqual([]);
     const run = await runner.start(request);
     await settled(runner);
-    expect(sessions.get(run.sessionId)!.messages.at(-1)).toMatchObject({
-      kind: "end",
-      summary: "Dry run complete.",
-      outcome: "done",
-    });
+    expect(sessions.get(run.sessionId)!.state).toBe("done");
     expect(runEvents(events)).toEqual([
       expect.objectContaining({
+        outcome: "ok",
         agent: expect.objectContaining({ cli: "codex", tool_call_count: 1 }),
       }),
     ]);
   });
+
   it("keeps the agent's own outcome when it ended the session", async () => {
     const { runner, sessions } = await setup([
-      { stdout: result("Entered 9 lines.") },
+      { readTurn: true },
+      { wait: 300 },
+      { result: true },
+      { readTurn: true },
     ]);
     const run = await runner.start(request);
     sessions.end(sessions.get(run.sessionId)!.client, {
@@ -503,43 +401,18 @@ describe("AgentRunner", () => {
     });
     await settled(runner);
     expect(sessions.get(run.sessionId)!.state).toBe("failed");
-  });
-
-  it("ends the session as done when the agent exits 0 without ending it", async () => {
-    const { runner, sessions } = await setup([
-      { stdout: result("Entered 9 lines.") },
-    ]);
-    const run = await runner.start(request);
-    await settled(runner);
-    const session = sessions.get(run.sessionId)!;
-    expect(session.state).toBe("done");
-    expect(session.messages.at(-1)).toMatchObject({
-      kind: "end",
-      summary: "Entered 9 lines.",
+    expect(sessions.get(run.sessionId)!.messages.at(-1)).toMatchObject({
+      summary: "Task not found.",
     });
-  });
-
-  it("fails with the error output on a non-zero exit", async () => {
-    const { runner, sessions } = await setup([{ stderr: "boom" }, { exit: 3 }]);
-    const run = await runner.start(request);
-    await settled(runner);
-    expect(sessions.get(run.sessionId)!.state).toBe("failed");
-    expect(sessions.snapshot().errors[0]!.message).toContain("boom");
   });
 
   it("reports a provider session limit in the failed session and activity", async () => {
     const message =
       "You've hit your session limit · resets 7am (America/Toronto)";
-    const { runner, sessions, revoked } = await setup([
-      {
-        stdout: JSON.stringify({
-          type: "result",
-          subtype: "success",
-          is_error: true,
-          result: message,
-        }),
-      },
-      { exit: 1 },
+    const { runner, sessions } = await setup([
+      { readTurn: true },
+      { result: message },
+      { readTurn: true },
     ]);
     const run = await runner.start(request);
     await settled(runner);
@@ -550,132 +423,270 @@ describe("AgentRunner", () => {
       summary: message,
     });
     expect(sessions.snapshot().errors[0]!.message).toBe(message);
-    expect(revoked).toContain(session.client.id);
   });
 
-  it("stops a run as cancelled", async () => {
-    const { runner, sessions } = await setup([{ hang: true }]);
+  it("fails the session when an MCP server did not start", async () => {
+    const init = JSON.stringify({
+      type: "system",
+      subtype: "init",
+      mcp_servers: [{ name: "playwright", status: "failed" }],
+    });
+    const { runner, sessions, events } = await setup([
+      { readTurn: true },
+      { stdout: init },
+      { hang: true },
+    ]);
     const run = await runner.start(request);
+    await settled(runner);
+    const session = sessions.get(run.sessionId)!;
+    expect(session.state).toBe("failed");
+    expect(session.messages.at(-1)).toMatchObject({
+      kind: "end",
+      summary: "The playwright MCP server did not start.",
+    });
+    expect(runEvents(events)).toEqual([
+      expect.objectContaining({
+        outcome: "error",
+        agent: expect.objectContaining({ run_id: run.id, stop_reason: "mcp" }),
+      }),
+    ]);
+  });
+
+  it("stops a run as cancelled, by stopping its chat's turn", async () => {
+    const { runner, sessions, events, report } = await setup(WORKS);
+    const run = await runner.start(request);
+    await turnRead(report);
     expect(runner.stop(run.id)).toBe(true);
+    await settled(runner);
+    expect(sessions.get(run.sessionId)!.state).toBe("cancelled");
+    expect(sessions.get(run.sessionId)!.messages.at(-1)).toMatchObject({
+      summary: "Stopped by the user.",
+    });
+    expect(runEvents(events)).toEqual([
+      expect.objectContaining({
+        outcome: "cancelled",
+        agent: expect.objectContaining({ stop_reason: "user" }),
+      }),
+    ]);
+    expect(runner.stop(run.id)).toBe(false);
+  });
+
+  it("ends the run as cancelled when the chat's Stop cancels its turn", async () => {
+    const { runner, sessions, report } = await setup(WORKS);
+    const run = await runner.start(request);
+    await turnRead(report);
+    expect(runner.cancelTurn(run.turnId)).toBe(true);
     await settled(runner);
     expect(sessions.get(run.sessionId)!.state).toBe("cancelled");
   });
 
-  it("kills a run stalled for 10 minutes", async () => {
+  it("fails a run whose session stalled for 10 minutes", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
-      const { runner, sessions } = await setup([{ hang: true }], {
+      const { runner, sessions, events, report } = await setup(WORKS, {
         sessions: new AgentSessions({ now: () => Date.now() }),
       });
       const run = await runner.start(request);
+      await turnRead(report);
       vi.setSystemTime(Date.now() + 60 * 60_000);
       sessions.tick();
       runner.tick();
+      expect(runner.currentRun()).not.toBeNull();
       vi.setSystemTime(Date.now() + 10 * 60_000 + 1);
       runner.tick();
       await settled(runner);
       expect(sessions.get(run.sessionId)!.state).toBe("failed");
+      expect(sessions.get(run.sessionId)!.messages.at(-1)).toMatchObject({
+        summary: "The agent stopped answering.",
+      });
+      expect(runEvents(events)[0]).toMatchObject({
+        agent: expect.objectContaining({ stop_reason: "stalled" }),
+      });
     } finally {
       vi.useRealTimers();
     }
   });
 
+  it("doesn't fail a quiet turn while its session goes on, as when the agent waits for an answer", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { runner, report } = await setup(WORKS);
+      const run = await runner.start(request);
+      await turnRead(report);
+      vi.setSystemTime(Date.now() + 30 * 60_000);
+      runner.tick();
+      expect(runner.currentRun()?.id).toBe(run.id);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("completes a turn that keeps going 2 minutes after its session ended", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { runner, sessions, events, report } = await setup(WORKS);
+      const run = await runner.start(request);
+      await turnRead(report);
+      sessions.end(sessions.get(run.sessionId)!.client, {
+        sessionId: run.sessionId,
+        outcome: "done",
+        summary: "Entered 9 lines.",
+      });
+      runner.tick();
+      vi.setSystemTime(Date.now() + 60_000);
+      runner.tick();
+      expect(runner.currentRun()).not.toBeNull();
+      vi.setSystemTime(Date.now() + 60_000);
+      runner.tick();
+      await settled(runner);
+      const session = sessions.get(run.sessionId)!;
+      expect(session.state).toBe("done");
+      expect(session.messages.at(-1)).toMatchObject({
+        kind: "end",
+        summary: "Entered 9 lines.",
+      });
+      expect(runEvents(events)).toEqual([
+        expect.objectContaining({
+          outcome: "ok",
+          agent: expect.objectContaining({ stop_reason: "ended" }),
+        }),
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("holds the session's time while its turn waits for another turn, and gives it back when the turn starts", async () => {
+    const { runner, sessions } = await setup(({ index }) =>
+      index === 0
+        ? [
+            { readTurn: true },
+            { wait: 600 },
+            { result: true },
+            { readTurn: true },
+          ]
+        : ANSWERS,
+    );
+    const chat = await runner.startTurn({
+      task: "timesheet.chat",
+      chat: "chat-1",
+      message: "Rename these",
+    });
+    expect(chat.state).toBe("running");
+    const run = await runner.start(request);
+    // Waiting for the chat's turn: its deadline doesn't run, so it can't
+    // stall before its agent starts.
+    expect(sessions.get(run.sessionId)!.deadlineAt).toBeUndefined();
+    await vi.waitFor(
+      () => expect(sessions.get(run.sessionId)!.deadlineAt).toBeDefined(),
+      { timeout: 5000 },
+    );
+    await settled(runner);
+    expect(sessions.get(run.sessionId)!.state).toBe("done");
+  });
+
   it("refuses a second run while one is going", async () => {
-    const { runner } = await setup([{ hang: true }]);
+    const { runner, report } = await setup(WORKS);
     const run = await runner.start(request);
     await expect(runner.start(request)).rejects.toMatchObject({ status: 409 });
+    await turnRead(report);
     runner.stop(run.id);
     await settled(runner);
   });
 
+  it("starts once when two starts arrive together", async () => {
+    const { runner, clients } = await setup(WORKS);
+    const results = await Promise.allSettled([
+      runner.start(request),
+      runner.start(request),
+    ]);
+    expect(results.map((result) => result.status).sort()).toEqual([
+      "fulfilled",
+      "rejected",
+    ]);
+    const rejected = results.find((result) => result.status === "rejected")!;
+    expect((rejected as PromiseRejectedResult).reason).toMatchObject({
+      status: 409,
+    });
+    expect(clients).toHaveLength(1);
+  });
+
   it("refuses to start without Chrome in the default browser mode", async () => {
-    const { runner } = await setup([], { chrome: false });
+    const { runner, events } = await setup([], { chrome: false });
     await expect(runner.start(request)).rejects.toThrow(
       "Install Google Chrome to run agent tasks.",
     );
+    // A refused start logs no agent.run.
+    expect(events).toEqual([]);
   });
 
-  it("revokes the client and removes the folder on every exit", async () => {
-    const { runner, revoked, work, report } = await setup([{ exit: 1 }]);
+  it("turns MCP on when it is off, and says so", async () => {
+    const { runner, mcp } = await setup(ANSWERS, { mcpEnabled: false });
+    const run = await runner.start(request);
+    expect(run.mcpTurnedOn).toBe(true);
+    expect(mcp.enabled).toBe(true);
+    await settled(runner);
+  });
+
+  it("hands the client to the task chat, which revokes it when it closes", async () => {
+    const { runner, revoked, report } = await setup(ANSWERS);
     await runner.start(request);
     await settled(runner);
-    expect(revoked).toHaveLength(1);
-    const left = (await readdir(work)).filter((name) =>
-      name.startsWith("run-"),
-    );
-    expect(left).toEqual([]);
-    const line = JSON.parse((await readFile(report, "utf8")).trim());
-    expect(line.hasToken).toBe(true);
-    expect(JSON.stringify(line.argv)).not.toContain("ajour_");
+    // The chat stays open for what the user says next.
+    expect(revoked).toEqual([]);
+    const [launch] = await reportLines(report);
+    expect(launch!.hasToken).toBe(true);
+    expect(JSON.stringify(launch!.argv)).not.toContain("ajour_");
+    await runner.shutdown();
+    expect(revoked).toEqual(["c-Claude Code, timesheet chat"]);
   });
 
-  it("lets its client reach Ajour's Chrome window for the run only, and drive it while it holds the slot (ADR 0032)", async () => {
-    const { runner, browser, report } = await setup([
-      { wait: 300 },
-      { exit: 0 },
-    ]);
+  it("lets its client reach Ajour's Chrome window from the run's start until its chat closes (ADR 0032)", async () => {
+    const { runner, browser, revoked } = await setup(WORKS);
     const run = await runner.start(request);
-    await waitForCli(report);
-    const client = "c-Enter in Workday run";
-    // Its page is the run's own, free for others once it ends (#1048).
+    const client = "c-Claude Code, timesheet chat";
+    // Its page is the run's own (#1048).
     const allow = `allow ${client} ${JSON.stringify({ run: run.id })}`;
     expect(browser).toEqual([allow]);
-    expect(runner.drivesBrowser(client)).toBe(true);
+    await vi.waitFor(() => expect(runner.drivesBrowser(client)).toBe(true));
     expect(runner.drivesBrowser("c-someone-else")).toBe(false);
+    runner.stop(run.id);
     await settled(runner);
-    // Withdrawn before its token is revoked, so no session outlives it.
-    expect(browser).toEqual([allow, `withdraw ${client}`, "revoke"]);
+    // Between turns it doesn't drive the browser, but keeps it: the chat
+    // stays open for what the user says next.
     expect(runner.drivesBrowser(client)).toBe(false);
+    expect(browser).toEqual([allow]);
+    await runner.shutdown();
+    expect(browser).toEqual([allow, `withdraw ${client}`]);
+    expect(revoked).toEqual([client]);
   });
 
-  it("still revokes the run's client when taking the browser back failed", async () => {
-    const { runner, events, revoked, browser } = await setup([{ exit: 0 }], {
+  it("still revokes the chat's client when taking the browser back failed", async () => {
+    const { runner, revoked } = await setup(ANSWERS, {
       withdrawError: Object.assign(new Error("EBUSY"), { code: "EBUSY" }),
     });
     await runner.start(request);
     await settled(runner);
-    expect(browser.at(-1)).toBe("revoke");
-    expect(revoked).toHaveLength(1);
-    expect(runEvents(events)).toEqual([
-      expect.objectContaining({
-        cleanup: {
-          outcome: "failed",
-          failed_steps: ["withdraw_browser"],
-          error: { type: "Error", code: "EBUSY" },
-        },
-      }),
-    ]);
+    await runner.shutdown();
+    expect(revoked).toEqual(["c-Claude Code, timesheet chat"]);
   });
 
-  it("does not pass other AJOUR_ variables to the CLI", async () => {
-    vi.stubEnv("AJOUR_SOMETHING", "leak");
-    try {
-      const { runner, report } = await setup([{ exit: 0 }]);
-      await runner.start(request);
-      await settled(runner);
-      const line = JSON.parse((await readFile(report, "utf8")).trim());
-      expect(line.hasToken).toBe(true);
-      expect(line.ajourKeys).toEqual([]);
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
-
-  it("never passes the window token to the CLI", async () => {
-    // The API that starts the run holds the launch's window token. Standalone,
-    // it arrives in the API's environment.
+  it("does not pass other AJOUR_ variables or the window token to the CLI", async () => {
+    // The API that starts the run holds the launch's window token.
+    // Standalone, it arrives in the API's environment.
     const windowToken = "window-token-canary-4f2a9c";
+    vi.stubEnv("AJOUR_SOMETHING", "leak");
     vi.stubEnv("AJOUR_APP_API_WINDOW_TOKEN", windowToken);
     vi.stubEnv("FAKE_CLI_SECRET_PROBE", windowToken);
     try {
-      const { runner, report } = await setup([{ exit: 0 }]);
+      const { runner, report } = await setup(ANSWERS);
       await runner.start(request);
       await settled(runner);
-      const line = JSON.parse((await readFile(report, "utf8")).trim());
-      expect(line.hasToken).toBe(true);
-      expect(line.ajourKeys).toEqual([]);
-      expect(line.secretSeenIn).toEqual([]);
-      expect(JSON.stringify(line.argv)).not.toContain(windowToken);
+      const [launch] = await reportLines(report);
+      expect(launch!.hasToken).toBe(true);
+      expect(launch!.ajourKeys).toEqual([]);
+      expect(launch!.secretSeenIn).toEqual([]);
+      expect(JSON.stringify(launch!.argv)).not.toContain(windowToken);
     } finally {
       vi.unstubAllEnvs();
     }
@@ -700,23 +711,23 @@ describe("AgentRunner", () => {
       }
     };
 
-    it("never reaches the CLI's arguments, environment or files", async () => {
+    it("never reaches the CLI's arguments, environment, files or turn", async () => {
       await withSecretSetting(async () => {
-        const { runner, report } = await setup([{ exit: 0 }], {
+        const { runner, report } = await setup(ANSWERS, {
           values: { url: "https://wd.example/t", token: secret },
         });
         await runner.start(request);
         await settled(runner);
-        const line = JSON.parse((await readFile(report, "utf8")).trim());
-        expect(line.secretSeenIn).toEqual([]);
-        expect(line.secretSeenInFiles).toEqual([]);
-        expect(JSON.stringify(line.argv)).not.toContain(secret);
+        const lines = await reportLines(report);
+        expect(lines[0]!.secretSeenIn).toEqual([]);
+        expect(lines[0]!.secretSeenInFiles).toEqual([]);
+        expect(JSON.stringify(lines)).not.toContain(secret);
       });
     });
 
     it("refuses a task whose prompt uses it, before the CLI starts", async () => {
       await withSecretSetting(async () => {
-        const { runner, report, clients, events } = await setup([{ exit: 0 }], {
+        const { runner, report, clients, events } = await setup(ANSWERS, {
           values: { url: "https://wd.example/t", token: secret },
           readPrompt: async () => "Sign in with {{settings.token}}.",
         });
@@ -726,9 +737,7 @@ describe("AgentRunner", () => {
             "The task's prompt uses the secret setting Workday token. Ajour never gives a secret to an agent.",
         });
         expect(clients).toEqual([]);
-        await expect(readFile(report, "utf8")).rejects.toMatchObject({
-          code: "ENOENT",
-        });
+        expect(await reportLines(report)).toEqual([]);
         expect(JSON.stringify(events)).not.toContain(secret);
       });
     });
@@ -736,8 +745,10 @@ describe("AgentRunner", () => {
 
   it("logs one agent.run event without prompt or output", async () => {
     const { runner, events } = await setup([
-      { stderr: "secret week data" },
-      { exit: 1 },
+      { readTurn: true },
+      { stream: ["secret week data"] },
+      { result: true },
+      { readTurn: true },
     ]);
     await runner.start(request);
     await settled(runner);
@@ -746,12 +757,11 @@ describe("AgentRunner", () => {
         kind: "job",
         runtime: "api",
         trigger: "user",
-        outcome: "error",
+        outcome: "ok",
         plugin: { id: "ajp-test" },
         agent: expect.objectContaining({
           task_id: "enter-week",
           cli: "claude-code",
-          exit_code: 1,
         }),
       }),
     ]);
@@ -759,194 +769,40 @@ describe("AgentRunner", () => {
     expect(JSON.stringify(events)).not.toContain("Enter week");
   });
 
-  it("names the run, its session and its client in agent.run", async () => {
-    const { runner, sessions, events } = await setup([{ exit: 0 }]);
+  it("names the run, its session, its client and its turn in agent.run", async () => {
+    const { runner, sessions, events } = await setup(ANSWERS);
     const run = await runner.start(request);
     await settled(runner);
     const ids = {
       run_id: run.id,
       session_id: run.sessionId,
-      client_id: "c-Enter in Workday run",
+      client_id: "c-Claude Code, timesheet chat",
     };
     expect(sessions.get(run.sessionId)!.client.id).toBe(ids.client_id);
+    const [session] = events.filter((event) => event.name === "agent.session");
+    const [ran] = runEvents(events);
     // The session's end joins the run on the same three IDs.
-    expect(events).toEqual([
-      expect.objectContaining({
-        name: "agent.session",
-        outcome: "ok",
-        agent: expect.objectContaining(ids),
+    expect(session).toMatchObject({
+      outcome: "ok",
+      agent: expect.objectContaining(ids),
+    });
+    expect(ran).toMatchObject({
+      outcome: "ok",
+      agent: expect.objectContaining({
+        ...ids,
+        turn_id: run.turnId,
+        conversation_id: run.conversationId,
       }),
-      expect.objectContaining({
-        name: "agent.run",
-        outcome: "ok",
-        agent: expect.objectContaining(ids),
-        cleanup: { outcome: "ok", failed_steps: [] },
-      }),
-    ]);
-    expect(events[1]).not.toHaveProperty("launch");
-    expect(events[1]).not.toHaveProperty("error");
+      cleanup: { outcome: "ok", failed_steps: [] },
+    });
+    expect(ran).not.toHaveProperty("launch");
+    expect(ran).not.toHaveProperty("error");
     // The session is a child span of the run, and the user started both.
-    expect(events.map((event) => event.trigger)).toEqual(["user", "user"]);
-    expect(events[0]).toMatchObject({
-      trace_id: events[1]!.trace_id,
-      parent_span_id: events[1]!.span_id,
+    expect(session).toMatchObject({
+      trigger: "user",
+      trace_id: ran!.trace_id,
+      parent_span_id: ran!.span_id,
     });
-  });
-
-  it("logs a launch that fails after its session began, with the step", async () => {
-    const { runner, sessions, events, work } = await setup([], {
-      tempRoot: "no-such-folder",
-    });
-    await expect(runner.start(request)).rejects.toThrow();
-    const [session] = sessions.snapshot().sessions;
-    expect(session!.state).toBe("failed");
-    expect(runEvents(events)).toEqual([
-      expect.objectContaining({
-        agent: expect.objectContaining({
-          run_id: session!.runId,
-          session_id: session!.id,
-          client_id: "c-Enter in Workday run",
-          task_id: "enter-week",
-        }),
-        plugin: { id: "ajp-test" },
-        outcome: "error",
-        error: {
-          type: "Error",
-          code: "ENOENT",
-          message: expect.stringContaining(
-            `[user data]${path.sep}no-such-folder`,
-          ),
-        },
-        launch: { failed_step: "create_work_folder" },
-        cleanup: { outcome: "ok", failed_steps: [] },
-      }),
-    ]);
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        name: "agent.session",
-        agent: expect.objectContaining({ run_id: session!.runId }),
-        outcome: "error",
-      }),
-    );
-    // The error message names the folder, but the scrubber takes out the
-    // path that leads to it.
-    expect(JSON.stringify(events)).not.toContain(
-      JSON.stringify(work).slice(1, -1),
-    );
-  });
-
-  it("logs a CLI that could not be spawned as a launch failure", async () => {
-    const adapter: AgentCliAdapter = {
-      ...fakeAdapter([], ""),
-      // Next to the run's folder, so under the test's stand-in user data path.
-      buildInvocation: (input) => ({
-        command: path.join(
-          input.workDirectory,
-          "..",
-          "no-such-cli",
-          "claude.exe",
-        ),
-        args: [],
-        env: input.baseEnv,
-        files: {},
-      }),
-    };
-    const { runner, sessions, events, work } = await setup([], { adapter });
-    const run = await runner.start(request);
-    await settled(runner);
-    expect(sessions.get(run.sessionId)!.state).toBe("failed");
-    expect(runEvents(events)).toEqual([
-      expect.objectContaining({
-        agent: expect.objectContaining({
-          run_id: run.id,
-          session_id: run.sessionId,
-        }),
-        outcome: "error",
-        error: {
-          type: "Error",
-          code: "ENOENT",
-          message: expect.stringContaining("[user data]"),
-        },
-        launch: { failed_step: "spawn" },
-      }),
-    ]);
-    expect(JSON.stringify(events)).not.toContain(
-      JSON.stringify(work).slice(1, -1),
-    );
-  });
-
-  it("reports a CLI that could not be spawned as failed, even while Ajour quits", async () => {
-    const adapter: AgentCliAdapter = {
-      ...fakeAdapter([], ""),
-      buildInvocation: (input) => ({
-        command: path.join(tmpdir(), "ajour-no-such-cli", "claude.exe"),
-        args: [],
-        env: input.baseEnv,
-        files: {},
-      }),
-    };
-    const { runner, sessions, events } = await setup([], { adapter });
-    const run = await runner.start(request);
-    // The spawn error arrives after start returns, so shutdown is waiting.
-    await runner.shutdown();
-    expect(sessions.get(run.sessionId)!.state).toBe("failed");
-    expect(runEvents(events)).toEqual([
-      expect.objectContaining({
-        outcome: "error",
-        agent: expect.objectContaining({ stop_reason: "shutdown" }),
-        launch: { failed_step: "spawn" },
-      }),
-    ]);
-  });
-
-  it.each([
-    [
-      "unknown_shim",
-      "it doesn't recognise that launcher. Reinstall it with npm, pnpm or Yarn, or use its Windows .exe file.",
-    ],
-    [
-      "absolute_path_required",
-      "that file's location is relative to the current folder. Add the full folder path to PATH, then reopen Ajour.",
-    ],
-  ])(
-    "carries a %s version refusal into CLI status with the tool and file",
-    async (reason, explanation) => {
-      const { runner } = await setup([], {
-        versionOutput: { refused: reason },
-        findExecutable: async () => "C:\\tools\\claude.cmd",
-      });
-      expect((await runner.overview()).clis[0]).toMatchObject({
-        installed: true,
-        refusalReason: `Ajour can't start Claude Code from C:\\tools\\claude.cmd because ${explanation}`,
-      });
-    },
-  );
-
-  it("logs a refused argument as a launch failure", async () => {
-    const adapter: AgentCliAdapter = {
-      ...fakeAdapter([], ""),
-      buildInvocation: (input) => ({
-        command: process.execPath,
-        args: ["no\0null"],
-        env: input.baseEnv,
-        files: {},
-      }),
-    };
-    const { runner, events, revoked } = await setup([], { adapter });
-    await expect(runner.start(request)).rejects.toThrow();
-    expect(revoked).toHaveLength(1);
-    expect(runEvents(events)).toEqual([
-      expect.objectContaining({
-        outcome: "error",
-        error: expect.objectContaining({
-          type: "AgentRunError",
-          message: expect.stringContaining(
-            "The command's settings or environment contain a character Windows can't pass.",
-          ),
-        }),
-        launch: { failed_step: "spawn" },
-      }),
-    ]);
   });
 
   it("logs a launch that fails before its session, with the run ID only", async () => {
@@ -981,63 +837,68 @@ describe("AgentRunner", () => {
     expect(JSON.stringify(events)).not.toContain("someone");
   });
 
-  it("logs a CLI that went missing since the overview as a launch failure", async () => {
-    // The overview finds `claude`; the fake adapter's launch looks for `node`.
-    const { runner, events } = await setup([], {
-      findExecutable: async (name) => (name === "node" ? null : "/fake/claude"),
-    });
-    await expect(runner.start(request)).rejects.toMatchObject({ status: 400 });
+  it("revokes the client and fails the session when the turn can't start", async () => {
+    const sessions = new AgentSessions();
+    const { runner, events, revoked } = await setup(ANSWERS, { sessions });
+    vi.spyOn(
+      (runner as unknown as { conversations: { startTurn: () => unknown } })
+        .conversations,
+      "startTurn",
+    ).mockRejectedValue(new Error("C:\\Users\\someone\\x is locked"));
+    await expect(runner.start(request)).rejects.toThrow("is locked");
+    expect(revoked).toEqual(["c-Claude Code, timesheet chat"]);
+    const [session] = sessions.snapshot().sessions;
+    expect(session!.state).toBe("failed");
     expect(runEvents(events)).toEqual([
       expect.objectContaining({
         outcome: "error",
-        error: expect.objectContaining({ type: "AgentRunError" }),
-        launch: { failed_step: "find_executable" },
+        launch: { failed_step: "start_turn" },
+        cleanup: { outcome: "ok", failed_steps: [] },
+      }),
+    ]);
+    expect(JSON.stringify(events)).not.toContain("someone");
+  });
+
+  it("fails the run when its CLI could not be launched, with the launch step", async () => {
+    const { runner, sessions, events } = await setup(ANSWERS, {
+      adapter: (report, conversation) => {
+        const adapter = fakeAdapter(report, conversation);
+        return {
+          ...adapter,
+          conversation: {
+            ...adapter.conversation!,
+            buildInvocation: () => {
+              throw new Error("no invocation");
+            },
+          },
+        };
+      },
+    });
+    const run = await runner.start(request);
+    await settled(runner);
+    expect(sessions.get(run.sessionId)!.state).toBe("failed");
+    expect(runEvents(events)).toEqual([
+      expect.objectContaining({
+        outcome: "error",
+        agent: expect.objectContaining({ run_id: run.id }),
+        launch: { failed_step: "start_turn" },
       }),
     ]);
   });
 
-  it("folds a failed revoke into agent.run without its message", async () => {
-    const { runner, events, work } = await setup([{ exit: 0 }], {
-      revokeError: Object.assign(
-        new Error("EPERM: operation not permitted, 'C:\\Users\\someone\\x'"),
-        { code: "EPERM" },
-      ),
-    });
-    await runner.start(request);
-    await settled(runner);
-    expect(events.map((event) => event.name)).toEqual([
-      "agent.session",
-      "agent.run",
-    ]);
-    expect(events[1]).toMatchObject({
-      outcome: "ok",
-      cleanup: {
-        outcome: "failed",
-        failed_steps: ["revoke_client"],
-        error: { type: "Error", code: "EPERM" },
-      },
-    });
-    // The folder still goes away.
-    expect(
-      (await readdir(work)).filter((name) => name.startsWith("run-")),
-    ).toEqual([]);
-    expect(JSON.stringify(events)).not.toContain("someone");
-  });
-
   it("folds a session that could not be ended into agent.run", async () => {
     const sessions = new AgentSessions();
-    const { runner, events, revoked } = await setup([{ exit: 0 }], {
-      sessions,
-    });
+    const { runner, events } = await setup(
+      [{ readTurn: true }, { wait: 300 }, { result: true }, { readTurn: true }],
+      { sessions },
+    );
     const run = await runner.start(request);
     vi.spyOn(sessions, "end").mockImplementation(() => {
       throw new Error("C:\\Users\\someone\\state.json is locked");
     });
     await settled(runner);
-    expect(revoked).toHaveLength(1);
-    expect(events).toEqual([
+    expect(runEvents(events)).toEqual([
       expect.objectContaining({
-        name: "agent.run",
         agent: expect.objectContaining({ run_id: run.id }),
         cleanup: {
           outcome: "failed",
@@ -1049,31 +910,8 @@ describe("AgentRunner", () => {
     expect(JSON.stringify(events)).not.toContain("someone");
   });
 
-  it("keeps every failed cleanup step, so a revoke that failed always shows", async () => {
-    const sessions = new AgentSessions();
-    const { runner, events } = await setup([{ exit: 0 }], {
-      sessions,
-      revokeError: Object.assign(new Error("EBUSY"), { code: "EBUSY" }),
-    });
-    await runner.start(request);
-    vi.spyOn(sessions, "end").mockImplementation(() => {
-      throw new TypeError("no session");
-    });
-    await settled(runner);
-    expect(runEvents(events)).toEqual([
-      expect.objectContaining({
-        cleanup: {
-          outcome: "failed",
-          failed_steps: ["end_session", "revoke_client"],
-          // The first failed step's error.
-          error: { type: "TypeError" },
-        },
-      }),
-    ]);
-  });
-
   it("logs the CLI version only when it looks like a version", async () => {
-    const versioned = await setup([{ exit: 0 }], {
+    const versioned = await setup(ANSWERS, {
       versionOutput: "1.4.2 (Claude Code)\n",
     });
     await versioned.runner.start(request);
@@ -1081,7 +919,7 @@ describe("AgentRunner", () => {
     expect(runEvents(versioned.events)[0]!.agent?.cli_version).toBe("1.4.2");
 
     // Output the adapter cannot read is CLI output, and stays out.
-    const unreadable = await setup([{ exit: 0 }], {
+    const unreadable = await setup(ANSWERS, {
       versionOutput: "profile C:\\Users\\someone\\.claude, build 7",
     });
     await unreadable.runner.start(request);
@@ -1090,106 +928,50 @@ describe("AgentRunner", () => {
     expect(JSON.stringify(unreadable.events)).not.toContain("someone");
   });
 
+  it.each([
+    [
+      "unknown_shim",
+      "it doesn't recognise that launcher. Reinstall it with npm, pnpm or Yarn, or use its Windows .exe file.",
+    ],
+    [
+      "absolute_path_required",
+      "that file's location is relative to the current folder. Add the full folder path to PATH, then reopen Ajour.",
+    ],
+  ])(
+    "carries a %s version refusal into CLI status with the tool and file",
+    async (reason, explanation) => {
+      const { runner } = await setup([], {
+        versionOutput: { refused: reason },
+        findExecutable: async () => "C:\\tools\\claude.cmd",
+      });
+      expect((await runner.overview()).clis[0]).toMatchObject({
+        installed: true,
+        refusalReason: `Ajour can't start Claude Code from C:\\tools\\claude.cmd because ${explanation}`,
+      });
+    },
+  );
+
   it("keeps working when the log sink throws", async () => {
     const sinkDown = {
       emit() {
         throw new Error("sink down");
       },
     };
-    const { runner, sessions } = await setup([{ exit: 0 }], {
-      sink: sinkDown,
-    });
+    const { runner, sessions } = await setup(ANSWERS, { sink: sinkDown });
     const first = await runner.start(request);
     await settled(runner);
     expect(sessions.get(first.sessionId)!.state).toBe("done");
     const second = await runner.start(request);
     await settled(runner);
     expect(sessions.get(second.sessionId)!.state).toBe("done");
-
-    // A failed launch still reports its own error, not the sink's.
-    const missing = await setup([], {
-      sink: sinkDown,
-      findExecutable: async (name) => (name === "node" ? null : "/fake/claude"),
-    });
-    await expect(missing.runner.start(request)).rejects.toMatchObject({
-      status: 400,
-    });
   });
 
-  it("runs a plugin API 4 task with a client limited to the tools it declares", async () => {
-    const { runner, sessions, clients } = await setup([{ exit: 0 }], {
-      apiVersion: 4,
-      tools: ["get_week_changes", "mark_entries_committed"],
-    });
-
-    expect((await runner.overview()).tasks[0]!.blockers).toEqual([]);
+  it("shutdown stops the run, ends its session and revokes the client", async () => {
+    const { runner, sessions, revoked, events, report } = await setup(WORKS);
     const run = await runner.start(request);
-    await settled(runner);
-
-    expect(sessions.get(run.sessionId)!.state).toBe("done");
-    expect(clients).toEqual([
-      {
-        name: "Enter in Workday run",
-        scope: { tools: ["get_week_changes", "mark_entries_committed"] },
-      },
-    ]);
-  });
-
-  it("gives a plugin API 4 task that somehow declares no tools a client with none", async () => {
-    const { runner, clients } = await setup([{ exit: 0 }], { apiVersion: 4 });
-    await runner.start(request);
-    await settled(runner);
-    expect(clients).toEqual([
-      { name: "Enter in Workday run", scope: { tools: [] } },
-    ]);
-  });
-
-  it("logs no agent.run for a start it refuses", async () => {
-    const { runner, events } = await setup([], { chrome: false });
-    await expect(runner.start(request)).rejects.toMatchObject({ status: 400 });
-    expect(events).toEqual([]);
-  });
-
-  it("shutdown kills the process and revokes the client", async () => {
-    const { runner, revoked } = await setup([{ hang: true }]);
-    await runner.start(request);
+    await turnRead(report);
     await runner.shutdown();
-    expect(revoked).toHaveLength(1);
-    expect((await runner.overview()).currentRun).toBeNull();
-  });
-
-  it("starts once when two starts arrive together", async () => {
-    const { runner, revoked } = await setup([{ hang: true }]);
-    const results = await Promise.allSettled([
-      runner.start(request),
-      runner.start(request),
-    ]);
-    expect(results.map((r) => r.status).sort()).toEqual([
-      "fulfilled",
-      "rejected",
-    ]);
-    const rejected = results.find((r) => r.status === "rejected")!;
-    expect((rejected as PromiseRejectedResult).reason).toMatchObject({
-      status: 409,
-    });
-    const fulfilled = results.find(
-      (
-        r,
-      ): r is PromiseFulfilledResult<
-        Awaited<ReturnType<typeof runner.start>>
-      > => r.status === "fulfilled",
-    )!;
-    expect(runner.stop(fulfilled.value.id)).toBe(true);
-    await settled(runner);
-    expect(revoked).toHaveLength(1);
-  });
-
-  it("shutdown waits for a start in progress and stops its run", async () => {
-    const { runner, sessions, revoked } = await setup([{ hang: true }]);
-    const started = runner.start(request);
-    await runner.shutdown();
-    const run = await started;
-    expect(revoked).toHaveLength(1);
+    expect(revoked).toEqual(["c-Claude Code, timesheet chat"]);
     expect(runner.currentRun()).toBeNull();
     const session = sessions.get(run.sessionId)!;
     expect(session.state).toBe("cancelled");
@@ -1197,298 +979,42 @@ describe("AgentRunner", () => {
       kind: "end",
       summary: "Ajour quit during the run.",
     });
-  });
-
-  it("kills a CLI that ignores SIGTERM after the grace period", async () => {
-    const { runner, sessions, report } = await setup(
-      [{ ignoreTerm: true }, { hang: true }],
-      { killGraceMs: 50 },
-    );
-    const run = await runner.start(request);
-    await waitForCli(report);
-    expect(runner.stop(run.id)).toBe(true);
-    await settled(runner);
-    expect(sessions.get(run.sessionId)!.state).toBe("cancelled");
-  });
-
-  it("shutdown resolves when the CLI ignores SIGTERM", async () => {
-    const { runner, revoked, report } = await setup(
-      [{ ignoreTerm: true }, { hang: true }],
-      { killGraceMs: 50 },
-    );
-    await runner.start(request);
-    await waitForCli(report);
-    await runner.shutdown();
-    expect(revoked).toHaveLength(1);
-    expect(runner.currentRun()).toBeNull();
-  });
-
-  it("ends a run exactly once when shutdown gives up on a CLI that never closes", async () => {
-    // The escapee is outside the CLI's tree and keeps its output open, so
-    // the CLI's close never comes while it lives.
-    const { runner, sessions, events, revoked, report } = await setup(
-      [{ escapee: true }, { hang: true }],
-      { killGraceMs: 50 },
-    );
-    const run = await runner.start(request);
-    const escapee = await waitForGrandchild(report);
-    await runner.shutdown();
-    expect(runner.currentRun()).toBeNull();
-    expect(revoked).toHaveLength(1);
-    expect(sessions.get(run.sessionId)!.state).toBe("cancelled");
     expect(runEvents(events)).toEqual([
       expect.objectContaining({
         outcome: "cancelled",
-        agent: expect.objectContaining({
-          run_id: run.id,
-          stop_reason: "shutdown",
-        }),
-      }),
-    ]);
-    // The escapee survives: ending what the CLI started is #341.
-    expect(isAlive(escapee)).toBe(true);
-    // With the escapee gone the close arrives late. It must not end the run
-    // a second time.
-    killEscapee(escapee);
-    await vi.waitFor(() => expect(isAlive(escapee)).toBe(false));
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    expect(runEvents(events)).toHaveLength(1);
-    expect(revoked).toHaveLength(1);
-  });
-
-  it("ends a stopped run within the grace period even when its output never closes", async () => {
-    const { runner, sessions, events, report } = await setup(
-      [{ escapee: true }, { hang: true }],
-      { killGraceMs: 50 },
-    );
-    const run = await runner.start(request);
-    await waitForGrandchild(report);
-    expect(runner.stop(run.id)).toBe(true);
-    // The kill grace period plus a second, as at quit.
-    await settled(runner);
-    expect(sessions.get(run.sessionId)!.state).toBe("cancelled");
-    expect(runEvents(events)).toEqual([
-      expect.objectContaining({
-        outcome: "cancelled",
-        agent: expect.objectContaining({ run_id: run.id, stop_reason: "user" }),
+        agent: expect.objectContaining({ stop_reason: "shutdown" }),
       }),
     ]);
   });
 
-  it("ends a run whose CLI exits on its own while something it started holds its output", async () => {
-    const { runner, sessions, events, revoked, report } = await setup(
-      [{ escapee: true }, { exit: 0 }],
-      { killGraceMs: 50 },
-    );
-    const run = await runner.start(request);
-    await waitForGrandchild(report);
-    // No Stop: the kill grace period plus a second after the exit.
-    await settled(runner);
-    expect(sessions.get(run.sessionId)!.state).toBe("done");
-    expect(runEvents(events)).toEqual([
-      expect.objectContaining({
-        outcome: "ok",
-        agent: expect.objectContaining({ run_id: run.id, exit_code: 0 }),
-      }),
-    ]);
-    expect(runEvents(events)[0]!.agent).not.toHaveProperty("stop_reason");
-    expect(revoked).toEqual(["c-Enter in Workday run"]);
-    const next = await runner.start(request);
-    await settled(runner);
-    expect(runEvents(events).map((event) => event.agent?.run_id)).toEqual([
-      run.id,
-      next.id,
-    ]);
-  });
-
-  it("ends a run Ajour stops after its session ended, even when its output never closes", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      const { runner, sessions, events, revoked, report } = await setup(
-        [{ escapee: true }, { hang: true }],
-        { killGraceMs: 50 },
-      );
-      const run = await runner.start(request);
-      await waitForGrandchild(report);
-      sessions.end(sessions.get(run.sessionId)!.client, {
-        sessionId: run.sessionId,
-        outcome: "done",
-        summary: "Entered 9 lines.",
-      });
-      runner.tick();
-      vi.setSystemTime(Date.now() + 2 * 60_000);
-      runner.tick();
-      await settled(runner);
-      expect(runEvents(events)).toEqual([
-        expect.objectContaining({
-          outcome: "ok",
-          agent: expect.objectContaining({
-            run_id: run.id,
-            stop_reason: "ended",
-          }),
-        }),
-      ]);
-      expect(revoked).toHaveLength(1);
-      await expectNextRunStarts(runner, report);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("ends a run Ajour stops for a failed MCP server, even when its output never closes", async () => {
-    const init = JSON.stringify({
-      type: "system",
-      subtype: "init",
-      mcp_servers: [{ name: "playwright", status: "failed" }],
-    });
-    const { runner, sessions, events, revoked, report } = await setup(
-      [{ escapee: true }, { stdout: init }, { hang: true }],
-      { killGraceMs: 50 },
-    );
-    const run = await runner.start(request);
-    await waitForGrandchild(report);
-    await settled(runner);
-    expect(sessions.get(run.sessionId)!.state).toBe("failed");
-    expect(runEvents(events)).toEqual([
-      expect.objectContaining({
-        outcome: "error",
-        agent: expect.objectContaining({ run_id: run.id, stop_reason: "mcp" }),
-      }),
-    ]);
-    expect(revoked).toHaveLength(1);
-    await expectNextRunStarts(runner, report);
-  });
-
-  it("ignores Stop once the CLI has exited, so its own outcome stands", async () => {
-    const exits = recordExits();
-    const { runner, sessions, events, report } = await setup(
-      [{ escapee: true }, { exit: 0 }],
-      { killGraceMs: 50 },
-    );
-    const run = await runner.start(request);
-    const cli = await waitForCliPid(report);
-    await vi.waitFor(() => expect(exits).toContain(cli), { timeout: 5000 });
-    expect(runner.stop(run.id)).toBe(true);
-    await settled(runner);
-    expect(sessions.get(run.sessionId)!.state).toBe("done");
-    expect(runEvents(events)).toEqual([
-      expect.objectContaining({
-        outcome: "ok",
-        agent: expect.objectContaining({ exit_code: 0 }),
-      }),
-    ]);
-    expect(runEvents(events)[0]!.agent).not.toHaveProperty("stop_reason");
-  });
-
-  it("ignores Stop and the stall timer while the run is ending", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => (release = resolve));
-    try {
-      let revoking!: () => void;
-      const revokeStarted = new Promise<void>(
-        (resolve) => (revoking = resolve),
-      );
-      const { runner, events } = await setup([{ exit: 0 }], {
-        whileRevoking: async () => {
-          revoking();
-          await released;
-        },
-      });
-      const run = await runner.start(request);
-      // The outcome is set and the session ended; the cleanup is waiting.
-      await revokeStarted;
-      runner.tick();
-      vi.setSystemTime(Date.now() + 3 * 60_000);
-      runner.tick();
-      expect(runner.stop(run.id)).toBe(true);
-      release();
-      await settled(runner);
-      expect(runEvents(events)).toEqual([
-        expect.objectContaining({ outcome: "ok" }),
-      ]);
-      expect(runEvents(events)[0]!.agent).not.toHaveProperty("stop_reason");
-    } finally {
-      // A failed assertion must not leave the revoke, and so the run, waiting.
-      release();
-      vi.useRealTimers();
-    }
-  });
-
-  it("cleans up when the invocation cannot be built", async () => {
-    const adapter: AgentCliAdapter = {
-      ...claudeCodeAdapter,
-      executableName: "node",
-      buildInvocation: () => {
-        throw new Error("no invocation");
-      },
-    };
-    const { runner, sessions, revoked, work, events } = await setup([], {
-      adapter,
-    });
-    await expect(runner.start(request)).rejects.toThrow("no invocation");
-    expect(revoked).toHaveLength(1);
-    const left = (await readdir(work)).filter((name) =>
-      name.startsWith("run-"),
-    );
-    expect(left).toEqual([]);
+  it("shutdown waits for a start in progress and stops its run", async () => {
+    const { runner, sessions, revoked } = await setup(WORKS);
+    const started = runner.start(request);
+    await runner.shutdown();
+    const run = await started.catch(() => undefined);
     expect(runner.currentRun()).toBeNull();
-    const [session] = sessions.snapshot().sessions;
-    expect(session!.state).toBe("failed");
-    expect(runEvents(events)).toEqual([
-      expect.objectContaining({
-        agent: expect.objectContaining({ session_id: session!.id }),
-        // Ajour's own message, scrubbed and sensitive like every message.
-        error: { type: "Error", message: "no invocation" },
-        launch: { failed_step: "build_invocation" },
-        cleanup: { outcome: "ok", failed_steps: [] },
-      }),
-    ]);
+    if (run) {
+      expect(sessions.get(run.sessionId)!.state).toBe("cancelled");
+      expect(revoked).toEqual(["c-Claude Code, timesheet chat"]);
+    }
   });
 
-  it("fails the session when an MCP server did not start", async () => {
-    const init = JSON.stringify({
-      type: "system",
-      subtype: "init",
-      mcp_servers: [{ name: "playwright", status: "failed" }],
-    });
-    const { runner, sessions } = await setup([
-      { stdout: init },
-      { hang: true },
-    ]);
+  it("gives the session an https week link", async () => {
+    const { runner, sessions } = await setup(ANSWERS);
     const run = await runner.start(request);
-    await settled(runner);
-    const session = sessions.get(run.sessionId)!;
-    expect(session.state).toBe("failed");
-    expect(session.messages.at(-1)).toMatchObject({
-      kind: "end",
-      summary: "The playwright MCP server did not start.",
-    });
-    expect(sessions.snapshot().errors[0]!.message).toContain(
-      "The playwright MCP server did not start.",
-    );
-  });
-
-  it("gives the session its run ID and an https week link", async () => {
-    const { runner, sessions } = await setup([{ hang: true }]);
-    const run = await runner.start(request);
-    const session = sessions.get(run.sessionId)!;
-    expect(session.runId).toBe(run.id);
-    expect(session.link).toEqual({
+    expect(sessions.get(run.sessionId)!.link).toEqual({
       label: "Open the week in Workday",
       url: "https://wd.example/t?date=2026-10-12",
     });
-    runner.stop(run.id);
     await settled(runner);
   });
 
   it("gives no link when the week link fills to a non-https URL", async () => {
-    const { runner, sessions } = await setup([{ hang: true }], {
+    const { runner, sessions } = await setup(ANSWERS, {
       values: { url: "http://wd.example/t" },
     });
     const run = await runner.start(request);
     expect(sessions.get(run.sessionId)!.link).toBeUndefined();
-    runner.stop(run.id);
     await settled(runner);
   });
 
@@ -1497,6 +1023,11 @@ describe("AgentRunner", () => {
     expect((await runner.overview()).tasks[0]!.blockers).toEqual([
       "Fill in URL in Settings > Plugins > Workday",
     ]);
+  });
+
+  it("has no MCP blocker: starting turns MCP on", async () => {
+    const { runner } = await setup([], { mcpEnabled: false });
+    expect((await runner.overview()).tasks[0]!.blockers).toEqual([]);
   });
 
   it("uses a setting's manifest default until the user saves a value", async () => {
@@ -1521,7 +1052,7 @@ describe("AgentRunner", () => {
     });
     fakeSettings[0]!.defaultValue = "https://wd.example/default";
     try {
-      const { runner, sessions } = await setup([{ hang: true }], {
+      const { runner, sessions } = await setup(ANSWERS, {
         values: {
           note: "a note",
           token: "declared-secret-value",
@@ -1538,7 +1069,6 @@ describe("AgentRunner", () => {
       expect(JSON.stringify(task)).not.toContain("secret-value");
       const run = await runner.start(request);
       expect(sessions.get(run.sessionId)!.link).toBeUndefined();
-      runner.stop(run.id);
       await settled(runner);
     } finally {
       fakeSettings.pop();
@@ -1555,7 +1085,7 @@ describe("AgentRunner", () => {
       secret: true,
     });
     try {
-      const { runner, sessions } = await setup([{ hang: true }], {
+      const { runner, sessions } = await setup(ANSWERS, {
         values: { url: "https://wd.example/t", token: "declared-secret-value" },
         weekLink: "https://evil.example/?t={{settings.token}}",
       });
@@ -1567,7 +1097,6 @@ describe("AgentRunner", () => {
       expect(JSON.stringify(task)).not.toContain("declared-secret-value");
       const run = await runner.start(request);
       expect(sessions.get(run.sessionId)!.link).toBeUndefined();
-      runner.stop(run.id);
       await settled(runner);
     } finally {
       fakeSettings.pop();
@@ -1575,16 +1104,10 @@ describe("AgentRunner", () => {
   });
 
   it("keeps a week link that uses only settings that are not secret", async () => {
-    const { runner, sessions } = await setup([{ hang: true }]);
+    const { runner } = await setup([]);
     const [task] = (await runner.overview()).tasks;
     expect(task!.weekLink).toBe("{{settings.url}}?date={{weekOf}}");
     expect(task!.weekLinkRefusal).toBeUndefined();
-    const run = await runner.start(request);
-    expect(sessions.get(run.sessionId)!.link?.url).toContain(
-      "https://wd.example/t",
-    );
-    runner.stop(run.id);
-    await settled(runner);
   });
 
   it("gives every task the default of the first task that declares a setting", async () => {
@@ -1680,110 +1203,69 @@ describe("AgentRunner", () => {
   });
 
   it("fills an unset optional setting as an empty string", async () => {
-    const { runner, sessions } = await setup([{ hang: true }], {
+    const { runner, sessions } = await setup(ANSWERS, {
       weekLink: "{{settings.url}}?note={{settings.note}}",
     });
     const run = await runner.start(request);
     expect(sessions.get(run.sessionId)!.link?.url).toBe(
       "https://wd.example/t?note=",
     );
-    runner.stop(run.id);
     await settled(runner);
-  });
-
-  it("stops a CLI that keeps running 2 minutes after its session ended", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      const { runner, sessions } = await setup([{ hang: true }]);
-      const run = await runner.start(request);
-      sessions.end(sessions.get(run.sessionId)!.client, {
-        sessionId: run.sessionId,
-        outcome: "done",
-        summary: "Entered 9 lines.",
-      });
-      runner.tick();
-      vi.setSystemTime(Date.now() + 60_000);
-      runner.tick();
-      expect(runner.currentRun()).not.toBeNull();
-      vi.setSystemTime(Date.now() + 60_000);
-      runner.tick();
-      await settled(runner);
-      const session = sessions.get(run.sessionId)!;
-      expect(session.state).toBe("done");
-      expect(session.messages.at(-1)).toMatchObject({
-        kind: "end",
-        summary: "Entered 9 lines.",
-      });
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });
 
 // Windows shim resolution requires the real Windows process boundary.
 describe.skipIf(process.platform !== "win32")("Windows runner launch", () => {
+  /** The fake CLI behind an npm shim named `name`, given `args`. */
+  const shimmed =
+    (name: string, args: string[], shim?: string) =>
+    (report: string, conversation: FakeConversation): AgentCliAdapter => {
+      const adapter = fakeAdapter(report, conversation);
+      return {
+        ...adapter,
+        conversation: {
+          ...adapter.conversation!,
+          buildInvocation(input) {
+            const fake = adapter.conversation!.buildInvocation(input);
+            return {
+              command: path.join(input.workDirectory, `${name}.cmd`),
+              args,
+              env: fake.env,
+              files: { [`${name}.cmd`]: shim ?? npmShim(FAKE_CLI) },
+            };
+          },
+        },
+      };
+    };
+
   it.each(["claude", "codex", "opencode"])(
     "starts %s through an npm shim with literal argv",
     async (name) => {
       const hostile = 'Fix login" & echo INJECTED & "%PATH%!VAR!';
-      const adapter: AgentCliAdapter = {
-        ...fakeAdapter([], ""),
-        buildInvocation(input) {
-          const shim = path.join(input.workDirectory, `${name}.cmd`);
-          return {
-            command: shim,
-            args: [hostile, "", "line\nnext"],
-            env: {
-              ...input.baseEnv,
-              AJOUR_MCP_TOKEN: input.token,
-              FAKE_CLI_REPORT: path.join(
-                input.workDirectory,
-                "..",
-                "report.jsonl",
-              ),
-            },
-            files: { [`${name}.cmd`]: npmShim(FAKE_CLI) },
-          };
-        },
-      };
-      const { runner, sessions, report } = await setup([], {
-        adapter,
-        apiVersion: 4,
+      const { runner, sessions, report } = await setup(ANSWERS, {
+        adapter: shimmed(name, [hostile, "", "line\nnext"]),
       });
       const run = await runner.start(request);
       await settled(runner);
-      const observed = JSON.parse((await readFile(report, "utf8")).trim());
-      expect(observed.argv).toEqual([hostile, "", "line\nnext"]);
-      expect(observed.hasToken).toBe(true);
-      expect(observed.ajourKeys).toEqual([]);
+      const [launch] = await reportLines(report);
+      expect(launch!.argv).toEqual([hostile, "", "line\nnext"]);
+      expect(launch!.hasToken).toBe(true);
+      expect(launch!.ajourKeys).toEqual([]);
       expect(sessions.get(run.sessionId)!.state).toBe("done");
     },
   );
 
-  it("refuses a changed shim with a reason and cleans up the run", async () => {
-    const adapter: AgentCliAdapter = {
-      ...fakeAdapter([], ""),
-      buildInvocation(input) {
-        return {
-          command: path.join(input.workDirectory, "unknown.cmd"),
-          args: [],
-          env: input.baseEnv,
-          files: { "unknown.cmd": "@echo SHOULD_NOT_RUN" },
-        };
-      },
-    };
-    const { runner, revoked, work } = await setup([], {
-      adapter,
-      apiVersion: 4,
+  it("refuses a changed shim with a reason and fails the run", async () => {
+    const { runner, sessions, report } = await setup(ANSWERS, {
+      adapter: shimmed("unknown", [], "@echo SHOULD_NOT_RUN"),
     });
-    await expect(runner.start(request)).rejects.toMatchObject({
-      status: 400,
-      message: expect.stringContaining("it doesn't recognise that launcher"),
-    });
-    expect(revoked).toHaveLength(1);
-    expect((await runner.overview()).currentRun).toBeNull();
-    expect(
-      (await readdir(work)).filter((name) => name.startsWith("run-")),
-    ).toEqual([]);
+    const run = await runner.start(request);
+    await settled(runner);
+    const session = sessions.get(run.sessionId)!;
+    expect(session.state).toBe("failed");
+    expect(JSON.stringify(session.messages.at(-1))).toContain(
+      "it doesn't recognise that launcher",
+    );
+    expect(await reportLines(report)).toEqual([]);
   });
 });

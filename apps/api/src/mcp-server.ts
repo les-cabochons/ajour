@@ -283,7 +283,10 @@ type DataTool = AgentTaskMcpTool | ApiWriteToolName;
  * head (#778): it has none of the user's data, and no session tool. A
  * timesheet chat conversation's client has every data tool and the log
  * tools, as a client the user created does, but no session tool: a chat
- * turn has no agent session (ADR 0025).
+ * turn has no agent session (ADR 0025). A task chat's client has them too,
+ * for the session Ajour began for its plugin task's run (#1015), but never
+ * the scheduled task writes: a plugin's prompt starts that chat, and could
+ * plant a lasting prompt that later runs with every tool (#1023).
  */
 interface ToolScope {
   mayUse: (tool: DataTool) => boolean;
@@ -304,9 +307,11 @@ function toolScope(client: StoredMcpClient): ToolScope {
     };
   }
   if (client.timesheetChat) {
+    const taskChat = client.timesheetChat.run !== undefined;
     return {
-      mayUse: () => true,
-      sessionTools: false,
+      mayUse: (tool) =>
+        !taskChat || !Object.hasOwn(apiWriteToolInputSchemas, tool),
+      sessionTools: client.timesheetChat.run !== undefined,
       timesheetChat: client.timesheetChat,
     };
   }
@@ -400,6 +405,19 @@ function refuseUndeclaredCall(
       id,
       result: errorResult(
         `This conversation is bound to pull request ${deckPullRequestLabel(scope.pullRequest.pullRequest)} at head ${scope.pullRequest.head}. Ajour refuses ${tool}, which is outside it. Use only the tools that tools/list returns.`,
+      ),
+    };
+  }
+  if (
+    scope.timesheetChat?.run !== undefined &&
+    !(tool in sessionToolInputSchemas)
+  ) {
+    call.unit.refuse("task_chat_refused");
+    return {
+      jsonrpc: "2.0" as const,
+      id,
+      result: errorResult(
+        `A plugin's agent task started this chat, so Ajour refuses ${tool} in it. The user can add or remove a scheduled task in a chat they start, or in Settings › Scheduled tasks. Use only the tools that tools/list returns.`,
       ),
     };
   }
@@ -548,6 +566,13 @@ const AJOUR_INSTRUCTIONS = [
 const TIMESHEET_CHAT_INSTRUCTIONS = [
   AJOUR_INSTRUCTIONS,
   "This client belongs to the user's timesheet chat in Ajour's agent panel. It has no agent session: answer in the chat, and Ajour refuses the session tools.",
+  "Change several entries with one edit_entries call, and delete with one delete_entries call: each is one action with one Undo, which the chat shows.",
+].join("\n");
+
+/** What a task chat's agent reads first: a chat that began with a plugin task's run (#1015). */
+const TASK_CHAT_INSTRUCTIONS = [
+  AJOUR_INSTRUCTIONS,
+  "This client belongs to a task chat in Ajour's agent panel: a chat Ajour started for one of the user's agent tasks. Use the session Ajour began for the task, as its first message says, and answer in the chat.",
   "Change several entries with one edit_entries call, and delete with one delete_entries call: each is one action with one Undo, which the chat shows.",
 ].join("\n");
 
@@ -964,9 +989,11 @@ function registerTools(
 
   // The local log holds every plugin's and connection's events, so only a
   // client the user created, or a timesheet chat's, which has their tools,
-  // reads it, never an agent task's.
+  // reads it, never an agent task's: a plugin's prompt starts a task chat,
+  // and it has the browser.
   const { localLogs } = context;
-  if (!userClient || !localLogs) return;
+  if (!userClient || !localLogs || scope.timesheetChat?.run !== undefined)
+    return;
   const logToolConfig = (name: LogToolName) => ({
     description: TOOL_DESCRIPTIONS[name],
     inputSchema: logToolInputSchemas[name].shape,
@@ -1626,9 +1653,11 @@ export async function handleMcpRequest(
     {
       instructions: authentication.client.pullRequest
         ? PULL_REQUEST_INSTRUCTIONS
-        : authentication.client.timesheetChat
-          ? TIMESHEET_CHAT_INSTRUCTIONS
-          : AJOUR_INSTRUCTIONS,
+        : authentication.client.timesheetChat?.run !== undefined
+          ? TASK_CHAT_INSTRUCTIONS
+          : authentication.client.timesheetChat
+            ? TIMESHEET_CHAT_INSTRUCTIONS
+            : AJOUR_INSTRUCTIONS,
     },
   );
   const body =

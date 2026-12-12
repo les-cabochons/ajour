@@ -1,9 +1,12 @@
 import { useSyncExternalStore } from "react";
 import { z } from "zod";
+import type { AgentSession } from "@ajour/shared/agent-tools";
 import {
   agentTurnActionSchema,
   agentTurnBlockerSchema,
   chatIdSchema,
+  type AgentRunStarted,
+  type AgentTaskStatus,
   type ScheduledStart,
   type TimesheetChatContext,
   type TimesheetChatImage,
@@ -23,7 +26,9 @@ import {
   goingTurnId,
   markReceiptUndo,
   newChat,
+  rememberTaskState,
   sendChatMessage,
+  startedTaskChat,
   stopChatReply,
   type ChatMessageContext,
   type ChatOrigin,
@@ -34,8 +39,10 @@ import { watchAgentTurn, watchClosedConversations } from "@/lib/agent-turns";
 import {
   appApiErrorStatus,
   cancelAgentTurn,
+  startAgentRun,
   startTimesheetChat,
 } from "@/lib/app-api";
+import { formatShortLocalDate } from "@/domain/time/local-date";
 import { base64Blob, encodeChatImage } from "@/lib/chat-image-encode";
 
 /*
@@ -117,6 +124,19 @@ const storedChatSchema = z.object({
     .optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
+  task: z
+    .object({
+      pluginId: z.string(),
+      taskId: z.string(),
+      label: z.string(),
+      weekOf: z.string(),
+      runId: z.string(),
+      sessionId: z.string(),
+      state: z
+        .enum(["active", "stalled", "done", "failed", "cancelled"])
+        .optional(),
+    })
+    .optional(),
   entries: z.array(
     z.discriminatedUnion("kind", [
       z.object({
@@ -124,6 +144,8 @@ const storedChatSchema = z.object({
         id: z.string(),
         at: z.number(),
         text: z.string(),
+        from: z.literal("ajour").optional(),
+        note: z.string().optional(),
         images: z.number().int().positive().optional(),
         context: z
           .object({
@@ -529,6 +551,67 @@ export async function sendTimesheetMessage(message: TimesheetMessage) {
       }
     }
   }
+}
+
+/** What the task chat says when its start turned MCP on. */
+export const mcpTurnedOnNote = (label: string) =>
+  `Turned on MCP so ${label} can reach your timesheet. Turn it off in Settings › MCP.`;
+
+/**
+ * Keeps each task chat's run's state as the agent sessions report it, so
+ * its row shows it after a restart too.
+ */
+export function rememberTaskSessions(
+  sessions: readonly Pick<AgentSession, "id" | "state">[],
+) {
+  for (const chat of getState().chats) {
+    if (chat.task) updateChat(chat.id, (it) => rememberTaskState(it, sessions));
+  }
+}
+
+/**
+ * Starts a plugin's agent task for the week of `weekOf` as a task chat,
+ * and opens it: Ajour's message names the task, and the run streams in as
+ * the first reply. A refused start, such as another task running, makes no
+ * chat and rejects with Ajour's sentence.
+ */
+export async function startTaskChat(
+  task: Pick<AgentTaskStatus, "pluginId" | "taskId" | "label">,
+  weekOf: string,
+): Promise<AgentRunStarted> {
+  const id = crypto.randomUUID();
+  const run = await startAgentRun({
+    pluginId: task.pluginId,
+    taskId: task.taskId,
+    weekOf,
+    chat: id,
+  });
+  const now = Date.now();
+  const week = formatShortLocalDate(weekOf, new Date(now).getFullYear());
+  const chat = startedTaskChat({
+    id,
+    title: `${task.label} · Week of ${week}`,
+    task: {
+      pluginId: task.pluginId,
+      taskId: task.taskId,
+      label: task.label,
+      weekOf,
+      runId: run.id,
+      sessionId: run.sessionId,
+    },
+    opener: {
+      id: crypto.randomUUID(),
+      text: `${task.label} for the week of ${week}.`,
+      ...(run.mcpTurnedOn ? { note: mcpTurnedOnNote(task.label) } : {}),
+    },
+    turnId: run.turnId,
+    conversationId: run.conversationId,
+    now,
+  });
+  putChat(chat);
+  publish({ ...getState(), openId: id }, { persist: false });
+  watch(id, run.turnId);
+  return run;
 }
 
 /** Calls `listener` on each change of the chats, until the returned stop. */

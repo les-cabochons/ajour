@@ -317,6 +317,8 @@ const OUTCOME_REASON_EXPLANATIONS: Readonly<
   suspended:
     "The plugin stopped 3 times in 10 minutes, so it runs nothing until you turn it back on.",
   system_off: "Plugins are turned off for all of Ajour.",
+  task_chat_refused:
+    "A plugin's agent task started this chat, so Ajour refused its agent a scheduled task change.",
   timeout: "It took longer than its time limit, so Ajour stopped waiting.",
   unknown_session:
     "The agent used a browser session that ended or isn't its own.",

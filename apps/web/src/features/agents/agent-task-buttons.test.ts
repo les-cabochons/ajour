@@ -114,6 +114,9 @@ describe("isAgentRunGoing", () => {
           weekOf: "2026-10-12",
           sessionId: "session-1",
           startedAt: 0,
+          chat: "chat-1",
+          turnId: "turn-1",
+          conversationId: "conversation-1",
         },
       },
     } as const;

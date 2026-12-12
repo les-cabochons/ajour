@@ -28,7 +28,8 @@ function hashMcpToken(token: string) {
  * run's client is limited to its task's. Without it, the client has every
  * tool. `pullRequest` binds a conversation's client to one pull request at
  * one head, with no data tool. `timesheetChat` makes a timesheet chat
- * conversation's client: every data tool and the log tools, no session tool.
+ * conversation's client: every data tool and the log tools, and the
+ * session tools only for a task chat's, whose binding names its run.
  */
 export async function createMcpClient(
   storage: AppApiStorage,
@@ -67,7 +68,13 @@ export async function createMcpClient(
       : {}),
     ...(timesheetChat
       ? {
-          timesheetChat: { chat: timesheetChat.chat, cli: timesheetChat.cli },
+          timesheetChat: {
+            chat: timesheetChat.chat,
+            cli: timesheetChat.cli,
+            ...(timesheetChat.run === undefined
+              ? {}
+              : { run: timesheetChat.run }),
+          },
         }
       : {}),
   };

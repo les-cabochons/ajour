@@ -11,6 +11,7 @@ import {
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type {
   AgentRunnerOverview,
+  AgentRunStarted,
   AgentTaskStatus,
   AgentTurnEvent,
 } from "@ajour/shared/agent-runs";
@@ -513,15 +514,24 @@ it("keeps a stopped message's turn apart from the next message's", async () => {
   expect(textOf(panel)).toContain("Deleted 2 entries");
 });
 
-it("opens the slash menu at a slash: a starter fills the request, a plugin task starts its run", async () => {
-  vi.mocked(api.startAgentRun).mockResolvedValue({
+/** What the API answers a task's start: its run, the first turn of its chat. */
+function startedRun(overrides: Partial<AgentRunStarted> = {}) {
+  vi.mocked(api.startAgentRun).mockImplementation(async (request) => ({
     id: "run-1",
-    pluginId: "workday",
-    taskId: "enter",
-    weekOf: WEEK_OF,
+    pluginId: request.pluginId,
+    taskId: request.taskId,
+    weekOf: request.weekOf,
     sessionId: "s1",
     startedAt: 0,
-  });
+    chat: request.chat!,
+    turnId: ids.turnId,
+    conversationId: "conv-task",
+    ...overrides,
+  }));
+}
+
+it("opens the slash menu at a slash: a starter fills the request, a plugin task starts its run", async () => {
+  startedRun();
   await renderPanel();
   type("/");
   const menu = await screen.findByRole("listbox", {
@@ -560,9 +570,100 @@ it("opens the slash menu at a slash: a starter fills the request, a plugin task 
       pluginId: "workday",
       taskId: "enter",
       weekOf: WEEK_OF,
+      chat: expect.any(String),
     }),
   );
   expect(valueOf(composer())).toBe("");
+});
+
+it("starts a plugin task as a chat: Ajour's message, the run streaming as its reply, and its card on top", async () => {
+  startedRun({ mcpTurnedOn: true });
+  const panel = await renderPanel();
+  type("/enter");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+
+  const log = await within(panel).findByRole("log", { name: "Messages" });
+  expect(textOf(log)).toContain("Enter in Workday for the week of Nov 23.");
+  expect(textOf(log)).toContain(
+    "Turned on MCP so Enter in Workday can reach your timesheet. Turn it off in Settings › MCP.",
+  );
+  expect(textOf(panel)).toContain("Enter in Workday · Week of Nov 23");
+  const chat = vi.mocked(api.startAgentRun).mock.calls[0]![0].chat!;
+  expect(
+    JSON.parse(window.localStorage.getItem(TIMESHEET_CHATS_STORAGE_KEY)!)[0],
+  ).toMatchObject({
+    id: chat,
+    task: { pluginId: "workday", runId: "run-1", sessionId: "s1" },
+  });
+
+  // The run's session shows as its card, with its question, at the top of
+  // the chat only.
+  const question = {
+    status: "open" as const,
+    id: "q1",
+    client: { id: "c1", name: "Claude Code, timesheet chat" },
+    sessionId: "s1",
+    text: "Which project gets the 2 hours?",
+    askedAt: Date.now(),
+  };
+  act(() =>
+    showSnapshot({
+      ...EMPTY,
+      sessions: [
+        session({
+          runId: "run-1",
+          client: { id: "c1", name: "Claude Code, timesheet chat" },
+        }),
+      ],
+      openQuestions: [question],
+    }),
+  );
+  const card = await within(panel).findByRole("region", {
+    name: "Enter in Workday",
+  });
+  expect(textOf(card)).toContain("Claude Code · Working");
+  expect(
+    within(panel).getByRole("region", { name: "Claude Code asks" }),
+  ).toBeTruthy();
+  // The run's state is kept with the chat, for after a restart.
+  expect(
+    JSON.parse(window.localStorage.getItem(TIMESHEET_CHATS_STORAGE_KEY)!)[0]
+      .task.state,
+  ).toBe("active");
+  send({
+    type: "started",
+    turnId: ids.turnId,
+    conversationId: "conv-task",
+  });
+  send({
+    type: "text",
+    turnId: ids.turnId,
+    conversationId: "conv-task",
+    index: 0,
+    text: "Opening Workday.",
+  });
+  expect(textOf(log)).toContain("Opening Workday.");
+
+  // Stop in the composer stops the run's turn, as the card's Stop does.
+  const stops = within(panel).getAllByRole("button", { name: "Stop" });
+  expect(stops).toHaveLength(2);
+  fireEvent.click(stops.at(-1)!);
+  await waitFor(() =>
+    expect(api.cancelAgentTurn).toHaveBeenCalledWith(ids.turnId),
+  );
+
+  // The home lists the task chat with the others, and leaves its card to it.
+  fireEvent.click(within(panel).getByRole("button", { name: "New chat" }));
+  const recent = await within(panel).findByRole("region", { name: "Recent" });
+  expect(textOf(recent)).toContain(
+    "Agent task, working: Enter in Workday · Week of Nov 23",
+  );
+  expect(
+    within(panel).queryByRole("region", { name: "Enter in Workday" }),
+  ).toBeNull();
+  expect(
+    within(panel).queryByRole("region", { name: "Claude Code asks" }),
+  ).toBeNull();
 });
 
 const session = (overrides: Partial<AgentSession>): AgentSession => ({

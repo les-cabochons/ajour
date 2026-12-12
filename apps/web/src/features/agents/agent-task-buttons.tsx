@@ -14,7 +14,7 @@ import {
   useAgentRunner,
   type AgentRunnerState,
 } from "@/lib/agent-runner";
-import { startAgentRun } from "@/lib/app-api";
+import { startTaskChat } from "@/lib/timesheet-chats";
 
 /** The task's week link for `weekOf`, or undefined when it is not https. */
 export function weekLinkFor(task: AgentTaskStatus, weekOf: string) {
@@ -96,7 +96,8 @@ export function useAgentRunGoing() {
  * (`disabledReason`, such as "Commit your changes first"). With `primary`,
  * an enabled button is the primary one, as Submit week is once nothing is
  * left to commit. `onStartingChange` tells the page while a start is in
- * flight. The week links sit in the week summary, see `AgentTaskWeekLinks`.
+ * flight. A start opens the agent panel on the task's chat. The week links
+ * sit in the week summary, see `AgentTaskWeekLinks`.
  */
 export function AgentTaskButtons({
   weekOf,
@@ -135,11 +136,8 @@ export function AgentTaskButtons({
     setStarting(true);
     onStartingChange?.(true);
     try {
-      await startAgentRun({
-        pluginId: task.pluginId,
-        taskId: task.taskId,
-        weekOf,
-      });
+      // The run is a chat in the agent panel, open on it.
+      await startTaskChat(task, weekOf);
       openAgentPanel();
       await refreshAgentRunner();
     } catch (cause) {

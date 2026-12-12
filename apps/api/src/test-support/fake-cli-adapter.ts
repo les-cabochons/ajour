@@ -84,38 +84,23 @@ function fakeConversation(
 }
 
 /**
- * Claude Code, played by the fake CLI: it runs `script` (see fake-cli.mjs)
- * with the run's token, writes what it saw to `report`, and sends its MCP
- * requests to `mcpUrl()`. The URL is read at the run, so a test can start
- * the API on a free port first. The runner looks it up as `claude`, so the
- * API's agent PATH needs a file of that name, which never runs.
- *
- * A pull request's conversation runs `conversation(launch)` instead, where
- * `launch` counts its processes from 0 and `resume` is the session it
- * continues. It speaks Claude Code's stream-json, so the runner reads it
- * with the real conversation codec.
+ * Claude Code, played by the fake CLI. Each conversation's process runs
+ * `conversation(launch)` (see fake-cli.mjs), where `launch` counts its
+ * processes from 0 and `resume` is the session it continues, with the
+ * conversation's token. It writes what it saw to `report`, and sends its
+ * MCP requests to `mcpUrl()`, read at the launch, so a test can start the
+ * API on a free port first. It speaks Claude Code's stream-json, so the
+ * runner reads it with the real conversation codec. The runner looks it up
+ * as `claude`, so the API's agent PATH needs a file of that name, which
+ * never runs. A plugin task's run is its task chat's first turn (#1015).
  */
 export function fakeCliAdapter(
-  script: unknown[],
   report: string,
   mcpUrl: () => string,
   conversation: FakeConversation = () => [],
 ): AgentCliAdapter {
   return {
     ...claudeCodeAdapter,
-    buildInvocation: (input) => ({
-      command: process.execPath,
-      args: [FAKE_CLI],
-      env: fakeEnv(
-        input.baseEnv,
-        input.token,
-        script,
-        report,
-        mcpUrl(),
-        input.playwright,
-      ),
-      files: { "prompt.md": input.prompt },
-    }),
     conversation: fakeConversation(
       claudeCodeAdapter.conversation,
       report,

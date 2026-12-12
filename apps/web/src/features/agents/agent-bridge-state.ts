@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { AgentsSnapshot } from "@ajour/shared/agent-tools";
 import type { AgentBridgeStatus } from "@/domain/agents/agent-indicator";
+import { rememberTaskSessions } from "@/lib/timesheet-chats";
 
 interface AgentBridgeState {
   status: AgentBridgeStatus;
@@ -32,6 +33,8 @@ export function setAgentBridgeStatus(status: AgentBridgeStatus) {
 
 export function setAgentsSnapshot(snapshot: AgentsSnapshot) {
   update({ snapshot });
+  // A task chat keeps its run's last state for after a restart.
+  rememberTaskSessions(snapshot.sessions);
 }
 
 export function openAgentPanel() {

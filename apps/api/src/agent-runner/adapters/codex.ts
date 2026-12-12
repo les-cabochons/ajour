@@ -5,7 +5,6 @@ import {
   type BrowserServerSpec,
   type ConversationAdapter,
   type ConversationEvent,
-  type RunnerEvent,
 } from "../adapter.ts";
 
 type ConfigValue = string | number | boolean | string[];
@@ -199,7 +198,7 @@ const codexConversation: ConversationAdapter = {
 
 /**
  * Codex exec with the user's login, but no user config, skills, plugins or
- * instruction files. MCP tokens stay in the environment. Tested with 0.161.0.
+ * instruction files. MCP tokens stay in the environment.
  */
 export const codexAdapter: AgentCliAdapter = {
   id: "codex",
@@ -208,53 +207,6 @@ export const codexAdapter: AgentCliAdapter = {
 
   parseVersion(output) {
     return output.match(/\d+\.\d+\.\d+/)?.[0];
-  },
-
-  buildInvocation(input) {
-    const config: Record<string, ConfigValue> = {
-      ...isolatedConfig(input.workDirectory, input.ajourMcpUrl),
-      ...playwrightConfig(input.playwright),
-    };
-    return {
-      command: input.executable,
-      args: [
-        "--no-daemon",
-        "--ask-for-approval",
-        "never",
-        "exec",
-        "--ignore-user-config",
-        "--ignore-rules",
-        "--ephemeral",
-        "--skip-git-repo-check",
-        "--sandbox",
-        "read-only",
-        "--json",
-        ...configArgs(config),
-        ...(input.model ? ["--model", input.model] : []),
-        "Do the task in your instructions now.",
-      ],
-      env: { ...input.baseEnv, AJOUR_MCP_TOKEN: input.token },
-      files: { "prompt.md": input.prompt },
-    };
-  },
-
-  parseEvent(line): RunnerEvent | null {
-    const event = parseLine(line);
-    if (event?.type === "turn.failed") {
-      return { kind: "failed", message: turnFailure(event) };
-    }
-    const item = event?.item as Record<string, unknown> | undefined;
-    if (event?.type === "item.started" && item?.type === "mcp_tool_call") {
-      return { kind: "tool-call" };
-    }
-    if (
-      event?.type === "item.completed" &&
-      item?.type === "agent_message" &&
-      typeof item.text === "string"
-    ) {
-      return { kind: "finished", summary: item.text };
-    }
-    return null;
   },
 
   conversation: codexConversation,

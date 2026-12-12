@@ -289,6 +289,35 @@ export class AgentSessions {
     }
   }
 
+  /**
+   * Holds the session's deadline, as a question does, while its run's turn
+   * waits for another turn: a run queued behind a long chat doesn't stall
+   * before its agent starts.
+   */
+  hold(sessionId: string) {
+    const session = this.sessions.get(sessionId);
+    if (!session || session.state !== "active") return;
+    if (session.pausedRemainingMs !== undefined) return;
+    const now = this.now();
+    session.pausedRemainingMs = Math.max(0, (session.deadlineAt ?? now) - now);
+    session.deadlineAt = undefined;
+    this.changed();
+  }
+
+  /** Gives a held session its deadline back, unless a question still waits. */
+  release(sessionId: string) {
+    const session = this.sessions.get(sessionId);
+    if (!session || session.pausedRemainingMs === undefined) return;
+    const waiting = [...this.questions.values()].some(
+      (question) =>
+        question.sessionId === sessionId && isOpenQuestion(question),
+    );
+    if (waiting) return;
+    session.deadlineAt = this.now() + session.pausedRemainingMs;
+    session.pausedRemainingMs = undefined;
+    this.changed();
+  }
+
   /** Marks active sessions past their deadline as stalled. */
   tick() {
     const now = this.now();

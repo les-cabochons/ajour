@@ -27,22 +27,6 @@ export function isHttpServer(spec: BrowserServerSpec): spec is HttpServerSpec {
   return "url" in spec;
 }
 
-/** What an adapter needs to build one run's command. */
-export interface AdapterInput {
-  executable: string;
-  /** The folder the CLI runs in. The adapter may write config files here, never the token. */
-  workDirectory: string;
-  /** Runner prompt plus task prompt, filled. */
-  prompt: string;
-  ajourMcpUrl: string;
-  playwright: BrowserServerSpec;
-  /** Empty means the CLI's default. */
-  model: string;
-  /** The process environment to start from, with the login shell's PATH. */
-  baseEnv: Record<string, string>;
-  token: string;
-}
-
 export interface AdapterInvocation {
   command: string;
   args: string[];
@@ -52,13 +36,6 @@ export interface AdapterInvocation {
   files: Record<string, string>;
 }
 
-/** What the runner learns from one line of the CLI's JSON output. */
-export type RunnerEvent =
-  | { kind: "mcp-failed"; server: string }
-  | { kind: "tool-call" }
-  | { kind: "finished"; summary: string }
-  | { kind: "failed"; message: string };
-
 export interface AgentCliAdapter {
   id: AgentCliId;
   label: string;
@@ -66,10 +43,10 @@ export interface AgentCliAdapter {
   executableName: string;
   /** The version from `<cli> --version` output, or undefined. */
   parseVersion(output: string): string | undefined;
-  buildInvocation(input: AdapterInput): AdapterInvocation;
-  /** Null for lines the runner does not need. */
-  parseEvent(line: string): RunnerEvent | null;
-  /** How the CLI holds a pull request's conversation. */
+  /**
+   * How the CLI holds a conversation: a pull request's, a timesheet
+   * chat's, or a task chat's, which a plugin task's run begins (#1015).
+   */
   conversation: ConversationAdapter;
 }
 
@@ -98,8 +75,9 @@ export interface ConversationInput {
   /** The provider's ID of an earlier conversation to continue. */
   resume?: string;
   /**
-   * Playwright MCP, for a chat a scheduled task with "Use the browser" on
-   * started (#1025): the adapter adds it beside Ajour's server and allows
+   * The browser a task chat's agent drives (#1015), or a chat that a
+   * scheduled task with "Use the browser" on started (#1025): the adapter
+   * adds it as an MCP server named `playwright` beside Ajour's and allows
    * its tools. Absent: the conversation has no browser.
    */
   playwright?: BrowserServerSpec;

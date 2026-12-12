@@ -65,7 +65,7 @@ Deck's questions and chat about a pull request run as a conversation with the co
 | Codex       | `~/.codex/sessions/`, by date                                   |
 | OpenCode    | `~/.local/share/opencode/opencode.db`, its session database     |
 
-On Windows, `~` is your user folder, such as `C:\Users\you`. If you set `XDG_DATA_HOME`, OpenCode uses `$XDG_DATA_HOME/opencode/` instead. To remove these conversations, quit Ajour and delete their files there, or use the CLI's own commands. Deleting them doesn't remove what the agent already sent to its provider. Timesheet agent tasks on Claude Code and Codex save no conversation: Ajour runs Claude Code with `--no-session-persistence` and Codex with `--ephemeral`. OpenCode has no such option, so it keeps each timesheet task's run in its session database too.
+On Windows, `~` is your user folder, such as `C:\Users\you`. If you set `XDG_DATA_HOME`, OpenCode uses `$XDG_DATA_HOME/opencode/` instead. To remove these conversations, quit Ajour and delete their files there, or use the CLI's own commands. Deleting them doesn't remove what the agent already sent to its provider. A timesheet agent task, such as Enter in Workday, runs as a chat in the agent panel, so the agent's CLI keeps its conversation there too, the same way.
 
 ### Your local clones
 

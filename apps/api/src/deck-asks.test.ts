@@ -164,7 +164,7 @@ async function startAskApi(conversation: FakeConversation) {
     deckGuideRuntime: guideRuntime,
     agentCliPath: bin,
     agentCliAdapters: [
-      fakeCliAdapter([{ exit: 0 }], report, () => mcpUrl, conversation),
+      fakeCliAdapter(report, () => mcpUrl, conversation),
       fakeCodexAdapter(
         report,
         () => mcpUrl,
