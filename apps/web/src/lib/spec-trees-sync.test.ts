@@ -92,7 +92,14 @@ const tree = [
 ];
 
 function answer(request: BacklogSyncRequest): BacklogSyncResult {
-  const items = request.specTrees ? [spec, ...tree] : [spec];
+  // A sync of one item, as the GitHub plugin answers it: just that item,
+  // with its new values, and no context, since it archives nothing.
+  const named = [spec, ...tree].find((i) => i.sourceId === request.sourceId);
+  const items = named
+    ? [{ ...named, title: `${named.title}, renamed` }]
+    : request.specTrees
+      ? [spec, ...tree]
+      : [spec];
   return {
     connection: {
       id: "c1",
@@ -114,7 +121,7 @@ function answer(request: BacklogSyncRequest): BacklogSyncResult {
     skippedCount: 0,
     workItemUpdates: [],
     doneItems: [],
-    sourceItems: [spec, ...tree].map(
+    sourceItems: (named ? items : [spec, ...tree]).map(
       ({
         source,
         connectionId,
@@ -132,7 +139,8 @@ function answer(request: BacklogSyncRequest): BacklogSyncResult {
       }),
     ),
     // Without trees, the spec's children are only around the user's item.
-    contextSourceIds: request.specTrees ? [] : tree.map((i) => i.sourceId),
+    contextSourceIds:
+      named || request.specTrees ? [] : tree.map((i) => i.sourceId),
     heldEstimates: [],
     commentFacts: [],
   };
@@ -255,5 +263,31 @@ describe("spec trees in a sync (#1076)", () => {
     expect(requests[1]!.specTrees).toEqual({ rules: [{ treeTop: true }] });
     expect(item("t1")).toMatchObject({ status: "active" });
     expect(item("t2")).toMatchObject({ status: "active" });
+  });
+
+  it("uploads one tree item that isn't the user's, and takes its answer alone without touching the rest of the tree", async () => {
+    const { localStore, syncBacklogConnection, cachePluginsOverview, item } =
+      await load();
+    const { requests } = fakeLocalApi();
+    cachePluginsOverview(gitHubOverview());
+    localStore.setProcessSettings("c1", { profileIds: [skills.id] });
+    await syncBacklogConnection("github", "c1", { trigger: "auto" });
+
+    await syncBacklogConnection("github", "c1", {
+      trigger: "source_write",
+      sourceId: "t1",
+    });
+
+    expect(requests[1]).toMatchObject({
+      trigger: "source_write",
+      sourceId: "t1",
+    });
+    expect(requests[1]!.workItems.map((w) => w.sourceId)).toEqual(["t1"]);
+    expect(item("t1")).toMatchObject({
+      status: "active",
+      title: "Issue t1, renamed",
+    });
+    expect(item("t2")).toMatchObject({ status: "active", title: "Issue t2" });
+    expect(item("spec")).toMatchObject({ status: "active" });
   });
 });

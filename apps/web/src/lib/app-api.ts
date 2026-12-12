@@ -2468,10 +2468,13 @@ async function runBacklogSync(
         }) satisfies BacklogSyncRequestWorkItem,
     );
   // A check asks for no tree: it lists only changed items and archives
-  // nothing. Every other sync asks, an upload included, since an answer
-  // without the trees would report their items as context, which leaves
-  // the backlog (ADR 0037). Only a connection with process settings waits
-  // for them.
+  // nothing. Every other sync asks. An upload of all changes is a full sync,
+  // whose answer without the trees would report their items as context,
+  // which leaves the backlog (ADR 0037). A one-item sync archives nothing,
+  // but a plugin may answer it with a full sync: without the trees, someone
+  // else's tree item would be missing from it, and the sync would fail. The
+  // GitHub plugin reads just the named item and walks no tree. Only a
+  // connection with process settings waits for them.
   const processSettings = input?.changedSince
     ? undefined
     : localStore.snapshot().processProfiles?.[connectionId];
