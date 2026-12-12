@@ -100,6 +100,46 @@ export async function sendPendingSourceWrites(workItemIds?: readonly string[]) {
 }
 
 /**
+ * What came of sending an item's write: it reached the source, was held for
+ * Sync review because editing work items is off, or failed and the item went
+ * back, as `recovered` says. A write whose Undo window is still open is
+ * `deferred`; one already on its way is `sending`.
+ */
+export type SourceWriteResult =
+  | { kind: "sent" }
+  | { kind: "held" }
+  | { kind: "failed"; message: string; recovered: string }
+  | { kind: "deferred" }
+  | { kind: "sending" }
+  | { kind: "none" };
+
+/**
+ * Sends the pending writes of `workItemIds` now and says what came of each,
+ * for an agent's tracker write that goes at once (ADR 0034). The caller has
+ * made them ready with `localStore.writeSourceAtOnce`.
+ */
+export async function sendSourceWritesNow(
+  workItemIds: readonly string[],
+): Promise<Map<string, SourceWriteResult>> {
+  const snapshot = localStore.snapshot();
+  const results = new Map<string, SourceWriteResult>();
+  await Promise.all(
+    workItemIds.map(async (id) => {
+      const workItem = snapshot.workItems.find((item) => item._id === id);
+      const result: SourceWriteResult = !workItem?.pendingSourceWrite
+        ? { kind: "none" }
+        : isSourceWriteHeld(workItem)
+          ? { kind: "held" }
+          : sending.has(id)
+            ? { kind: "sending" }
+            : await sendSourceWrite(workItem, snapshot.workItems);
+      results.set(id, result);
+    }),
+  );
+  return results;
+}
+
+/**
  * Sends one item's pending write, as one `backlog.write_source` job. It
  * starts its own trace and joins the settle that caused it by the settle ID.
  * A write whose Undo window is still open is `deferred`, and goes later as
@@ -108,13 +148,13 @@ export async function sendPendingSourceWrites(workItemIds?: readonly string[]) {
 function sendSourceWrite(
   workItem: LocalWorkItem,
   sentItems: readonly LocalWorkItem[],
-) {
+): Promise<SourceWriteResult> {
   const write = workItem.pendingSourceWrite;
-  if (!write) return;
+  if (!write) return Promise.resolve({ kind: "none" });
   return wideEvents.run(
     "backlog.write_source",
     { kind: "job", trigger: "system", detached: true },
-    async (job) => {
+    async (job): Promise<SourceWriteResult> => {
       job.set({
         backlog_item: { id: workItem._id, settle_id: workItem.settleId },
         plugin: { id: workItem.source },
@@ -132,7 +172,7 @@ function sendSourceWrite(
           delay,
         );
         job.set({ source_write: { result: "deferred" } }).end("noop");
-        return;
+        return { kind: "deferred" };
       }
       if (write.readyAt !== undefined) {
         job.set({ source_write: { delay_ms: -delay } });
@@ -170,11 +210,15 @@ function sendSourceWrite(
           localStore.completeSourceWrite(workItem._id, sentItems);
           void sendSettleComments(workItem._id);
         });
+        return { kind: "sent" };
       } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "Unknown error";
         if (!stillCurrent()) {
           job.set({ source_write: { result: "superseded" } });
           job.cancel("superseded");
-          return;
+          // A newer change replaced it; the newer write goes after this one.
+          return { kind: "sending" };
         }
         // Editing work items is off on the connection: the write is held,
         // with the item as the user left it, until they approve it.
@@ -182,7 +226,7 @@ function sendSourceWrite(
           job.set({ source_write: { result: "held" } }).refuse("access_off");
           job.enter(() => localStore.holdSourceWrite(workItem._id));
           announceHeldEdit(workItem);
-          return;
+          return { kind: "held" };
         }
         job.set({ source_write: { result: "failed" } }).fail(error);
         // The comments of the settle whose write failed, taken before recovery:
@@ -205,8 +249,9 @@ function sendSourceWrite(
             : "The item returned to its previous state.";
         showErrorToast({
           title: `Couldn't update "${workItem.title}" in its source`,
-          description: `${error instanceof Error ? error.message : "Unknown error"} ${recovered}${kept ? " Your comment is kept as a draft on it." : ""}`,
+          description: `${message} ${recovered}${kept ? " Your comment is kept as a draft on it." : ""}`,
         });
+        return { kind: "failed", message, recovered };
       } finally {
         sending.delete(workItem._id);
         if (!stillCurrent()) void sendPendingSourceWrites([workItem._id]);

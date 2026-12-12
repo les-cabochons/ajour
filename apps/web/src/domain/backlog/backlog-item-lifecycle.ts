@@ -1116,6 +1116,39 @@ export function hasSameSourceWriteRequest(
 }
 
 /**
+ * Makes the pending source writes of `workItemIds` go now instead of after
+ * the Undo window: an agent's tracker write goes at once (ADR 0034). A held
+ * write stays held for Sync review.
+ */
+export function readySourceWritesNow(
+  state: LocalAppState,
+  workItemIds: readonly string[],
+  now: number,
+): LocalAppState {
+  const ids = new Set(workItemIds);
+  const waits = (workItem: LocalWorkItem) =>
+    ids.has(workItem._id) &&
+    workItem.pendingSourceWrite !== undefined &&
+    workItem.pendingSourceWrite.heldAt === undefined &&
+    (workItem.pendingSourceWrite.readyAt ?? 0) > now;
+  if (!state.workItems.some(waits)) return state;
+  return {
+    ...state,
+    workItems: state.workItems.map((workItem) =>
+      waits(workItem)
+        ? {
+            ...workItem,
+            pendingSourceWrite: {
+              ...workItem.pendingSourceWrite!,
+              readyAt: now,
+            },
+          }
+        : workItem,
+    ),
+  };
+}
+
+/**
  * The queue sends the item's write. Until the source answers, its level may
  * land even when a newer change replaces the write, so the write records it
  * (`priorityInFlight`). A write with no priority changes nothing.
