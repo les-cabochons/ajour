@@ -1,3 +1,4 @@
+import { readBacklogItemActionOptions } from "@/features/backlog/backlog-item-action-options";
 import type { ObjectAction } from "@/domain/actions/object-actions";
 import {
   RiCornerDownRightLine,
@@ -40,10 +41,8 @@ import {
   getBacklogItemActions,
   type BacklogItemActionId,
 } from "@/domain/actions/object-actions";
-import {
-  getSubitemProgress,
-  type BacklogViewSettings,
-} from "@/domain/backlog/backlog-view";
+import type { BacklogViewSettings } from "@/domain/backlog/backlog-view";
+import { getWorkItemSubitemProgress } from "@/domain/backlog/subitem-progress";
 import {
   getPriorityRefusal,
   isBacklogItemSnoozed,
@@ -52,7 +51,6 @@ import { findWorkItemTimer } from "@/domain/time/running-entry";
 import {
   getDirectChildWorkItems,
   getParentWorkItem,
-  isSubitem,
 } from "@/domain/backlog/work-item-hierarchy";
 import {
   getPriorityLevelName,
@@ -362,17 +360,16 @@ export function getBacklogSurfaceActions(
   state: LocalAppState,
   now: number,
 ) {
-  return getBacklogItemActions(item, {
-    isRunning: Boolean(findWorkItemTimer(state.timers, item._id)),
-    isSubitem: isSubitem(item),
-    isSnoozed: isBacklogItemSnoozed(item, now),
-    subitemCount: getDirectChildWorkItems(item, state.workItems).length,
-    otherSourceStateCount: getOtherSourceStates(item).length,
-    settleOpensDialog: settleOpensDialog(item),
-    handoffTools: getHandOffActionTools(),
-    chooseHandoffTools: Boolean(getHandoffToolsChoiceNow()),
-    handoffStarting: isHandoffStarting(item._id),
-  });
+  return getBacklogItemActions(
+    item,
+    readBacklogItemActionOptions(item, state, now, {
+      otherSourceStateCount: getOtherSourceStates(item).length,
+      settleOpensDialog: settleOpensDialog(item),
+      handoffTools: getHandOffActionTools(),
+      chooseHandoffTools: Boolean(getHandoffToolsChoiceNow()),
+      handoffStarting: isHandoffStarting(item._id),
+    }),
+  );
 }
 export function BacklogItemSurface({
   item,
@@ -430,7 +427,7 @@ export function BacklogItemSurface({
   const live = alwaysLive || reveal.active;
   const project = state.projects.find((p) => p._id === item.projectId);
   const parent = getParentWorkItem(item, state.workItems);
-  const progress = getSubitemProgress(
+  const progress = getWorkItemSubitemProgress(
     getDirectChildWorkItems(item, state.workItems),
   );
   const actions = getBacklogSurfaceActions(item, state, now);

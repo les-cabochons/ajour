@@ -34,7 +34,7 @@ import {
   openModifiedSourceClick,
   safeSourceUrl,
 } from "@/lib/source-navigation";
-import { cn } from "@/lib/utils";
+import { SubitemRow, toSubitemRowEntry } from "@/features/backlog/subitem-row";
 
 type IconData = ReturnType<typeof useWorkItemIconData>;
 
@@ -164,7 +164,7 @@ function BacklogItemSummaryCard({
   const logo = plugin?.iconSvg ?? iconData.pluginIconsBySource[workItem.source];
   const sourceUrl = safeSourceUrl(workItem.sourceUrl);
   const from = getBacklogItemOriginFor(router.state.location);
-  const { origin, parent } = summary;
+  const { origin, parent, subitemProgress } = summary;
 
   function follow(event: MouseEvent, sourceUrl: string | undefined) {
     openModifiedSourceClick(event, sourceUrl);
@@ -213,21 +213,26 @@ function BacklogItemSummaryCard({
         ) : null}
       </div>
 
-      {summary.subitemCount > 0 ? (
+      {subitemProgress ? (
         <CardSection
           label="Subitems"
-          count={`${summary.closedSubitemCount}/${summary.subitemCount}`}
+          count={`${subitemProgress.closed}/${subitemProgress.total}`}
         >
-          {summary.subitems.map(
-            ({ workItem: subitem, workflowState, closed }) => (
-              <Link
-                key={subitem._id}
-                to="/backlog/$itemId"
-                params={{ itemId: subitem._id }}
-                search={{ from }}
-                className={cardRow}
-                onClick={(event) => follow(event, subitem.sourceUrl)}
-              >
+          {summary.subitems.map(({ workItem: subitem, workflowState }) => (
+            <SubitemRow
+              key={subitem._id}
+              subitem={toSubitemRowEntry(subitem)}
+              compact
+              className={cardRow}
+              render={
+                <Link
+                  to="/backlog/$itemId"
+                  params={{ itemId: subitem._id }}
+                  search={{ from }}
+                />
+              }
+              onClick={(event) => follow(event, subitem.sourceUrl)}
+              leading={
                 <span
                   className="backlog-state-dot size-2.5"
                   style={
@@ -239,18 +244,10 @@ function BacklogItemSummaryCard({
                       : undefined
                   }
                 />
-                <span
-                  className={cn(
-                    "min-w-0 flex-1 truncate",
-                    closed && "text-muted-foreground",
-                  )}
-                >
-                  {subitem.title}
-                </span>
-              </Link>
-            ),
-          )}
-          <MoreLine count={summary.subitemCount - summary.subitems.length} />
+              }
+            />
+          ))}
+          <MoreLine count={subitemProgress.total - summary.subitems.length} />
         </CardSection>
       ) : null}
 

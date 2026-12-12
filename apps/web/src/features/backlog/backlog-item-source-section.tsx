@@ -28,6 +28,7 @@ import {
 } from "@/lib/backlog-item-cards";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { safeSourceUrl } from "@/lib/source-navigation";
+import { OpenInSourceLink } from "@/features/backlog/open-in-source-link";
 import { useNow } from "@/lib/use-now";
 
 /**
@@ -94,16 +95,15 @@ export function SourceSection({
       title={item.sourceProjectName ?? pluginName}
       action={
         number && sourceUrl ? (
-          <a
-            href={sourceUrl}
-            target="_blank"
-            rel="noreferrer"
+          <OpenInSourceLink
+            url={sourceUrl}
+            toolName={pluginName}
             aria-label={`Open ${number} in ${pluginName}`}
             className="inline-flex shrink-0 items-center gap-1 text-source-link hover:underline"
           >
             {icon}
             <Value className="text-source-link">{number}</Value>
-          </a>
+          </OpenInSourceLink>
         ) : number ? (
           <span className="inline-flex shrink-0 items-center gap-1">
             {icon}

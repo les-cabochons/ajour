@@ -58,10 +58,8 @@ import {
   removeHandoffFromItem,
 } from "@/features/backlog/handoff-workflow";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import {
-  getSubitemHoursLeft,
-  getSubitemProgress,
-} from "@/domain/backlog/backlog-view";
+import { getSubitemProgress } from "@/domain/backlog/subitem-progress";
+import { SubitemRow, toSubitemRowEntry } from "@/features/backlog/subitem-row";
 import type {
   LocalTimesheetEntry,
   LocalWorkItem,
@@ -234,9 +232,9 @@ export function SubitemsCard({
   /** `escaped` when Escape closed the name field, rather than a blur or a fold. */
   onAddingClose: (escaped: boolean) => void;
 }) {
-  const progress = getSubitemProgress(subitems);
+  const entries = subitems.map(toSubitemRowEntry);
+  const progress = getSubitemProgress(entries);
   const fills = getWorkflowStateFills(workflowStates);
-  const hoursLeft = getSubitemHoursLeft(subitems);
   const empty = <p className="text-xs text-muted-foreground">No subitems.</p>;
 
   return (
@@ -275,17 +273,18 @@ export function SubitemsCard({
                   }}
                 />
               ) : (
-                subitems.map((subitem) => (
+                subitems.map((subitem, index) => (
                   <i
                     key={subitem._id}
-                    data-done={subitem.status === "archived" || undefined}
+                    data-done={entries[index]!.closed || undefined}
                   />
                 ))
               )}
             </div>
-            {hoursLeft !== undefined ? (
+            {progress.hoursLeft !== undefined ? (
               <span>
-                <Value tone="muted">{formatHours(hoursLeft)}</Value> left
+                <Value tone="muted">{formatHours(progress.hoursLeft)}</Value>{" "}
+                left
               </span>
             ) : null}
           </>
@@ -298,44 +297,39 @@ export function SubitemsCard({
         empty
       ) : (
         <div className="backlog-item-rows">
-          {subitems.map((subitem) => (
-            <Link
+          {subitems.map((subitem, index) => (
+            // State, title and estimate: what picking the next subitem
+            // needs; priority stays on the item itself (council round 30).
+            <SubitemRow
               key={subitem._id}
-              to="/backlog/$itemId"
-              params={{ itemId: subitem._id }}
-              search={{ from }}
-              className="backlog-item-row is-subitem"
-            >
-              {/* Each row leads with its state mark, as list and sidebar
-                  rows do; the project's own icon shows only when it differs
-                  from the parent's (council round 28). */}
-              <SubitemStateMark
-                subitem={subitem}
-                states={workflowStates}
-                fills={fills}
-              />
-              {subitem.projectId !== parent.projectId ? (
-                <WorkItemIcon icon={resolveWorkItemIcon(subitem, iconData)} />
-              ) : null}
-              <span
-                className={cn(
-                  "backlog-item-row-title",
-                  subitem.status === "archived" && "text-muted-foreground",
-                )}
-              >
-                {subitem.title}
-              </span>
-              {/* State, title and estimate: what picking the next subitem
-                  needs; priority stays on the item itself (council round
-                  30). */}
-              <Value tone="muted" className="w-10 text-right">
-                {/* A done subitem has nothing left: "–", as an empty cell
-                    reads (council round 26). */}
-                {subitem.status === "archived"
-                  ? "–"
-                  : formatHours(subitem.remainingEstimateHours)}
-              </Value>
-            </Link>
+              subitem={entries[index]!}
+              showHours
+              className="is-subitem"
+              render={
+                <Link
+                  to="/backlog/$itemId"
+                  params={{ itemId: subitem._id }}
+                  search={{ from }}
+                />
+              }
+              leading={
+                // Each row leads with its state mark, as list and sidebar
+                // rows do; the project's own icon shows only when it differs
+                // from the parent's (council round 28).
+                <>
+                  <SubitemStateMark
+                    subitem={subitem}
+                    states={workflowStates}
+                    fills={fills}
+                  />
+                  {subitem.projectId !== parent.projectId ? (
+                    <WorkItemIcon
+                      icon={resolveWorkItemIcon(subitem, iconData)}
+                    />
+                  ) : null}
+                </>
+              }
+            />
           ))}
         </div>
       )}

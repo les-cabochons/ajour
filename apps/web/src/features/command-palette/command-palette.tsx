@@ -1,3 +1,4 @@
+import { getCachedPluginsOverview } from "@/lib/app-api";
 import { Fragment, useCallback, useRef, useState } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
@@ -466,6 +467,7 @@ export function CommandPalette({
         handoffTools: getHandOffActionTools(),
         chooseHandoffTools: Boolean(getHandoffToolsChoiceNow()),
         isHandoffStarting,
+        plugins: getCachedPluginsOverview()?.plugins,
       })
     : [];
 

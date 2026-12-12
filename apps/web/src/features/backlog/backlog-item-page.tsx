@@ -1,3 +1,4 @@
+import { readBacklogItemActionOptions } from "@/features/backlog/backlog-item-action-options";
 import { getCompletedEstimateShare } from "@/domain/backlog/work-item-estimates";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
@@ -64,7 +65,6 @@ import { localStore } from "@/lib/local-store";
 import { ProjectIcon } from "@/lib/project-icons";
 import { getSidebarBacklogItemIds } from "@/lib/sidebar-order";
 import { useNow } from "@/lib/use-now";
-import { findWorkItemTimer } from "@/domain/time/running-entry";
 import {
   BacklogItemComments,
   useCommentSource,
@@ -172,12 +172,12 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
       (candidate) => candidate._id === itemId,
     );
     if (!current) return;
-    const requested = getBacklogItemActions(current, {
-      isRunning: Boolean(findWorkItemTimer(currentState.timers, current._id)),
-      isSubitem: isSubitem(current),
-      subitemCount: 0,
-      otherSourceStateCount: getOtherSourceStates(current).length,
-    }).find((candidate) => candidate.id === action);
+    const requested = getBacklogItemActions(
+      current,
+      readBacklogItemActionOptions(current, currentState, Date.now(), {
+        otherSourceStateCount: getOtherSourceStates(current).length,
+      }),
+    ).find((candidate) => candidate.id === action);
     if (requested && !requested.disabledReason) {
       runHosted(action);
     }
@@ -216,14 +216,13 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
   const isSnoozed = isBacklogItemSnoozed(item, now);
   // An archived item is read-only until Restore, like its Edit action.
   const readOnly = item.status === "archived";
-  const actions = getBacklogItemActions(item, {
-    isRunning: Boolean(findWorkItemTimer(state.timers, item._id)),
-    isSubitem: itemIsSubitem,
-    isSnoozed,
-    subitemCount: itemIsSubitem ? 0 : subitems.length,
-    settleOpensDialog: settleOpensDialog(item),
-    otherSourceStateCount: getOtherSourceStates(item).length,
-  });
+  const actions = getBacklogItemActions(
+    item,
+    readBacklogItemActionOptions(item, state, now, {
+      settleOpensDialog: settleOpensDialog(item),
+      otherSourceStateCount: getOtherSourceStates(item).length,
+    }),
+  );
   const startAction = actions.find((action) => action.id === "start-entry");
   /** The split Start entry button's menu: what each way of logging time does. */
   const timeActions = actions
