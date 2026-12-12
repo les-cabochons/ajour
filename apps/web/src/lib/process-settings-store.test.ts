@@ -1,5 +1,6 @@
 import { webcrypto } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { AjourEvent } from "@ajour/wide-events/catalog.ts";
 
 /*
  * The process profiles each connection turns on (#1074), in the local
@@ -112,5 +113,42 @@ describe("process settings in the local data", { timeout: 20_000 }, () => {
     expect(reloaded.snapshot().processProfiles).toEqual({
       "github-1": edited,
     });
+  });
+
+  it("counts the connection's profiles, overrides and copies on its event", async () => {
+    const { createRecordingSink } = await import("@ajour/wide-events/sinks.ts");
+    const sink = createRecordingSink<AjourEvent>();
+    const { replaceEventSink } = await import("@/lib/wide-events");
+    replaceEventSink(sink);
+    const { localStore } = await import("./local-store");
+    const { copyProfile } = await import("@/domain/backlog/process-profiles");
+    const wayfinder = {
+      id: "wayfinder",
+      name: "Wayfinder",
+      spec: { labels: ["wayfinder:map"] },
+      with: [],
+    };
+    const { settings } = copyProfile(
+      { profileIds: ["wayfinder", "other"], projects: { "acme/site": [] } },
+      [wayfinder],
+      "wayfinder",
+    );
+    sink.events.length = 0;
+
+    localStore.setProcessSettings("github-1", settings);
+
+    expect(sink.events).toMatchObject([
+      {
+        name: "backlog.process_profiles_update",
+        kind: "command",
+        outcome: "ok",
+        connection: { id: "github-1" },
+        backlog: {
+          process_profile_count: 2,
+          process_override_count: 1,
+          process_copy_count: 1,
+        },
+      },
+    ]);
   });
 });

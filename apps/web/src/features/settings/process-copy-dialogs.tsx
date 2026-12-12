@@ -8,7 +8,7 @@ import {
   DialogFooter,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Field, FieldLabel } from "@/components/ui/field";
+import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -16,6 +16,7 @@ import {
   foldUnchanged,
   profileRulesText,
   type ProcessCopyEdit,
+  type ProcessCopyProblem,
 } from "@/domain/backlog/process-profiles";
 
 /**
@@ -31,7 +32,7 @@ export function ProcessCopyEditor({
   /** The copy to edit; undefined closes the editor. */
   profile: ProcessProfile | undefined;
   /** The problems that keep the edit from saving, or none once saved. */
-  onSave: (edit: ProcessCopyEdit) => string[];
+  onSave: (edit: ProcessCopyEdit) => ProcessCopyProblem[];
   onClose: () => void;
 }) {
   return (
@@ -62,7 +63,7 @@ function CopyEditorBody({
   onClose,
 }: {
   profile: ProcessProfile;
-  onSave: (edit: ProcessCopyEdit) => string[];
+  onSave: (edit: ProcessCopyEdit) => ProcessCopyProblem[];
   onClose: () => void;
 }) {
   const idBase = useId();
@@ -71,9 +72,32 @@ function CopyEditorBody({
     description: profile.description ?? "",
     rules: profileRulesText(profile),
   }));
-  const [problems, setProblems] = useState<string[]>([]);
+  const [problems, setProblems] = useState<ProcessCopyProblem[]>([]);
   const set = (part: Partial<ProcessCopyEdit>) =>
     setEdit((current) => ({ ...current, ...part }));
+  // Each problem shows under the field it's about.
+  const field = (key: keyof ProcessCopyEdit) => {
+    const errors = problems.filter((problem) => problem.field === key);
+    const id = `${idBase}-${key}`;
+    return {
+      control: {
+        id,
+        value: edit[key],
+        "aria-invalid": errors.length > 0 || undefined,
+        "aria-describedby": errors.length > 0 ? `${id}-error` : undefined,
+      },
+      error: (
+        <FieldError
+          id={`${id}-error`}
+          className="break-words"
+          errors={errors}
+        />
+      ),
+    };
+  };
+  const name = field("name");
+  const description = field("description");
+  const rules = field("rules");
 
   return (
     <>
@@ -85,46 +109,33 @@ function CopyEditorBody({
       </DialogDescription>
       <div className="flex flex-col gap-3">
         <Field>
-          <FieldLabel htmlFor={`${idBase}-name`}>Name</FieldLabel>
+          <FieldLabel htmlFor={name.control.id}>Name</FieldLabel>
           <Input
-            id={`${idBase}-name`}
-            value={edit.name}
+            {...name.control}
             maxLength={60}
             onChange={(event) => set({ name: event.target.value })}
           />
+          {name.error}
         </Field>
         <Field>
-          <FieldLabel htmlFor={`${idBase}-description`}>Description</FieldLabel>
+          <FieldLabel htmlFor={description.control.id}>Description</FieldLabel>
           <Input
-            id={`${idBase}-description`}
-            value={edit.description}
+            {...description.control}
             maxLength={240}
             onChange={(event) => set({ description: event.target.value })}
           />
+          {description.error}
         </Field>
         <Field>
-          <FieldLabel htmlFor={`${idBase}-rules`}>Rules</FieldLabel>
+          <FieldLabel htmlFor={rules.control.id}>Rules</FieldLabel>
           <Textarea
-            id={`${idBase}-rules`}
-            value={edit.rules}
+            {...rules.control}
             spellCheck={false}
-            aria-invalid={problems.length > 0 || undefined}
             className="max-h-[50vh] min-h-48 overflow-auto font-mono text-xs"
             onChange={(event) => set({ rules: event.target.value })}
           />
+          {rules.error}
         </Field>
-        {problems.length > 0 ? (
-          <div
-            role="alert"
-            className="flex flex-col gap-1 text-sm text-destructive"
-          >
-            {problems.map((problem) => (
-              <p key={problem} className="break-words">
-                {problem}
-              </p>
-            ))}
-          </div>
-        ) : null}
       </div>
       <DialogFooter>
         <Button variant="outline" onClick={onClose}>

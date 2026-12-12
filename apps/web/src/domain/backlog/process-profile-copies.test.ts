@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ProcessProfile } from "@ajour/shared";
 import {
   copyProfile,
+  copiesThePluginChanged,
   copyStatus,
   deleteCopy,
   editCopy,
@@ -125,18 +126,35 @@ describe("editing a copy", () => {
     ).toEqual({
       kind: "invalid",
       problems: expect.arrayContaining([
-        expect.stringContaining("spec.labels"),
-        expect.stringContaining("colour"),
+        {
+          field: "rules",
+          message: expect.stringContaining("spec.labels"),
+        },
+        { field: "rules", message: expect.stringContaining("colour") },
       ]),
     });
     expect(
-      editCopy(settings, copyId, { name: "", description: "", rules: "{" }),
+      editCopy(settings, copyId, {
+        name: "",
+        description: "x".repeat(241),
+        rules: "{",
+      }),
     ).toEqual({
       kind: "invalid",
       problems: [
-        expect.stringContaining("Name"),
-        expect.stringContaining("JSON"),
+        { field: "name", message: "Give the profile a name." },
+        { field: "rules", message: expect.stringContaining("JSON") },
       ],
+    });
+    expect(
+      editCopy(settings, copyId, {
+        name: "Wayfinder",
+        description: "x".repeat(241),
+        rules: profileRulesText(settings.copies![0]!.profile),
+      }),
+    ).toEqual({
+      kind: "invalid",
+      problems: [{ field: "description", message: expect.any(String) }],
     });
   });
 });
@@ -258,7 +276,7 @@ describe("deleting a copy", () => {
       shipped,
       "wayfinder",
     );
-    expect(deleteCopy(settings, copyId)).toEqual({
+    expect(deleteCopy(settings, copyId, shipped)).toEqual({
       profileIds: ["wayfinder", "matt-pocock-skills"],
       projects: { "acme/site": ["matt-pocock-skills", "wayfinder"] },
     });
@@ -271,7 +289,20 @@ describe("deleting a copy", () => {
       "wayfinder",
     );
     const both = { ...settings, profileIds: [copyId, "wayfinder"] };
-    expect(deleteCopy(both, copyId)).toEqual({ profileIds: ["wayfinder"] });
+    expect(deleteCopy(both, copyId, shipped)).toEqual({
+      profileIds: ["wayfinder"],
+    });
+  });
+
+  it("doesn't put back a profile the plugin no longer ships", () => {
+    const { settings, copyId } = copyProfile(
+      { profileIds: ["matt-pocock-skills", "wayfinder"] },
+      shipped,
+      "wayfinder",
+    );
+    expect(deleteCopy(settings, copyId, [skills])).toEqual({
+      profileIds: ["matt-pocock-skills"],
+    });
   });
 });
 
@@ -402,5 +433,33 @@ describe("folding a comparison", () => {
       { kind: "folded", count: 2 },
     ]);
     expect(foldUnchanged(same(4))).toEqual([{ kind: "folded", count: 4 }]);
+  });
+});
+
+describe("a copy's id", () => {
+  it("is never one a list still names, even after its copy was dropped", () => {
+    const { settings } = copyProfile(
+      { profileIds: ["copy:wayfinder"], projects: { a: ["copy:wayfinder-2"] } },
+      shipped,
+      "wayfinder",
+    );
+    expect(settings.copies?.map((copy) => copy.profile.id)).toEqual([
+      "copy:wayfinder-3",
+    ]);
+  });
+});
+
+describe("the copies the plugin changed, for the connection's row", () => {
+  it("names each copy whose plugin version changed", () => {
+    let settings = copyProfile(undefined, shipped, "wayfinder").settings;
+    settings = copyProfile(settings, shipped, "matt-pocock-skills").settings;
+    const wayfinderV2 = { ...wayfinder, reasonMarker: "Needs you:" };
+    expect(copiesThePluginChanged(settings, shipped)).toEqual([]);
+    expect(
+      copiesThePluginChanged(settings, [skills, wayfinderV2]).map(
+        (entry) => entry.name,
+      ),
+    ).toEqual(["Wayfinder"]);
+    expect(copiesThePluginChanged(undefined, shipped)).toEqual([]);
   });
 });

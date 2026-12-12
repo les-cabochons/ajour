@@ -14,7 +14,7 @@ import {
   type ProcessSettings,
 } from "@/domain/backlog/process-profiles";
 import { installDomShims } from "@/test-support/dom";
-import { ProcessSection } from "./process-section";
+import { ProcessCopiesChangedLine, ProcessSection } from "./process-section";
 
 installDomShims();
 afterEach(cleanup);
@@ -225,6 +225,22 @@ it("says what's wrong with an edit, and saves nothing", async () => {
   expect(within(dialog).getByRole("alert").textContent).toContain(
     "spec.labels",
   );
+  expect(
+    within(dialog)
+      .getByRole("textbox", { name: "Rules" })
+      .getAttribute("aria-invalid"),
+  ).toBe("true");
+
+  fireEvent.change(within(dialog).getByRole("textbox", { name: "Name" }), {
+    target: { value: " " },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+  const name = within(dialog).getByRole("textbox", { name: "Name" });
+  expect(name.getAttribute("aria-invalid")).toBe("true");
+  expect(
+    document.getElementById(name.getAttribute("aria-describedby")!)
+      ?.textContent,
+  ).toBe("Give the profile a name.");
   expect(latest).toEqual(settings);
 });
 
@@ -249,7 +265,7 @@ it("says when the plugin changed a profile the user copied, with Compare and Res
 
   expect(screen.getByText("The plugin's version changed.")).toBeTruthy();
   fireEvent.click(
-    screen.getByRole("button", { name: "Compare Our Wayfinder" }),
+    screen.getByRole("button", { name: "Compare Our Wayfinder, customized" }),
   );
   const dialog = await screen.findByRole("dialog", {
     name: "Wayfinder changed in the plugin",
@@ -265,7 +281,9 @@ it("says when the plugin changed a profile the user copied, with Compare and Res
 
   cleanup();
   render(<Harness initial={edited} shipped={[profiles[0]!, wayfinderV2]} />);
-  fireEvent.click(screen.getByRole("button", { name: "Reset Our Wayfinder" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Reset Our Wayfinder, customized" }),
+  );
   expect(latest!.profileIds).toEqual([copyId]);
   expect(latest!.copies?.[0]?.profile).toEqual({ ...wayfinderV2, id: copyId });
   expect(screen.queryByText("The plugin's version changed.")).toBeNull();
@@ -285,4 +303,24 @@ it("deletes a copy, and the plugin's profile comes back where it was on", async 
   );
   expect(latest).toEqual({ profileIds: ["wayfinder"] });
   expect(screen.queryByText("Customized")).toBeNull();
+});
+
+it("tells the connection's row when the plugin changed a profile the user copied", () => {
+  const { settings } = copyProfile(
+    { profileIds: ["wayfinder"] },
+    profiles,
+    "wayfinder",
+  );
+  const changed = [
+    profiles[0]!,
+    { ...profiles[1]!, reasonMarker: "Needs you:" },
+  ];
+  const { rerender } = render(
+    <ProcessCopiesChangedLine profiles={profiles} settings={settings} />,
+  );
+  expect(document.body.textContent).toBe("");
+  rerender(<ProcessCopiesChangedLine profiles={changed} settings={settings} />);
+  expect(document.body.textContent).toBe(
+    "The plugin changed Wayfinder, which you copied. Edit the connection to compare.",
+  );
 });

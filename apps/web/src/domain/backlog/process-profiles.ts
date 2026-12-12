@@ -274,10 +274,16 @@ function mapLists(
   };
 }
 
+/**
+ * A copy id no copy and no list holds: a list can still name a copy that
+ * was dropped, and a new copy must not turn on there by taking its id.
+ */
 function freshCopyId(settings: ProcessSettings | undefined, from: string) {
-  const taken = new Set(
-    (settings?.copies ?? []).map((copy) => copy.profile.id),
-  );
+  const taken = new Set([
+    ...(settings?.copies ?? []).map((copy) => copy.profile.id),
+    ...(settings?.profileIds ?? []),
+    ...Object.values(settings?.projects ?? {}).flat(),
+  ]);
   for (let n = 1; ; n += 1) {
     const id = `${COPY_ID_PREFIX}${from}${n === 1 ? "" : `-${n}`}`;
     if (!taken.has(id)) return id;
@@ -356,9 +362,15 @@ export interface ProcessCopyEdit {
   rules: string;
 }
 
+/** What keeps an edit from saving, and the editor's field it's about. */
+export interface ProcessCopyProblem {
+  field: keyof ProcessCopyEdit;
+  message: string;
+}
+
 export type ProcessCopyEditResult =
   | { kind: "saved"; settings: ProcessSettings }
-  | { kind: "invalid"; problems: string[] };
+  | { kind: "invalid"; problems: ProcessCopyProblem[] };
 
 /**
  * Saves the user's edit of a copy. The copy must still be a profile a
@@ -371,21 +383,27 @@ export function editCopy(
   edit: ProcessCopyEdit,
 ): ProcessCopyEditResult {
   const copy = findCopy(settings, copyId);
-  const problems: string[] = [];
+  const problems: ProcessCopyProblem[] = [];
   const name = edit.name.trim();
   const description = edit.description.trim();
-  if (name === "") problems.push("Name: give the profile a name.");
+  if (name === "") {
+    problems.push({ field: "name", message: "Give the profile a name." });
+  }
   let rules: unknown;
   try {
     rules = JSON.parse(edit.rules);
   } catch (error) {
-    problems.push(
-      `Rules: not valid JSON (${error instanceof Error ? error.message : String(error)}).`,
-    );
+    problems.push({
+      field: "rules",
+      message: `Not valid JSON (${error instanceof Error ? error.message : String(error)}).`,
+    });
   }
   if (problems.length > 0) return { kind: "invalid", problems };
   if (!isRecord(rules)) {
-    return { kind: "invalid", problems: ["Rules: write one JSON object."] };
+    return {
+      kind: "invalid",
+      problems: [{ field: "rules", message: "Write one JSON object." }],
+    };
   }
   const parsed = processProfileSchema.safeParse({
     ...rules,
@@ -397,10 +415,16 @@ export function editCopy(
   if (!parsed.success) {
     return {
       kind: "invalid",
-      problems: parsed.error.issues.map(
-        (issue) =>
-          `${issue.path.length > 0 ? issue.path.join(".") : "Rules"}: ${issue.message}`,
-      ),
+      problems: parsed.error.issues.map((issue): ProcessCopyProblem => {
+        const [top] = issue.path;
+        if (top === "name" || top === "description") {
+          return { field: top, message: issue.message };
+        }
+        return {
+          field: "rules",
+          message: `${issue.path.length > 0 ? issue.path.join(".") : "Rules"}: ${issue.message}`,
+        };
+      }),
     };
   }
   return {
@@ -480,6 +504,21 @@ export function copyStatus(
     : { kind: "pluginChanged", was: copy.base, plugin };
 }
 
+/** The copies whose plugin version changed, for the connection's row. */
+export function copiesThePluginChanged(
+  settings: ProcessSettings | undefined,
+  available: readonly ProcessProfile[],
+): ProcessProfile[] {
+  if (!settings) return [];
+  return (settings.copies ?? [])
+    .filter(
+      (copy) =>
+        copyStatus(settings, copy.profile.id, available).kind ===
+        "pluginChanged",
+    )
+    .map((copy) => copy.profile);
+}
+
 function shippedFrom(
   copy: ProcessProfileCopy,
   available: readonly ProcessProfile[],
@@ -519,15 +558,20 @@ export function keepCopy(
 
 /**
  * Deletes a copy. The plugin's profile takes its place wherever the copy
- * was on, unless it is on there already.
+ * was on, unless it is on there already or the plugin no longer ships it.
  */
 export function deleteCopy(
   settings: ProcessSettings,
   copyId: string,
+  available: readonly ProcessProfile[],
 ): ProcessSettings | undefined {
   const copy = findCopy(settings, copyId);
+  // A retired id put back would turn on by itself if the plugin shipped it again.
+  const shipped = available.some((entry) => entry.id === copy.from);
   const swapped = mapLists(settings, (ids) =>
-    uniqueIds(ids.map((id) => (id === copyId ? copy.from : id))),
+    uniqueIds(
+      ids.flatMap((id) => (id !== copyId ? [id] : shipped ? [copy.from] : [])),
+    ),
   );
   return compact({
     ...swapped,

@@ -22,6 +22,7 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import {
+  copiesThePluginChanged,
   copyProfile,
   copyStatus,
   deleteCopy,
@@ -119,7 +120,9 @@ export function ProcessSection({
               ) : null}
               <DropdownMenuItem
                 variant="destructive"
-                onClick={() => value && onChange(deleteCopy(value, profile.id))}
+                onClick={() =>
+                  value && onChange(deleteCopy(value, profile.id, profiles))
+                }
               >
                 Delete copy
               </DropdownMenuItem>
@@ -154,7 +157,7 @@ export function ProcessSection({
           size="xs"
           className="h-auto p-0"
           disabled={disabled}
-          aria-label={`Compare ${profile.name}`}
+          aria-label={`Compare ${rowName(profile)}`}
           onClick={() => setComparing(profile.id)}
         >
           Compare
@@ -164,7 +167,7 @@ export function ProcessSection({
           size="xs"
           className="h-auto p-0"
           disabled={disabled}
-          aria-label={`Reset ${profile.name}`}
+          aria-label={`Reset ${rowName(profile)}`}
           onClick={() => reset(profile.id)}
         >
           Reset
@@ -384,5 +387,29 @@ function ProfileList({
         );
       })}
     </div>
+  );
+}
+
+/**
+ * Under a connection's name in Settings: the plugin changed a profile the
+ * user copied, so they hear of it without opening the form, where the
+ * copy's row offers Compare and Reset.
+ */
+export function ProcessCopiesChangedLine({
+  profiles,
+  settings,
+}: {
+  /** The profiles the connection's plugin ships. */
+  profiles: readonly ProcessProfile[];
+  settings: ProcessSettings | undefined;
+}) {
+  const changed = copiesThePluginChanged(settings, profiles);
+  if (changed.length === 0) return null;
+  return (
+    <p className="text-xs break-words text-[var(--text-tertiary)]">
+      {changed.length === 1
+        ? `The plugin changed ${changed[0]!.name}, which you copied. Edit the connection to compare.`
+        : `The plugin changed ${changed.length} profiles you copied. Edit the connection to compare.`}
+    </p>
   );
 }
