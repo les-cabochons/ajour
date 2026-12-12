@@ -28,7 +28,7 @@ import gitHubProfilesManifest from "./fixtures/ajour-plugins-github-process-prof
 import gitHubCommentsEntry from "./fixtures/ajour-plugins-github-comments-entry.json";
 import gitHubCommentsManifest from "./fixtures/ajour-plugins-github-comments-plugin.json";
 // The GitHub and Azure DevOps entries built from ajour-plugins commit
-// 1d13f17 (GitHub 0.22.0, Azure DevOps 2.20.0, item activity, ajour#1086)
+// e888b28 (GitHub 0.22.0, Azure DevOps 2.20.0, item activity, ajour#1086)
 // by its own `buildSource`, and that commit's plugin.json files.
 import gitHubActivityEntry from "./fixtures/ajour-plugins-github-activity-entry.json";
 import gitHubActivityManifest from "./fixtures/ajour-plugins-github-activity-plugin.json";
