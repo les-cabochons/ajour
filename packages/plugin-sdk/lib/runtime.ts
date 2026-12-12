@@ -232,7 +232,12 @@ export type PluginModule = {
   syncConnection?: (
     connection: PluginConnection,
     workItems: BacklogSyncWorkItem[],
-    options?: { sourceIds?: string[] },
+    /**
+     * `sourceIds`: refresh only these items. `changedSince`: with
+     * `connector.changedSince`, list only the items changed at or after this
+     * ISO time, done ones included, and nothing else (#1073).
+     */
+    options?: { sourceIds?: string[]; changedSince?: string },
   ) => Awaitable<BacklogSyncResult>;
   listSettleStates?: (
     connection: PluginConnection,

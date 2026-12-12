@@ -174,6 +174,11 @@ export interface BrokerActivity {
     connectionId: string | undefined,
     at: number,
   ): Promise<void>;
+  /**
+   * The service answered a saved connection's request with a rate limit:
+   * a 429, or a `Retry-After` or `X-RateLimit-Delay` header (#1073).
+   */
+  recordRateLimited?(pluginId: string, connectionId: string, at: number): void;
 }
 
 /** One HTTP exchange, as the transport sends it. It never follows a redirect. */

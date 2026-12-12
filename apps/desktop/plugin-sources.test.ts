@@ -17,6 +17,13 @@ import gitHubLabelsEntry from "./fixtures/ajour-plugins-github-labels-entry.json
 import gitHubLabelsManifest from "./fixtures/ajour-plugins-github-labels-plugin.json";
 import azureDevOpsLabelsEntry from "./fixtures/ajour-plugins-azure-devops-labels-entry.json";
 import azureDevOpsLabelsManifest from "./fixtures/ajour-plugins-azure-devops-labels-plugin.json";
+// The GitHub and Azure DevOps entries built from ajour-plugins commit
+// fc165d8 (GitHub 0.21.0, Azure DevOps 2.19.0, changed since, ajour#1073) by
+// its own `buildSource`, and that commit's plugin.json files.
+import gitHubChangedSinceEntry from "./fixtures/ajour-plugins-github-changed-since-entry.json";
+import gitHubChangedSinceManifest from "./fixtures/ajour-plugins-github-changed-since-plugin.json";
+import azureDevOpsChangedSinceEntry from "./fixtures/ajour-plugins-azure-devops-changed-since-entry.json";
+import azureDevOpsChangedSinceManifest from "./fixtures/ajour-plugins-azure-devops-changed-since-plugin.json";
 // The GitHub entry built from ajour-plugins commit 07c6d64 (GitHub 0.19.0,
 // its process profiles, ajour#1074) by its own `buildSource`, and that
 // commit's plugin.json.
@@ -255,6 +262,50 @@ describe("ajour.json", () => {
         installRoot: path.join(root, "plugins"),
       });
       expect(installed.manifest.capabilities.connector?.labels).toEqual({});
+    },
+  );
+
+  it("keeps the GitHub and Azure DevOps entries whose sync lists changed items (#1073)", () => {
+    for (const skipInvalidPlugins of [false, true]) {
+      const parsed = sources.parseSourceManifest(
+        bytesOf({
+          schemaVersion: 1,
+          name: "Ajour official plugins",
+          plugins: [gitHubChangedSinceEntry, azureDevOpsChangedSinceEntry],
+        }),
+        { skipInvalidPlugins },
+      );
+      expect(parsed.skippedPluginIds).toEqual([]);
+      expect(parsed.plugins).toEqual([
+        expect.objectContaining({ id: "github", version: "0.21.0" }),
+        expect.objectContaining({ id: "azure_devops", version: "2.19.0" }),
+      ]);
+    }
+  });
+
+  it.each([
+    [gitHubChangedSinceEntry, gitHubChangedSinceManifest],
+    [azureDevOpsChangedSinceEntry, azureDevOpsChangedSinceManifest],
+  ])(
+    "installs %#: the plugin that declares changed since keeps the flag (#1073)",
+    async (entry, manifest) => {
+      // ajour.json doesn't list connector flags: they are in plugin.json,
+      // which the installer reads.
+      expect(manifest).toMatchObject({ id: entry.id, version: entry.version });
+      const root = await mkdtemp(path.join(os.tmpdir(), "ajour-changed-"));
+      temporaryDirectories.push(root);
+      const installed = await installPluginArchive({
+        archiveBytes: sources.createPluginArchive([
+          { path: "plugin.json", bytes: bytesOf(manifest) },
+          // A stand-in: the installer only checks that the entrypoint is there.
+          { path: manifest.entrypoint, bytes: Buffer.from("export {};\n") },
+        ]),
+        archiveFilename: `${entry.id}-${entry.version}.ajour-connector`,
+        installRoot: path.join(root, "plugins"),
+      });
+      expect(installed.manifest.capabilities.connector?.changedSince).toEqual(
+        {},
+      );
     },
   );
 

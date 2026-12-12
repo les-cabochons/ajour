@@ -532,7 +532,7 @@ transfer is a line of text under its action. Time entry import and export
 (`settings-export-page.tsx`) follows the same layout, with staged import drafts
 as plain rows that carry Add and Dismiss.
 
-- **Backlog freshness.** `features/backlog/backlog-refresh.tsx` owns the shared backlog, item-page and peek readout. It uses a 12px neutral refresh glyph in the existing 20px icon button, the successful sync age, and inline busy or warning text. `lib/backlog-sync-status.ts` publishes activity from every sync entry point; the validated plugin overview supplies persisted backlog-only success and failure timestamps.
+- **Backlog freshness.** `features/backlog/backlog-refresh.tsx` owns the shared backlog, item-page and peek readout. It uses a 12px neutral refresh glyph in the existing 20px icon button, the successful sync age, and inline busy or warning text. `lib/backlog-sync-status.ts` publishes activity from every sync entry point; the validated plugin overview supplies persisted backlog-only success and failure timestamps. A changed-since check (#1073) runs with `check: true` on its status entry: the readout leaves it out of busy, and a refresh waits for it rather than counting it as served. A page or row that shows backlog items calls `useWatchBacklog()` from `lib/backlog-watch.ts` while mounted, which puts its connections on the 1-minute check; the Backlog page does.
 
 ### Compact desktop timer panel
 

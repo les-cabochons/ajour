@@ -619,6 +619,14 @@ const MAX_JSON_BODY_BYTES = 16 * 1024 * 1024;
 /** The refusal of an assignee search or write by a plugin without `assign`. */
 const ASSIGNEES_UNSUPPORTED = "This plugin does not support assignees.";
 
+/**
+ * How far before the last full sync a changed-since check reaches, for
+ * items changed while that sync ran and clocks that disagree (#1073). It
+ * stays the same between full syncs, so a plugin can answer from its
+ * cache, such as GitHub's ETags.
+ */
+const CHANGED_SINCE_OVERLAP_MS = 5 * 60_000;
+
 function materializeAutoSyncCandidates(
   items: BacklogImportCandidateInput[],
 ): BacklogImportCandidate[] {
@@ -1795,6 +1803,22 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     recordStopped: (pluginId, cause, at) =>
       pluginManager.recordStop(pluginId, cause, at),
   });
+  /**
+   * The last rate-limit answer each connection's requests met, by
+   * `rateLimitKey`, for the backlog sync to record (#1073).
+   */
+  const rateLimitAnswers = new Map<string, number>();
+  const rateLimitKey = (pluginId: string, connectionId: string) =>
+    `${pluginId}\u0000${connectionId}`;
+  /** The rate-limit answer the connection met at or after `since`. */
+  const rateLimitedSince = (
+    pluginId: string,
+    connectionId: string,
+    since: number,
+  ) => {
+    const at = rateLimitAnswers.get(rateLimitKey(pluginId, connectionId));
+    return at !== undefined && at >= since ? at : undefined;
+  };
   const broker: CredentialBroker = new CredentialBroker({
     ...(options.brokerTransport ? { transport: options.brokerTransport } : {}),
     ...(options.brokerResolver ? { resolver: options.brokerResolver } : {}),
@@ -1828,6 +1852,10 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         storage.recordBrokerActivity(pluginId, connectionId, "request", at),
       recordBlocked: (pluginId, connectionId, at) =>
         storage.recordBrokerActivity(pluginId, connectionId, "blocked", at),
+      recordRateLimited: (pluginId, connectionId, at) => {
+        const key = rateLimitKey(pluginId, connectionId);
+        rateLimitAnswers.set(key, Math.max(rateLimitAnswers.get(key) ?? 0, at));
+      },
     },
   });
   // The data shape host reads the same development directories as the
@@ -5766,6 +5794,38 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         return;
       }
       const isSourceWriteOnly = payload.trigger === "source_write";
+      if (payload.changedSince) {
+        // A check covers the connection's items changed since its last full
+        // sync, and archives nothing (#1073).
+        const refusal =
+          payload.sourceId || isSourceWriteOnly
+            ? ([
+                400,
+                "A check for changes covers the whole connection.",
+              ] as const)
+            : !plugin.capabilities.connector.changedSince
+              ? ([
+                  409,
+                  "This plugin can't list only the items that changed.",
+                ] as const)
+              : !connection.backlogLastFullSyncAt
+                ? ([
+                    409,
+                    "A check for changes needs a full sync first.",
+                  ] as const)
+                : undefined;
+        if (refusal) {
+          unit.refuse(refusal[0] === 400 ? "invalid_request" : "not_supported");
+          writeJson(response, refusal[0], { error: refusal[1] });
+          return;
+        }
+      }
+      const changedSince =
+        payload.changedSince && connection.backlogLastFullSyncAt
+          ? new Date(
+              connection.backlogLastFullSyncAt - CHANGED_SINCE_OVERLAP_MS,
+            ).toISOString()
+          : undefined;
       const shouldAutoSyncToBacklog =
         payload.refresh || (connection.autoSync && payload.trigger === "auto");
       unit.set({
@@ -5773,6 +5833,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           trigger: payload.trigger,
           mode: shouldAutoSyncToBacklog ? "backlog" : "review",
           items_sent: payload.workItems.length,
+          ...(changedSince ? { changed_since: true } : {}),
         },
       });
 
@@ -5808,13 +5869,18 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         if (refusal) throw refusal;
         return admitted;
       };
+      const startedAt = Date.now();
       try {
         const fetched = await pluginManager.syncConnection(
           pluginId,
           pluginConnection(connection),
           workItems,
           admit,
-          payload.sourceId ? { sourceIds: [payload.sourceId] } : undefined,
+          payload.sourceId
+            ? { sourceIds: [payload.sourceId] }
+            : changedSince
+              ? { changedSince }
+              : undefined,
         );
         fetched.items = withLabels(
           plugin,
@@ -5893,12 +5959,26 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             skipped_count: stageResult.skippedCount,
           },
         });
+        const rateLimitedAt = rateLimitedSince(
+          pluginId,
+          connectionId,
+          startedAt,
+        );
+        if (rateLimitedAt !== undefined)
+          unit.set({ backlog_sync: { rate_limited: true } });
         if (!payload.sourceId && !isSourceWriteOnly)
           await storage.recordConnectionSyncSuccess(
             pluginId,
             connectionId,
             Date.now(),
             true,
+            { full: !changedSince, rateLimitedAt },
+          );
+        else if (rateLimitedAt !== undefined)
+          await storage.recordBacklogRateLimit(
+            pluginId,
+            connectionId,
+            rateLimitedAt,
           );
         const { summary } = await findConnectionSummary(
           storage,
@@ -5953,6 +6033,19 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             connectionId,
             message,
             payload.trigger === "source_write" ? false : payload.trigger,
+          );
+        const rateLimitedAt = rateLimitedSince(
+          pluginId,
+          connectionId,
+          startedAt,
+        );
+        if (rateLimitedAt !== undefined)
+          unit.set({ backlog_sync: { rate_limited: true } });
+        if (rateLimitedAt !== undefined)
+          await storage.recordBacklogRateLimit(
+            pluginId,
+            connectionId,
+            rateLimitedAt,
           );
         const { summary } = await findConnectionSummary(
           storage,

@@ -15,6 +15,9 @@ import {
 import { Toaster } from "@/components/ui/toast";
 import { BacklogAutoSyncScheduler } from "@/features/layout/backlog-auto-sync-scheduler";
 import { localStore } from "@/lib/local-store";
+import { useWatchBacklog } from "@/lib/backlog-watch";
+import { setHandoffs } from "@/lib/handoffs";
+import type { Handoff } from "@ajour/shared/handoffs";
 import { replaceEventSink } from "@/lib/wide-events";
 import { installDomShims } from "@/test-support/dom";
 import {
@@ -408,5 +411,161 @@ describe("the scheduler's failure toasts", () => {
         { title: "Work sync failed", text: TOO_MANY },
       ]),
     );
+  });
+});
+
+describe("the scheduler's backlog tiers (#1073)", () => {
+  const MINUTE = 60_000;
+
+  afterEach(() => {
+    setHandoffs([]);
+  });
+
+  /**
+   * A backlog connection on a 15-minute interval with automatic sync on,
+   * fully synced `fullMinutesAgo` and last checked `checkedMinutesAgo`.
+   */
+  function backlogOverview({
+    changedSince = true,
+    fullMinutesAgo = 3,
+    checkedMinutesAgo = 2,
+    rateLimitedMinutesAgo,
+  }: {
+    changedSince?: boolean;
+    fullMinutesAgo?: number;
+    checkedMinutesAgo?: number;
+    rateLimitedMinutesAgo?: number;
+  } = {}): PluginsOverview {
+    const overview = structuredClone(codeHostOverview);
+    const group = overview.connectionGroups[0]!;
+    group.plugin.capabilities = {
+      connector: changedSince ? { changedSince: {} } : {},
+    };
+    const connection = group.connections[0]!;
+    connection.autoSync = true;
+    connection.autoSyncIntervalMinutes = 15;
+    connection.backlogLastFullSyncAt = Date.now() - fullMinutesAgo * MINUTE;
+    connection.backlogLastSyncAt = Date.now() - checkedMinutesAgo * MINUTE;
+    if (rateLimitedMinutesAgo !== undefined)
+      connection.backlogRateLimitedAt =
+        Date.now() - rateLimitedMinutesAgo * MINUTE;
+    return overview;
+  }
+
+  function stubBacklogApi(overview: PluginsOverview) {
+    const fetch = vi.fn(async (url: string, init?: RequestInit) =>
+      init?.method === "POST" && url.endsWith("/sync")
+        ? Response.json({
+            connection: overview.connectionGroups[0]!.connections[0],
+            mode: "backlog",
+            items: [],
+            stagedCount: 0,
+            updatedCount: 0,
+            skippedCount: 0,
+          })
+        : Response.json(overview),
+    );
+    vi.stubGlobal("fetch", fetch);
+    return fetch;
+  }
+
+  /** The bodies of the backlog syncs the scheduler sent. */
+  const backlogSyncs = (fetch: ReturnType<typeof vi.fn>) =>
+    fetch.mock.calls
+      .filter(
+        ([url, init]) =>
+          (init as RequestInit | undefined)?.method === "POST" &&
+          String(url).endsWith("/connections/work/sync"),
+      )
+      .map(([, init]) => JSON.parse(String((init as RequestInit).body)));
+
+  /** A page that has the backlog on screen. */
+  function Watching() {
+    useWatchBacklog();
+    return null;
+  }
+
+  async function tick(fetch: ReturnType<typeof vi.fn>, watching: boolean) {
+    render(
+      <>
+        {watching ? <Watching /> : null}
+        <BacklogAutoSyncScheduler />
+      </>,
+    );
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+
+  it("checks for changes about every minute while the backlog is on screen", async () => {
+    const fetch = stubBacklogApi(backlogOverview());
+
+    await tick(fetch, true);
+
+    await waitFor(() =>
+      expect(backlogSyncs(fetch)).toEqual([
+        expect.objectContaining({ trigger: "auto", changedSince: true }),
+      ]),
+    );
+  });
+
+  it("waits for the connection's interval when nobody watches and no agent works", async () => {
+    const fetch = stubBacklogApi(backlogOverview({ checkedMinutesAgo: 6 }));
+
+    await tick(fetch, false);
+
+    expect(backlogSyncs(fetch)).toEqual([]);
+  });
+
+  it("checks every 5 minutes while an agent handoff is Working", async () => {
+    setHandoffs([
+      {
+        id: "h1",
+        workItemId: "item-1",
+        state: "working",
+      } as unknown as Handoff,
+    ]);
+    const early = stubBacklogApi(backlogOverview({ checkedMinutesAgo: 4 }));
+    await tick(early, false);
+    expect(backlogSyncs(early)).toEqual([]);
+    cleanup();
+
+    const due = stubBacklogApi(
+      backlogOverview({ fullMinutesAgo: 6, checkedMinutesAgo: 5 }),
+    );
+    await tick(due, false);
+    await waitFor(() =>
+      expect(backlogSyncs(due)).toEqual([
+        expect.objectContaining({ changedSince: true }),
+      ]),
+    );
+  });
+
+  it("falls back to a full sync every 5 minutes when the plugin can't list changes", async () => {
+    const fetch = stubBacklogApi(
+      backlogOverview({
+        changedSince: false,
+        fullMinutesAgo: 5,
+        checkedMinutesAgo: 5,
+      }),
+    );
+
+    await tick(fetch, true);
+
+    await waitFor(() => expect(backlogSyncs(fetch)).toHaveLength(1));
+    expect(backlogSyncs(fetch)[0]).not.toHaveProperty("changedSince");
+  });
+
+  it("keeps a rate-limited connection to its interval from the rate limit, even on screen and past its full sync's interval", async () => {
+    const fetch = stubBacklogApi(
+      backlogOverview({
+        rateLimitedMinutesAgo: 2,
+        fullMinutesAgo: 20,
+        checkedMinutesAgo: 2,
+      }),
+    );
+
+    await tick(fetch, true);
+
+    expect(backlogSyncs(fetch)).toEqual([]);
   });
 });

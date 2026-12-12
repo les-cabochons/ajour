@@ -6,6 +6,12 @@ export interface BacklogSyncStatus {
   sourceId?: string;
   running: number;
   trigger: BacklogSyncRequest["trigger"];
+  /**
+   * The running sync is a changed-since check (#1073). It runs every minute
+   * while the user watches, so the status shows it only once it answers,
+   * and it serves no refresh, which fetches everything.
+   */
+  check?: boolean;
   lastSuccessAt?: number;
   failedAt?: number;
   error?: string;
@@ -45,7 +51,12 @@ export function startBacklogSync(status: Omit<BacklogSyncStatus, "running">) {
     snapshot = [...snapshot.filter((s) => !matches(s)), change(previous)];
     for (const notify of listeners) notify();
   };
-  update((s) => ({ ...s, trigger: status.trigger, running: s.running + 1 }));
+  update((s) => ({
+    ...s,
+    trigger: status.trigger,
+    check: status.check === true,
+    running: s.running + 1,
+  }));
   return (error?: unknown) =>
     update((s) => ({
       ...s,

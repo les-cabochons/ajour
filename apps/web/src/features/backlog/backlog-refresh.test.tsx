@@ -196,3 +196,47 @@ it("does not mark an item fresh when a connection sync did not return that item"
   });
   expect(screen.getByText(/last sync 30 min ago/)).toBeTruthy();
 });
+
+it("keeps the status at rest while a changed-since check runs, then counts it as a sync (#1073)", async () => {
+  const data = overview("check");
+  const connection = data.connectionGroups[0]!.connections[0]!;
+  connection.autoSyncIntervalMinutes = 15;
+  connection.backlogLastSyncAt = Date.now() - 600_000;
+  cachePluginsOverview(data);
+  let finish!: (value: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      url.endsWith("/sync") ? pending : Promise.resolve(Response.json(data)),
+    ),
+  );
+  await renderRoutes({ routes: { "/": () => <BacklogRefresh /> } });
+
+  const check = syncBacklogConnection("github", "check", {
+    trigger: "auto",
+    changedSince: true,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(screen.queryByText("Syncing…")).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("Last sync 10 min ago");
+
+  await act(async () => {
+    finish(
+      Response.json({
+        connection: { ...connection, backlogLastSyncAt: Date.now() },
+        mode: "backlog",
+        items: [],
+        stagedCount: 0,
+        updatedCount: 0,
+        skippedCount: 0,
+      }),
+    );
+    await check;
+  });
+  await waitFor(() =>
+    expect(screen.getByRole("status").textContent).toBe("Last sync just now"),
+  );
+});

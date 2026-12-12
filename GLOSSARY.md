@@ -126,6 +126,10 @@ _Avoid_: Context item, external item, linked item
 The tool a synced backlog item comes from and is written back to, such as Azure DevOps, GitHub or Jira. Text for agents, such as MCP tool results, calls it the item's tracker: an agent's tracker write goes to it at once (ADR 0034).
 _Avoid_: Remote, backend
 
+**Changed-since check**:
+A quick backlog sync that asks the source tool only for the items changed since the connection's last full sync, and archives nothing. Ajour runs one about every minute while the user watches the backlog and every 5 minutes while an agent handoff is Working. It counts as a sync for the sync status. Only a full sync, at the connection's interval, sees items that left the source's query.
+_Avoid_: Delta sync, poll, light sync
+
 **Workflow**:
 The ordered set of workflow states the user defines for their backlog.
 _Avoid_: Board, process, pipeline

@@ -148,6 +148,27 @@ function bodyBytes(body: BrokerHttpRequest["body"]): Uint8Array | undefined {
   return undefined;
 }
 
+/**
+ * Whether an answer is a rate limit (#1073): a 429, `Retry-After` on any
+ * answer, Azure DevOps's `X-RateLimit-Delay` on a request it slowed down,
+ * or GitHub's refusal once `X-RateLimit-Remaining` reaches 0.
+ */
+export function isRateLimitAnswer(response: {
+  status: number;
+  headers: Readonly<Record<string, string>>;
+}) {
+  const header = (name: string) =>
+    Object.entries(response.headers).find(
+      ([key]) => key.toLowerCase() === name,
+    )?.[1];
+  return (
+    response.status === 429 ||
+    header("retry-after") !== undefined ||
+    header("x-ratelimit-delay") !== undefined ||
+    (response.status === 403 && header("x-ratelimit-remaining") === "0")
+  );
+}
+
 /** The response headers a plugin may read: no cookie, challenge or echoed secret. */
 function responseHeaders(
   headers: Record<string, string>,
@@ -192,6 +213,8 @@ interface Exchange {
   pathTemplate?: string;
   redirects: number;
   status?: number;
+  /** The answer was a rate limit. See `isRateLimitAnswer`. */
+  rateLimited?: boolean;
   requestBytes: number;
   responseBytes: number;
   onPremises: boolean;
@@ -308,6 +331,7 @@ export class CredentialBroker implements CredentialBrokerPort {
       if (refusal) throw refused(refusal.reason, refusal.message);
       const response = await send(signal, exchange);
       exchange.status = response.status;
+      exchange.rateLimited = isRateLimitAnswer(response);
       exchange.responseBytes = response.body.byteLength;
       return response;
     } catch (error) {
@@ -360,6 +384,12 @@ export class CredentialBroker implements CredentialBrokerPort {
     this.emit(unit, exchange, method, error);
     const activity = this.options.activity;
     if (!activity) return;
+    if (exchange.rateLimited && exchange.connectionId)
+      activity.recordRateLimited?.(
+        exchange.pluginId,
+        exchange.connectionId,
+        at,
+      );
     try {
       await (blocked
         ? activity.recordBlocked(exchange.pluginId, exchange.connectionId, at)

@@ -2310,7 +2310,12 @@ const BACKLOG_SYNC_TRIGGERS = {
 export function syncBacklogConnection(
   pluginId: string,
   connectionId: string,
-  input?: Partial<Pick<BacklogSyncRequest, "trigger" | "refresh" | "sourceId">>,
+  input?: Partial<
+    Pick<
+      BacklogSyncRequest,
+      "trigger" | "refresh" | "sourceId" | "changedSince"
+    >
+  >,
 ): Promise<SyncBacklogConnectionResult> {
   const trigger = input?.trigger ?? "manual";
   // An upload of one item's changes shows as that item's running sync, so
@@ -2323,6 +2328,7 @@ export function syncBacklogConnection(
           connectionId,
           sourceId: input?.sourceId,
           trigger,
+          check: input?.changedSince === true,
         });
   return wideEvents
     .run(
@@ -2364,7 +2370,7 @@ async function runBacklogSync(
   pluginId: string,
   connectionId: string,
   trigger: BacklogSyncRequest["trigger"],
-  input?: Pick<BacklogSyncRequest, "refresh" | "sourceId">,
+  input?: Pick<BacklogSyncRequest, "refresh" | "sourceId" | "changedSince">,
 ): Promise<SyncBacklogConnectionResult> {
   const syncedWorkItems = localStore
     .snapshot()
@@ -2487,10 +2493,12 @@ async function runBacklogSync(
     const importResult =
       result.mode === "backlog"
         ? localStore.importSyncedWorkItems(result.items, {
+            // A check lists only changed items: the rest aren't missing.
             archiveMissingFromConnectionId:
               payload.trigger === "auto" &&
               !payload.refresh &&
-              !payload.sourceId
+              !payload.sourceId &&
+              !payload.changedSince
                 ? connectionId
                 : undefined,
           })

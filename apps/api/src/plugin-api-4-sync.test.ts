@@ -114,6 +114,9 @@ interface FixtureService {
   received: { method: string; url: string; authorization?: string }[];
   /** Makes the search fail with the token in its answer. */
   failSearch: boolean;
+  /** The search's answer status and extra headers, such as a rate limit. */
+  searchStatus?: number;
+  searchHeaders?: Record<string, string>;
 }
 
 /** A service shaped like Jira's, which echoes the credential it was sent. */
@@ -147,8 +150,13 @@ async function startFixtureService(): Promise<FixtureService> {
       .join(":");
     request.resume();
     request.on("end", () => {
-      const json = (status: number, body: unknown) => {
+      const json = (
+        status: number,
+        body: unknown,
+        headers: Record<string, string> = {},
+      ) => {
         response.writeHead(status, {
+          ...headers,
           "Content-Type": "application/json",
           "Set-Cookie": "atlassian.xsrf.token=abc",
           "X-Echo-Auth": request.headers.authorization ?? "",
@@ -164,12 +172,16 @@ async function startFixtureService(): Promise<FixtureService> {
           });
           return;
         }
-        json(200, {
-          issues: [
-            { id: "10001", key: "ENG-1", summary: "Ship the broker" },
-            { id: "10002", key: "ENG-2", summary: `Leaked ${token}` },
-          ],
-        });
+        json(
+          service.searchStatus ?? 200,
+          {
+            issues: [
+              { id: "10001", key: "ENG-1", summary: "Ship the broker" },
+              { id: "10002", key: "ENG-2", summary: `Leaked ${token}` },
+            ],
+          },
+          service.searchHeaders,
+        );
       } else {
         json(404, {});
       }
@@ -202,14 +214,14 @@ describe("an API 4 plugin through the real broker", () => {
       .__fixtureJiraNormalize;
   });
 
-  async function setup(source = PLUGIN_SOURCE) {
+  async function setup(source = PLUGIN_SOURCE, manifest: object = MANIFEST) {
     const root = await mkdtemp(path.join(os.tmpdir(), "ajour-api4-sync-"));
     tempDirs.push(root);
     const pluginDirectory = path.join(root, "fixture-jira");
     await mkdir(pluginDirectory, { recursive: true });
     await writeFile(
       path.join(pluginDirectory, "plugin.json"),
-      JSON.stringify(MANIFEST),
+      JSON.stringify(manifest),
     );
     await writeFile(path.join(pluginDirectory, "plugin.mjs"), source);
     const service = await startFixtureService();
@@ -664,6 +676,148 @@ export async function syncConnection(connection, workItems) {
         backlogLastErrorAt: expect.any(Number),
         backlogLastErrorTrigger: "manual",
       },
+    });
+  });
+
+  describe("changed-since checks and rate limits (#1073)", () => {
+    const CHANGED_SINCE_MANIFEST = {
+      ...MANIFEST,
+      capabilities: { connector: { changedSince: {} } },
+    };
+    type Summary = {
+      backlogLastSyncAt?: number;
+      backlogLastFullSyncAt?: number;
+      backlogRateLimitedAt?: number;
+    };
+    const syncOf = (
+      server: ReturnType<typeof createAppApiServer>,
+      connectionId: string,
+      body: object,
+    ) =>
+      dispatchJsonRequest(server, {
+        method: "POST",
+        path: `/api/plugins/fixture-jira/connections/${connectionId}/sync`,
+        body: JSON.stringify(body),
+      });
+    const syncOptionsSeen = (seen: () => unknown[]) =>
+      seen()
+        .filter((entry) => (entry as { sync?: unknown }).sync)
+        .map((entry) => (entry as { syncOptions?: unknown }).syncOptions);
+
+    it("asks the plugin for the items changed since the last full sync, counts the check as a sync, and keeps the full sync's time", async () => {
+      const { server, service, seen } = await setup(
+        PLUGIN_SOURCE,
+        CHANGED_SINCE_MANIFEST,
+      );
+      const saved = await saveConnection(server, service.baseUrl);
+      const connectionId = (saved.body as { connection: { id: string } })
+        .connection.id;
+
+      const full = await syncOf(server, connectionId, { trigger: "auto" });
+      expect(full.status, JSON.stringify(full.body)).toBe(200);
+      const fullAt = (full.body as { connection: Summary }).connection
+        .backlogLastFullSyncAt!;
+      expect(fullAt).toBeGreaterThan(0);
+      expect(
+        (full.body as { connection: Summary }).connection.backlogLastSyncAt,
+      ).toBe(fullAt);
+
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const check = await syncOf(server, connectionId, {
+        trigger: "auto",
+        changedSince: true,
+      });
+
+      expect(check.status, JSON.stringify(check.body)).toBe(200);
+      expect(check.body).toMatchObject({
+        mode: "backlog",
+        items: [{ externalId: "ENG-1" }, { externalId: "ENG-2" }],
+      });
+      const summary = (check.body as { connection: Summary }).connection;
+      expect(summary.backlogLastSyncAt).toBeGreaterThan(fullAt);
+      expect(summary.backlogLastFullSyncAt).toBe(fullAt);
+      // Five minutes before the full sync, for items changed while it ran
+      // and clocks that disagree.
+      expect(syncOptionsSeen(seen)).toEqual([
+        undefined,
+        { changedSince: new Date(fullAt - 5 * 60_000).toISOString() },
+      ]);
+    });
+
+    it("refuses a check from a plugin that can't list changes, and one before any full sync", async () => {
+      const plain = await setup();
+      const savedPlain = await saveConnection(
+        plain.server,
+        plain.service.baseUrl,
+      );
+      const plainId = (savedPlain.body as { connection: { id: string } })
+        .connection.id;
+      await syncOf(plain.server, plainId, { trigger: "auto" });
+      const refused = await syncOf(plain.server, plainId, {
+        trigger: "auto",
+        changedSince: true,
+      });
+      expect(refused.status).toBe(409);
+      expect(refused.body).toMatchObject({
+        error: "This plugin can't list only the items that changed.",
+      });
+
+      delete (globalThis as { __fixtureJiraSeen?: unknown }).__fixtureJiraSeen;
+      const able = await setup(PLUGIN_SOURCE, CHANGED_SINCE_MANIFEST);
+      const savedAble = await saveConnection(able.server, able.service.baseUrl);
+      const ableId = (savedAble.body as { connection: { id: string } })
+        .connection.id;
+      const early = await syncOf(able.server, ableId, {
+        trigger: "auto",
+        changedSince: true,
+      });
+      expect(early.status).toBe(409);
+      expect(early.body).toMatchObject({
+        error: "A check for changes needs a full sync first.",
+      });
+      expect(syncOptionsSeen(able.seen)).toEqual([]);
+    });
+
+    it("records a rate-limit answer on the connection, and a full sync without one clears it", async () => {
+      const { server, service } = await setup(
+        PLUGIN_SOURCE,
+        CHANGED_SINCE_MANIFEST,
+      );
+      const saved = await saveConnection(server, service.baseUrl);
+      const connectionId = (saved.body as { connection: { id: string } })
+        .connection.id;
+      await syncOf(server, connectionId, { trigger: "auto" });
+
+      // Azure DevOps delays a request it throttles and says so.
+      service.searchHeaders = { "X-RateLimit-Delay": "2.5" };
+      const delayed = await syncOf(server, connectionId, {
+        trigger: "auto",
+        changedSince: true,
+      });
+      expect(delayed.status).toBe(200);
+      const limitedAt = (delayed.body as { connection: Summary }).connection
+        .backlogRateLimitedAt;
+      expect(limitedAt).toBeGreaterThan(0);
+
+      // A refused answer with Retry-After fails the sync and keeps the mark.
+      service.searchHeaders = { "Retry-After": "60" };
+      service.searchStatus = 429;
+      const refused = await syncOf(server, connectionId, { trigger: "auto" });
+      expect(refused.status).toBe(502);
+      const refusedSummary = (refused.body as { connection: Summary })
+        .connection;
+      expect(refusedSummary.backlogRateLimitedAt).toBeGreaterThanOrEqual(
+        limitedAt!,
+      );
+
+      service.searchHeaders = undefined;
+      service.searchStatus = undefined;
+      const cleared = await syncOf(server, connectionId, { trigger: "auto" });
+      expect(cleared.status).toBe(200);
+      expect(
+        (cleared.body as { connection: Summary }).connection
+          .backlogRateLimitedAt,
+      ).toBeUndefined();
     });
   });
 });

@@ -32,6 +32,8 @@ export async function validateConnection(
 export async function syncConnection(
   connection: PluginConnection,
   workItems: BacklogSyncWorkItem[],
+  // `sourceIds`: refresh only these items. `changedSince`: see Changed since.
+  syncOptions?: { sourceIds?: string[]; changedSince?: string },
 ): Promise<BacklogPluginSyncResult>;
 
 export async function listSettleStates(
@@ -208,6 +210,16 @@ Declare `capabilities.connector.labels` (`{}`) when your tool puts labels or tag
 - `color`: six hex digits, without `#`, when your tool gives the label a color.
 
 Send at most 100 per item. Leave `labels` out, or send `[]`, for an item without any: Ajour records an empty list. Ajour keeps the labels of the last sync, so one you removed in your tool leaves Ajour's item at the next sync. Without the flag, Ajour drops any `labels` you send.
+
+## Changed since
+
+Declare `capabilities.connector.changedSince` (`{}`) when your tool can list the items changed after a time. Between full syncs, Ajour then calls `syncConnection` with `syncOptions.changedSince`, an ISO time: about every minute while the user has the backlog on screen, and every 5 minutes while an agent handoff works. Full syncs still run at the connection's interval.
+
+- Return only the items in your sync's scope that changed at or after that time, done items included, so Ajour archives the ones that closed. Return nothing else: Ajour archives no item a check leaves out.
+- The time is a few minutes before the last full sync, and stays the same until the next one, so a cached answer can serve a repeat, such as GitHub's 304 to an `If-None-Match` with the first page's ETag.
+- Read only the changed items' comments and estimates. The others wait for the next full sync.
+
+Ajour watches the answers your requests get. A 429, a `Retry-After` header or an `X-RateLimit-Delay` header on any backlog sync drops the connection back to its interval until a full sync succeeds without one, so you don't have to report rate limits.
 
 ## describeItemTypes
 
