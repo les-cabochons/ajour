@@ -26,10 +26,14 @@ export const timeSyncMethods = ["syncTimeEntries"] as const;
 export type TimeSyncMethod = (typeof timeSyncMethods)[number];
 
 /**
- * The capability's manifest entry. Version 1 has no option, and refuses
- * one so a later option is never silently ignored.
+ * The capability's manifest entry. Its one option, `notes: true` (#1101),
+ * says the plugin syncs the entry's note as the other system's
+ * description. It refuses any other option, so a later one is never
+ * silently ignored.
  */
-export const timeSyncCapabilitySchema = z.object({}).strict();
+export const timeSyncCapabilitySchema = z
+  .object({ notes: z.literal(true).optional() })
+  .strict();
 export type TimeSyncCapability = z.infer<typeof timeSyncCapabilitySchema>;
 
 /**
@@ -49,6 +53,9 @@ const remoteIdSchema = z.string().trim().min(1).max(100);
 const syncKeySchema = z.string().trim().min(1).max(100);
 const instantSchema = z.string().datetime({ offset: true });
 
+/** The longest note either side sends. Ajour cuts a longer one to it. */
+export const TIME_SYNC_MAX_NOTE_LENGTH = 4_000;
+
 function isTimeZone(value: string) {
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: value });
@@ -59,8 +66,9 @@ function isTimeZone(value: string) {
 }
 
 /**
- * One entry's values, as both sides compare them. Ajour's note never
- * leaves Ajour, so there is none.
+ * One entry's values, as both sides compare them. The note is there only
+ * for a plugin that declares `notes`, on a connection whose Send notes
+ * switch is on (ADR 0038).
  */
 const entryValuesShape = {
   /** The entry's day, in the user's time zone. */
@@ -79,6 +87,14 @@ const entryValuesShape = {
   taskName: z.string().trim().min(1).max(240),
   /** The task's remote id, when the task came from the project source. */
   taskRemoteId: remoteIdSchema.optional(),
+  /**
+   * The entry's note, as the other system's description. Absent: Ajour
+   * doesn't send one, so the plugin keeps the description there. Empty: the
+   * entry has no note, so the plugin clears it. In a remote entry, the
+   * description there; a plugin that declares notes answers it on every
+   * entry.
+   */
+  note: z.string().trim().max(TIME_SYNC_MAX_NOTE_LENGTH).optional(),
 };
 
 /** A running entry says when its count started. */
