@@ -19,7 +19,21 @@ const pluginSource = `
 export async function validateConnection({ config }) {
   return { normalizedConfig: config, connectionSummary: {} };
 }
-export async function syncConnection(connection) {
+export async function syncConnection(connection, workItems, options) {
+  // A check (#1073) reports only what changed: here, the parent's title.
+  // It asks from the tracker's time, which a full sync reads from the Date
+  // of the tracker's answers.
+  if (!options?.changedSince)
+    await ajour.http({ connectionId: connection.id, method: 'GET', path: '/' });
+  if (options?.changedSince)
+    return {
+      items: [],
+      contextItems: [
+        { sourceId: 'STORY-1', externalId: '#1', title: 'Undo every cell edit',
+          workItemType: 'Story', state: 'Active', stateDone: false },
+      ],
+      workItemUpdates: [],
+    };
   const rounds = (globalThis.__trackerRounds ??= {});
   const round = (rounds[connection.id] = (rounds[connection.id] ?? 0) + 1);
   return {
@@ -47,11 +61,24 @@ export async function syncConnection(connection) {
 const TRACKER: TestPlugin = {
   id: "tracker",
   displayName: "Tracker",
-  capabilities: { connector: {} },
+  capabilities: { connector: { changedSince: {} } },
   connectionFields: [
     { id: "label", label: "Label", type: "text", required: true },
     { id: "tenantLabel", label: "Site", type: "text", required: true },
+    { id: "siteUrl", label: "Site URL", type: "url", required: true },
+    {
+      id: "token",
+      label: "Token",
+      type: "password",
+      required: true,
+      secret: true,
+    },
   ],
+  network: {
+    auth: { scheme: "bearer", secretField: "token" },
+    baseAddress: { field: "siteUrl" },
+    endpoints: [{ method: "GET", path: "/" }],
+  },
   source: pluginSource,
 };
 
@@ -95,6 +122,8 @@ async function load() {
   const { connection } = await appApi.savePluginConnection("tracker", {
     label: "Work",
     tenantLabel: "Acme",
+    siteUrl: "https://tracker.test",
+    token: "tracker-token",
     autoSync: false,
     autoSyncIntervalMinutes: 15,
   });
@@ -103,7 +132,7 @@ async function load() {
     localStore,
     sourceItems,
     connectionId: connection.id,
-    sync: (input?: { refresh?: boolean }) =>
+    sync: (input?: { refresh?: boolean; changedSince?: boolean }) =>
       appApi.syncBacklogConnection("tracker", connection.id, input),
   };
 }
@@ -144,6 +173,19 @@ describe("source items from a backlog sync", { timeout: 30_000 }, () => {
 
     expect(titles(sourceItems.getSourceItems())).toEqual([
       ["STORY-1", "Undo any cell edit"],
+      ["TASK-1", "Fix the paste"],
+    ]);
+  });
+
+  it("adds and updates what a check reports, and removes nothing", async () => {
+    const { sourceItems, sync } = await load();
+    await sync();
+
+    await sync({ changedSince: true });
+
+    expect(titles(sourceItems.getSourceItems())).toEqual([
+      ["STORY-1", "Undo every cell edit"],
+      ["SUB-1", "Write the test"],
       ["TASK-1", "Fix the paste"],
     ]);
   });

@@ -20,6 +20,9 @@ import {
   syncProjectSourceConnection,
 } from "@/lib/project-source-sync";
 import { offerSourceWaitingQuestions } from "@/features/projects/source-waiting-tasks";
+import { planBacklogSync } from "@/domain/backlog/backlog-sync-tiers";
+import { isBacklogWatched } from "@/lib/backlog-watch";
+import { isAnyHandoffWorking } from "@/lib/handoffs";
 
 const AUTO_SYNC_POLL_INTERVAL_MS = 30_000;
 
@@ -53,7 +56,8 @@ function describeFailures(failures: Map<AutoSyncCapability, string>) {
  * connection: a later failure of that connection, of the same or another
  * capability, replaces the toast's text instead of stacking a new toast. A
  * due connection retries on every poll, so the same failure again shows
- * nothing new until the capability syncs or fails differently.
+ * nothing new until the capability syncs or fails differently. The backlog
+ * waits longer after each failure instead (`backlog-sync-tiers.ts`).
  * The tick emits no event of its own; each sync it starts is one job.
  */
 export function BacklogAutoSyncScheduler() {
@@ -134,6 +138,31 @@ export function BacklogAutoSyncScheduler() {
         // The tick itself is no unit of work: only the syncs it starts emit.
         const overview = await asPoll(() => getPluginsOverview());
         const now = Date.now();
+        // The backlog's fast tiers (#1073): the user watches it, or an agent
+        // handoff works and may change the tracker.
+        const watching = isBacklogWatched();
+        const agentWorking = isAnyHandoffWorking();
+        const backlogPlan = (
+          group: (typeof overview.connectionGroups)[number],
+          connection: (typeof group.connections)[number],
+        ) =>
+          planBacklogSync({
+            now,
+            intervalMs: connection.autoSyncIntervalMinutes * 60_000,
+            lastFullSyncAt: connection.backlogLastFullSyncAt,
+            lastSyncAt: connection.backlogLastSyncAt,
+            rateLimitedAt: connection.backlogRateLimitedAt,
+            retryAfterAt: connection.backlogRetryAfterAt,
+            lastErrorAt: connection.backlogLastErrorAt,
+            failureCount: connection.backlogFailureCount,
+            // A check asks in the tracker's time, which only a full sync
+            // that read it can give.
+            changedSince:
+              Boolean(group.plugin.capabilities.connector?.changedSince) &&
+              connection.backlogTrackerWatermark !== undefined,
+            watching,
+            agentWorking,
+          });
         // Each capability has its own automatic sync: auto sync imports work
         // items straight to the backlog, pull requests have their own, and a
         // team's projects always sync.
@@ -171,37 +200,41 @@ export function BacklogAutoSyncScheduler() {
                 // removed one) waits for the user: syncing it only fails.
                 !connection.paused,
             )
-            .map((connection) => ({
-              pluginId: group.plugin.id,
-              connection,
-              capabilities: autoCapabilities(group, connection).filter(
-                (capability) => {
-                  // Managed projects keep their own clock: the shared last
-                  // sync time moves with the connection's other syncs too.
-                  const last =
-                    capability === "connector"
-                      ? connection.backlogLastSyncAt
-                      : capability === "projectSource"
+            .map((connection) => {
+              const plan = backlogPlan(group, connection);
+              return {
+                pluginId: group.plugin.id,
+                connection,
+                backlogPlan: plan,
+                capabilities: autoCapabilities(group, connection).filter(
+                  (capability) => {
+                    // The backlog follows its tiers; it never runs twice at once.
+                    if (capability === "connector")
+                      return (
+                        plan !== undefined &&
+                        !getBacklogSyncSnapshot().some(
+                          (s) =>
+                            s.pluginId === group.plugin.id &&
+                            s.connectionId === connection.id &&
+                            s.running > 0,
+                        )
+                      );
+                    // Managed projects keep their own clock: the shared last
+                    // sync time moves with the connection's other syncs too.
+                    const last =
+                      capability === "projectSource"
                         ? localStore.snapshot().projectSources?.[connection.id]
                             ?.syncedAt
                         : connection.lastSyncAt;
-                  const interval =
-                    capability === "projectSource"
-                      ? PROJECT_SOURCE_SYNC_INTERVAL_MS
-                      : connection.autoSyncIntervalMinutes * 60_000;
-                  return (
-                    (!last || now - last >= interval) &&
-                    (capability !== "connector" ||
-                      !getBacklogSyncSnapshot().some(
-                        (s) =>
-                          s.pluginId === group.plugin.id &&
-                          s.connectionId === connection.id &&
-                          s.running > 0,
-                      ))
-                  );
-                },
-              ),
-            }))
+                    const interval =
+                      capability === "projectSource"
+                        ? PROJECT_SOURCE_SYNC_INTERVAL_MS
+                        : connection.autoSyncIntervalMinutes * 60_000;
+                    return !last || now - last >= interval;
+                  },
+                ),
+              };
+            })
             .filter((due) => due.capabilities.length > 0),
         );
 
@@ -217,7 +250,9 @@ export function BacklogAutoSyncScheduler() {
                 ? syncBacklogConnection(
                     dueConnection.pluginId,
                     dueConnection.connection.id,
-                    { trigger: "auto" },
+                    dueConnection.backlogPlan === "changedSince"
+                      ? { trigger: "auto", changedSince: true }
+                      : { trigger: "auto" },
                   )
                 : capability === "codeHost"
                   ? syncCodeHostConnection(
