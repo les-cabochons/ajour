@@ -25,6 +25,7 @@ const LABELS: Partial<Record<keyof ProjectTaskEditorFields, string>> = {
   pinnedSlot: "Shortcut",
   commitAs: "Commit settings",
   pluginProperties: "Commit settings",
+  timeSyncTargets: "Time entries sent to",
 };
 
 /** What the form never asks the user to decide: it is not a saved value. */
@@ -82,16 +83,32 @@ function describe(value: unknown) {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
+/**
+ * The conflicting groups as the notice shows them. Time sync overrides name
+ * remote ids, so the host describes them with the projects' names (#1100).
+ */
 export function describeTaskConflicts(
   groups: readonly DraftFieldGroup<ProjectTaskEditorFields>[],
   draft: ProjectTaskEditorFields,
   current: ProjectTaskEditorFields,
+  options: {
+    describeTimeSyncTargets?: (
+      overrides: ProjectTaskEditorFields["timeSyncTargets"],
+    ) => string;
+  } = {},
 ): DraftConflictView[] {
+  const describeField = (
+    fields: ProjectTaskEditorFields,
+    key: keyof ProjectTaskEditorFields,
+  ) =>
+    key === "timeSyncTargets" && options.describeTimeSyncTargets
+      ? options.describeTimeSyncTargets(fields.timeSyncTargets)
+      : describe(fields[key]);
   return groups.map((group) => ({
     id: group.join(","),
     label: LABELS[group[0]!] ?? String(group[0]),
-    theirs: group.map((key) => describe(current[key])).join(" "),
-    mine: group.map((key) => describe(draft[key])).join(" "),
+    theirs: group.map((key) => describeField(current, key)).join(" "),
+    mine: group.map((key) => describeField(draft, key)).join(" "),
   }));
 }
 

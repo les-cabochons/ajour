@@ -99,6 +99,7 @@ import {
 import { type PluginReplaceTarget } from "./plugin-detail-search";
 import { PluginCapabilitySwitches } from "./plugin-capability-switches";
 import { PluginConnectionForm } from "./connection-form";
+import { ProcessCopiesChangedLine } from "./process-section";
 import {
   ConnectionStatusChip,
   ConnectionStatusNote,
@@ -1262,6 +1263,13 @@ export function SettingsPluginsPage({
                           )}
                           editing={connectionEdits(group, connection)}
                           connectionId={connection.id}
+                        />
+                        <ProcessCopiesChangedLine
+                          profiles={
+                            group.plugin.capabilities.connector
+                              ?.processProfiles ?? []
+                          }
+                          settings={state.processProfiles?.[connection.id]}
                         />
                         <ConnectionStatusNote
                           group={group}

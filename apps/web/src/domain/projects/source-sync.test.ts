@@ -1087,4 +1087,91 @@ describe("disconnectProjectSource", () => {
       local,
     );
   });
+
+  it("drops the connection's time sync targets, since its projects are no longer managed, and keeps the others", () => {
+    const target = { projectRemoteId: "ACME-SUP", taskRemoteId: "1001" };
+    const local = localProject("other", {
+      name: "Mine",
+      timeSyncTargets: {
+        [CONNECTION.pluginId]: { c1: target, c2: target },
+      },
+    });
+    const synced = sync(stateWith([local]));
+
+    const next = disconnectProjectSource(synced, "c1");
+
+    expect(
+      next.projects.find((project) => project._id === "other")?.timeSyncTargets,
+    ).toEqual({ [CONNECTION.pluginId]: { c2: target } });
+  });
+
+  it("keeps the targets through a sync of the project's own source", () => {
+    const target = { projectRemoteId: "GLOBEX-INT", taskRemoteId: "7" };
+    const synced = sync(stateWith([]));
+    const acme = projectNamed(synced, "Acme - Support");
+    const targeted = {
+      ...synced,
+      projects: synced.projects.map((project) =>
+        project === acme
+          ? {
+              ...project,
+              timeSyncTargets: { chronops: { t1: target } },
+            }
+          : project,
+      ),
+    };
+
+    const next = sync(targeted);
+
+    expect(projectNamed(next, "Acme - Support").timeSyncTargets).toEqual({
+      chronops: { t1: target },
+    });
+  });
+
+  it("drops the connection's task overrides with its targets, and keeps a task's override through a sync of its own source (#1100)", () => {
+    const target = { projectRemoteId: "ACME-SUP", taskRemoteId: "1001" };
+    const local = localProject("other", {
+      name: "Mine",
+      tasks: [
+        {
+          _id: "writing",
+          name: "Writing",
+          status: "active",
+          createdAt: 1,
+          timeSyncTargets: {
+            [CONNECTION.pluginId]: { c1: target, c2: "dontSend" },
+          },
+        },
+      ],
+    });
+    const synced = sync(stateWith([local]));
+    const acme = projectNamed(synced, "Acme - Support");
+    const overridden = {
+      ...synced,
+      projects: synced.projects.map((project) =>
+        project === acme
+          ? {
+              ...project,
+              tasks: project.tasks.map((task) => ({
+                ...task,
+                timeSyncTargets: { chronops: { t1: "dontSend" as const } },
+              })),
+            }
+          : project,
+      ),
+    };
+
+    const resynced = sync(overridden);
+    expect(
+      projectNamed(resynced, "Acme - Support").tasks.map(
+        (task) => task.timeSyncTargets,
+      ),
+    ).toEqual(acme.tasks.map(() => ({ chronops: { t1: "dontSend" } })));
+
+    const next = disconnectProjectSource(resynced, "c1");
+    expect(
+      next.projects.find((project) => project._id === "other")?.tasks[0]
+        ?.timeSyncTargets,
+    ).toEqual({ [CONNECTION.pluginId]: { c2: "dontSend" } });
+  });
 });

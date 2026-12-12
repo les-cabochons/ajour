@@ -12,6 +12,7 @@ import {
   createProject,
   createProjectTask,
   DEFAULT_PROJECT_COLOR,
+  dropTimeSyncTargets,
   withBudgetOverrideFolded,
   type ProjectFactories,
 } from "@/domain/projects/project-transitions";
@@ -761,15 +762,25 @@ function withoutSource<T extends LocalProject | LocalProjectTask>(
 /**
  * A removed project source connection: its managed projects become local
  * ones, with their entries, names, figures and status, and the connection's
- * record goes.
+ * record goes. Every project's time sync target for the connection goes
+ * too: it named the connection's projects, so it could never resolve again
+ * (#1099).
  */
 export function disconnectProjectSource(
   state: ProjectSourceSyncState,
   connectionId: string,
 ): ProjectSourceSyncState {
-  const { [connectionId]: _removed, ...projectSources } = state.projectSources;
+  const { [connectionId]: removed, ...projectSources } = state.projectSources;
+  const pluginId =
+    removed?.pluginId ??
+    state.projects.find(
+      (project) => project.source?.connectionId === connectionId,
+    )?.source?.pluginId;
+  const projects = pluginId
+    ? dropTimeSyncTargets(state.projects, { pluginId, connectionId })
+    : state.projects;
   return {
-    projects: state.projects.map((project) =>
+    projects: projects.map((project) =>
       project.source?.connectionId === connectionId
         ? {
             ...withoutSource(project),

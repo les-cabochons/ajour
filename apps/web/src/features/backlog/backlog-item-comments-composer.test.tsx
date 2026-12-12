@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   settle: vi.fn(),
   snooze: vi.fn(),
   post: vi.fn(),
+  edit: vi.fn(),
   error: vi.fn(),
 }));
 
@@ -65,6 +66,7 @@ vi.mock("@/features/backlog/comment-threads", async (importOriginal) => ({
     typeof import("@/features/backlog/comment-threads")
   >()),
   postThreadComment: mocks.post,
+  saveThreadCommentEdit: mocks.edit,
 }));
 vi.mock("@/lib/local-hooks", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/local-hooks")>()),
@@ -196,6 +198,112 @@ describe("an item that can't take the saved outcome", () => {
     );
     expect(mocks.snooze).not.toHaveBeenCalled();
     expect(localStorage.getItem("ajour.comment-outcome")).toBe("snooze");
+  });
+});
+
+describe("a comment with indented lines", () => {
+  const indented =
+    "    const limit = 100;\n    run(limit);\n\nThat is the change.";
+
+  it("posts as written, keeping the indentation Markdown reads as a code block", async () => {
+    const editor = await openEditor(indented);
+
+    submit(editor);
+
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenCalledWith(
+        expect.objectContaining({ pluginId: "azure_devops" }),
+        "item-1",
+        indented,
+      ),
+    );
+  });
+
+  it("goes to a settle or a snooze as written", async () => {
+    const editor = await openEditor(indented);
+
+    submit(editor, { shiftKey: true });
+    submit(editor, { altKey: true });
+
+    expect(mocks.settle).toHaveBeenCalledWith(mocks.workItems[0], {
+      comment: indented,
+      onSettled: expect.any(Function),
+    });
+    expect(mocks.snooze).toHaveBeenCalledWith("item-1", {
+      comment: indented,
+      onSnoozed: expect.any(Function),
+    });
+  });
+
+  it("sends nothing when the text is only spaces", async () => {
+    const editor = await openEditor("   \n  ");
+
+    submit(editor);
+
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+});
+
+describe("editing a comment", () => {
+  async function openEdit(body: string) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          viewer,
+          comments: [
+            {
+              id: "c1",
+              author: viewer,
+              body,
+              createdAt: "2026-11-02T10:00:00Z",
+            },
+          ],
+        }),
+      ),
+    );
+    render(
+      <BacklogItemComments
+        itemId="item-1"
+        source={{
+          pluginId: "azure_devops",
+          connectionId: "ado-1",
+          sourceId: `source-${(thread += 1)}`,
+          capability: { edit: true },
+        }}
+      />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Comment actions" }),
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    return screen.getByRole("textbox", { name: "Edit comment" });
+  }
+
+  it("saves a change that only adds indentation, as written", async () => {
+    mocks.edit.mockResolvedValue("held");
+    const editor = await openEdit("code");
+
+    fireEvent.change(editor, { target: { value: "    code" } });
+    fireEvent.click(button("Save"));
+
+    await waitFor(() =>
+      expect(mocks.edit).toHaveBeenCalledWith(
+        expect.objectContaining({ pluginId: "azure_devops" }),
+        "item-1",
+        "c1",
+        "    code",
+      ),
+    );
+  });
+
+  it("saves nothing when the text is as it was", async () => {
+    const editor = await openEdit("    code");
+
+    fireEvent.change(editor, { target: { value: "    code" } });
+    fireEvent.click(button("Save"));
+
+    expect(mocks.edit).not.toHaveBeenCalled();
   });
 });
 

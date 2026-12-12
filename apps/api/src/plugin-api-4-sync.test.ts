@@ -652,6 +652,43 @@ export async function syncConnection(connection, workItems) {
     expect(result.connection.backlogLastSyncAt).toBeUndefined();
   });
 
+  it("refreshes an item Ajour hasn't synced by its external id, when its source id was a guess", async () => {
+    const { server, service } = await setup();
+    const saved = await saveConnection(server, service.baseUrl);
+    const connectionId = (saved.body as { connection: { id: string } })
+      .connection.id;
+    const refresh = (body: object) =>
+      dispatchJsonRequest(server, {
+        method: "POST",
+        path: `/api/plugins/fixture-jira/connections/${connectionId}/sync`,
+        body: JSON.stringify({ refresh: true, ...body }),
+      });
+
+    const found = await refresh({
+      sourceId: "guess/ENG-2",
+      externalId: "eng-2",
+    });
+    const missing = await refresh({
+      sourceId: "guess/ENG-9",
+      externalId: "ENG-9",
+    });
+    const unscoped = await refresh({ externalId: "ENG-2" });
+    // A source id that names an item wins: the external id never adds a second one.
+    const named = await refresh({ sourceId: "10001", externalId: "ENG-2" });
+
+    expect(found.status).toBe(200);
+    expect(found.body).toMatchObject({
+      items: [{ sourceId: "10002", externalId: "ENG-2" }],
+    });
+    expect((found.body as { items: unknown[] }).items).toHaveLength(1);
+    expect(missing.status).toBe(502);
+    expect(unscoped.status).toBe(400);
+    expect(named.status).toBe(200);
+    expect((named.body as { items: unknown[] }).items).toEqual([
+      expect.objectContaining({ sourceId: "10001", externalId: "ENG-1" }),
+    ]);
+  });
+
   it("records backlog freshness separately from other capabilities and retains it on failure", async () => {
     const { server, service } = await setup();
     const saved = await saveConnection(server, service.baseUrl);

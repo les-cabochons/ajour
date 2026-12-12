@@ -1,8 +1,8 @@
 # Time sync API
 
-A time sync keeps a live copy of the user's time entries in another system, both ways: Ajour sends the entries the user saves, edits, deletes and runs, and takes the entries logged there, such as a timer started in another tool. Only entries on projects your project source manages take part. A time sync is not a commit: the timesheet tool still gets a week only through Commit and Submit week. This page is the reference for plugin API version 4.
+A time sync keeps a live copy of the user's time entries in another system, both ways: Ajour sends the entries the user saves, edits, deletes and runs, and takes the entries logged there, such as a timer started in another tool. Only entries on projects your project source manages take part, and entries on other projects the user sent there through a time sync target: those arrive exactly as entries on the target task would, with its project's remote id, task name and task remote id, so your plugin needs nothing more for them. A time sync is not a commit: the timesheet tool still gets a week only through Commit and Submit week. This page is the reference for plugin API version 4.
 
-Declare `"timeSync": {}` beside `"projectSource": {}` in the manifest's [capabilities](/developers/manifest#capabilities). Ajour refuses `timeSync` without `projectSource`. Export `validateConnection`, `syncProjects` and `syncTimeEntries`.
+Declare `"timeSync": {}` beside `"projectSource": {}` in the manifest's [capabilities](/developers/manifest#capabilities), or `"timeSync": { "notes": true }` to sync notes as well (see [Notes](#notes)). Ajour refuses `timeSync` without `projectSource`. Export `validateConnection`, `syncProjects` and `syncTimeEntries`.
 
 Nothing in the shape names a product. Your plugin is the only place that knows which system it talks to.
 
@@ -48,8 +48,9 @@ A week the user submitted stays as they committed it, and Ajour puts it back whe
 - **`projectRemoteId`.** The project's `remoteId` in your project source snapshot.
 - **`taskName`.** The task's name as a commit would send it.
 - **`taskRemoteId`.** The task's `remoteId` in your snapshot, when the task came from it.
+- **`note`.** Only for a plugin that declares notes, while the connection's Send notes switch is on. See [Notes](#notes).
 
-Ajour never sends a note.
+Without notes declared, Ajour never sends a note.
 
 ### The answer
 
@@ -66,6 +67,17 @@ A user may connect several Ajours to your system, such as one on each of their c
 List the user's running entry with `running: true` and `countingSince`. One this Ajour didn't send, from your system or another Ajour, becomes the user's running entry in Ajour, and Ajour saves its own at that `countingSince`. Keep one running entry per person: when a timer starts, in your system or from an upsert Ajour sends, stop the one running before at that instant. Ajour then reads the stop of its own running entry, and keeps the minutes you list.
 
 Ajour checks every answer before it uses any of it. It refuses one that leaves a change without a result, answers a change twice, or gives a synced upsert no entry, naming the field.
+
+### Notes
+
+Declare `"timeSync": { "notes": true }` to sync the entry's note as your system's description, both ways. Your connections then get Ajour's own **Send notes** switch, off by default and shown only while Time entries is on. You can't declare or preset it, and it never reaches your connection's config.
+
+- While it is on, an upsert's `values` may carry `note`, trimmed, at most 4,000 characters. An empty `note` means the entry has no note: clear the description. A missing `note` means Ajour doesn't say: keep the description you hold. Ajour leaves it out, for example, for an entry without a note when the user just turned Send notes on, so the description there becomes the note in Ajour instead of being wiped.
+- Send the description only when `note` is there. On an edit, `agreed.note` tells you whether it changed.
+- Answer the description as `note`, at most 4,000 characters, on every entry you return, in `synced` results and in `entries`. Ajour reads it only while Send notes is on.
+- Refuse a note longer than your system takes, before any request, with a sentence the user reads, such as "ChronOps takes a description of at most 1,000 characters."
+
+An Ajour older than the one that reads notes refuses the `notes` option, because its manifest schema is strict: it won't install your plugin and hides an installed copy. Release a plugin that declares notes after that Ajour, and say so in its release note.
 
 ### Check rounds
 

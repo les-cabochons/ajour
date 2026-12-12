@@ -123,3 +123,40 @@ Feature: Time entries sync through a time sync plugin
     Then the planner holds 90 minutes on "Ticket #101 - Login" today
     When I open the example planner's settings
     Then Settings says "Time entries · 1 put back"
+
+  Scenario: An entry on a local project with a time sync target reaches the planner as the target task, and stays on its project
+    Given the example planner manages "Acme - Support", with Time entries on
+    And I have a local project "Home lab" with a task "Tinkering"
+    When I open the "home" project page
+    Then the project's "Time entries to Example planner" row says "Don't send"
+    When I pick "Acme - Support · Ticket #101 - Login" for the project's "Time entries to Example planner" row
+    Then a toast says "Time entries go to Acme - Support · Ticket #101 - Login" with Undo
+    When I log "1:30" on "Tinkering" today
+    Then the planner holds 90 minutes on "Ticket #101 - Login" today
+    And today's "Tinkering" entry is on "Home lab"
+
+  Scenario: A task's override sends its time to another task of the planner, and the project's other tasks follow the project
+    Given the example planner manages "Acme - Support", with Time entries on
+    And I have a local project "Home lab" with a task "Tinkering"
+    And the local project also has a task "Writing"
+    When I open the "home" project page
+    And I pick "Acme - Support · Ticket #101 - Login" for the project's "Time entries to Example planner" row
+    And I edit the task "Writing"
+    Then the task's "Time entries to Example planner" field says "Same as project (Acme - Support · Ticket #101 - Login)"
+    When I pick "Acme - Support · Ticket #102 - Export" for the task's "Time entries to Example planner" field and save
+    And I log "1:30" on "Writing" today
+    And I log "0:45" on "Tinkering" today
+    Then the planner holds 90 minutes on "Ticket #102 - Export" and 45 minutes on "Ticket #101 - Login" today
+    And today's "Writing" entry is on "Home lab"
+
+  Scenario: With Send notes on, a note reaches the planner as its description, and a description written there comes back as the note
+    Given the example planner manages "Acme - Support", with Time entries on
+    When I open the example planner's settings
+    Then the example planner's Time entries switch says notes follow the Send notes switch
+    When I turn on Send notes for the planner's connection
+    And I log "1:30" on "Ticket #101 - Login" today with the note "Fixed the redirect"
+    Then the planner holds the description "Fixed the redirect" on "Ticket #101 - Login" today
+    When another tool changes the description of the planner's "Ticket #101 - Login" entry to "Redirect, as reviewed"
+    And I open today in the Day view
+    And a minute passes
+    Then today's "Ticket #101 - Login" entry shows "Redirect, as reviewed"

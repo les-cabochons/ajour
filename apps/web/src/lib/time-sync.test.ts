@@ -647,6 +647,44 @@ describe("a time sync round", () => {
     });
   });
 
+  it("sends the note once Send notes is on, and takes a description written there as the note", async () => {
+    const { appApi, localStore, connectionId, entryId, round } = await load();
+    await round("change");
+    const remoteId =
+      localStore.snapshot().timeSyncs?.[connectionId]?.copies[entryId]
+        ?.remoteId;
+    // Off: the note stayed in Ajour, so the description there is empty.
+    expect(editExampleRemoteEntry(connectionId, remoteId!, {}).note).toBe("");
+
+    await appApi.savePluginConnection(
+      PLUGIN,
+      {
+        label: "Planner",
+        tenantLabel: "Example",
+        serviceUrl: "https://planner.example",
+        sendNotes: true,
+      },
+      connectionId,
+    );
+
+    expect(await round("change")).toMatchObject({ synced: 1 });
+    expect(editExampleRemoteEntry(connectionId, remoteId!, {}).note).toBe(
+      "Fixed the redirect for Acme",
+    );
+
+    // A moment later, so its time is after Ajour's.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    editExampleRemoteEntry(connectionId, remoteId!, {
+      note: "Redirect, as reviewed",
+    });
+    expect(await round("check")).toMatchObject({ received: 1 });
+    expect(
+      localStore
+        .snapshot()
+        .timesheetEntries.find((entry) => entry._id === entryId),
+    ).toMatchObject({ note: "Redirect, as reviewed" });
+  });
+
   it("drops the synced copies when Time entries goes off", async () => {
     const { appApi, localStore, connectionId, round } = await load();
     const { followTimeSyncSwitches } = await import("@/lib/time-sync");

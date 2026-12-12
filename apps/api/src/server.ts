@@ -149,6 +149,7 @@ import {
   AGENT_ACCESS_FIELD_ID,
   ALLOW_LOSSY_FIELD_ID,
   ON_PREMISES_FIELD_ID,
+  SEND_NOTES_FIELD_ID,
   agentAccessAllows,
   agentAccessSchema,
   connectionAgentAccess,
@@ -1258,6 +1259,14 @@ function parseConnectionValues(values: PluginFieldValues) {
           parsedValues[ALLOW_LOSSY_FIELD_ID],
           ALLOW_LOSSY_FIELD_ID,
         );
+  // Undefined keeps the saved value.
+  const sendNotes =
+    parsedValues[SEND_NOTES_FIELD_ID] === undefined
+      ? undefined
+      : parseBooleanValue(
+          parsedValues[SEND_NOTES_FIELD_ID],
+          SEND_NOTES_FIELD_ID,
+        );
 
   // Undefined keeps the saved value.
   const onPremises =
@@ -1282,6 +1291,7 @@ function parseConnectionValues(values: PluginFieldValues) {
     pullRequestAutoSync,
     agentAccess,
     allowLossyConversion,
+    sendNotes,
     onPremises,
     config,
   };
@@ -5271,6 +5281,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           pullRequestAutoSync: parsedValues.pullRequestAutoSync,
           agentAccess: parsedValues.agentAccess,
           allowLossyConversion: parsedValues.allowLossyConversion,
+          sendNotes: parsedValues.sendNotes,
           onPremises,
           ...(payload.access !== undefined ? { access } : {}),
           // The plugin's answer can't set a field Ajour owns. Its secrets
@@ -5769,6 +5780,13 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       }
 
       const payload = await readRequest(request, backlogSyncRequestSchema);
+      if (payload.externalId && !payload.sourceId) {
+        unit.refuse("invalid_request");
+        writeJson(response, 400, {
+          error: "An external id needs the item's source id.",
+        });
+        return;
+      }
       if (payload.sourceId && !payload.refresh) {
         unit.refuse("invalid_request");
         writeJson(response, 400, {
@@ -5877,15 +5895,35 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         // Older plugins can ignore the optional scope. The host still applies
         // only the requested item and never treats an absent item as fresh.
         if (payload.sourceId) {
-          fetched.items = fetched.items.filter(
+          const inConnection = fetched.items.filter(
             (item) =>
-              item.sourceId === payload.sourceId &&
-              item.source === pluginId &&
-              item.connectionId === connectionId,
+              item.source === pluginId && item.connectionId === connectionId,
           );
+          // The item the source id names. Only when none has it, the one item
+          // whose external id matches, since a source id an agent's reference
+          // gave is a guess. Never a second item, nor one of two that share
+          // the external id.
+          const bySourceId = inConnection.filter(
+            (item) => item.sourceId === payload.sourceId,
+          );
+          const externalId = payload.externalId?.toLowerCase();
+          const byExternalId =
+            externalId === undefined
+              ? []
+              : inConnection.filter(
+                  (item) => item.externalId.toLowerCase() === externalId,
+                );
+          fetched.items =
+            bySourceId.length > 0
+              ? bySourceId
+              : byExternalId.length === 1
+                ? byExternalId
+                : [];
           if (!fetched.items.length)
             throw new Error(
-              "The source did not return this item. It may be unavailable or require a plugin update.",
+              byExternalId.length > 1
+                ? "The source returned several items with this id."
+                : "The source did not return this item. It may be unavailable or require a plugin update.",
             );
           const localIds = new Set(
             workItems.map((item) => item.localWorkItemId),

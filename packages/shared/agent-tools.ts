@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  BACKLOG_COMMENT_MAX_LENGTH,
+  backlogCommentBodySchema,
   backlogReactionSchema,
 } from "./backlog-comments.ts";
 
@@ -252,6 +252,36 @@ export const agentProjectSchema = z.object({
   tasks: z.array(agentProjectTaskSchema),
 });
 
+/**
+ * A backlog item as a work item tool names it: Ajour's id, or the reference
+ * its tracker shows, such as `AB#4123`, `owner/repo#12`, `PROJ-12` or the
+ * item's URL. A reference Ajour hasn't synced yet is refreshed once on its
+ * connection before the tool refuses.
+ */
+export const workItemReferenceShape = {
+  item: z
+    // Callers from before #1068 sent `workItemId`, which the schema strips.
+    .string({
+      required_error:
+        "Required. Name the backlog item with `item`: replace `workItemId` with `item`.",
+    })
+    .trim()
+    .min(1)
+    .max(2_000)
+    .describe(
+      "The backlog item: Ajour's workItemId, or its tracker's reference, such as AB#4123, owner/repo#12, PROJ-12 or its URL. With a number alone, give `connection` when two connections could hold it.",
+    ),
+  connection: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe(
+      "The connection the item is on, by its id or its name, for a number alone or a reference that two connections hold.",
+    ),
+};
+
 /** Input schemas of the read tools, by MCP tool name. */
 export const readToolInputSchemas = {
   get_running_timer: z.object({}),
@@ -266,10 +296,10 @@ export const readToolInputSchemas = {
     text: z.string().optional(),
     limit: z.number().int().min(1).max(200).default(50),
   }),
-  get_work_item: z.object({ workItemId: z.string().min(1) }),
+  get_work_item: z.object(workItemReferenceShape),
   /** Needs Read on the item's connection. */
   list_work_item_comments: z.object({
-    workItemId: z.string().min(1),
+    ...workItemReferenceShape,
     limit: z.number().int().min(1).max(50).default(20),
     /** An earlierCursor from a previous answer, for the comments before it. */
     cursor: z.string().min(1).max(2_000).optional(),
@@ -301,13 +331,13 @@ const noteSchema = z.string().max(2000);
 const priorityInputSchema = z
   .union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)])
   .nullable();
-const workItemIdInput = z.object({ workItemId: z.string() });
-/** Markdown. A mention is `[@Name](mention:<id>)`, with an author id. */
-const commentBodySchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(BACKLOG_COMMENT_MAX_LENGTH);
+const workItemReferenceInput = z.object(workItemReferenceShape);
+/**
+ * Markdown. A mention is `[@Name](mention:<id>)`, with an author id. It reaches
+ * the tracker as written, because leading spaces make a code block: only a
+ * body with no text is refused.
+ */
+const commentBodySchema = backlogCommentBodySchema;
 /** A state name in the item's source, such as "In QA". */
 const sourceStateInputSchema = z.string().trim().min(1).max(120);
 
@@ -434,7 +464,7 @@ export const writeToolInputSchemas = {
     remainingEstimateHours: z.number().min(0).max(1000).optional(),
   }),
   edit_work_item: z.object({
-    workItemId: z.string(),
+    ...workItemReferenceShape,
     title: z.string().trim().min(1).max(500).optional(),
     description: z.string().max(10_000).optional(),
     priority: priorityInputSchema.optional(),
@@ -443,14 +473,14 @@ export const writeToolInputSchemas = {
     taskId: z.string().nullable().optional(),
   }),
   move_work_item: z.object({
-    workItemId: z.string(),
+    ...workItemReferenceShape,
     workflowStateId: z.string(),
     includeSubitems: z.boolean().optional(),
     /** Read only when Ajour must pick among the item's source states. */
     sourceState: sourceStateInputSchema.optional(),
   }),
   settle_work_item: z.object({
-    workItemId: z.string(),
+    ...workItemReferenceShape,
     includeSubitems: z.boolean().optional(),
     /** For a synced item: the source state it settles in. */
     sourceState: sourceStateInputSchema.optional(),
@@ -459,17 +489,17 @@ export const writeToolInputSchemas = {
   }),
   /** Needs Read and write on the item's connection. */
   post_work_item_comment: z.object({
-    workItemId: z.string(),
+    ...workItemReferenceShape,
     body: commentBodySchema,
   }),
-  unsettle_work_item: workItemIdInput,
+  unsettle_work_item: workItemReferenceInput,
   snooze_work_item: z.object({
-    workItemId: z.string(),
+    ...workItemReferenceShape,
     until: z.string().datetime({ offset: true }),
   }),
-  unsnooze_work_item: workItemIdInput,
-  archive_work_item: workItemIdInput,
-  restore_work_item: workItemIdInput,
+  unsnooze_work_item: workItemReferenceInput,
+  archive_work_item: workItemReferenceInput,
+  restore_work_item: workItemReferenceInput,
 } as const;
 export type WriteToolName = keyof typeof writeToolInputSchemas;
 export type WriteToolInput<Name extends WriteToolName> = z.infer<
@@ -544,6 +574,14 @@ export const agentWorkItemSchema = z.object({
   parentWorkItemId: z.string().optional(),
   source: z.string(),
   sourceProjectName: z.string().optional(),
+  /**
+   * A synced item's id as its tracker shows it, such as "4123",
+   * "acme/api#12" or "PAY-12". Absent for a manual item, and for a synced
+   * one until its next sync when an older Ajour synced it.
+   */
+  externalId: z.string().optional(),
+  /** The item's page in its tracker, when its plugin gives one. */
+  sourceUrl: z.string().optional(),
   snoozedUntil: z.string().optional(),
 });
 export type AgentWorkItem = z.infer<typeof agentWorkItemSchema>;
@@ -684,7 +722,6 @@ const readToolOutputSchemas = {
   list_work_items: z.object({ workItems: z.array(agentWorkItemSchema) }),
   get_work_item: agentWorkItemSchema.extend({
     description: z.string().optional(),
-    sourceUrl: z.string().optional(),
     subitems: z.array(
       z.object({
         workItemId: z.string(),
@@ -874,6 +911,8 @@ export const writeToolResultSchemas = {
   /** The comment goes to the item's tracker at once. */
   post_work_item_comment: z.object({
     workItemId: z.string(),
+    externalId: agentWorkItemSchema.shape.externalId,
+    sourceUrl: agentWorkItemSchema.shape.sourceUrl,
     trackerWrite: trackerWriteSchema,
   }),
   unsettle_work_item: agentWorkItemSchema,

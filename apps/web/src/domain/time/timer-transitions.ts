@@ -129,12 +129,12 @@ export function startTimer<State extends TimerState>(
  * restarts the count from that value now. The linked saved entry, if any, keeps its
  * last saved values until Stop, so Discard still returns to them.
  */
-export function editRunningEntry(
-  state: LocalAppState,
+export function editRunningEntry<State extends TimerState>(
+  state: State,
   timerId: string,
   edit: RunningEntryEdit,
   factories: Pick<TimerFactories, "now">,
-): LocalAppState {
+): State {
   const timer = state.timers.find((item) => item._id === timerId);
   if (
     !timer ||

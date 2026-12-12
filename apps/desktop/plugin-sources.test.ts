@@ -29,6 +29,11 @@ import azureDevOpsChangedSinceManifest from "./fixtures/ajour-plugins-azure-devo
 // commit's plugin.json.
 import gitHubProfilesEntry from "./fixtures/ajour-plugins-github-process-profiles-entry.json";
 import gitHubProfilesManifest from "./fixtures/ajour-plugins-github-process-profiles-plugin.json";
+// The GitHub entry built from ajour-plugins commit 6f704a8 (GitHub 0.21.0,
+// issue comments, ajour#1070) by its own `buildSource`, and that commit's
+// plugin.json.
+import gitHubCommentsEntry from "./fixtures/ajour-plugins-github-comments-entry.json";
+import gitHubCommentsManifest from "./fixtures/ajour-plugins-github-comments-plugin.json";
 
 const require = createRequire(import.meta.url);
 const sources = require("./electron/plugin-sources.cjs") as {
@@ -399,6 +404,51 @@ describe("ajour.json", () => {
         (profile) => profile.name,
       ),
     ).toEqual(["Matt Pocock skills", "Wayfinder"]);
+  });
+
+  it("keeps the GitHub entry whose issues list and post comments (#1070)", () => {
+    for (const skipInvalidPlugins of [false, true]) {
+      const parsed = sources.parseSourceManifest(
+        bytesOf({
+          schemaVersion: 1,
+          name: "Ajour official plugins",
+          plugins: [gitHubCommentsEntry],
+        }),
+        { skipInvalidPlugins },
+      );
+      expect(parsed.skippedPluginIds).toEqual([]);
+      expect(parsed.plugins).toEqual([
+        expect.objectContaining({
+          id: "github",
+          version: "0.21.0",
+          capabilities: ["connector", "codeHost"],
+        }),
+      ]);
+    }
+  });
+
+  it("installs the GitHub plugin with its comments capability (#1070)", async () => {
+    expect(gitHubCommentsManifest).toMatchObject({
+      id: gitHubCommentsEntry.id,
+      version: gitHubCommentsEntry.version,
+    });
+    const root = await mkdtemp(path.join(os.tmpdir(), "ajour-comments-"));
+    temporaryDirectories.push(root);
+    const installed = await installPluginArchive({
+      archiveBytes: sources.createPluginArchive([
+        { path: "plugin.json", bytes: bytesOf(gitHubCommentsManifest) },
+        // A stand-in: the installer only checks that the entrypoint is there.
+        {
+          path: gitHubCommentsManifest.entrypoint,
+          bytes: Buffer.from("export {};\n"),
+        },
+      ]),
+      archiveFilename: `github-${gitHubCommentsEntry.version}.ajour-connector`,
+      installRoot: path.join(root, "plugins"),
+    });
+    expect(installed.manifest.capabilities.connector?.comments).toEqual({
+      maxLength: 65536,
+    });
   });
 
   it.each([

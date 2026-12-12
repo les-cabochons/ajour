@@ -403,8 +403,12 @@ A plugin capability that provides a read-only snapshot of the user's projects, t
 _Avoid_: The product's name (such as Chronops) in Ajour, project sync, project connector, team (that capability syncs both ways)
 
 **Time sync**:
-A plugin capability that keeps a live copy of the user's time entries in another system, both ways, on the projects its project source manages. It is not a commit: the timesheet tool gets a week only through Commit. Its switch, Time entries, starts off. See ADR 0018.
+A plugin capability that keeps a live copy of the user's time entries in another system, both ways, on the projects its project source manages, and on the projects the user gave a time sync target. It is not a commit: the timesheet tool gets a week only through Commit. Its switch, Time entries, starts off. See ADR 0018.
 _Avoid_: The product's name in Ajour, time push, live commit, sync (alone)
+
+**Time sync target**:
+Where a project that a time sync connection doesn't manage sends its time for that connection: one of the connection's managed projects and one of its tasks, by their ids there. Each entry on the project is sent as an entry on that task would be, and stays on its own project and task in Ajour. Personal, like Local only. No target means the project sends nothing. A task can override it: Same as project, the default, Don't send, or another of the connection's tasks; the override wins, even when the project sends nothing. See ADR 0039.
+_Avoid_: Mapping, time mapping, Commits as (that is what a commit sends the time as), the product's name
 
 **Check** (time sync):
 A time sync round that sends the cursor of the plugin's last full answer and no changes, while nothing the rules read changed in Ajour since. A plugin whose other system keeps a change marker, a version that moves on every time entry write there, answers it unchanged without listing. Ajour asks every 5 seconds while its window shows. See ADR 0021.

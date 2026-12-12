@@ -56,7 +56,7 @@ import {
   listItemComments,
   setItemCommentReaction,
 } from "@/lib/app-api";
-import { usePluginsOverview } from "@/features/backlog/plugins-overview";
+import { usePluginsOverview } from "@/lib/use-plugins-overview";
 import {
   settleBacklogItem,
   settleOpensDialog,
@@ -589,7 +589,7 @@ function CommentComposer({
   );
 
   const limit = source.capability.maxLength;
-  const length = text.trim().length;
+  const length = text.length;
   const overLimit = limit !== undefined && length > limit;
   const showCount = limit !== undefined && length >= limit * 0.8;
   const platform = getShortcutPlatform();
@@ -651,7 +651,7 @@ function CommentComposer({
     try {
       // A held comment, as editing work items is off, leaves the composer
       // as a sent one does.
-      const comment = await postThreadComment(source, itemId, value.trim());
+      const comment = await postThreadComment(source, itemId, value);
       clearSent(value);
       remember("comment");
       if (comment !== "held") onPosted(comment);
@@ -672,9 +672,8 @@ function CommentComposer({
    * settled or snoozed: Cancel and Escape post nothing and keep it.
    */
   const run = (outcome: CommentOutcome | undefined, value: string) => {
-    const body = value.trim();
-    if (!outcome || !body || sending) return;
-    if (limit !== undefined && body.length > limit) return;
+    if (!outcome || !value.trim() || sending) return;
+    if (limit !== undefined && value.length > limit) return;
     if (disabledReason(outcome)) return;
     if (outcome === "comment") {
       void send(value);
@@ -697,9 +696,9 @@ function CommentComposer({
       openNext?.();
     };
     if (outcome === "settle" && workItem) {
-      settleBacklogItem(workItem, { comment: body, onSettled: done });
+      settleBacklogItem(workItem, { comment: value, onSettled: done });
     } else if (outcome === "snooze") {
-      requestSnooze(itemId, { comment: body, onSnoozed: done });
+      requestSnooze(itemId, { comment: value, onSnoozed: done });
     }
   };
 
@@ -956,16 +955,16 @@ function CommentItem({
   const canDelete = own && capability.delete === true;
 
   const save = async (value: string) => {
-    const body = value.trim();
-    if (!body || saving) return;
-    if (body === comment.body.trim()) {
+    if (!value.trim() || saving) return;
+    // Compared as written: adding indentation is a change.
+    if (value === comment.body) {
       setEditing(false);
       return;
     }
     setSaving(true);
     setError(undefined);
     try {
-      await onEdit(comment, body);
+      await onEdit(comment, value);
       setEditing(false);
     } catch (failure) {
       setError(
