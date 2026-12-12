@@ -384,13 +384,13 @@ export class CredentialBroker implements CredentialBrokerPort {
     this.emit(unit, exchange, method, error);
     const activity = this.options.activity;
     if (!activity) return;
-    if (exchange.rateLimited && exchange.connectionId)
-      activity.recordRateLimited?.(
-        exchange.pluginId,
-        exchange.connectionId,
-        at,
-      );
     try {
+      if (exchange.rateLimited && exchange.connectionId)
+        await activity.recordRateLimited?.(
+          exchange.pluginId,
+          exchange.connectionId,
+          at,
+        );
       await (blocked
         ? activity.recordBlocked(exchange.pluginId, exchange.connectionId, at)
         : activity.recordRequest(exchange.pluginId, exchange.connectionId, at));

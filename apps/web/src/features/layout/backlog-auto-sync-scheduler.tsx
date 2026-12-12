@@ -194,43 +194,41 @@ export function BacklogAutoSyncScheduler() {
                 // removed one) waits for the user: syncing it only fails.
                 !connection.paused,
             )
-            .map((connection) => ({
-              pluginId: group.plugin.id,
-              connection,
-              backlogPlan: backlogPlan(group, connection),
-            }))
-            .map(({ pluginId, connection, backlogPlan }) => ({
-              pluginId,
-              connection,
-              backlogPlan,
-              capabilities: autoCapabilities(group, connection).filter(
-                (capability) => {
-                  // The backlog follows its tiers; it never runs twice at once.
-                  if (capability === "connector")
-                    return (
-                      backlogPlan !== undefined &&
-                      !getBacklogSyncSnapshot().some(
-                        (s) =>
-                          s.pluginId === group.plugin.id &&
-                          s.connectionId === connection.id &&
-                          s.running > 0,
-                      )
-                    );
-                  // Managed projects keep their own clock: the shared last
-                  // sync time moves with the connection's other syncs too.
-                  const last =
-                    capability === "projectSource"
-                      ? localStore.snapshot().projectSources?.[connection.id]
-                          ?.syncedAt
-                      : connection.lastSyncAt;
-                  const interval =
-                    capability === "projectSource"
-                      ? PROJECT_SOURCE_SYNC_INTERVAL_MS
-                      : connection.autoSyncIntervalMinutes * 60_000;
-                  return !last || now - last >= interval;
-                },
-              ),
-            }))
+            .map((connection) => {
+              const plan = backlogPlan(group, connection);
+              return {
+                pluginId: group.plugin.id,
+                connection,
+                backlogPlan: plan,
+                capabilities: autoCapabilities(group, connection).filter(
+                  (capability) => {
+                    // The backlog follows its tiers; it never runs twice at once.
+                    if (capability === "connector")
+                      return (
+                        plan !== undefined &&
+                        !getBacklogSyncSnapshot().some(
+                          (s) =>
+                            s.pluginId === group.plugin.id &&
+                            s.connectionId === connection.id &&
+                            s.running > 0,
+                        )
+                      );
+                    // Managed projects keep their own clock: the shared last
+                    // sync time moves with the connection's other syncs too.
+                    const last =
+                      capability === "projectSource"
+                        ? localStore.snapshot().projectSources?.[connection.id]
+                            ?.syncedAt
+                        : connection.lastSyncAt;
+                    const interval =
+                      capability === "projectSource"
+                        ? PROJECT_SOURCE_SYNC_INTERVAL_MS
+                        : connection.autoSyncIntervalMinutes * 60_000;
+                    return !last || now - last >= interval;
+                  },
+                ),
+              };
+            })
             .filter((due) => due.capabilities.length > 0),
         );
 

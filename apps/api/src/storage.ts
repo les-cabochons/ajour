@@ -1808,6 +1808,20 @@ async function readStateFile(
   }
 }
 
+/**
+ * A full backlog sync's times (#1073): it covers what changed from its
+ * start, and clears a rate limit unless the service answered one since.
+ */
+function fullBacklogSync(connection: StoredConnection, startedAt: number) {
+  return {
+    backlogLastFullSyncAt: startedAt,
+    backlogRateLimitedAt:
+      (connection.backlogRateLimitedAt ?? 0) >= startedAt
+        ? connection.backlogRateLimitedAt
+        : undefined,
+  };
+}
+
 export class AppApiStorage {
   private readonly statePath: string;
   private readonly events?: ApiEvents;
@@ -4503,7 +4517,12 @@ export class AppApiStorage {
     connectionId: string,
     timestamp: number,
     backlog = false,
-    backlogSync: { full: boolean; rateLimitedAt?: number } = { full: true },
+    /**
+     * A backlog sync is full or a changed-since check (#1073). A check moves
+     * only the backlog's own time: pull requests and teams keep their clock.
+     * A full sync counts from `startedAt`, and keeps a rate limit met since.
+     */
+    backlogSync: { full: boolean; startedAt?: number } = { full: true },
   ): Promise<StoredConnection> {
     return this.mutate(async (state) => {
       const connection = state.connections.find(
@@ -4516,18 +4535,17 @@ export class AppApiStorage {
 
       const nextConnection = {
         ...connection,
-        lastSyncAt: timestamp,
+        lastSyncAt:
+          backlog && !backlogSync.full ? connection.lastSyncAt : timestamp,
         ...(backlog
           ? {
               backlogLastSyncAt: timestamp,
               ...(backlogSync.full
-                ? {
-                    backlogLastFullSyncAt: timestamp,
-                    backlogRateLimitedAt: backlogSync.rateLimitedAt,
-                  }
-                : backlogSync.rateLimitedAt !== undefined
-                  ? { backlogRateLimitedAt: backlogSync.rateLimitedAt }
-                  : {}),
+                ? fullBacklogSync(
+                    connection,
+                    backlogSync.startedAt ?? timestamp,
+                  )
+                : {}),
               backlogLastErrorAt: undefined,
               backlogLastErrorTrigger: undefined,
               backlogLastError: undefined,

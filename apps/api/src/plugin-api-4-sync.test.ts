@@ -685,6 +685,7 @@ export async function syncConnection(connection, workItems) {
       capabilities: { connector: { changedSince: {} } },
     };
     type Summary = {
+      lastSyncAt?: number;
       backlogLastSyncAt?: number;
       backlogLastFullSyncAt?: number;
       backlogRateLimitedAt?: number;
@@ -704,7 +705,7 @@ export async function syncConnection(connection, workItems) {
         .filter((entry) => (entry as { sync?: unknown }).sync)
         .map((entry) => (entry as { syncOptions?: unknown }).syncOptions);
 
-    it("asks the plugin for the items changed since the last full sync, counts the check as a sync, and keeps the full sync's time", async () => {
+    it("asks the plugin for the items changed since the last full sync, counts the check as a backlog sync, and keeps the full sync's time and the connection's", async () => {
       const { server, service, seen } = await setup(
         PLUGIN_SOURCE,
         CHANGED_SINCE_MANIFEST,
@@ -718,9 +719,12 @@ export async function syncConnection(connection, workItems) {
       const fullAt = (full.body as { connection: Summary }).connection
         .backlogLastFullSyncAt!;
       expect(fullAt).toBeGreaterThan(0);
+      // A full sync covers what changed from its start.
       expect(
         (full.body as { connection: Summary }).connection.backlogLastSyncAt,
-      ).toBe(fullAt);
+      ).toBeGreaterThanOrEqual(fullAt);
+      const connectionSyncAt = (full.body as { connection: Summary }).connection
+        .lastSyncAt;
 
       await new Promise((resolve) => setTimeout(resolve, 5));
       const check = await syncOf(server, connectionId, {
@@ -736,6 +740,8 @@ export async function syncConnection(connection, workItems) {
       const summary = (check.body as { connection: Summary }).connection;
       expect(summary.backlogLastSyncAt).toBeGreaterThan(fullAt);
       expect(summary.backlogLastFullSyncAt).toBe(fullAt);
+      // Pull requests and teams time their syncs from the connection's.
+      expect(summary.lastSyncAt).toBe(connectionSyncAt);
       // Five minutes before the full sync, for items changed while it ran
       // and clocks that disagree.
       expect(syncOptionsSeen(seen)).toEqual([
@@ -798,6 +804,16 @@ export async function syncConnection(connection, workItems) {
       const limitedAt = (delayed.body as { connection: Summary }).connection
         .backlogRateLimitedAt;
       expect(limitedAt).toBeGreaterThan(0);
+
+      // A full sync that meets one keeps the mark.
+      const limitedFull = await syncOf(server, connectionId, {
+        trigger: "auto",
+      });
+      expect(limitedFull.status).toBe(200);
+      expect(
+        (limitedFull.body as { connection: Summary }).connection
+          .backlogRateLimitedAt,
+      ).toBeGreaterThanOrEqual(limitedAt!);
 
       // A refused answer with Retry-After fails the sync and keeps the mark.
       service.searchHeaders = { "Retry-After": "60" };

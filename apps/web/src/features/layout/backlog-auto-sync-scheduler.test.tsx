@@ -540,19 +540,30 @@ describe("the scheduler's backlog tiers (#1073)", () => {
     );
   });
 
-  it("falls back to a full sync every 5 minutes when the plugin can't list changes", async () => {
-    const fetch = stubBacklogApi(
+  it("falls back to a full sync every 5 minutes while an agent works when the plugin can't list changes, and nothing faster on screen", async () => {
+    const overview = () =>
       backlogOverview({
         changedSince: false,
         fullMinutesAgo: 5,
         checkedMinutesAgo: 5,
-      }),
-    );
+      });
+    const watched = stubBacklogApi(overview());
+    await tick(watched, true);
+    expect(backlogSyncs(watched)).toEqual([]);
+    cleanup();
 
-    await tick(fetch, true);
+    setHandoffs([
+      {
+        id: "h1",
+        workItemId: "item-1",
+        state: "working",
+      } as unknown as Handoff,
+    ]);
+    const working = stubBacklogApi(overview());
+    await tick(working, false);
 
-    await waitFor(() => expect(backlogSyncs(fetch)).toHaveLength(1));
-    expect(backlogSyncs(fetch)[0]).not.toHaveProperty("changedSince");
+    await waitFor(() => expect(backlogSyncs(working)).toHaveLength(1));
+    expect(backlogSyncs(working)[0]).not.toHaveProperty("changedSince");
   });
 
   it("keeps a rate-limited connection to its interval from the rate limit, even on screen and past its full sync's interval", async () => {

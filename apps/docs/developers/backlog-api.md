@@ -219,7 +219,9 @@ Declare `capabilities.connector.changedSince` (`{}`) when your tool can list the
 - The time is a few minutes before the last full sync, and stays the same until the next one, so a cached answer can serve a repeat, such as GitHub's 304 to an `If-None-Match` with the first page's ETag.
 - Read only the changed items' comments and estimates. The others wait for the next full sync.
 
-Ajour watches the answers your requests get. A 429, a `Retry-After` header or an `X-RateLimit-Delay` header on any backlog sync drops the connection back to its interval until a full sync succeeds without one, so you don't have to report rate limits.
+Ajour watches the answers your requests get. A 429, a `Retry-After` header, an `X-RateLimit-Delay` header, or a 403 with `X-RateLimit-Remaining: 0`, on any request of the connection drops it back to its interval until a full sync succeeds without one, so you don't have to report rate limits.
+
+Without the flag, Ajour runs a full sync every 5 minutes while an agent handoff works, and nothing faster while the user has the backlog on screen.
 
 ## describeItemTypes
 

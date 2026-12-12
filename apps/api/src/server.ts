@@ -127,6 +127,7 @@ import {
   timeSyncRouteResponseSchema,
   type PluginField,
   type PluginFieldValues,
+  type PluginConnectionSummary,
   type PluginManifest,
   type PluginValidationResult,
   type BacklogImportCandidate,
@@ -1803,22 +1804,6 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     recordStopped: (pluginId, cause, at) =>
       pluginManager.recordStop(pluginId, cause, at),
   });
-  /**
-   * The last rate-limit answer each connection's requests met, by
-   * `rateLimitKey`, for the backlog sync to record (#1073).
-   */
-  const rateLimitAnswers = new Map<string, number>();
-  const rateLimitKey = (pluginId: string, connectionId: string) =>
-    `${pluginId}\u0000${connectionId}`;
-  /** The rate-limit answer the connection met at or after `since`. */
-  const rateLimitedSince = (
-    pluginId: string,
-    connectionId: string,
-    since: number,
-  ) => {
-    const at = rateLimitAnswers.get(rateLimitKey(pluginId, connectionId));
-    return at !== undefined && at >= since ? at : undefined;
-  };
   const broker: CredentialBroker = new CredentialBroker({
     ...(options.brokerTransport ? { transport: options.brokerTransport } : {}),
     ...(options.brokerResolver ? { resolver: options.brokerResolver } : {}),
@@ -1852,10 +1837,8 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         storage.recordBrokerActivity(pluginId, connectionId, "request", at),
       recordBlocked: (pluginId, connectionId, at) =>
         storage.recordBrokerActivity(pluginId, connectionId, "blocked", at),
-      recordRateLimited: (pluginId, connectionId, at) => {
-        const key = rateLimitKey(pluginId, connectionId);
-        rateLimitAnswers.set(key, Math.max(rateLimitAnswers.get(key) ?? 0, at));
-      },
+      recordRateLimited: (pluginId, connectionId, at) =>
+        storage.recordBacklogRateLimit(pluginId, connectionId, at),
     },
   });
   // The data shape host reads the same development directories as the
@@ -5870,6 +5853,11 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         return admitted;
       };
       const startedAt = Date.now();
+      /** Marks the event when the service rate-limited this sync (#1073). */
+      const noteRateLimit = (summary: PluginConnectionSummary) => {
+        if ((summary.backlogRateLimitedAt ?? 0) >= startedAt)
+          unit.set({ backlog_sync: { rate_limited: true } });
+      };
       try {
         const fetched = await pluginManager.syncConnection(
           pluginId,
@@ -5959,26 +5947,13 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             skipped_count: stageResult.skippedCount,
           },
         });
-        const rateLimitedAt = rateLimitedSince(
-          pluginId,
-          connectionId,
-          startedAt,
-        );
-        if (rateLimitedAt !== undefined)
-          unit.set({ backlog_sync: { rate_limited: true } });
         if (!payload.sourceId && !isSourceWriteOnly)
           await storage.recordConnectionSyncSuccess(
             pluginId,
             connectionId,
             Date.now(),
             true,
-            { full: !changedSince, rateLimitedAt },
-          );
-        else if (rateLimitedAt !== undefined)
-          await storage.recordBacklogRateLimit(
-            pluginId,
-            connectionId,
-            rateLimitedAt,
+            { full: !changedSince, startedAt },
           );
         const { summary } = await findConnectionSummary(
           storage,
@@ -5986,6 +5961,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           pluginId,
           connectionId,
         );
+        noteRateLimit(summary);
 
         writeJson(
           response,
@@ -6034,25 +6010,13 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             message,
             payload.trigger === "source_write" ? false : payload.trigger,
           );
-        const rateLimitedAt = rateLimitedSince(
-          pluginId,
-          connectionId,
-          startedAt,
-        );
-        if (rateLimitedAt !== undefined)
-          unit.set({ backlog_sync: { rate_limited: true } });
-        if (rateLimitedAt !== undefined)
-          await storage.recordBacklogRateLimit(
-            pluginId,
-            connectionId,
-            rateLimitedAt,
-          );
         const { summary } = await findConnectionSummary(
           storage,
           pluginManager,
           pluginId,
           connectionId,
         );
+        noteRateLimit(summary);
         // `error` gives the client the reason, as other failed requests do.
         writeJson(response, 502, {
           ...backlogSyncResultSchema.parse({

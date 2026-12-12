@@ -67,7 +67,7 @@ describe("which backlog sync a connection is due", () => {
     ).toBeUndefined();
   });
 
-  it("falls back to full syncs every 5 minutes while watching or working, when the plugin can't list changes", () => {
+  it("falls back to full syncs every 5 minutes while an agent works, and has no 1-minute tier, when the plugin can't list changes", () => {
     const fallback = { ...base, changedSince: false };
     expect(planBacklogSync({ ...fallback, watching: true })).toBeUndefined();
     expect(
@@ -77,7 +77,7 @@ describe("which backlog sync a connection is due", () => {
         lastFullSyncAt: NOW - 5 * MINUTE,
         lastSyncAt: NOW - 5 * MINUTE,
       }),
-    ).toBe("full");
+    ).toBeUndefined();
     expect(
       planBacklogSync({
         ...fallback,

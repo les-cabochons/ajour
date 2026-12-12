@@ -6,8 +6,8 @@
  * The fast tiers run changed-since checks, which list only the items changed
  * since the last full sync. Full syncs stay at the interval, since only a
  * full sync sees items that left the source's query. A plugin that can't
- * list changes gets full syncs at the 5-minute tier instead, and nothing at
- * the 1-minute one. A rate-limit answer drops the connection back to its
+ * list changes gets full syncs at the 5-minute tier instead, and has no
+ * 1-minute tier. A rate-limit answer drops the connection back to its
  * interval, counted from the rate limit, until a full sync clears it.
  */
 
@@ -50,7 +50,7 @@ export function planBacklogSync(input: BacklogSyncTiersInput): BacklogSyncPlan {
       : input.agentWorking
         ? AGENT_WORKING_CHECK_MS
         : undefined
-    : input.watching || input.agentWorking
+    : input.agentWorking
       ? AGENT_WORKING_CHECK_MS
       : undefined;
   if (cadence === undefined) return undefined;

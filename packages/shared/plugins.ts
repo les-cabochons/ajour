@@ -828,9 +828,9 @@ export const pluginConnectionSummarySchema = z.object({
    */
   backlogLastFullSyncAt: z.number().int().positive().optional(),
   /**
-   * When a backlog sync last met a rate-limit answer (429, `Retry-After`,
-   * `X-RateLimit-Delay`). The connection keeps to its interval until a full
-   * sync succeeds without one, which clears it.
+   * When the connection's requests last met a rate-limit answer (see the
+   * API's `isRateLimitAnswer`). The connection keeps to its interval until a
+   * full sync succeeds without one, which clears it.
    */
   backlogRateLimitedAt: z.number().int().positive().optional(),
   backlogLastErrorAt: z.number().int().positive().optional(),
