@@ -594,9 +594,11 @@ export interface HandOffActionTool {
 }
 
 export interface BacklogItemActionOptions {
-  /** Subitems removed together with the item, stated in the Delete label. */
+  /**
+   * Subitems removed together with the item, at every depth, stated in the
+   * Delete label.
+   */
   subitemCount: number;
-  isSubitem: boolean;
   /** Whether this item owns the running entry. */
   isRunning: boolean;
   /** Whether a snooze hides the item right now. */
@@ -685,9 +687,7 @@ export function getBacklogItemActions(
       id: "add-subitem",
       label: "Add subitem",
       group: "edit",
-      disabledReason: options.isSubitem
-        ? "Subitems can't have subitems"
-        : archivedReason,
+      disabledReason: archivedReason,
     },
     options.isSnoozed
       ? { id: "unsnooze", label: "Unsnooze", group: "triage" }

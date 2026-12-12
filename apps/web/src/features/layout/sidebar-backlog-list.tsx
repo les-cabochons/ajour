@@ -57,8 +57,8 @@ import {
   type PriorityLevel,
 } from "@/domain/backlog/priority";
 import {
-  getDirectChildWorkItems,
   getParentWorkItem,
+  getWorkItemHierarchy,
 } from "@/domain/backlog/work-item-hierarchy";
 import type { SidebarMatcher } from "@/domain/backlog/sidebar-filter";
 import {
@@ -635,7 +635,7 @@ interface ItemRowProps {
   /** The subitem's parent, when it is in the workspace. */
   parent?: LocalWorkItem;
   /**
-   * Its direct subitems, which its Delete label counts: a prop, so the
+   * Its subitems at every depth, which its Delete label counts: a prop, so the
    * memoized row draws its menu again when the count changes.
    */
   subitemCount: number;
@@ -1402,7 +1402,10 @@ export function SidebarBacklogList({
   const rowProps = (workItem: LocalWorkItem): ItemRowProps => ({
     workItem,
     parent: parentOf(workItem),
-    subitemCount: getDirectChildWorkItems(workItem, state.workItems).length,
+    // One pass counts every row's subitems per work item list.
+    subitemCount: getWorkItemHierarchy(state.workItems).descendantCountOf(
+      workItem,
+    ),
     sourceToolName: getSourceToolName(workItem, plugins),
     project: workItem.projectId
       ? projectById.get(workItem.projectId)

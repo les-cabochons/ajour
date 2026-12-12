@@ -2,11 +2,15 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { LocalWorkItem } from "@/domain/local-state";
 import { runBacklogItemAction } from "@/features/backlog/backlog-item-actions";
 
-const { snapshot, startTimer } = vi.hoisted(() => ({
+const { snapshot, startTimer, deleteWorkItem, offerUndo } = vi.hoisted(() => ({
   snapshot: vi.fn(),
   startTimer: vi.fn(),
+  deleteWorkItem: vi.fn(),
+  offerUndo: vi.fn(),
 }));
-vi.mock("@/lib/local-store", () => ({ localStore: { snapshot, startTimer } }));
+vi.mock("@/lib/local-store", () => ({
+  localStore: { snapshot, startTimer, deleteWorkItem },
+}));
 vi.mock("@/features/backlog/settle-dialog", () => ({
   settleBacklogItem: vi.fn(),
 }));
@@ -14,7 +18,7 @@ vi.mock("@/features/backlog/backlog-item-moves", () => ({
   changeSourceStateWithUndo: vi.fn(),
 }));
 vi.mock("@/features/backlog/snooze-picker", () => ({ requestSnooze: vi.fn() }));
-vi.mock("@/features/feedback/undo-toast", () => ({ offerUndo: vi.fn() }));
+vi.mock("@/features/feedback/undo-toast", () => ({ offerUndo }));
 vi.mock("@/features/time/new-entry-request", () => ({
   openNewEntryEditor: vi.fn(),
 }));
@@ -51,3 +55,31 @@ it.each(["other", undefined])(
     );
   },
 );
+
+it("counts the subitems at every depth in the Delete toast", () => {
+  const subitem = (_id: string, parentWorkItemId: string): LocalWorkItem => ({
+    ...item,
+    _id,
+    title: _id,
+    parentWorkItemId,
+  });
+  snapshot.mockReturnValue({
+    workItems: [
+      item,
+      subitem("child", item._id),
+      subitem("other-child", item._id),
+      subitem("grandchild", "child"),
+    ],
+  });
+  deleteWorkItem.mockReturnValue("undo-token");
+
+  runBacklogItemAction(item, "delete", vi.fn());
+
+  expect(deleteWorkItem).toHaveBeenCalledExactlyOnceWith(item._id);
+  expect(offerUndo).toHaveBeenCalledExactlyOnceWith(
+    "undo-token",
+    expect.objectContaining({
+      title: "Backlog item and 3 subitems deleted",
+    }),
+  );
+});

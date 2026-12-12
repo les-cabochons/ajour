@@ -31,7 +31,6 @@ function renderLine({
         isSnoozed={isSnoozed}
         actions={getBacklogItemActions(item, {
           isRunning: false,
-          isSubitem: false,
           isSnoozed,
           subitemCount: 0,
         })}

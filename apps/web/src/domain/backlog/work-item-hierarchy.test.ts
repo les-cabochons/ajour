@@ -5,6 +5,7 @@ import {
   getDescendantWorkItems,
   getDirectChildWorkItems,
   getParentWorkItem,
+  getWorkItemHierarchy,
   inferInheritedParentMapping,
   isSubitem,
 } from "./work-item-hierarchy";
@@ -100,7 +101,7 @@ describe("work item hierarchy", () => {
     ]);
   });
 
-  it("rejects nesting a task that already owns subtasks", () => {
+  it("nests at any depth and refuses only a cycle", () => {
     const root = {
       _id: "root",
       title: "Root",
@@ -120,9 +121,24 @@ describe("work item hierarchy", () => {
       title: "Other root",
     };
 
+    const grandchild = {
+      ...root,
+      _id: "grandchild",
+      title: "Grandchild",
+      parentWorkItemId: "child",
+    };
+    const items = [root, child, grandchild, otherRoot];
+
+    // An item with subitems moves under another, and a subitem takes one.
     expect(() =>
-      assertValidParentWorkItem([root, child, otherRoot], "root", "other-root"),
-    ).toThrow("Items with subitems cannot be nested.");
+      assertValidParentWorkItem(items, "root", "other-root"),
+    ).not.toThrow();
+    expect(() =>
+      assertValidParentWorkItem(items, "other-root", "grandchild"),
+    ).not.toThrow();
+    expect(() =>
+      assertValidParentWorkItem(items, "root", "grandchild"),
+    ).toThrow("An item cannot be nested under one of its own subitems.");
   });
 
   it("infers inherited mapping only when a subtask follows its parent", () => {
@@ -246,6 +262,87 @@ describe("work item hierarchy", () => {
     expect(getDescendantWorkItems(loopA, list).map((item) => item._id)).toEqual(
       ["loop-b"],
     );
+  });
+
+  it("lists ancestors nearest first and stops at a cycle", () => {
+    const top = workItem({ _id: "top" });
+    const middle = workItem({ _id: "middle", parentWorkItemId: "top" });
+    const bottom = workItem({ _id: "bottom", parentWorkItemId: "middle" });
+    const loopA = workItem({ _id: "loop-a", parentWorkItemId: "loop-b" });
+    const loopB = workItem({ _id: "loop-b", parentWorkItemId: "loop-a" });
+    const hierarchy = getWorkItemHierarchy([bottom, top, middle, loopA, loopB]);
+
+    expect(hierarchy.ancestorsOf(bottom).map((item) => item._id)).toEqual([
+      "middle",
+      "top",
+    ]);
+    expect(hierarchy.ancestorsOf(top)).toEqual([]);
+    expect(hierarchy.ancestorsOf(loopA).map((item) => item._id)).toEqual([
+      "loop-b",
+    ]);
+  });
+
+  it("counts subitems at every depth as the descendant walk does, cycles included", () => {
+    const top = workItem({ _id: "top" });
+    const middle = workItem({ _id: "middle", parentWorkItemId: "top" });
+    const bottom = workItem({ _id: "bottom", parentWorkItemId: "middle" });
+    const sibling = workItem({ _id: "sibling", parentWorkItemId: "top" });
+    const syncedParent = workItem({
+      _id: "synced-parent",
+      source: "github",
+      sourceId: "1",
+      parentWorkItemId: "bottom",
+    });
+    const syncedChild = workItem({
+      _id: "synced-child",
+      source: "github",
+      parentSourceId: "1",
+    });
+    const loopA = workItem({ _id: "loop-a", parentWorkItemId: "loop-b" });
+    const loopB = workItem({ _id: "loop-b", parentWorkItemId: "loop-a" });
+    const belowLoop = workItem({
+      _id: "below-loop",
+      parentWorkItemId: "loop-b",
+    });
+    const list = [
+      bottom,
+      syncedChild,
+      top,
+      sibling,
+      middle,
+      syncedParent,
+      loopA,
+      loopB,
+      belowLoop,
+    ];
+    const hierarchy = getWorkItemHierarchy(list);
+
+    for (const item of list) {
+      expect(hierarchy.descendantCountOf(item), item._id).toBe(
+        hierarchy.descendantsOf(item).length,
+      );
+    }
+    expect(hierarchy.descendantCountOf(top)).toBe(5);
+  });
+
+  it("counts the subitems of every item in a 3,000-item chain in one pass", () => {
+    const chain = Array.from({ length: 3_000 }, (_, index) =>
+      workItem({
+        _id: `item-${index}`,
+        parentWorkItemId: index ? `item-${index - 1}` : undefined,
+      }),
+    );
+    const hierarchy = getWorkItemHierarchy(chain);
+
+    const started = performance.now();
+    const counts = chain.map((item) => hierarchy.descendantCountOf(item));
+    const elapsed = performance.now() - started;
+
+    expect(counts[0]).toBe(2_999);
+    expect(counts[1_500]).toBe(1_499);
+    expect(counts[2_999]).toBe(0);
+    // A walk per item takes seconds here; one pass takes a few milliseconds.
+    expect(elapsed).toBeLessThan(250);
   });
 
   it("counts an item with a parent link as a subitem, whatever its stored level", () => {

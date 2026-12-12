@@ -435,7 +435,6 @@ describe("backlog item actions", () => {
   it("lists a manual root item with Snooze and Settle, without Open in source or Archive", () => {
     const actions = getBacklogItemActions(manualItem, {
       subitemCount: 0,
-      isSubitem: false,
       isRunning: false,
     });
 
@@ -464,7 +463,6 @@ describe("backlog item actions", () => {
     ];
     const options = {
       subitemCount: 0,
-      isSubitem: false,
       isRunning: false,
       handoffTools,
     };
@@ -519,7 +517,6 @@ describe("backlog item actions", () => {
   it("lists Choose your tools in the hand-off slot while no tool is on", () => {
     const options = {
       subitemCount: 0,
-      isSubitem: false,
       isRunning: false,
       handoffTools: [],
       chooseHandoffTools: true,
@@ -557,7 +554,6 @@ describe("backlog item actions", () => {
   it("lists Archive before Delete for a synced item, both destructive", () => {
     const actions = getBacklogItemActions(syncedItem, {
       subitemCount: 0,
-      isSubitem: false,
       isRunning: false,
     });
 
@@ -571,7 +567,7 @@ describe("backlog item actions", () => {
   });
 
   it("swaps Start entry for Stop on the running item and retains manual entry and archive rules", () => {
-    const options = { subitemCount: 0, isSubitem: false, isRunning: true };
+    const options = { subitemCount: 0, isRunning: true };
     const running = getBacklogItemActions(manualItem, options);
     expect(ids(running)[0]).toBe("stop-entry");
     expect(ids(running)).not.toContain("start-entry");
@@ -596,7 +592,6 @@ describe("backlog item actions", () => {
     const label = (settleOpensDialog: boolean) =>
       getBacklogItemActions(syncedItem, {
         subitemCount: 0,
-        isSubitem: false,
         isRunning: false,
         settleOpensDialog,
       }).find((action) => action.id === "settle")?.label;
@@ -608,7 +603,6 @@ describe("backlog item actions", () => {
   it("swaps Snooze for Unsnooze on a snoozed item", () => {
     const actions = getBacklogItemActions(manualItem, {
       subitemCount: 0,
-      isSubitem: false,
       isRunning: false,
       isSnoozed: true,
     });
@@ -620,7 +614,7 @@ describe("backlog item actions", () => {
   it("swaps Pin for Unpin on a pinned item", () => {
     const actions = getBacklogItemActions(
       { ...manualItem, pinnedAt: 1 },
-      { subitemCount: 0, isSubitem: false, isRunning: false },
+      { subitemCount: 0, isRunning: false },
     );
 
     expect(ids(actions)).toContain("unpin");
@@ -630,7 +624,7 @@ describe("backlog item actions", () => {
   it("swaps Settle for Unsettle and blocks Snooze and Pin on a settled item", () => {
     const actions = getBacklogItemActions(
       { ...syncedItem, status: "settled" },
-      { subitemCount: 0, isSubitem: false, isRunning: false },
+      { subitemCount: 0, isRunning: false },
     );
 
     expect(ids(actions)).toContain("unsettle");
@@ -651,7 +645,6 @@ describe("backlog item actions", () => {
       ids(
         getBacklogItemActions(syncedItem, {
           subitemCount: 0,
-          isSubitem: false,
           isRunning: false,
         }),
       ),
@@ -660,7 +653,6 @@ describe("backlog item actions", () => {
       ids(
         getBacklogItemActions(opaqueSourceItem, {
           subitemCount: 0,
-          isSubitem: false,
           isRunning: false,
         }),
       ),
@@ -671,7 +663,6 @@ describe("backlog item actions", () => {
     const deleteLabel = (subitemCount: number) =>
       getBacklogItemActions(manualItem, {
         subitemCount,
-        isSubitem: false,
         isRunning: false,
       }).at(-1)?.label;
 
@@ -680,22 +671,10 @@ describe("backlog item actions", () => {
     expect(deleteLabel(3)).toBe("Delete (and 3 subitems)");
   });
 
-  it("disables Add subitem on a subitem", () => {
-    const actions = getBacklogItemActions(manualItem, {
-      subitemCount: 0,
-      isSubitem: true,
-      isRunning: false,
-    });
-
-    expect(disabledReasons(actions)).toEqual({
-      "add-subitem": "Subitems can't have subitems",
-    });
-  });
-
   it("puts Restore in the Settle slot and blocks the work actions on an archived item", () => {
     const actions = getBacklogItemActions(
       { ...syncedItem, status: "archived" },
-      { subitemCount: 2, isSubitem: false, isRunning: false },
+      { subitemCount: 2, isRunning: false },
     );
 
     expect(ids(actions)).toEqual([
@@ -727,7 +706,6 @@ describe("backlog item actions", () => {
   it("disables Edit inside the item's editor", () => {
     const actions = getBacklogItemActions(manualItem, {
       subitemCount: 0,
-      isSubitem: false,
       isRunning: false,
       isEditing: true,
     });
@@ -824,7 +802,6 @@ describe("action sections", () => {
           },
           {
             subitemCount: 0,
-            isSubitem: false,
             isRunning: false,
             otherSourceStateCount: 1,
           },

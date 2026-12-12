@@ -75,7 +75,6 @@ export function commentOutcomeDisabledReason(
   if (outcome === "comment") return undefined;
   const action = getBacklogItemActions(item, {
     subitemCount: 0,
-    isSubitem: false,
     isRunning: false,
     isSnoozed,
   }).find((candidate) => candidate.id === outcome);
