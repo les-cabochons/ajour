@@ -86,6 +86,10 @@ export interface ItemActivityRow {
  */
 export const MCP_WRITE_MATCH_MS = 2 * 60_000;
 
+/** Whether two changes' revisions are known and differ. */
+const otherRevision = (revision?: string, than?: string) =>
+  revision !== undefined && than !== undefined && revision !== than;
+
 /** Whether the change's values are the ones the write set. */
 function hasWriteValues(
   change: BacklogActivityChange,
@@ -110,7 +114,7 @@ function hasWriteValues(
  * it is the one change a write's field could have made, and that write's
  * field is the only one that could have made it. Changes the tracker
  * recorded for the same write at the same moment are marked with it, such as
- * GitHub's Unassigned beside its Assigned.
+ * GitHub's Unassigned beside its Assigned, when only one could be.
  */
 export function readItemActivity(
   result: BacklogItemActivityResult,
@@ -149,6 +153,8 @@ export function readItemActivity(
     }
   });
   const marked = new Map<number, string>();
+  /** For each Unassigned beside a marked assignment, the writes it could pair. */
+  const companions = new Map<number, string[]>();
   for (const [field, matching] of candidates) {
     if (matching.length !== 1) continue;
     const changeIndex = matching[0]!;
@@ -156,25 +162,36 @@ export function readItemActivity(
     const write = writes[Number(field.split(":")[0])]!;
     marked.set(changeIndex, write.client);
     // GitHub records a reassignment as Unassigned and Assigned at once: the
-    // Unassigned names the person the write took off.
+    // Unassigned names the person the write took off. It pairs only when it
+    // is the one such change, at no other revision than the write's.
     const change = changes[changeIndex]!;
     const from = write.values?.assignee?.from;
     if (change.kind !== "assignee" || change.to === undefined || !from) {
       continue;
     }
-    changes.forEach((other, otherIndex) => {
-      if (
-        otherIndex !== changeIndex &&
-        !claims.has(otherIndex) &&
-        other.kind === "assignee" &&
-        other.at === change.at &&
-        other.actor?.id === change.actor?.id &&
-        other.to === undefined &&
-        other.from === from
-      ) {
-        marked.set(otherIndex, write.client);
-      }
-    });
+    const pairs = changes.flatMap((other, otherIndex) =>
+      otherIndex !== changeIndex &&
+      !claims.has(otherIndex) &&
+      other.kind === "assignee" &&
+      other.at === change.at &&
+      other.actor?.id === change.actor?.id &&
+      other.to === undefined &&
+      other.from === from &&
+      !otherRevision(other.revision, write.revision) &&
+      !otherRevision(other.revision, change.revision)
+        ? [otherIndex]
+        : [],
+    );
+    if (pairs.length !== 1) continue;
+    companions.set(pairs[0]!, [
+      ...(companions.get(pairs[0]!) ?? []),
+      write.client,
+    ]);
+  }
+  for (const [otherIndex, clients] of companions) {
+    if (clients.length === 1 && !marked.has(otherIndex)) {
+      marked.set(otherIndex, clients[0]!);
+    }
   }
   return changes.map((change, index) => {
     const client = marked.get(index);

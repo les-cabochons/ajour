@@ -115,7 +115,8 @@ function changesOf(item: LocalWorkItem): McpWriteChange[] {
 /**
  * What a pending write set the fields Activity shows to, as the tracker
  * names them: the state by the tracker's answer when it gave one, and the
- * assignee by display name. Activity matches a change by these.
+ * assignee by display name. Activity matches a change by these, at the
+ * revision the tracker answered for the write.
  */
 function valuesOf(
   item: LocalWorkItem,
@@ -198,9 +199,14 @@ export async function writeToTrackerAtOnce(
   });
   for (const { item, result } of all) {
     if (result.kind === "sent") {
+      // An answer without a revision doesn't say the tracker changed
+      // anything: GitHub answers Closed for an issue already closed, maybe
+      // by the user while Ajour still showed it Open. Its values would give
+      // the agent the user's change, so the write keeps none and marks none.
+      const revision = result.written?.revision;
       recordTrackerWrite(item, changesOf(item), client, {
-        values: valuesOf(item, result.written),
-        revision: result.written?.revision,
+        values: revision ? valuesOf(item, result.written) : undefined,
+        revision,
       });
     }
   }

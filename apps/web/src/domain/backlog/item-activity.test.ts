@@ -254,6 +254,63 @@ describe("which changes came through Ajour's MCP server", () => {
     ]);
   });
 
+  it("doesn't mark a manual unassign at another revision beside the write's assignment", () => {
+    // The user unassigned Ana at revision 9; the agent assigned Bo at
+    // revision 10, at the same moment, while Ajour still showed Ana.
+    const unassigned: BacklogActivityChange = {
+      id: "9:assignee",
+      kind: "assignee",
+      at: "2026-12-12T10:00:30Z",
+      actor: me,
+      from: "Ana",
+      revision: "9",
+    };
+    const assigned = {
+      ...unassigned,
+      id: "10:assignee",
+      from: undefined,
+      to: "Bo",
+      revision: "10",
+    };
+    const rows = readItemActivity(answer(assigned, unassigned), [
+      {
+        changes: ["assignee"],
+        values: { assignee: { from: "Ana", to: "Bo" } },
+        revision: "10",
+        at: at("2026-12-12T10:00:31Z"),
+        client: "Codex",
+      },
+    ]);
+
+    expect(rows.map((row) => row.viaMcp?.client)).toEqual(["Codex", undefined]);
+  });
+
+  it("marks no Unassigned beside the write's assignment when two could be its pair", () => {
+    const unassigned: BacklogActivityChange = {
+      id: "9",
+      kind: "assignee",
+      at: "2026-12-12T10:00:30Z",
+      actor: me,
+      from: "Ana",
+    };
+    const assigned = { ...unassigned, id: "10", from: undefined, to: "Bo" };
+    const again = { ...unassigned, id: "11" };
+    const rows = readItemActivity(answer(assigned, unassigned, again), [
+      {
+        changes: ["assignee"],
+        values: { assignee: { from: "Ana", to: "Bo" } },
+        at: at("2026-12-12T10:00:31Z"),
+        client: "Codex",
+      },
+    ]);
+
+    expect(rows.map((row) => row.viaMcp?.client)).toEqual([
+      "Codex",
+      undefined,
+      undefined,
+    ]);
+  });
+
   it("matches an unassign by its empty value", () => {
     const unassigned: BacklogActivityChange = {
       id: "9",

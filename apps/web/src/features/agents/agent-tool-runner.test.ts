@@ -2093,6 +2093,30 @@ describe("an agent's tracker writes (ADR 0034)", () => {
     ]);
   });
 
+  it("records no value for a write the tracker answered without a revision, since it may have changed nothing", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    const done = mapClosedToDone(localStore);
+    // The user closed the item in the tracker, and Ajour still shows it
+    // Active. GitHub answers Closed without writing, and gives no revision.
+    writeBacklogSettle.mockResolvedValue({ state: "Closed" });
+
+    const result = await call("move_work_item", {
+      item: workItemId,
+      workflowStateId: done._id,
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: { trackerWrite: { outcome: "written" } },
+    });
+    const { mcpWritesOf } = await import("@/lib/mcp-writes");
+    const [recorded] = mcpWritesOf(workItemId);
+    expect(recorded).toMatchObject({ changes: ["state"] });
+    // Without a value, Activity never gives the agent the user's close.
+    expect(recorded?.values).toBeUndefined();
+  });
+
   it("refuses while the user's own change to the item waits in its Undo window, sending nothing", async () => {
     const { call, localStore } = await setup();
     const workItemId = importSyncedItem(localStore, undefined, "high");

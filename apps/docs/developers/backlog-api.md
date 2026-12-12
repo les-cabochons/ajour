@@ -194,7 +194,7 @@ Ajour sends only what changed: `state`, `priority`, `assignee`, or several of th
 
 With `connector.assign`, `assignee` is the id of a person from your sync or `searchAssignees`, and `null` unassigns the item. See [Assignees](#assignees).
 
-If your tool gives the change an id, such as a revision number, return it as `revision`, and return the same `revision` on the changes of [`listItemActivity`](#listitemactivity) that the write made. Ajour then marks an agent's write in Activity for certain, rather than by its values and time.
+If your tool gives the change an id, such as a revision number, return it as `revision`, and return the same `revision` on the changes of [`listItemActivity`](#listitemactivity) that the write made. Ajour marks an agent's write in Activity only when its answer has a `revision`: without one, the answer doesn't say your tool changed anything, as when it was asked to close an issue the user had already closed, so Ajour can't tell the agent's change from the user's.
 
 Ajour sends the write once the Undo toast closes, about 8 seconds after the user acts, or at the next launch if Ajour quit first. If you throw, Ajour restores the item's previous values and shows your message until the user dismisses it.
 
@@ -230,7 +230,7 @@ Declare `capabilities.connector.activity` (`{}`) to list an item's activity in t
 - Return at most `limit` changes, newest first. Each has an `id` unique within the item, a `kind` (`created`, `state` or `assignee`), and `at`, when your tool recorded it, in ISO 8601.
 - For a state change, `from` and `to` are the state names your sync sends. For an assignee change, they are the people's display names. Leave one out for none, such as `from` on a first assignment.
 - Return `actor`, who made the change, in the same id space as comment authors, and the user as `viewer`. Ajour's MCP server writes with the user's credentials, so your tool names the user for those changes: Ajour marks them "via Ajour MCP" from its own record of the writes it made, and only on changes whose `actor` is the `viewer`.
-- Ajour marks a change only when it is sure. The change must have the values the write set: the state name your `writeSettle` returned, or the assignee's display name. When `writeSettle` returned a `revision`, the change must carry the same `revision`. Otherwise it must come within two minutes of the write. When more than one change could be the write's, Ajour marks none. Leave `from` out when you don't know the previous value, rather than guess it.
+- Ajour marks a change only when it is sure. The change must have the values the write set: the state name your `writeSettle` returned, or the assignee's display name. `writeSettle` must have returned a `revision`, and the change must carry the same `revision`, or, when your changes carry none, come within two minutes of the write. When more than one change could be the write's, Ajour marks none. Leave `from` out when you don't know the previous value, rather than guess it.
 - Include the `created` change only when it is among the newest `limit`.
 - A read needs no access choice. If you call an endpoint the sync doesn't, declare it under the access choice that reads the backlog.
 
