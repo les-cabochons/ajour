@@ -56,6 +56,11 @@ export interface WorkItemHierarchy {
    * for a draft or a patch: anything that names a parent.
    */
   parentOf(workItem: ParentLinks): LocalWorkItem | undefined;
+  /**
+   * The parents above the item among the items, nearest first. A cycle in
+   * the parent links ends the walk instead of looping.
+   */
+  ancestorsOf(workItem: LocalWorkItem): LocalWorkItem[];
   /** Direct subitems, newest first; those created together keep list order. */
   subitemsOf(workItem: LocalWorkItem): LocalWorkItem[];
   /**
@@ -67,6 +72,12 @@ export interface WorkItemHierarchy {
     workItem: LocalWorkItem,
     through?: (subitem: LocalWorkItem, parent: LocalWorkItem) => boolean,
   ): LocalWorkItem[];
+  /**
+   * How many subitems the item has at every depth, as `descendantsOf` would
+   * list them. The first call counts every item in one pass, so a list that
+   * shows a count per row costs one walk, not one per row.
+   */
+  descendantCountOf(workItem: LocalWorkItem): number;
 }
 
 function buildHierarchy(
@@ -105,41 +116,104 @@ function buildHierarchy(
     }
   });
 
-  const subitemsOf = (workItem: LocalWorkItem) => {
+  /** Direct subitems in no particular order. */
+  const childrenOf = (workItem: LocalWorkItem) => {
+    const byParentId = childrenByParentId.get(workItem._id);
     const sourceKey = getWorkItemSourceKey(workItem);
-    return [
-      ...(childrenByParentId.get(workItem._id) ?? []),
-      ...(sourceKey ? (childrenByParentSourceKey.get(sourceKey) ?? []) : []),
-    ].sort(
+    const bySourceKey = sourceKey
+      ? childrenByParentSourceKey.get(sourceKey)
+      : undefined;
+    if (!bySourceKey) return byParentId ?? [];
+    return byParentId ? [...byParentId, ...bySourceKey] : bySourceKey;
+  };
+
+  const subitemsOf = (workItem: LocalWorkItem) =>
+    [...childrenOf(workItem)].sort(
       (left, right) =>
         right.createdAt - left.createdAt ||
         positionById.get(left._id)! - positionById.get(right._id)!,
     );
+
+  const parentOf = (workItem: ParentLinks) => {
+    if (workItem.parentWorkItemId) {
+      return byId.get(workItem.parentWorkItemId);
+    }
+    const parentSourceKey = getParentSourceKey(workItem);
+    return parentSourceKey ? bySourceKey.get(parentSourceKey) : undefined;
+  };
+
+  const descendantsOf: WorkItemHierarchy["descendantsOf"] = (
+    workItem,
+    through = () => true,
+  ) => {
+    const seen = new Set([workItem._id]);
+    const descendants: LocalWorkItem[] = [];
+    const queue = [workItem];
+    for (let parent = queue.shift(); parent; parent = queue.shift()) {
+      for (const subitem of subitemsOf(parent)) {
+        if (seen.has(subitem._id) || !through(subitem, parent)) continue;
+        seen.add(subitem._id);
+        descendants.push(subitem);
+        queue.push(subitem);
+      }
+    }
+    return descendants;
+  };
+
+  let descendantCounts: Map<LocalWorkItem, number> | undefined;
+  const countDescendants = () => {
+    // Children before parents, from the top-level items down: each count is
+    // its subitems' counts plus the subitems. An item a parent cycle holds is
+    // never reached from the top and keeps the walk of its own, which a
+    // cycle cannot loop.
+    const counts = new Map<LocalWorkItem, number>();
+    const stack: { workItem: LocalWorkItem; subitems?: LocalWorkItem[] }[] = [];
+    for (const workItem of workItems) {
+      if (!parentOf(workItem)) stack.push({ workItem });
+    }
+    for (let next = stack.pop(); next; next = stack.pop()) {
+      if (!next.subitems) {
+        const subitems = childrenOf(next.workItem);
+        if (subitems.length === 0) {
+          counts.set(next.workItem, 0);
+          continue;
+        }
+        stack.push({ workItem: next.workItem, subitems });
+        for (const subitem of subitems) {
+          if (!counts.has(subitem)) stack.push({ workItem: subitem });
+        }
+        continue;
+      }
+      let total = 0;
+      for (const subitem of next.subitems) {
+        total += 1 + (counts.get(subitem) ?? 0);
+      }
+      counts.set(next.workItem, total);
+    }
+    return counts;
   };
 
   return {
-    parentOf(workItem) {
-      if (workItem.parentWorkItemId) {
-        return byId.get(workItem.parentWorkItemId);
+    parentOf,
+    descendantsOf,
+    descendantCountOf(workItem) {
+      descendantCounts ??= countDescendants();
+      return descendantCounts.get(workItem) ?? descendantsOf(workItem).length;
+    },
+    ancestorsOf(workItem) {
+      const seen = new Set([workItem._id]);
+      const ancestors: LocalWorkItem[] = [];
+      for (
+        let parent = parentOf(workItem);
+        parent && !seen.has(parent._id);
+        parent = parentOf(parent)
+      ) {
+        seen.add(parent._id);
+        ancestors.push(parent);
       }
-      const parentSourceKey = getParentSourceKey(workItem);
-      return parentSourceKey ? bySourceKey.get(parentSourceKey) : undefined;
+      return ancestors;
     },
     subitemsOf,
-    descendantsOf(workItem, through = () => true) {
-      const seen = new Set([workItem._id]);
-      const descendants: LocalWorkItem[] = [];
-      const queue = [workItem];
-      for (let parent = queue.shift(); parent; parent = queue.shift()) {
-        for (const subitem of subitemsOf(parent)) {
-          if (seen.has(subitem._id) || !through(subitem, parent)) continue;
-          seen.add(subitem._id);
-          descendants.push(subitem);
-          queue.push(subitem);
-        }
-      }
-      return descendants;
-    },
   };
 }
 
@@ -205,27 +279,10 @@ export function assertValidParentWorkItem(
     throw new Error("A work item cannot be its own parent.");
   }
 
-  if (isSubitem(parent)) {
-    throw new Error("Subitems cannot have subitems.");
-  }
-
-  const hierarchy = getWorkItemHierarchy(workItems);
-  if (hierarchy.subitemsOf(target).length > 0) {
-    throw new Error("Items with subitems cannot be nested.");
-  }
-
-  const seen = new Set<string>();
-  for (
-    let ancestor: LocalWorkItem | undefined = parent;
-    ancestor && !seen.has(ancestor._id);
-    ancestor = hierarchy.parentOf(ancestor)
-  ) {
-    if (ancestor._id === workItemId) {
-      throw new Error(
-        "A task cannot be nested under one of its own descendants.",
-      );
-    }
-    seen.add(ancestor._id);
+  // Items nest at any depth (ADR 0037); only a cycle is refused.
+  const above = getWorkItemHierarchy(workItems).ancestorsOf(parent);
+  if (above.some((ancestor) => ancestor._id === workItemId)) {
+    throw new Error("An item cannot be nested under one of its own subitems.");
   }
 }
 

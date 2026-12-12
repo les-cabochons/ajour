@@ -223,7 +223,6 @@ describe("getItemKeyCommand", () => {
       { ...active, source: "manual" },
       {
         subitemCount: 0,
-        isSubitem: false,
         isRunning: false,
       },
     );
@@ -250,7 +249,7 @@ describe("getItemKeyCommand", () => {
   it("settles on E and settles with the dialog on Shift+E", () => {
     const actions = getBacklogItemActions(
       { status: "active", source: "azure_devops" },
-      { subitemCount: 0, isSubitem: false, isRunning: false },
+      { subitemCount: 0, isRunning: false },
     );
 
     expect(
