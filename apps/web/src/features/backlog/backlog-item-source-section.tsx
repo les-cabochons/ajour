@@ -176,7 +176,7 @@ export function SourceSection({
                       color={label.color ? `#${label.color}` : undefined}
                       title={label.name}
                     >
-                      <span className="truncate">{label.name}</span>
+                      {label.name}
                     </Chip>
                   </li>
                 ))}

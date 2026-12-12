@@ -11,7 +11,7 @@ import { pluginCatalogCapabilitySchema } from "../../packages/shared/plugin-cata
 import agentHandoffEntry from "./fixtures/ajour-plugins-agent-handoff-entry.json";
 import agentHandoffManifest from "./fixtures/ajour-plugins-agent-handoff-plugin.json";
 // The GitHub and Azure DevOps entries built from ajour-plugins commit
-// f05de1a (GitHub 0.19.0, Azure DevOps 2.18.0, labels, ajour#1072) by its own
+// f6dd32c (GitHub 0.19.0, Azure DevOps 2.18.0, labels, ajour#1072) by its own
 // `buildSource`, and that commit's plugin.json files.
 import gitHubLabelsEntry from "./fixtures/ajour-plugins-github-labels-entry.json";
 import gitHubLabelsManifest from "./fixtures/ajour-plugins-github-labels-plugin.json";

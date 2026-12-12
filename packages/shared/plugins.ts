@@ -1,5 +1,6 @@
 import { handoffCapabilitySchema } from "./handoffs.ts";
 import { z } from "zod";
+import { codeHostLabelSchema } from "./code-host.ts";
 import {
   allowedTaskSlots,
   listTemplateSlots,
@@ -49,12 +50,9 @@ export type BacklogDescriptionCapability = z.infer<
  * A label on a synced item: a GitHub label or an Azure DevOps tag. The
  * plugin sends a color, as six hex digits, when its source has one.
  */
-export const backlogLabelSchema = z.object({
+export const backlogLabelSchema = codeHostLabelSchema.extend({
+  // An Azure DevOps tag can be up to 400 characters.
   name: z.string().trim().min(1).max(400),
-  color: z
-    .string()
-    .regex(/^[0-9a-fA-F]{6}$/u)
-    .optional(),
 });
 export type BacklogLabel = z.infer<typeof backlogLabelSchema>;
 export const backlogLabelsSchema = z.array(backlogLabelSchema).max(100);
