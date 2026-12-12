@@ -53,6 +53,11 @@ import azureDevOpsTitlesManifest from "./fixtures/ajour-plugins-azure-devops-tit
 // trees, ajour#1076) by its own `buildSource`, and that commit's plugin.json.
 import gitHubSpecTreesEntry from "./fixtures/ajour-plugins-github-spec-trees-entry.json";
 import gitHubSpecTreesManifest from "./fixtures/ajour-plugins-github-spec-trees-plugin.json";
+// The Azure DevOps entry built from ajour-plugins commit 00644b0 (Azure DevOps
+// 2.26.0, spec trees, ajour#1077) by its own `buildSource`, and that commit's
+// plugin.json.
+import azureDevOpsSpecTreesEntry from "./fixtures/ajour-plugins-azure-devops-spec-trees-entry.json";
+import azureDevOpsSpecTreesManifest from "./fixtures/ajour-plugins-azure-devops-spec-trees-plugin.json";
 
 const require = createRequire(import.meta.url);
 const sources = require("./electron/plugin-sources.cjs") as {
@@ -597,6 +602,51 @@ describe("ajour.json", () => {
         },
       ]),
       archiveFilename: `github-${gitHubSpecTreesEntry.version}.ajour-connector`,
+      installRoot: path.join(root, "plugins"),
+    });
+    expect(installed.manifest.capabilities.connector?.specTrees).toEqual({});
+  });
+
+  it("keeps the Azure DevOps entry whose full sync brings spec trees (#1077)", () => {
+    for (const skipInvalidPlugins of [false, true]) {
+      const parsed = sources.parseSourceManifest(
+        bytesOf({
+          schemaVersion: 1,
+          name: "Ajour official plugins",
+          plugins: [gitHubSpecTreesEntry, azureDevOpsSpecTreesEntry],
+        }),
+        { skipInvalidPlugins },
+      );
+      expect(parsed.skippedPluginIds).toEqual([]);
+      expect(parsed.plugins).toEqual([
+        expect.objectContaining({ id: "github", version: "0.26.0" }),
+        expect.objectContaining({
+          id: "azure_devops",
+          version: "2.26.0",
+          capabilities: ["connector", "codeHost"],
+          features: ["work-item-sync", "estimate-update", "pull-requests"],
+        }),
+      ]);
+    }
+  });
+
+  it("installs the Azure DevOps plugin with its spec trees flag (#1077)", async () => {
+    expect(azureDevOpsSpecTreesManifest).toMatchObject({
+      id: azureDevOpsSpecTreesEntry.id,
+      version: azureDevOpsSpecTreesEntry.version,
+    });
+    const root = await mkdtemp(path.join(os.tmpdir(), "ajour-spec-trees-"));
+    temporaryDirectories.push(root);
+    const installed = await installPluginArchive({
+      archiveBytes: sources.createPluginArchive([
+        { path: "plugin.json", bytes: bytesOf(azureDevOpsSpecTreesManifest) },
+        // A stand-in: the installer only checks that the entrypoint is there.
+        {
+          path: azureDevOpsSpecTreesManifest.entrypoint,
+          bytes: Buffer.from("export {};\n"),
+        },
+      ]),
+      archiveFilename: `azure_devops-${azureDevOpsSpecTreesEntry.version}.ajour-connector`,
       installRoot: path.join(root, "plugins"),
     });
     expect(installed.manifest.capabilities.connector?.specTrees).toEqual({});
