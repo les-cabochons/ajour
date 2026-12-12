@@ -122,8 +122,8 @@ function undoReceipt(
 }
 
 /**
- * The panel's header: Back to the home while a chat is open, the chat's
- * title with the recent chats, New chat and Close.
+ * The panel's header: Back to the home while a chat is open (as New chat
+ * does), the chat's title with the recent chats, New chat and Close.
  */
 function PanelHeader({
   title,
@@ -132,7 +132,6 @@ function PanelHeader({
   openId,
   onClose,
   onNewChat,
-  onHome,
 }: {
   title: string;
   renderTitle(children: ReactNode): ReactNode;
@@ -140,7 +139,6 @@ function PanelHeader({
   openId: string | null;
   onClose(): void;
   onNewChat(): void;
-  onHome(): void;
 }) {
   const recent = chats.filter((chat) => chat.entries.length > 0).slice(0, 10);
   return (
@@ -151,7 +149,7 @@ function PanelHeader({
       {openId !== null ? (
         <TooltipButton
           label="Back to the week"
-          render={<Button variant="ghost" size="icon-sm" onClick={onHome} />}
+          render={<Button variant="ghost" size="icon-sm" onClick={onNewChat} />}
         >
           <RiArrowLeftSLine />
         </TooltipButton>
@@ -340,7 +338,6 @@ function PanelContent({
         openId={openId}
         onClose={onClose}
         onNewChat={newChat}
-        onHome={newChat}
       />
       <div className="agent-panel-body">
         {chat ? (
