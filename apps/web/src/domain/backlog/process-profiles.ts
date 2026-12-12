@@ -266,9 +266,9 @@ export function readProcess(input: {
   connections: readonly ProcessConnection[];
   /** The stored backlog items specs and levels are read from. */
   items?: readonly LocalWorkItem[];
-  /** Each item's live handoff mark, by work item id. */
   /**
-   * Each item's live handoff mark, as `getHandoffMarks` reads them.
+   * Each item's live handoff mark by work item id, as `getHandoffMarks`
+   * reads them.
    * The type is spelled out: handoffs.ts reaches local-state, which reads
    * this module.
    */
@@ -395,7 +395,10 @@ export function readProcess(input: {
     return reading ?? undefined;
   }
 
-  /** Items with the user under each item, built once for every item. */
+  /**
+   * Open items with the user under each item, built once for every item. A
+   * done, dropped or archived item waits on no one, whatever it's With.
+   */
   let needYou: Map<LocalWorkItem, number> | undefined;
   function needYouCounts() {
     if (needYou) return needYou;
@@ -403,6 +406,10 @@ export function readProcess(input: {
     if (!anyOn) return needYou;
     for (const item of items) {
       if (withOf(item)?.with !== "you") continue;
+      const place = placeOf(item)!;
+      if (item.status === "archived" || isDoneUnder(place.spec.profile, item)) {
+        continue;
+      }
       for (const ancestor of hierarchyOf().ancestorsOf(item)) {
         needYou.set(ancestor, (needYou.get(ancestor) ?? 0) + 1);
       }

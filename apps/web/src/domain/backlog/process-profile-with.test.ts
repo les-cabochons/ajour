@@ -301,6 +301,24 @@ describe("how many items wait on the user", () => {
     expect(process.needYouCount(feature)).toBe(3);
   });
 
+  it("leaves out a done item that is still with the user", () => {
+    const { feature, pbi, items } = adoTree();
+    const archived = synced("ado-1", "103", {
+      sourceWorkItemType: "Task",
+      parentSourceId: "102",
+      labels: labelled("ready-for-human"),
+      status: "archived",
+    });
+    const process = readProcess({
+      connections: [ado()],
+      items: [...items, archived],
+    });
+    // Its row still says who has it; it waits on no one.
+    expect(process.withOf(archived)?.with).toBe("you");
+    expect(process.needYouCount(pbi)).toBe(0);
+    expect(process.needYouCount(feature)).toBe(0);
+  });
+
   it("counts nothing for an item outside every spec", () => {
     const parent = synced("ado-1", "300", { sourceWorkItemType: "Bug" });
     const child = synced("ado-1", "301", {

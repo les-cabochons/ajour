@@ -962,7 +962,10 @@ export function BacklogPage() {
           view={view}
           icons={icons}
           handoffMark={handoffMarks.get(item._id)}
-          withColumn={showsWith ? { reading: process.withOf(item) } : undefined}
+          withColumn={
+            // A list row's column; board cards carry no properties row of it.
+            showsWith && !asCard ? { reading: process.withOf(item) } : undefined
+          }
           needYou={process.needYouCount(item)}
           board={asCard}
           column={asCard ? place.column : 0}

@@ -77,7 +77,12 @@ export function connectionPeopleSource(
   const group = overview?.connectionGroups.find(
     (candidate) => candidate.plugin.id === connection.pluginId,
   );
-  if (!group?.plugin.capabilities.connector?.assign) return { assigns: false };
+  if (
+    !group?.plugin.capabilities.connector?.assign ||
+    !isCapabilityActive(group, "connector")
+  ) {
+    return { assigns: false };
+  }
   for (const item of items) {
     if (
       item.source !== connection.pluginId ||

@@ -124,4 +124,21 @@ describe("a connection's people, for its agent accounts", () => {
       connectionPeopleSource([synced], connection, overview({ settle: true })),
     ).toEqual({ assigns: false });
   });
+
+  it("offers nothing while the connector is off", () => {
+    expect(
+      connectionPeopleSource(
+        [synced],
+        connection,
+        overview(assigns, { inactive: true }),
+      ),
+    ).toEqual({ assigns: false });
+    expect(
+      connectionPeopleSource(
+        [synced],
+        connection,
+        overview(assigns, { enabled: false }),
+      ),
+    ).toEqual({ assigns: false });
+  });
 });

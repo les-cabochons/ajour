@@ -386,18 +386,22 @@ function AgentAccounts({
                   </span>
                 ) : null}
               </span>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="text-muted-foreground"
+              <TooltipButton
+                label={`Remove ${account.displayName || account.id}`}
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="text-muted-foreground"
+                  />
+                }
                 disabled={disabled}
-                aria-label={`Remove ${account.displayName || account.id}`}
                 onClick={() =>
                   onChange(accounts.filter((other) => other !== account))
                 }
               >
                 <RemoveIcon />
-              </Button>
+              </TooltipButton>
             </li>
           ))}
         </ul>

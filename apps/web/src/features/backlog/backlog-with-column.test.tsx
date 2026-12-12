@@ -210,3 +210,13 @@ it("hides the column while no process is on, or Display hides it", async () => {
   await renderBacklog();
   expect(document.querySelector(".backlog-item-with")).toBeNull();
 });
+
+it("leaves the With out of board cards", async () => {
+  localStore.setProcessSettings("github-1", {
+    profileIds: ["matt-pocock-skills"],
+  });
+  updateBacklogView({ layout: "board" });
+  await renderBacklog();
+  expect(screen.getByText("Pick the paper size")).toBeTruthy();
+  expect(document.querySelector(".backlog-item-with")).toBeNull();
+});
