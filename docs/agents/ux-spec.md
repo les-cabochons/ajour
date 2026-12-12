@@ -1890,6 +1890,16 @@ Decided in [the connection access decisions](https://github.com/les-cabochons/aj
 - **A new change replaces a held one.** A settle, move or description saved again while editing is on goes as usual and replaces the held one of the same item. A change that keeps part of a held write joins it instead, and the write stays held: a move or settle on a held priority, or a priority change on a held settle or move. Both then wait for Send in Sync review, which lists them together, such as `State "Resolved" · Priority Medium`.
 - **Removing a connection discards what it holds.** Remove then always asks first, and says "Its N held changes are discarded and never sent."
 
+## Process profiles
+
+Decided in [What a process profile declares](https://github.com/les-cabochons/ajour/issues/1057) (ADR 0035), built in [#1074](https://github.com/les-cabochons/ajour/issues/1074).
+
+- **A backlog plugin ships process profiles as data,** such as "Matt Pocock skills" and "Wayfinder" in the GitHub plugin. Ajour builds none in.
+- **No profile is on until the user turns one on,** on any connection. Until then nothing changes in Backlog.
+- **The connection form's Process section** shows while the user edits a saved connection whose plugin ships profiles, and while its Backlog items capability is on. It says "How Ajour reads specs, backlog items and subitems from this connection. When several are on, a spec follows the first one that matches it. Nothing changes in Backlog until you turn one on." Each profile is a checkbox with its name and description. The ones turned on come first, in order, each with Move up and Move down while more than one is on; the rest follow in the plugin's order.
+- **A source project can follow its own list,** the same scope as the workflow-state mappings. "Override for a source project" lists the connection's synced source projects without one, and picking one starts its list from the connection's. Each override shows the project's name, its own checkboxes and order, and "Use the connection's list", which removes it. An override with every profile off turns them all off for that project.
+- **The form saves the Process section with the rest.** Update connection keeps it on this computer; a change to the Process section alone saves without asking the plugin to check the connection. Cancel drops it. Removing the connection forgets its process.
+
 ## Consistency
 
 Decided in [Consistent dialogs, tooltips, loading and drags](https://github.com/les-cabochons/ajour/issues/28).

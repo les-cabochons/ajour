@@ -1169,6 +1169,7 @@ channel to read the event each emits.
 | `assignee.search`                    | command, request, plugin_operation      | route, plugin method, client call                |
 | `backlog.apply_updates`              | command                                 | store command                                    |
 | `backlog.archive_done`               | command                                 | store command                                    |
+| `backlog.process_profiles_update`    | command                                 | store command                                    |
 | `backlog.sort`                       | command                                 | store command                                    |
 | `backlog.sync`                       | job, request, plugin_operation          | route, plugin method, client call, renderer      |
 | `backlog.write_source`               | job, request, plugin_operation          | route, plugin method, client call, renderer      |

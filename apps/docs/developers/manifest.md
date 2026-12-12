@@ -66,28 +66,75 @@ The `id` is permanent. It names the install folder, and it is the `source` of ev
 }
 ```
 
-| Capability              | Means                                                                                                                                                                                                                                                                                          |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `connector`             | The backlog capability. The plugin exports `syncConnection`. See [Backlog API](/developers/backlog-api).                                                                                                                                                                                       |
-| `connector.settle`      | Optional. `true` if the plugin exports `listSettleStates` and `writeSettle`, and can write states and priorities. Without it, Ajour settles items locally and never writes.                                                                                                                    |
-| `connector.assign`      | Optional. `true` if the plugin sends each item's `assignee`, exports `searchAssignees`, and writes an `assignee` on settle. The settle dialog then offers an Assignee field. See [Backlog API](/developers/backlog-api#assignees).                                                             |
-| `connector.comments`    | Optional. The plugin lists and posts comments on its items, with the features it declares. See [Backlog API](/developers/backlog-api#listitemcomments).                                                                                                                                        |
-| `connector.description` | Optional. `{ "write": true, "maxLength": 1000000 }`. The plugin's sync sends each item's full `description`, and with `write` it writes the user's edits back. `maxLength` is the source's limit, measured as the source measures it. See [Backlog API](/developers/backlog-api#descriptions). |
-| `connector.itemTypes`   | Optional. `true` if the plugin exports `describeItemTypes`: each item type's icon and fields, for the rows of a [`typeOverrides` field](#fields-by-item-type). An older Ajour ignores it. See [Backlog API](/developers/backlog-api#describeitemtypes).                                        |
-| `codeHost`              | The plugin exports `syncPullRequests`. See [Code host API](/developers/code-host-api).                                                                                                                                                                                                         |
-| `calendar`              | The plugin exports `listCalendarEvents`. Read-only. See [Calendar API](/developers/calendar-api).                                                                                                                                                                                              |
-| `team`                  | `{ "apiVersion": 1 }`. The plugin exports `createTeam` and `syncTeamProjects`, and keeps a team's shared projects in step. See [Team API](/developers/team-api).                                                                                                                               |
-| `projectSource`         | `{}`. Plugin API 4 only. The plugin exports `syncProjects`, and brings the user's projects, tasks and budgets from the system that holds them, read only. See [Project source API](/developers/project-source-api).                                                                            |
-| `timeSync`              | `{}`. Plugin API 4 only, and only beside `projectSource`. The plugin exports `syncTimeEntries`, and keeps the user's time entries in step with the same system, both ways. See [Time sync API](/developers/time-sync-api).                                                                     |
-| `agentTask`             | The plugin declares tasks that a coding agent runs from a prompt. No plugin code runs. See [Agent tasks](#agent-tasks).                                                                                                                                                                        |
-| `projectProperties`     | Text properties the plugin adds to every project. No plugin code runs. See [Project properties](#project-properties).                                                                                                                                                                          |
-| `taskProperties`        | Text properties the plugin adds to every task. No plugin code runs. See [Task properties](#task-properties).                                                                                                                                                                                   |
+| Capability                  | Means                                                                                                                                                                                                                                                                                          |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connector`                 | The backlog capability. The plugin exports `syncConnection`. See [Backlog API](/developers/backlog-api).                                                                                                                                                                                       |
+| `connector.settle`          | Optional. `true` if the plugin exports `listSettleStates` and `writeSettle`, and can write states and priorities. Without it, Ajour settles items locally and never writes.                                                                                                                    |
+| `connector.assign`          | Optional. `true` if the plugin sends each item's `assignee`, exports `searchAssignees`, and writes an `assignee` on settle. The settle dialog then offers an Assignee field. See [Backlog API](/developers/backlog-api#assignees).                                                             |
+| `connector.comments`        | Optional. The plugin lists and posts comments on its items, with the features it declares. See [Backlog API](/developers/backlog-api#listitemcomments).                                                                                                                                        |
+| `connector.description`     | Optional. `{ "write": true, "maxLength": 1000000 }`. The plugin's sync sends each item's full `description`, and with `write` it writes the user's edits back. `maxLength` is the source's limit, measured as the source measures it. See [Backlog API](/developers/backlog-api#descriptions). |
+| `connector.itemTypes`       | Optional. `true` if the plugin exports `describeItemTypes`: each item type's icon and fields, for the rows of a [`typeOverrides` field](#fields-by-item-type). An older Ajour ignores it. See [Backlog API](/developers/backlog-api#describeitemtypes).                                        |
+| `connector.processProfiles` | Optional. Up to 10 [process profiles](#process-profiles): how Ajour reads a way of working, such as specs and who has each item, out of your synced items. Data only; no plugin code runs for them.                                                                                            |
+| `codeHost`                  | The plugin exports `syncPullRequests`. See [Code host API](/developers/code-host-api).                                                                                                                                                                                                         |
+| `calendar`                  | The plugin exports `listCalendarEvents`. Read-only. See [Calendar API](/developers/calendar-api).                                                                                                                                                                                              |
+| `team`                      | `{ "apiVersion": 1 }`. The plugin exports `createTeam` and `syncTeamProjects`, and keeps a team's shared projects in step. See [Team API](/developers/team-api).                                                                                                                               |
+| `projectSource`             | `{}`. Plugin API 4 only. The plugin exports `syncProjects`, and brings the user's projects, tasks and budgets from the system that holds them, read only. See [Project source API](/developers/project-source-api).                                                                            |
+| `timeSync`                  | `{}`. Plugin API 4 only, and only beside `projectSource`. The plugin exports `syncTimeEntries`, and keeps the user's time entries in step with the same system, both ways. See [Time sync API](/developers/time-sync-api).                                                                     |
+| `agentTask`                 | The plugin declares tasks that a coding agent runs from a prompt. No plugin code runs. See [Agent tasks](#agent-tasks).                                                                                                                                                                        |
+| `projectProperties`         | Text properties the plugin adds to every project. No plugin code runs. See [Project properties](#project-properties).                                                                                                                                                                          |
+| `taskProperties`            | Text properties the plugin adds to every task. No plugin code runs. See [Task properties](#task-properties).                                                                                                                                                                                   |
 
 The backlog capability is declared under the `connector` key.
 
 Ajour only calls the functions your capabilities declare.
 
 When a plugin declares more than one of `connector`, `codeHost`, `calendar`, `team`, `projectSource` and `timeSync`, the user turns each on and off separately, as **Backlog items**, **Pull requests**, **Calendar events**, **Projects**, **Managed projects** and **Time entries**. A capability that an update adds starts off for users who had the plugin. **Time entries** starts off on a new install too, and turning it on calls `validateConnection` for each connection first. Agent tasks, project properties and task properties follow the plugin's own switch.
+
+## Process profiles
+
+A backlog plugin can ship process profiles under `connector.processProfiles`. A profile tells Ajour which synced items are specs, backlog items and subitems, who each item is **with** (you, an agent, someone else or nobody), what change puts an item with each, and how source states count towards a spec's progress. Ajour applies the rules itself: it never calls into the plugin to read them. No profile is on until the user turns it on in the connection's **Process** section, in an order they choose, and a source project can follow its own list. When several are on, a spec follows the first profile whose spec rule matches it.
+
+```json
+"connector": {
+  "settle": true,
+  "processProfiles": [
+    {
+      "id": "wayfinder",
+      "name": "Wayfinder",
+      "description": "A map is an issue labelled wayfinder:map. A claimed grilling item is yours; a claimed research item is an agent's.",
+      "spec": { "labels": ["wayfinder:map"], "showAs": "Map" },
+      "with": [
+        { "when": { "labels": ["wayfinder:grilling"], "assignee": "me" }, "with": "you" },
+        { "when": { "labels": ["wayfinder:research"], "assignee": "me" }, "with": "agent" }
+      ],
+      "withChanges": {
+        "you": { "assignee": "me" },
+        "agent": { "assignee": "me" },
+        "nobody": { "assignee": "unassigned" }
+      },
+      "stateBuckets": { "Open": "notStarted", "Closed": "done" }
+    }
+  ]
+}
+```
+
+| Key              | Means                                                                                                                                                                                                                                                                                                       |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`             | Required. Lowercase letters, digits and dashes, unique within the plugin. Keep it across versions: the user's turned-on lists name it.                                                                                                                                                                      |
+| `name`           | Required. Up to 60 characters, shown in the Process section.                                                                                                                                                                                                                                                |
+| `description`    | Optional. Up to 240 characters, shown under the name.                                                                                                                                                                                                                                                       |
+| `spec`           | Required. Exactly one of `itemTypes` (source item types), `labels` (source labels) or `treeTop: true` (the top item of a tree with children). `showAs` optionally names the spec in the list, such as `"Map"`.                                                                                              |
+| `levels`         | Optional. `itemTypes` narrows a spec's children that are backlog items, `subitemTypes` an item's children that are subitems. Deeper items nest as subitems.                                                                                                                                                 |
+| `with`           | Optional. Rules in order, first match wins; no match is nobody. Each `when` may name `labels`, `states`, `assignee` (`me`, `agent`, `someoneElse`, `nobody`), `itemTypes` and `done`; all given must hold, and several values in one are alternatives. `with` is `you`, `agent`, `someoneElse` or `nobody`. |
+| `withChanges`    | Optional. For each of `agent`, `you` and `nobody`: `addLabels`, `removeLabels`, a `state`, and an `assignee` (`me`, `agent`, `unassigned`, or `unchanged`, the default). Settle's hand-back is the `agent` change.                                                                                          |
+| `reasonMarker`   | Optional. The start of the tracker comment that says why an item is with you, such as `"Needs you:"`.                                                                                                                                                                                                       |
+| `stateBuckets`   | Optional. Source state name to `notStarted`, `inProgress`, `inReview`, `done` or `dropped`, for up to 50 states. A state not named falls back to its state category.                                                                                                                                        |
+| `createAs`       | Optional. Per level (`spec`, `item`, `subitem`): the `itemType` and `labels` an item is created as.                                                                                                                                                                                                         |
+| `handoffPrompts` | Optional. The default handoff prompt for a `spec` and an `item`. The user's saved template wins.                                                                                                                                                                                                            |
+
+Each With change must give the With it names under the same profile's `with` rules wherever those rules allow it, whatever the item held before: remove the labels that compete with it, and change the assignee when a rule reads it. Ajour applies the change in memory and reads With again before it writes anything, and refuses a change whose result isn't the With it names, with a reason. So where the rules decide by what an item is, as in the example where a research item is an agent's whoever claims it, putting it with you is refused rather than written.
+
+Every key is checked: a misspelt one fails the manifest. Agent accounts are not part of a profile; the user names them per connection. Blocking comes from the tracker's own links, not from a profile. List the catalog feature `process-profiles` in your plugin's `ajour` block so the catalog says the plugin ships them.
 
 ## Agent tasks
 
