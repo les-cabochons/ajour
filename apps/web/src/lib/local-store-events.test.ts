@@ -1147,10 +1147,7 @@ describe("review round 1", () => {
       externalId: "101",
       title: "Secret imported title",
       projectName: "Project Mercury",
-      depth: 0 as const,
-      selectable: true,
       selected: true,
-      childCount: 0,
       pushedAt: 1,
     };
 
@@ -1181,6 +1178,40 @@ describe("review round 1", () => {
       },
     ]);
     expect(JSON.stringify(sink.events)).not.toContain("secret");
+  });
+
+  it("backlog.archive_context counts the context items reported and what it archived (#369)", async () => {
+    const { sink, localStore } = await loadStore();
+    localStore.importSyncedWorkItems([
+      {
+        id: "connector-1",
+        source: "azure_devops" as const,
+        connectionId: "ado-1",
+        connectionLabel: "Main connection",
+        sourceId: "101",
+        externalId: "101",
+        title: "Secret context parent",
+        selected: true,
+        pushedAt: 1,
+      },
+    ] as never);
+    sink.events.length = 0;
+
+    localStore.archiveSyncedContextItems({
+      source: "azure_devops",
+      connectionId: "ado-1",
+      sourceIds: ["101", "102"],
+    });
+
+    expect(sink.events).toMatchObject([
+      {
+        name: "backlog.archive_context",
+        trigger: "system",
+        outcome: "ok",
+        backlog_import: { candidate_count: 2, archived_count: 1 },
+      },
+    ]);
+    expect(JSON.stringify(sink.events)).not.toContain("Secret");
   });
 
   it("names an undo group after the command it runs, and counts its change once", async () => {

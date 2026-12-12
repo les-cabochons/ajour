@@ -48,10 +48,7 @@ const candidate: BacklogImportCandidate = {
   title: "Ship the access group",
   workItemType: "Task",
   state: "Active",
-  depth: 0,
-  selectable: true,
   selected: true,
-  childCount: 0,
   pushedAt: 1,
   remainingEstimateHours: 5,
 };

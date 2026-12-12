@@ -35,10 +35,7 @@ const candidate: BacklogImportCandidate = {
   title: "Synced",
   workItemType: "Task",
   state: "Active",
-  depth: 0,
-  selectable: true,
   selected: true,
-  childCount: 0,
   pushedAt: 1,
 };
 
@@ -70,6 +67,7 @@ function answer(
     workItemUpdates: [],
     doneItems: [],
     sourceItems: [],
+    contextSourceIds: [],
     heldEstimates: [],
     viewer: me,
     commentFacts: [
@@ -785,6 +783,67 @@ describe("backlog refresh status", () => {
     expect(
       localStore.snapshot().workItems.find((i) => i.sourceId === "s2"),
     ).toMatchObject({ title: "Unchanged", status: "active" });
+  });
+
+  it("never archives the parent a changed-since check's changed child names as context; a full sync does (#369, #1073)", async () => {
+    const { localStore, syncBacklogConnection } = await setup();
+    // The user's own parent, unchanged since the full sync.
+    localStore.importSyncedWorkItems([
+      { ...candidate, id: "candidate-p", sourceId: "p1", title: "Parent" },
+    ]);
+    const parent = () =>
+      localStore.snapshot().workItems.find((i) => i.sourceId === "p1");
+    const reported = (mode: BacklogSyncResult["mode"]) =>
+      Response.json(
+        answer(
+          { author: "Ana", at: "2026-10-18T10:30:00Z" },
+          {
+            mode,
+            items:
+              mode === "backlog"
+                ? [{ ...candidate, parentSourceId: "p1", pushedAt: Date.now() }]
+                : [],
+            sourceItems: [
+              {
+                source: "azure_devops",
+                connectionId: "c1",
+                sourceId: "s1",
+                externalId: "1",
+                title: "Synced",
+                workItemType: "Task",
+                parentSourceId: "p1",
+              },
+              {
+                source: "azure_devops",
+                connectionId: "c1",
+                sourceId: "p1",
+                externalId: "2",
+                title: "Parent",
+                workItemType: "Feature",
+              },
+            ],
+            // What an API that read the check as a full answer would name.
+            contextSourceIds: ["p1"],
+            commentFacts: [],
+          },
+        ),
+      );
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(reported("backlog"))
+        .mockResolvedValueOnce(reported("review")),
+    );
+
+    await syncBacklogConnection("azure_devops", "c1", {
+      trigger: "auto",
+      changedSince: true,
+    });
+    expect(parent()).toMatchObject({ title: "Parent", status: "active" });
+
+    await syncBacklogConnection("azure_devops", "c1", { trigger: "manual" });
+    expect(parent()).toMatchObject({ status: "archived" });
   });
 
   it.each([

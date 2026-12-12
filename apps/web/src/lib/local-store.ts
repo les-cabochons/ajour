@@ -191,6 +191,7 @@ import {
   applyBacklogSyncWorkItemUpdates as applySyncedWorkItemUpdates,
   returnItemsWithNewComments as applyReturnItemsWithNewComments,
   archiveDoneSyncedWorkItems,
+  archiveSyncedContextItems,
   importSyncedWorkItems as applySyncedWorkItemImport,
 } from "@/domain/backlog/work-item-sync";
 import { type ProjectTaskImportResult } from "@/domain/projects/task-import";
@@ -3213,6 +3214,22 @@ const store = {
     describeBacklogImport(workItems.length, imported);
     return imported;
   },
+  /**
+   * Archives as missing from sync the backlog items a full sync reported as
+   * context items (ADR 0037). Returns how many it archived.
+   */
+  archiveSyncedContextItems(context: {
+    source: string;
+    connectionId: string;
+    sourceIds: string[];
+  }) {
+    return updateStateWithResult((state) => {
+      const archived = archiveSyncedContextItems(state, context, {
+        now: Date.now,
+      });
+      return { state: archived.state, result: archived.archivedCount };
+    });
+  },
   /** Archives the synced items a sync reports in a done category. */
   archiveDoneSyncedWorkItems(
     doneItems: BacklogDoneWorkItem[],
@@ -4639,6 +4656,18 @@ export const STORE_COMMANDS = {
     resultFields: { backlog_item: { id: (workItemId) => workItemId } },
   },
   importSyncedWorkItems: "backlog_import.commit",
+  archiveSyncedContextItems: {
+    name: "backlog.archive_context",
+    trigger: "system",
+    fields: {
+      backlog_import: {
+        candidate_count: ([context]) => context.sourceIds.length,
+      },
+    },
+    resultFields: {
+      backlog_import: { archived_count: (archived) => archived },
+    },
+  },
   archiveDoneSyncedWorkItems: {
     name: "backlog.archive_done",
     trigger: "system",

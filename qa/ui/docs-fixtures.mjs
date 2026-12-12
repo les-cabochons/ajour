@@ -405,10 +405,7 @@ export function stagedImports() {
       priority: "high",
       originalEstimateHours: 8,
       remainingEstimateHours: 8,
-      depth: 0,
-      selectable: true,
       selected: true,
-      childCount: 1,
     },
     {
       ...base,
@@ -422,11 +419,7 @@ export function stagedImports() {
       priority: "medium",
       remainingEstimateHours: 3,
       parentSourceId: url(48350),
-      parentTitle: "Timesheet export: support Workday columns",
-      depth: 1,
-      selectable: true,
       selected: true,
-      childCount: 0,
     },
     {
       ...base,
@@ -439,10 +432,7 @@ export function stagedImports() {
       state: "Active",
       priority: "urgent",
       remainingEstimateHours: 2,
-      depth: 0,
-      selectable: true,
       selected: false,
-      childCount: 0,
     },
   ];
   return { items, totalCount: items.length, selectedCount: 2 };

@@ -4224,6 +4224,166 @@ describe("backlog sync context items", () => {
     expect(sourceIds(full.sourceItems)).not.toContain("OLD-1");
   });
 
+  // A Feature with two Tasks under it, all three in the import scope. The
+  // plugin leaves the Feature unchecked, so only the Tasks are selected.
+  const familyPluginSource = contextPluginSource.replace(
+    /items: \[[\s\S]*?\]\.map/,
+    [
+      "items: [",
+      "      candidate('FEATURE-1', { workItemType: 'Feature', selected: false, childCount: 2 }),",
+      "      candidate('TASK-3', { parentSourceId: 'FEATURE-1', depth: 1 }),",
+      "      candidate('TASK-4', { parentSourceId: 'FEATURE-1', depth: 1 }),",
+      "    ].map",
+    ].join("\n"),
+  );
+
+  async function stagedImports(server: Server) {
+    const staged = await dispatchJsonRequest(server, {
+      method: "GET",
+      path: "/api/backlog/imports",
+    });
+    return staged.body as {
+      items: (Record<string, unknown> & { id: string; sourceId: string })[];
+      totalCount: number;
+      selectedCount: number;
+    };
+  }
+
+  it("commits only the selected candidates from Sync review, never their parent", async () => {
+    const { server, connectionId } = await createServer({
+      pluginSource: familyPluginSource,
+    });
+    await sync(server, connectionId, { trigger: "manual" });
+
+    const committed = await dispatchJsonRequest(server, {
+      method: "POST",
+      path: "/api/backlog/imports/commit-selected",
+      body: JSON.stringify({}),
+    });
+
+    expect(committed.status).toBe(200);
+    expect(
+      sourceIds((committed.body as { items: { sourceId: string }[] }).items),
+    ).toEqual(["TASK-3", "TASK-4"]);
+    const left = await stagedImports(server);
+    expect(sourceIds(left.items)).toEqual(["FEATURE-1"]);
+    expect(left.totalCount).toBe(1);
+    expect(left.selectedCount).toBe(0);
+  });
+
+  it("commits only the selected candidates in an auto sync, never their parent", async () => {
+    const { server, connectionId } = await createServer({
+      autoSync: true,
+      pluginSource: familyPluginSource,
+    });
+
+    const body = await sync(server, connectionId, { trigger: "auto" });
+
+    expect(sourceIds(body.items)).toEqual(["TASK-3", "TASK-4"]);
+  });
+
+  it("dismisses a staged item without its parent, and the next sync skips it", async () => {
+    const { server, connectionId } = await createServer({
+      pluginSource: familyPluginSource,
+    });
+    await sync(server, connectionId, { trigger: "manual" });
+    const task = (await stagedImports(server)).items.find(
+      (item) => item.sourceId === "TASK-3",
+    )!;
+
+    const dismissed = await dispatchJsonRequest(server, {
+      method: "POST",
+      path: "/api/backlog/imports/dismiss",
+      body: JSON.stringify({ ids: [task.id] }),
+    });
+    await sync(server, connectionId, { trigger: "manual" });
+
+    expect(dismissed.body).toEqual(
+      expect.objectContaining({ dismissedCount: 1 }),
+    );
+    expect(sourceIds((await stagedImports(server)).items)).toEqual([
+      "FEATURE-1",
+      "TASK-4",
+    ]);
+  });
+
+  it("stages candidates without depth, child count, parent title or selectable", async () => {
+    const { server, connectionId } = await createServer({
+      pluginSource: familyPluginSource,
+    });
+    await sync(server, connectionId, { trigger: "manual" });
+
+    for (const item of (await stagedImports(server)).items) {
+      expect(item).not.toHaveProperty("depth");
+      expect(item).not.toHaveProperty("childCount");
+      expect(item).not.toHaveProperty("parentTitle");
+      expect(item).not.toHaveProperty("selectable");
+    }
+  });
+
+  it("never stages a pushed item marked not selectable", async () => {
+    const { server, connectionId } = await createServer();
+    const item = (sourceId: string, extra: object) => ({
+      source: "jira",
+      connectionId,
+      connectionLabel: "Main Jira",
+      tenantLabel: "Acme",
+      sourceId,
+      externalId: sourceId,
+      title: `Title ${sourceId}`,
+      workItemType: "Task",
+      ...extra,
+    });
+
+    const pushed = await dispatchJsonRequest(server, {
+      method: "POST",
+      path: "/api/backlog/items",
+      body: JSON.stringify({
+        items: [
+          item("OLD-2", { depth: 0, selectable: false, childCount: 1 }),
+          item("TASK-5", { depth: 1, parentSourceId: "OLD-2" }),
+        ],
+      }),
+    });
+
+    expect(pushed.body).toEqual(expect.objectContaining({ queuedCount: 1 }));
+    expect(sourceIds((await stagedImports(server)).items)).toEqual(["TASK-5"]);
+  });
+
+  it("names the context items of a full sync, in every mode, so the web archives backlog items among them", async () => {
+    const review = await createServer();
+    const auto = await createServer({ autoSync: true });
+
+    const manual = (await sync(review.server, review.connectionId, {
+      trigger: "manual",
+    })) as SyncBody & { contextSourceIds: string[] };
+    const automatic = (await sync(auto.server, auto.connectionId, {
+      trigger: "auto",
+    })) as SyncBody & { contextSourceIds: string[] };
+
+    expect([...manual.contextSourceIds].sort()).toEqual([
+      "OLD-1",
+      "STORY-1",
+      "SUB-1",
+    ]);
+    expect([...automatic.contextSourceIds].sort()).toEqual([
+      "OLD-1",
+      "STORY-1",
+      "SUB-1",
+    ]);
+  });
+
+  it("names no context items with a one-item refresh, whose answer can't tell", async () => {
+    const { server, connectionId } = await createServer();
+
+    const body = (await sync(server, connectionId, {
+      refresh: true,
+      sourceId: "TASK-1",
+    })) as SyncBody & { contextSourceIds: string[] };
+
+    expect(body.contextSourceIds).toEqual([]);
+  });
+
   it("passes source items with a source write sync, which commits nothing", async () => {
     const { server, connectionId } = await createServer();
 

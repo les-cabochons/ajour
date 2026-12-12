@@ -1464,16 +1464,6 @@
     gap: 0.5rem;
   }
 
-  .import-review-node,
-  .import-review-children {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .import-review-children {
-    margin-left: 1.75rem;
-  }
-
   .import-review-item {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
@@ -1488,14 +1478,6 @@
 
   .import-review-item:hover {
     background: var(--hover-bg);
-  }
-
-  .import-review-item.is-context-only {
-    cursor: default;
-  }
-
-  .import-review-item.is-context-only:hover {
-    background: transparent;
   }
 
   .import-review-item [data-slot="checkbox"] {
@@ -1542,16 +1524,24 @@
     word-break: break-word;
   }
 
-  .import-review-item.is-child .import-review-item-title {
-    font-size: 13px;
-  }
-
   .import-review-item-meta,
   .import-review-item-note {
     font-size: 12px;
     line-height: 1.45;
     color: var(--text-tertiary);
     word-break: break-word;
+  }
+
+  /* The parent: a backlog item brightens on hover as a source item does.
+     It keeps to one line, so the owner's initials never break. */
+  .import-review-item-meta a:hover {
+    color: var(--text);
+  }
+
+  .import-review-item-parent {
+    max-width: 100%;
+    white-space: nowrap;
+    word-break: normal;
   }
   /* ----------------------------------------------------------------
      Global timer controls and titlebar totals

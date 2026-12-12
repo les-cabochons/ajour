@@ -22,10 +22,7 @@ const candidate = {
   title: `${CANARY} title`,
   workItemType: "Task",
   state: "Active",
-  depth: 0 as const,
-  selectable: true,
   selected: true,
-  childCount: 0,
   pushedAt: 1,
 };
 

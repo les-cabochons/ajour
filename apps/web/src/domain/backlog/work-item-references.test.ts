@@ -39,10 +39,7 @@ function candidate(
     externalId: sourceId,
     title: `Title ${sourceId}`,
     workItemType: "Task",
-    depth: 0,
-    selectable: true,
     selected: true,
-    childCount: 0,
     pushedAt: 1,
     ...extra,
   };
@@ -83,7 +80,7 @@ describe("where a parent opens", { timeout: 30_000 }, () => {
     const { localStore, find } = await store();
     localStore.importSyncedWorkItems([
       candidate("STORY-1"),
-      candidate("TASK-1", { parentSourceId: "STORY-1", depth: 1 }),
+      candidate("TASK-1", { parentSourceId: "STORY-1" }),
     ]);
 
     expect(
@@ -96,7 +93,7 @@ describe("where a parent opens", { timeout: 30_000 }, () => {
   it("opens a parent outside the backlog as its source item", async () => {
     const { localStore, find } = await store();
     localStore.importSyncedWorkItems([
-      candidate("TASK-1", { parentSourceId: "STORY-1", depth: 1 }),
+      candidate("TASK-1", { parentSourceId: "STORY-1" }),
     ]);
 
     expect(
@@ -110,10 +107,10 @@ describe("where a parent opens", { timeout: 30_000 }, () => {
     const { localStore, find } = await store();
     localStore.importSyncedWorkItems([
       candidate("STORY-1", { sourceUrl: "https://acme.test/STORY-1" }),
-      candidate("TASK-1", { parentSourceId: "STORY-1", depth: 1 }),
+      candidate("TASK-1", { parentSourceId: "STORY-1" }),
     ]);
     localStore.importSyncedWorkItems(
-      [candidate("TASK-1", { parentSourceId: "STORY-1", depth: 1 })],
+      [candidate("TASK-1", { parentSourceId: "STORY-1" })],
       { archiveMissingFromConnectionId: "c1" },
     );
     expect(find("STORY-1")).toMatchObject({
@@ -170,7 +167,7 @@ describe("where a parent opens", { timeout: 30_000 }, () => {
     const { localStore, find } = await store();
     localStore.importSyncedWorkItems([
       candidate("STORY-1"),
-      candidate("TASK-1", { parentSourceId: "STORY-1", depth: 1 }),
+      candidate("TASK-1", { parentSourceId: "STORY-1" }),
     ]);
     localStore.archiveWorkItem(find("STORY-1")._id);
 
@@ -184,7 +181,7 @@ describe("where a parent opens", { timeout: 30_000 }, () => {
   it("has no parent when the item names none, or neither list holds it", async () => {
     const { localStore, find } = await store();
     localStore.importSyncedWorkItems([
-      candidate("TASK-1", { parentSourceId: "STORY-1", depth: 1 }),
+      candidate("TASK-1", { parentSourceId: "STORY-1" }),
       candidate("TASK-2"),
     ]);
     const workItems = localStore.snapshot().workItems;
@@ -200,7 +197,7 @@ describe("where a parent opens", { timeout: 30_000 }, () => {
   it("never matches a source item of another connection", async () => {
     const { localStore, find } = await store();
     localStore.importSyncedWorkItems([
-      candidate("TASK-1", { parentSourceId: "STORY-1", depth: 1 }),
+      candidate("TASK-1", { parentSourceId: "STORY-1" }),
     ]);
 
     expect(

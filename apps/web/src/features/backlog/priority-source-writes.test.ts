@@ -56,10 +56,7 @@ const candidate: BacklogImportCandidate = {
   workItemType: "Task",
   state: "Active",
   priority: "high",
-  depth: 0,
-  selectable: true,
   selected: true,
-  childCount: 0,
   pushedAt: 1,
 };
 

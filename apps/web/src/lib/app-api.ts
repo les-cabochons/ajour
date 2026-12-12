@@ -2,10 +2,6 @@ import {
   handoffTemplatesSchema,
   type HandoffTemplates,
 } from "@ajour/shared/handoff-templates";
-import {
-  parentSourceIdentityKey,
-  sourceIdentityKey,
-} from "@ajour/shared/source-identity";
 import { z } from "zod";
 import {
   detectToolsResultSchema,
@@ -2555,6 +2551,22 @@ async function runBacklogSync(
                 : undefined,
           })
         : { importedCount: 0, updatedCount: 0 };
+    // A backlog item the source now reports only around the user's items,
+    // such as someone else's parent, leaves the backlog (ADR 0037). Not for
+    // a connection removed while the sync ran, nor for a check: it leaves
+    // out unchanged candidates, so a changed child can name the user's own
+    // parent as context (#1073).
+    if (
+      !payload.changedSince &&
+      result.contextSourceIds.length > 0 &&
+      connectionGeneration(pluginId, connectionId) === generation
+    ) {
+      localStore.archiveSyncedContextItems({
+        source: pluginId,
+        connectionId,
+        sourceIds: result.contextSourceIds,
+      });
+    }
     localStore.applyBacklogSyncWorkItemUpdates(
       result.workItemUpdates,
       payload.workItems,
@@ -2827,38 +2839,6 @@ export async function commitSelectedBacklogImportsToLocalStore() {
     ...importResult,
     committedCount: committed.committedCount,
   };
-}
-
-export function buildImportHierarchy(items: BacklogImportCandidate[]) {
-  const itemsByKey = new Map(
-    items.map((item) => [sourceIdentityKey(item), item] as const),
-  );
-  const childrenByParent = new Map<string, BacklogImportCandidate[]>();
-
-  for (const item of items) {
-    const parentKey = parentSourceIdentityKey(item);
-    if (!parentKey) {
-      continue;
-    }
-
-    const siblings = childrenByParent.get(parentKey) ?? [];
-    siblings.push(item);
-    childrenByParent.set(parentKey, siblings);
-  }
-
-  for (const siblings of childrenByParent.values()) {
-    siblings.sort((left, right) => left.title.localeCompare(right.title));
-  }
-
-  const roots = items.filter((item) => {
-    const parentKey = parentSourceIdentityKey(item);
-    return !parentKey || !itemsByKey.has(parentKey);
-  });
-
-  return roots.map((item) => ({
-    item,
-    children: childrenByParent.get(sourceIdentityKey(item)) ?? [],
-  }));
 }
 
 export async function getAgentRunner() {

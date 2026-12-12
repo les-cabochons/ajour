@@ -116,6 +116,9 @@ import {
   type SecretEntrySummary,
   type SecretFieldSummary,
   type SwitchableCapability,
+  IGNORED_CANDIDATE_FIELDS,
+  isSentAsContextParent,
+  type IgnoredCandidateField,
 } from "../../../packages/shared/plugins.ts";
 import {
   parentSourceIdentityKey,
@@ -823,6 +826,73 @@ function importKey(
 }
 
 /**
+ * A plugin's candidate as Ajour stages or commits it: without the plugin API
+ * 3 fields it ignores (ADR 0037), with its own id, check and time.
+ */
+export function toImportCandidate(
+  item: BacklogImportCandidateInput,
+  staged: Pick<BacklogImportCandidate, "id" | "selected" | "pushedAt">,
+): BacklogImportCandidate {
+  const candidate = Object.fromEntries(
+    Object.entries(item).filter(([key]) => !(key in IGNORED_CANDIDATE_FIELDS)),
+  ) as Omit<BacklogImportCandidateInput, IgnoredCandidateField>;
+  return { ...candidate, ...staged };
+}
+
+/**
+ * A staged item as the file saves it, with the fields the release before
+ * #369 requires, so a user who goes back to it can still list, check and
+ * commit it: depth 0, since that release commits a depth 1 item's staged
+ * parent with it. This version reads past them (`normalizeStagedImports`).
+ */
+function withPreviousReleaseFields(item: BacklogImportCandidate) {
+  return { ...item, depth: 0, selectable: true, childCount: 0 };
+}
+
+/** A staged item as an older file may hold it, with the ignored fields. */
+type StoredStagedImport = BacklogImportCandidate &
+  Pick<BacklogImportCandidateInput, IgnoredCandidateField>;
+
+/**
+ * The staged items a file kept, as this version stages them: a context
+ * parent an older plugin sent, marked not selectable, never joins the
+ * backlog, so it leaves Sync review with the dismissed key it left (#369).
+ * Ignored fields go.
+ */
+function normalizeStagedImports(
+  rawItems: StoredStagedImport[],
+  rawDismissedKeys: string[],
+) {
+  const valid = rawItems.filter((item) =>
+    Boolean(
+      item?.id &&
+      item.source &&
+      item.connectionId &&
+      item.sourceId &&
+      item.title,
+    ),
+  );
+  const contextParentKeys = new Set(
+    valid.filter(isSentAsContextParent).map(importKey),
+  );
+  return {
+    stagedImports: valid
+      .filter((item) => !contextParentKeys.has(importKey(item)))
+      .map((item) =>
+        toImportCandidate(item, {
+          id: item.id,
+          selected: item.selected === true,
+          pushedAt: item.pushedAt,
+        }),
+      )
+      .sort(compareImports),
+    dismissedImportKeys: Array.from(new Set(rawDismissedKeys)).filter(
+      (key) => !contextParentKeys.has(key),
+    ),
+  };
+}
+
+/**
  * A per plugin list of switch choices, `disabledCapabilities` or
  * `enabledCapabilities`, keeping only the capabilities `kept` allows.
  */
@@ -1157,16 +1227,6 @@ function compareImports(
 ) {
   if (left.connectionId !== right.connectionId) {
     return left.connectionId.localeCompare(right.connectionId);
-  }
-
-  if (left.depth !== right.depth) {
-    return left.depth - right.depth;
-  }
-
-  if (left.parentSourceId !== right.parentSourceId) {
-    return (left.parentSourceId ?? "").localeCompare(
-      right.parentSourceId ?? "",
-    );
   }
 
   return (
@@ -1639,26 +1699,10 @@ function normalizeState(migrated: StoredStateRecord): AppApiState {
         }),
       )
       .sort(compareConnections),
-    stagedImports: (raw.stagedImports ?? defaults.stagedImports)
-      .filter((item): item is BacklogImportCandidate =>
-        Boolean(
-          item?.id &&
-          item.source &&
-          item.connectionId &&
-          item.sourceId &&
-          item.title,
-        ),
-      )
-      .map((item) => ({
-        ...item,
-        selected: item.selectable ? item.selected : false,
-      }))
-      .sort(compareImports),
-    dismissedImportKeys: Array.from(
-      new Set(
-        (raw.dismissedImportKeys as string[] | undefined) ??
-          defaults.dismissedImportKeys,
-      ),
+    ...normalizeStagedImports(
+      raw.stagedImports ?? defaults.stagedImports,
+      (raw.dismissedImportKeys as string[] | undefined) ??
+        defaults.dismissedImportKeys,
     ),
     connectorBacklogStatuses: (
       raw.connectorBacklogStatuses ?? defaults.connectorBacklogStatuses
@@ -5005,18 +5049,17 @@ export class AppApiStorage {
       let updatedCount = 0;
       let skippedCount = 0;
 
-      for (const item of items) {
+      // A context parent an older plugin sends never stages (#369).
+      for (const item of items.filter((item) => !isSentAsContextParent(item))) {
         const key = importKey(item);
         const pushedAt = item.pushedAt ?? Date.now();
 
         const existing = stagedByKey.get(key);
         if (existing) {
-          const merged = {
-            ...existing,
-            ...item,
-            selected: existing.selectable ? existing.selected : false,
-            pushedAt,
-          };
+          const merged = toImportCandidate(
+            { ...existing, ...item },
+            { id: existing.id, selected: existing.selected, pushedAt },
+          );
           if (!Object.hasOwn(item, "assignee")) delete merged.assignee;
           if (!Object.hasOwn(item, "labels")) delete merged.labels;
           stagedByKey.set(key, merged);
@@ -5029,12 +5072,14 @@ export class AppApiStorage {
           continue;
         }
 
-        stagedByKey.set(key, {
-          id: `connector_${randomUUID()}`,
-          ...item,
-          selected: item.selectable ? (item.selected ?? true) : false,
-          pushedAt,
-        });
+        stagedByKey.set(
+          key,
+          toImportCandidate(item, {
+            id: `connector_${randomUUID()}`,
+            selected: item.selected ?? true,
+            pushedAt,
+          }),
+        );
         queuedCount += 1;
       }
 
@@ -5049,8 +5094,8 @@ export class AppApiStorage {
   }
 
   /**
-   * Removes staged items from review, with their subitems and context parents,
-   * and keeps their keys so later syncs skip them. Returns a token for
+   * Removes staged items from review, with their staged subitems, and keeps
+   * their keys so later syncs skip them. Returns a token for
    * `restoreDismissedImports` when anything was dismissed.
    */
   async dismissImports(
@@ -5062,10 +5107,7 @@ export class AppApiStorage {
         const itemsById = new Map(
           state.stagedImports.map((item) => [item.id, item] as const),
         );
-        // Subitems and parents within the item's own source and connection.
-        const itemsByKey = new Map(
-          state.stagedImports.map((item) => [importKey(item), item] as const),
-        );
+        // Subitems within the item's own source and connection.
         const childrenByParentKey = new Map<string, BacklogImportCandidate[]>();
 
         for (const item of state.stagedImports) {
@@ -5099,12 +5141,6 @@ export class AppApiStorage {
             if (!dismissedIds.has(child.id)) {
               queue.push(child.id);
             }
-          }
-
-          const parentKey = parentSourceIdentityKey(item);
-          const parent = parentKey ? itemsByKey.get(parentKey) : undefined;
-          if (parent && !parent.selectable && !dismissedIds.has(parent.id)) {
-            queue.push(parent.id);
           }
         }
 
@@ -5216,11 +5252,7 @@ export class AppApiStorage {
       let updatedCount = 0;
 
       const nextItems = state.stagedImports.map((item) => {
-        if (
-          !idSet.has(item.id) ||
-          !item.selectable ||
-          item.selected === selected
-        ) {
+        if (!idSet.has(item.id) || item.selected === selected) {
           return item;
         }
 
@@ -5241,38 +5273,22 @@ export class AppApiStorage {
     });
   }
 
+  /**
+   * Takes the selected items out of review for the web to import: only
+   * those, never their parent (ADR 0037).
+   */
   async commitSelectedImports(): Promise<BacklogImportCandidate[]> {
     return this.mutate(async (state) => {
-      const selectedItems = state.stagedImports.filter(
-        (item) => item.selectable && item.selected,
-      );
-      if (selectedItems.length === 0) {
+      const committedItems = state.stagedImports
+        .filter((item) => item.selected)
+        .sort(compareImports);
+      if (committedItems.length === 0) {
         return {
           nextState: state,
           result: [],
         };
       }
-
-      const stagedByKey = new Map(
-        state.stagedImports.map((item) => [importKey(item), item] as const),
-      );
-      const committedIds = new Set(selectedItems.map((item) => item.id));
-
-      for (const item of selectedItems) {
-        const parentKey = parentSourceIdentityKey(item);
-        if (item.depth !== 1 || !parentKey) {
-          continue;
-        }
-
-        const parent = stagedByKey.get(parentKey);
-        if (parent) {
-          committedIds.add(parent.id);
-        }
-      }
-
-      const committedItems = state.stagedImports
-        .filter((item) => committedIds.has(item.id))
-        .sort(compareImports);
+      const committedIds = new Set(committedItems.map((item) => item.id));
 
       return {
         nextState: {
@@ -5436,9 +5452,13 @@ export class AppApiStorage {
    * file holds the new state does this storage read it from memory.
    */
   private async writeState(state: AppApiState) {
+    const saved = {
+      ...state,
+      stagedImports: state.stagedImports.map(withPreviousReleaseFields),
+    };
     await writeFileAtomically(
       this.statePath,
-      `${JSON.stringify(state, null, 2)}\n`,
+      `${JSON.stringify(saved, null, 2)}\n`,
     );
     this.cache = state;
   }

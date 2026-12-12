@@ -176,10 +176,7 @@ function toVersion2(raw: StoredStateRecord): StoredStateRecord {
           title: item.title!,
           note: item.note,
           workItemType: "Task",
-          depth: 0,
-          selectable: true,
           selected: true,
-          childCount: 0,
           pushedAt: item.pushedAt ?? Date.now(),
         }) satisfies BacklogImportCandidate,
     );

@@ -231,10 +231,7 @@ function importSyncedItem(
       projectName: "Mercury",
       workItemType: "Task",
       state: "Active",
-      depth: 0,
-      selectable: true,
       selected: true,
-      childCount: 0,
       pushedAt: 1,
       ...(description ? { description } : {}),
       ...(priority ? { priority } : {}),
@@ -2178,10 +2175,7 @@ describe("an agent's tracker writes (ADR 0034)", () => {
       workItemType: "Task",
       state: "Active",
       priority: "high" as const,
-      depth: parentSourceId ? (1 as const) : (0 as const),
-      selectable: true,
       selected: true,
-      childCount: parentSourceId ? 0 : 1,
       pushedAt: 1,
     });
     localStore.importSyncedWorkItems([
@@ -4537,10 +4531,7 @@ describe("tracker references in work item tools (#1068)", () => {
     projectName: "Mercury",
     workItemType: "Task",
     state: "Active",
-    depth: 0 as const,
-    selectable: true,
     selected: true,
-    childCount: 0,
     pushedAt: 1,
     ...values,
   });

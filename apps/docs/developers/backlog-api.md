@@ -137,7 +137,9 @@ Give each item its parent's `sourceId` in `parentSourceId`. Ajour works out the 
 
 The items in `items` are the **candidates**: the items in the connection's scope, which the user can bring into the backlog. Return the items around them in `contextItems`: for every candidate, its direct parent and all of its direct children, in every state, done included, whatever their type or owner, when they are not candidates themselves. Ajour shows them as source items: a parent or subitem that opens in your tool, never in Ajour.
 
-A context item has no description. Ajour never stages it, never archives a backlog item for it, never adds its `state` to the source states in **Settings › Workflow** and never writes to it. Each sync replaces the context items Ajour keeps for the connection, so send them every time.
+A context item has no description. Ajour never stages or commits it, never adds its `state` to the source states in **Settings › Workflow** and never writes to it. Each sync replaces the context items Ajour keeps for the connection, so send them every time.
+
+Sync review and **Auto sync to backlog** commit only the selected candidates, never their parent. When a full sync returns one of the user's backlog items as a context item instead of a candidate, Ajour archives that backlog item as missing from sync, in every sync mode, unless **Keep when missing from sync** is on. A sync scoped to `sourceIds` or `changedSince` never archives this way: its answer leaves out unchanged candidates, so a changed child can name the user's own parent as context.
 
 Ajour ignores `depth`, `childCount`, `parentTitle` and `selectable`. Older plugins sent a context parent as a candidate with `selectable: false`: Ajour reads such a candidate as a context item and never stages it.
 
