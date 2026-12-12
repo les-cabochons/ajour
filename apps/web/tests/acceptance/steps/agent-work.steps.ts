@@ -308,6 +308,73 @@ Given(
   },
 );
 
+Given(
+  "the workflow maps Open to {string} and Closed to {string}",
+  async ({ page }, open: string, closed: string) => {
+    await page.addInitScript(
+      ({ open, closed }) => {
+        if (sessionStorage.getItem("agent-work-mapped")) return;
+        sessionStorage.setItem("agent-work-mapped", "true");
+        const state = JSON.parse(localStorage.getItem("ajour.local-state.v2")!);
+        state.workflowStates = [
+          { _id: "todo", name: open, color: "#64748b", createdAt: 1 },
+          {
+            _id: "done",
+            name: closed,
+            color: "#059669",
+            done: true,
+            createdAt: 1,
+          },
+        ];
+        const mapping = (
+          key: string,
+          label: string,
+          workflowStateId: string,
+        ) => ({
+          source: "example",
+          connectionId: "fixture",
+          sourceStatusKey: key,
+          sourceStatusLabel: label,
+          workflowStateId,
+        });
+        state.workflowStateMappings = [
+          mapping("open", "Open", "todo"),
+          mapping("closed", "Closed", "done"),
+        ];
+        localStorage.setItem("ajour.local-state.v2", JSON.stringify(state));
+      },
+      { open, closed },
+    );
+  },
+);
+
+Then(
+  "the spec {string} is {word} in {string}",
+  async ({ page }, spec: string, status: string, stateName: string) => {
+    await expect
+      .poll(() =>
+        page.evaluate((title) => {
+          const state = JSON.parse(
+            localStorage.getItem("ajour.local-state.v2")!,
+          );
+          const item = state.workItems.find(
+            (workItem: { title: string }) => workItem.title === title,
+          );
+          const workflowState = state.workflowStates.find(
+            (candidate: { _id: string }) =>
+              candidate._id === item.workflowStateId,
+          );
+          return `${item.status === "archived" ? "closed" : "open"} in ${workflowState?.name}`;
+        }, spec),
+      )
+      .toBe(`${status} in ${stateName}`);
+  },
+);
+
+Then("the list has no group {string}", async ({ page }, name: string) => {
+  await expect(group(page, name)).toHaveCount(0);
+});
+
 Given("{string} is Closed in the source", async ({ page }, title: string) => {
   await page.addInitScript((closed) => {
     if (sessionStorage.getItem("agent-work-closed")) return;
@@ -317,6 +384,14 @@ Given("{string} is Closed in the source", async ({ page }, title: string) => {
       if (item.title === closed) {
         item.sourceStatusKey = "closed";
         item.sourceStatusLabel = "Closed";
+        // Closed maps to the done state, so a sync closes it in Ajour too.
+        if (
+          state.workflowStates.some((s: { _id: string }) => s._id === "done")
+        ) {
+          item.workflowStateId = "done";
+          item.importedWorkflowStateId = "done";
+          item.status = "archived";
+        }
       }
     }
     localStorage.setItem("ajour.local-state.v2", JSON.stringify(state));
