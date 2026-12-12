@@ -11,7 +11,7 @@ export const MCP_WRITES_STORAGE_KEY = "ajour.mcp-writes";
 
 /** What a write changed in the tracker. */
 export type McpWriteChange =
-  "state" | "priority" | "assignee" | "comment" | "description";
+  "state" | "priority" | "assignee" | "comment" | "description" | "title";
 
 const CHANGES: readonly McpWriteChange[] = [
   "state",
@@ -19,6 +19,7 @@ const CHANGES: readonly McpWriteChange[] = [
   "assignee",
   "comment",
   "description",
+  "title",
 ];
 
 export interface McpWrite {

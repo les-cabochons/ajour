@@ -196,6 +196,9 @@ beforeEach(() => {
   writeBacklogSettle.mockReset();
   writeBacklogSettle.mockResolvedValue({});
   getCachedPluginsOverview.mockReset();
+  // Agents may write to the synced item's tracker unless a test says not.
+  fetchPluginsOverview.mockReset();
+  fetchPluginsOverview.mockResolvedValue(pluginsOverview("readWrite"));
   syncBacklogConnection.mockReset();
   canWriteToSource.mockReturnValue(false);
   listBacklogSettleStates.mockResolvedValue({
@@ -1975,7 +1978,10 @@ describe("agent work item tools", () => {
 });
 
 /** The synced item's plugin, with comments, and its connection's agent access. */
-function pluginsOverview(agentAccess?: "none" | "read" | "readWrite") {
+function pluginsOverview(
+  agentAccess?: "none" | "read" | "readWrite",
+  connector: Record<string, unknown> = {},
+) {
   const plugin = {
     id: "azure_devops",
     version: "1.0.0",
@@ -1983,7 +1989,9 @@ function pluginsOverview(agentAccess?: "none" | "read" | "readWrite") {
     displayName: "Azure DevOps",
     iconSvg: "<svg />",
     entrypoint: "plugin.js",
-    capabilities: { connector: { settle: true, comments: { maxLength: 40 } } },
+    capabilities: {
+      connector: { settle: true, comments: { maxLength: 40 }, ...connector },
+    },
     connectionFields: [],
   };
   return {
@@ -2318,6 +2326,272 @@ describe("an agent's tracker writes (ADR 0034)", () => {
       localStore.snapshot().workItems.find((item) => item._id === workItemId),
     ).toMatchObject({ priority: 3, remainingEstimateHours: undefined });
   });
+});
+
+describe("an agent's title edit on a synced item (#1094)", () => {
+  beforeEach(() => {
+    writeBacklogSettle.mockReset();
+    writeBacklogSettle.mockResolvedValue({});
+    getCachedPluginsOverview.mockReturnValue(
+      pluginsOverview("readWrite", { title: { write: true } }),
+    );
+    showUndoToast.mockClear();
+  });
+
+  const itemOf = (
+    localStore: Awaited<ReturnType<typeof setup>>["localStore"],
+    workItemId: string,
+  ) => localStore.snapshot().workItems.find((item) => item._id === workItemId);
+
+  it("writes a new title to the tracker at once, and keeps an Undo for the local fields of the same edit", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+
+    const result = await call("edit_work_item", {
+      item: workItemId,
+      title: "Renamed in Ajour",
+      remainingEstimateHours: 4,
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        title: "Renamed in Ajour",
+        undoToken: expect.any(String),
+        trackerWrite: {
+          outcome: "written",
+          message: "Written to Azure DevOps.",
+        },
+      },
+    });
+    expect(writeBacklogSettle).toHaveBeenCalledExactlyOnceWith(
+      "azure_devops",
+      "ado-1",
+      { sourceId: "101", title: "Renamed in Ajour" },
+    );
+    expect(showUndoToast).not.toHaveBeenCalled();
+    const { mcpWritesOf } = await import("@/lib/mcp-writes");
+    expect(mcpWritesOf(workItemId)).toEqual([
+      expect.objectContaining({ changes: ["title"] }),
+    ]);
+    // The agent's Undo takes back the estimate only: the title is written.
+    const undoToken = (result as { output: { undoToken: string } }).output
+      .undoToken;
+    expect(await call("undo", { undoToken })).toMatchObject({ ok: true });
+    expect(itemOf(localStore, workItemId)).toMatchObject({
+      title: "Renamed in Ajour",
+      remainingEstimateHours: undefined,
+    });
+  });
+
+  it("refuses a title edit when the item's plugin can't write titles, and changes nothing", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    getCachedPluginsOverview.mockReturnValue(pluginsOverview("readWrite"));
+
+    expect(
+      await call("edit_work_item", {
+        item: workItemId,
+        title: "Renamed in Ajour",
+        remainingEstimateHours: 4,
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "Azure DevOps doesn't take title changes from Ajour, so this item's title follows Azure DevOps. Change it there.",
+    });
+    expect(writeBacklogSettle).not.toHaveBeenCalled();
+    expect(itemOf(localStore, workItemId)).toMatchObject({
+      title: "Synced",
+      remainingEstimateHours: undefined,
+    });
+  });
+
+  it("refuses a title longer than the tracker takes", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    getCachedPluginsOverview.mockReturnValue(
+      pluginsOverview("readWrite", { title: { write: true, maxLength: 10 } }),
+    );
+
+    expect(
+      await call("edit_work_item", { item: workItemId, title: "Eleven char" }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "Azure DevOps takes titles of at most 10 characters. This one has 11.",
+    });
+    expect(writeBacklogSettle).not.toHaveBeenCalled();
+  });
+
+  it("holds the title like the user's write when editing work items is off, and says the tracker is unchanged", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    const { AppApiError } = await import("@/lib/app-api");
+    writeBacklogSettle.mockRejectedValue(
+      new AppApiError("Editing work items is off.", 403, "editWorkItems"),
+    );
+
+    const result = await call("edit_work_item", {
+      item: workItemId,
+      title: "Renamed in Ajour",
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        title: "Renamed in Ajour",
+        undoToken: null,
+        trackerWrite: {
+          outcome: "held",
+          message:
+            'Held for Sync review: editing work items is off on the "Main connection" connection, so Azure DevOps is unchanged.',
+        },
+      },
+    });
+    expect(itemOf(localStore, workItemId)?.pendingSourceWrite).toMatchObject({
+      title: "Renamed in Ajour",
+      heldAt: expect.any(Number),
+    });
+  });
+
+  it("puts the title back when the tracker refuses it, and says why", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    writeBacklogSettle.mockRejectedValue(new Error("The token can't write."));
+
+    const result = await call("edit_work_item", {
+      item: workItemId,
+      title: "Renamed in Ajour",
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        title: "Synced",
+        trackerWrite: {
+          outcome: "failed",
+          message: expect.stringContaining(
+            "Not written to Azure DevOps: The token can't write.",
+          ),
+        },
+      },
+    });
+    expect(itemOf(localStore, workItemId)?.pendingSourceWrite).toBeUndefined();
+  });
+});
+
+describe("Agent access on an agent's tracker writes (spec #1067)", () => {
+  const writesTitles = { title: { write: true } };
+
+  beforeEach(() => {
+    writeBacklogSettle.mockReset();
+    writeBacklogSettle.mockResolvedValue({});
+    getCachedPluginsOverview.mockReturnValue(
+      pluginsOverview("readWrite", writesTitles),
+    );
+  });
+
+  type Write = "title" | "priority" | "move" | "settle";
+  const writes: Write[] = ["title", "priority", "move", "settle"];
+
+  /**
+   * Makes the agent's `write` on a synced item at level High, with `access`
+   * on its connection, and Edit work items on or off there.
+   */
+  async function attempt(
+    write: Write,
+    access: "none" | "read" | "readWrite",
+    editWorkItems: boolean,
+  ) {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore, undefined, "high");
+    const done = localStore
+      .snapshot()
+      .workflowStates.find((state) => state.done)!;
+    localStore.setWorkflowStateMapping({
+      source: "azure_devops",
+      connectionId: "ado-1",
+      sourceStatusKey: "closed",
+      sourceStatusLabel: "Closed",
+      workflowStateId: done._id,
+    });
+    fetchPluginsOverview.mockResolvedValue(
+      pluginsOverview(access, writesTitles),
+    );
+    if (!editWorkItems) {
+      const { AppApiError } = await import("@/lib/app-api");
+      writeBacklogSettle.mockRejectedValue(
+        new AppApiError("Editing work items is off.", 403, "editWorkItems"),
+      );
+    }
+    const find = () =>
+      localStore.snapshot().workItems.find((item) => item._id === workItemId)!;
+    const before = find();
+    const [tool, input] = {
+      title: ["edit_work_item", { item: workItemId, title: "Renamed" }],
+      priority: ["edit_work_item", { item: workItemId, priority: 3 }],
+      move: ["move_work_item", { item: workItemId, workflowStateId: done._id }],
+      settle: ["settle_work_item", { item: workItemId, sourceState: "In QA" }],
+    }[write] as [string, unknown];
+    const result = await call(tool, input);
+    return { result, before, after: find() };
+  }
+
+  it.each(
+    writes.flatMap((write) =>
+      (["none", "read"] as const).flatMap((access) =>
+        [true, false].map((editWorkItems) => ({
+          write,
+          access,
+          editWorkItems,
+        })),
+      ),
+    ),
+  )(
+    "refuses a $write write with $access access (Edit work items $editWorkItems), changing nothing",
+    async ({ write, access, editWorkItems }) => {
+      const { result, before, after } = await attempt(
+        write,
+        access,
+        editWorkItems,
+      );
+
+      expect(result).toMatchObject({
+        ok: false,
+        error:
+          'The user hasn\'t allowed agents to write to Azure DevOps on the "Main connection" connection. They can set "Agent access" to "Read and write" on it in Ajour\'s Settings, under Plugins.',
+      });
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+      expect(after).toEqual(before);
+    },
+  );
+
+  it.each(writes)(
+    "writes a %s write at once with Read and write access",
+    async (write) => {
+      const { result } = await attempt(write, "readWrite", true);
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: { trackerWrite: { outcome: "written" } },
+      });
+      expect(writeBacklogSettle).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(writes)(
+    "holds a %s write for Sync review with Read and write access when Edit work items is off",
+    async (write) => {
+      const { result, after } = await attempt(write, "readWrite", false);
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: { trackerWrite: { outcome: "held" } },
+      });
+      expect(after.pendingSourceWrite?.heldAt).toEqual(expect.any(Number));
+    },
+  );
 });
 
 describe("agent comment tools", () => {
@@ -2992,7 +3266,7 @@ describe("an agent's change to a synced description", () => {
     const mine = "---\ntimelog:\n  project: Acme\n  task: Build\n---\nMine";
     const result = await call("edit_work_item", {
       item: workItemId,
-      title: "Renamed",
+      remainingEstimateHours: 3,
       description: mine,
     });
     expect(result).toMatchObject({
@@ -3001,11 +3275,17 @@ describe("an agent's change to a synced description", () => {
     });
     const find = () =>
       localStore.snapshot().workItems.find((item) => item._id === workItemId)!;
-    expect(find()).toMatchObject({ title: "Renamed", description: mine });
+    expect(find()).toMatchObject({
+      remainingEstimateHours: 3,
+      description: mine,
+    });
     expect(find().projectId).toBeDefined();
 
     expect(localStore.undo(offerUndo.mock.calls.at(-1)![0])).toBe("restored");
-    expect(find()).toMatchObject({ title: "Synced", description: mine });
+    expect(find()).toMatchObject({
+      remainingEstimateHours: undefined,
+      description: mine,
+    });
     expect(find().projectId).toBeUndefined();
   });
 
@@ -3107,7 +3387,7 @@ describe("an agent's change to a synced description", () => {
       expect(
         await call("edit_work_item", {
           item: workItemId,
-          title: "Renamed",
+          remainingEstimateHours: 3,
           description: "Mine",
         }),
       ).toMatchObject({
@@ -3120,7 +3400,10 @@ describe("an agent's change to a synced description", () => {
     const item = localStore
       .snapshot()
       .workItems.find((entry) => entry._id === workItemId);
-    expect(item).toMatchObject({ title: "Synced", description: BASE });
+    expect(item).toMatchObject({
+      remainingEstimateHours: undefined,
+      description: BASE,
+    });
     expect(readBacklogDescription).not.toHaveBeenCalled();
   });
 
@@ -3196,7 +3479,7 @@ describe("an agent's change to a synced description", () => {
     expect(
       await call("edit_work_item", {
         item: workItemId,
-        title: "Renamed",
+        remainingEstimateHours: 3,
         description: "Goal\n\nMy steps\n\nDone when",
       }),
     ).toMatchObject({
@@ -3207,7 +3490,7 @@ describe("an agent's change to a synced description", () => {
     });
     expect(
       localStore.snapshot().workItems.find((item) => item._id === workItemId),
-    ).toMatchObject({ title: "Synced", description: theirs });
+    ).toMatchObject({ remainingEstimateHours: undefined, description: theirs });
     expect(writeBacklogDescription).not.toHaveBeenCalled();
   });
 

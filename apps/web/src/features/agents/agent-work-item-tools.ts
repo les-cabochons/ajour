@@ -15,6 +15,7 @@ import {
 } from "@/domain/agents/agent-read-model";
 import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
 import {
+  getOpenSubitems,
   getPriorityRefusal,
   type BacklogSettleChange,
 } from "@/domain/backlog/backlog-item-lifecycle";
@@ -44,17 +45,27 @@ import {
 import {
   heldMessage,
   postSettleCommentAtOnce,
+  readAgentTrackerWriteAccess,
   recordTrackerWrite,
   refuseWhileUserWriteWaits,
+  requireAgentTrackerWriteAccess,
   trackerNameOf,
   writeToTrackerAtOnce,
 } from "@/features/agents/agent-tracker-writes";
-import { fetchPluginsOverview, listBacklogSettleStates } from "@/lib/app-api";
+import {
+  fetchPluginsOverview,
+  getCachedPluginsOverview,
+  listBacklogSettleStates,
+} from "@/lib/app-api";
 import {
   agentAccessAllows,
   connectionAgentAccess,
   connectionAllowsLossyConversion,
 } from "@ajour/shared";
+import {
+  titleFollowsSource,
+  titleWriteLimitOf,
+} from "@/domain/backlog/title-write";
 import {
   descriptionAccess,
   descriptionCapabilityOf,
@@ -269,6 +280,36 @@ async function prepareAgentDescription(
 }
 
 /**
+ * Whether an agent's new title for a synced item can go to its tracker, which
+ * it does at once (ADR 0034), or refuses: the plugin must write titles, and
+ * the title fit its limit. A title kept in Ajour alone would be replaced by
+ * the source's at the next sync.
+ */
+async function assertAgentTitleWrites(item: LocalWorkItem, title: string) {
+  let overview = getCachedPluginsOverview();
+  try {
+    // Right after launch the overview may not be cached yet.
+    overview ??= await fetchPluginsOverview();
+  } catch (error) {
+    throw new AgentToolRefusal(
+      `Ajour couldn't read its plugin settings: ${error instanceof Error ? error.message : "unknown error"}`,
+    );
+  }
+  const tracker = trackerNameOf(item);
+  const limit = titleWriteLimitOf(item, overview);
+  if (limit === undefined) {
+    throw new AgentToolRefusal(
+      `${tracker} doesn't take title changes from Ajour, so this item's title follows ${tracker}. Change it there.`,
+    );
+  }
+  if (title.length > limit) {
+    throw new AgentToolRefusal(
+      `${tracker} takes titles of at most ${limit} characters. This one has ${title.length}.`,
+    );
+  }
+}
+
+/**
  * Writes the agent's description, saved in Ajour, to the source as the user's
  * save does, and says what came of it. An unchanged text is written only when
  * the source lacks it. A text the tracker took is kept in the record of MCP
@@ -411,6 +452,21 @@ export async function runWorkItemWriteTool(
       const input = writeToolInputSchemas.edit_work_item.parse(rawInput);
       const item = findWorkItemOrRefuse(state, input.item);
       assertAllowed(actionsFor(item), "edit");
+      // A synced item's new title and level go to its tracker, checked
+      // first so a refusal changes nothing.
+      const newTitle =
+        input.title !== undefined && input.title !== item.title
+          ? input.title
+          : undefined;
+      const writesTitle = newTitle !== undefined && titleFollowsSource(item);
+      const writesPriority =
+        input.priority !== undefined &&
+        (input.priority ?? undefined) !== item.priority &&
+        canWriteToSource(item);
+      if (writesTitle || writesPriority) {
+        await requireAgentTrackerWriteAccess(item);
+      }
+      if (writesTitle) await assertAgentTitleWrites(item, newTitle);
 
       const patch: WorkItemPatch = {};
       if (input.title !== undefined) patch.title = input.title;
@@ -454,21 +510,28 @@ export async function runWorkItemWriteTool(
       if (Object.keys(patch).length === 0 && !syncedDescription) {
         throw new AgentToolRefusal("Pass at least one field to change.");
       }
-      // A new level goes to the tracker at once, with no Undo (ADR 0034),
-      // before the other fields, whose Undo then never brings back the
-      // level the tracker no longer has.
+      // A new level and a synced item's title go to the tracker at once,
+      // with no Undo (ADR 0034), before the other fields, whose Undo then
+      // never brings back a value the tracker no longer has.
       const writesToSource = "priority" in patch && canWriteToSource(item);
       let trackerWrite: TrackerWrite | undefined;
-      const { priority, ...localPatch } = patch;
-      const keptPatch: WorkItemPatch = writesToSource ? localPatch : patch;
+      const keptPatch: WorkItemPatch = { ...patch };
+      const trackerPatch: WorkItemPatch = {};
       if (writesToSource) {
+        trackerPatch.priority = patch.priority;
+        delete keptPatch.priority;
+      }
+      if (writesTitle) {
+        trackerPatch.title = patch.title;
+        delete keptPatch.title;
+      }
+      if (Object.keys(trackerPatch).length > 0) {
         refuseWhileUserWriteWaits(item._id);
         asAgent(() =>
-          localStore.saveWorkItemEdits(
-            item._id,
-            { priority },
-            { writesToSource },
-          ),
+          localStore.saveWorkItemEdits(item._id, trackerPatch, {
+            writesToSource,
+            writesTitleToSource: writesTitle,
+          }),
         );
         trackerWrite = await asAgent(() =>
           writeToTrackerAtOnce(null, [item._id], clientName),
@@ -525,6 +588,15 @@ export async function runWorkItemWriteTool(
       const item = findWorkItemOrRefuse(state, input.item);
       const destination = requireWorkflowState(state, input.workflowStateId);
       refuseWhileUserWriteWaits(item._id);
+      // Agent access is read before the move asks anything, and checked on
+      // each item the move writes to its source, right before it saves.
+      const writable = [
+        item,
+        ...getOpenSubitems(state, item._id, "close"),
+      ].some(canWriteToSource);
+      const checkAccess = writable
+        ? await readAgentTrackerWriteAccess()
+        : undefined;
       let result;
       try {
         result = await asAgent(() =>
@@ -538,8 +610,19 @@ export async function runWorkItemWriteTool(
             chooseSourceState: chooseMoveSourceState(input.sourceState),
             // Checked again once the states loaded: the user may have
             // changed the item, or a subitem it carries, meanwhile.
-            beforeCommit: (workItemIds) =>
-              refuseWhileUserWriteWaits(item._id, ...workItemIds),
+            beforeCommit: (workItemIds, sourceWriteIds) => {
+              refuseWhileUserWriteWaits(item._id, ...workItemIds);
+              const current = localStore.snapshot();
+              for (const id of sourceWriteIds) {
+                const written = findWorkItemOrRefuse(current, id);
+                if (!checkAccess) {
+                  throw new AgentToolRefusal(
+                    "The item changed while Ajour prepared the move. Read it again with get_work_item.",
+                  );
+                }
+                checkAccess(written);
+              }
+            },
           }),
         );
       } catch (error) {
@@ -588,6 +671,7 @@ export async function runWorkItemWriteTool(
       const change = await asAgent(() =>
         resolveSettleChange(item, input.sourceState),
       );
+      if (change) await requireAgentTrackerWriteAccess(item);
       const includeSubitems = await asAgent(() =>
         resolveAgentIncludeSubitems(item, "settle", input.includeSubitems),
       );

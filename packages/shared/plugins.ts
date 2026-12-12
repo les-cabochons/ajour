@@ -47,6 +47,22 @@ export const backlogDescriptionCapabilitySchema = z.object({
 export type BacklogDescriptionCapability = z.infer<
   typeof backlogDescriptionCapabilitySchema
 >;
+/** The longest title Ajour writes to a source: the longest one a sync sends. */
+export const BACKLOG_TITLE_MAX_LENGTH = 240;
+
+/**
+ * A backlog plugin's title writes: with `write`, its settle write takes a
+ * `title`, so an agent's title edit reaches the source (#1094). `maxLength`
+ * is the source's limit; Ajour writes at most 240 characters either way.
+ */
+export const backlogTitleCapabilitySchema = z.object({
+  write: z.boolean().optional(),
+  maxLength: z.number().int().min(1).max(10_000).optional(),
+});
+export type BacklogTitleCapability = z.infer<
+  typeof backlogTitleCapabilitySchema
+>;
+
 /**
  * A label on a synced item: a GitHub label or an Azure DevOps tag. The
  * plugin sends a color, as six hex digits, when its source has one.
@@ -407,6 +423,12 @@ export const pluginCapabilitiesObjectSchema = z.object({
       /** Two-way descriptions. See ADR 0009. */
       description: backlogDescriptionCapabilitySchema.optional(),
       /**
+       * Title writes: a `title` on the settle write, which needs `settle`.
+       * Titles always sync from the source; without `write`, Ajour writes
+       * none.
+       */
+      title: backlogTitleCapabilitySchema.optional(),
+      /**
        * `describeItemTypes`: each item type's icon, its fields, and the
        * fields it would use for a `typeOverrides` field's columns, for the
        * connection form. A read: no access choice gates it.
@@ -603,9 +625,11 @@ export const pluginManifestSchema = pluginManifestObjectSchema.superRefine(
 export type PluginManifest = z.infer<typeof pluginManifestSchema>;
 
 /**
- * What connected agents may do with a connection's comments and synced
- * descriptions (map #234, spec #301): None, the default, Read, or Read and
- * write. Agents' models run at their provider, so what they read leaves the
+ * What connected agents may do with a connection's items (map #234, spec
+ * #301, spec #1067): None, the default, Read, or Read and write. Read covers
+ * comments; Read and write also covers every write an agent makes to the
+ * tracker: comments, descriptions, and the state, priority and title of its
+ * items. Agents' models run at their provider, so what they read leaves the
  * machine (ADR 0004). Ajour owns the setting: a plugin cannot declare it or
  * set its default.
  */
@@ -619,7 +643,7 @@ const agentAccessField: PluginField = {
   label: "Agent access",
   type: "select",
   helpText:
-    "What connected agents may do with this connection's comments and synced descriptions. What an agent reads goes to its model provider.",
+    "What connected agents may do with this connection's items: read comments, or also write comments, descriptions, state, priority and titles. What an agent reads goes to its model provider.",
   required: true,
   secret: false,
   defaultValue: "none",
@@ -630,6 +654,23 @@ const agentAccessField: PluginField = {
   ],
   capability: "connector",
 };
+
+/**
+ * Whether the plugin's connections get Agent access: a plugin with comments,
+ * or one that writes to its tracker (descriptions, settle writes of state
+ * and priority, or titles), which agents can do only with Read and write.
+ */
+export function pluginOffersAgentAccess(
+  plugin: Pick<PluginManifest, "capabilities">,
+) {
+  const connector = plugin.capabilities.connector;
+  return Boolean(
+    connector?.comments ||
+    connector?.description?.write ||
+    connector?.settle ||
+    connector?.title?.write,
+  );
+}
 
 /**
  * Whether the user may edit a synced description whose conversion to Markdown
@@ -753,10 +794,7 @@ export function pluginConnectionFormFields(
   }
   return [
     ...fields,
-    ...(plugin.capabilities.connector?.comments ||
-    plugin.capabilities.connector?.description?.write
-      ? [agentAccessField]
-      : []),
+    ...(pluginOffersAgentAccess(plugin) ? [agentAccessField] : []),
     ...(plugin.capabilities.connector?.description?.write
       ? [allowLossyField]
       : []),
@@ -1600,7 +1638,8 @@ export type BacklogItemTypesResult = z.infer<
  * Writes a settle to one backlog item. Only changed fields are sent. The
  * plugin turns the priority level into a value of its source priority field.
  * `assignee`, only sent to a plugin with `connector.assign`, is an id from
- * its sync or `searchAssignees`; `null` unassigns the item.
+ * its sync or `searchAssignees`; `null` unassigns the item. `title`, only
+ * sent to a plugin with `connector.title.write`, is the item's new title.
  */
 export const backlogSettleWriteRequestSchema = z
   .object({
@@ -1608,13 +1647,15 @@ export const backlogSettleWriteRequestSchema = z
     state: z.string().trim().min(1).max(120).optional(),
     priority: backlogPriorityLevelSchema.optional(),
     assignee: backlogPersonSchema.shape.id.nullable().optional(),
+    title: z.string().trim().min(1).max(BACKLOG_TITLE_MAX_LENGTH).optional(),
   })
   .refine(
     (request) =>
       request.state !== undefined ||
       request.priority !== undefined ||
-      request.assignee !== undefined,
-    "A settle write needs a state, a priority or an assignee.",
+      request.assignee !== undefined ||
+      request.title !== undefined,
+    "A settle write needs a state, a priority, an assignee or a title.",
   );
 export type BacklogSettleWriteRequest = z.infer<
   typeof backlogSettleWriteRequestSchema

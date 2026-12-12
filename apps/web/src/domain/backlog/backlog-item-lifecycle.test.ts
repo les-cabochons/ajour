@@ -18,6 +18,7 @@ import {
   patchBacklogItem,
   pinBacklogItem,
   readySourceWritesNow,
+  renameBacklogItemInSource,
   restoreBacklogItem,
   selectSidebarBacklogItems,
   selectSidebarBacklogItemsAfterReorder,
@@ -32,7 +33,10 @@ import {
   unsnoozeBacklogItem,
 } from "@/domain/backlog/backlog-item-lifecycle";
 import { updateWorkflowState } from "@/domain/backlog/workflow-states";
-import { holdSourceWrite } from "@/domain/backlog/held-edits";
+import {
+  holdSourceWrite,
+  releaseHeldSourceWrite,
+} from "@/domain/backlog/held-edits";
 import { reorderWorkItems } from "@/domain/backlog/work-item-transitions";
 
 function createState(overrides: Partial<LocalAppState> = {}): LocalAppState {
@@ -671,6 +675,149 @@ describe("settling with a new assignee", () => {
       previous: { assignee: ana },
     });
     expect(find(failSourceWrite(landed, "a"), "a")?.assignee).toEqual(ana);
+  });
+});
+
+describe("renaming a synced item in its source (#1094)", () => {
+  const state = () =>
+    createState({
+      workItems: [synced("a", { title: "Source title", importedPriority: 2 })],
+    });
+  const rename = (from: LocalAppState, title: string) =>
+    renameBacklogItemInSource(from, "a", title, {
+      now: 2_000,
+      undoWindow: false,
+    });
+
+  it("shows the new title at once and writes it, and a failed write puts the source's back", () => {
+    const renamed = rename(state(), "Agent title");
+
+    expect(find(renamed, "a")).toMatchObject({
+      title: "Agent title",
+      pendingSourceWrite: {
+        title: "Agent title",
+        readyAt: 2_000,
+        previous: { title: "Source title" },
+      },
+    });
+    expect(find(failSourceWrite(renamed, "a"), "a")).toMatchObject({
+      title: "Source title",
+      pendingSourceWrite: undefined,
+    });
+  });
+
+  it("keeps the first source title through a second rename, and writes nothing once back at it", () => {
+    const twice = rename(rename(state(), "First"), "Second");
+    expect(find(twice, "a")?.pendingSourceWrite).toMatchObject({
+      title: "Second",
+      previous: { title: "Source title" },
+    });
+
+    const back = rename(twice, "Source title");
+    expect(find(back, "a")).toMatchObject({
+      title: "Source title",
+      pendingSourceWrite: undefined,
+    });
+  });
+
+  it("writes the source's title back while a sent rename may still land", () => {
+    // Sync review sends a held rename to B; while it runs, an agent asks
+    // for the source's title A again.
+    const held = holdSourceWrite(rename(state(), "B"), "a", 1_500);
+    const sent = markSourceWriteSent(releaseHeldSourceWrite(held, "a"), "a");
+    const back = rename(sent, "Source title");
+    expect(find(back, "a")).toMatchObject({
+      title: "Source title",
+      pendingSourceWrite: { title: "Source title" },
+    });
+
+    // The rename to B landed: the write back to A still goes, and a failure
+    // of it puts back B, which the source has now.
+    const landed = completeSourceWrite(back, "a", sent.workItems);
+    expect(find(landed, "a")?.pendingSourceWrite).toMatchObject({
+      title: "Source title",
+      previous: { title: "B" },
+    });
+    expect(find(failSourceWrite(landed, "a"), "a")?.title).toBe("B");
+
+    // A rename the source refused set nothing, so going back writes nothing.
+    const refused = holdSourceWrite(sent, "a", 2_000);
+    expect(
+      find(rename(refused, "Source title"), "a")?.pendingSourceWrite,
+    ).toBeUndefined();
+  });
+
+  it("keeps a held title, still held, when a priority change or a move joins its write", () => {
+    const held = holdSourceWrite(rename(state(), "Agent title"), "a", 1_500);
+
+    const reprioritized = changeBacklogItemPriority(held, "a", 1, {
+      writesToSource: true,
+      now: 3_000,
+    });
+    expect(find(reprioritized, "a")?.pendingSourceWrite).toMatchObject({
+      title: "Agent title",
+      priority: 1,
+      heldAt: 1_500,
+    });
+
+    const moved = changeBacklogItemSourceState(held, "a", "Resolved", 3_000);
+    expect(find(moved, "a")?.pendingSourceWrite).toMatchObject({
+      title: "Agent title",
+      state: "Resolved",
+      heldAt: 1_500,
+    });
+  });
+
+  it("keeps a waiting title when a settle takes the level back to the source's", () => {
+    const reprioritized = changeBacklogItemPriority(
+      rename(state(), "Agent title"),
+      "a",
+      1,
+      { writesToSource: true, now: 2_000 },
+    );
+    const settled = settleBacklogItem(reprioritized, "a", factories, {
+      priority: 2,
+    });
+
+    expect(find(settled, "a")).toMatchObject({
+      status: "settled",
+      title: "Agent title",
+      pendingSourceWrite: { title: "Agent title" },
+    });
+  });
+
+  it("goes again once an agent renames a write held for its title alone", () => {
+    const held = holdSourceWrite(rename(state(), "First"), "a", 1_500);
+    const again = rename(held, "Second");
+
+    expect(find(again, "a")?.pendingSourceWrite).toMatchObject({
+      title: "Second",
+      previous: { title: "Source title" },
+    });
+    expect(find(again, "a")?.pendingSourceWrite?.heldAt).toBeUndefined();
+  });
+
+  it("joins a priority write still waiting, and a patch writes both", () => {
+    const patched = patchBacklogItem(
+      state(),
+      "a",
+      { title: "Agent title", priority: 1 },
+      { writesToSource: true, writesTitleToSource: true, now: 2_000 },
+    );
+    expect(find(patched, "a")).toMatchObject({
+      title: "Agent title",
+      priority: 1,
+      pendingSourceWrite: { title: "Agent title", priority: 1 },
+    });
+
+    const localOnly = patchBacklogItem(
+      state(),
+      "a",
+      { title: "Local title" },
+      { writesToSource: true, now: 2_000 },
+    );
+    expect(find(localOnly, "a")).toMatchObject({ title: "Local title" });
+    expect(find(localOnly, "a")?.pendingSourceWrite).toBeUndefined();
   });
 });
 

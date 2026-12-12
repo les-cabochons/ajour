@@ -87,19 +87,31 @@ function moveLifecycleSnapshot(item: LocalWorkItem) {
  */
 function keptMarks(
   pending: LocalPendingSourceWrite | undefined,
-  sets: { state?: boolean; priority?: boolean; assignee?: boolean },
-): Pick<LocalPendingSourceWrite, "heldAt" | "priorityInFlight"> {
+  sets: {
+    state?: boolean;
+    priority?: boolean;
+    assignee?: boolean;
+    title?: boolean;
+  },
+): Pick<
+  LocalPendingSourceWrite,
+  "heldAt" | "priorityInFlight" | "titleInFlight"
+> {
   if (!pending) return {};
   const carriesHeldValue =
     (pending.state !== undefined && !sets.state) ||
     (pending.priority !== undefined && !sets.priority) ||
-    (pending.assignee !== undefined && !sets.assignee);
+    (pending.assignee !== undefined && !sets.assignee) ||
+    (pending.title !== undefined && !sets.title);
   return {
     ...(pending.heldAt !== undefined && carriesHeldValue
       ? { heldAt: pending.heldAt }
       : {}),
     ...(pending.priorityInFlight !== undefined
       ? { priorityInFlight: pending.priorityInFlight }
+      : {}),
+    ...(pending.titleInFlight !== undefined
+      ? { titleInFlight: pending.titleInFlight }
       : {}),
   };
 }
@@ -143,6 +155,7 @@ function withMoveSourceWrite(
       state: sourceStatusLabel,
       priority: workItem.pendingSourceWrite?.priority,
       ...withWrittenAssignee(workItem.pendingSourceWrite?.assignee),
+      ...withWrittenTitle(workItem.pendingSourceWrite?.title),
       ...keptMarks(workItem.pendingSourceWrite, { state: true }),
       previous: workItem.pendingSourceWrite?.previous ?? {
         sourceStatusKey: workItem.sourceStatusKey,
@@ -164,6 +177,12 @@ export interface ChangePriorityOptions {
    * keeps the change in Ajour only, as a move does.
    */
   writesToSource: boolean;
+  /**
+   * Whether a title in the patch goes to the source too: an agent's title
+   * edit, on an item whose plugin writes titles (#1094). Otherwise a title
+   * stays in Ajour.
+   */
+  writesTitleToSource?: boolean;
   now: number;
   /**
    * False for a save with no Undo, such as the editor's: the write may go at
@@ -247,9 +266,73 @@ export function changeBacklogItemPriority(
 }
 
 /**
+ * Renames a synced item in its source: the item shows the title at once, and
+ * its write sends it, joining any write still waiting. A title back at the
+ * one the source has leaves the write without one, unless a request on its
+ * way may still set another (`titleInFlight`): the source's title is then
+ * written after it, as a level is. A failed write puts the source's title
+ * back.
+ */
+export function renameBacklogItemInSource(
+  state: LocalAppState,
+  workItemId: string,
+  title: string,
+  { now, undoWindow = true }: Pick<ChangePriorityOptions, "now" | "undoWindow">,
+): LocalAppState {
+  return updateOne(state, workItemId, (workItem) => {
+    const pending = workItem.pendingSourceWrite;
+    const sourceTitle =
+      pending?.title !== undefined ? pending.previous.title : workItem.title;
+    if (workItem.source === "manual" || workItem.title === title) {
+      return workItem;
+    }
+    if (
+      title === sourceTitle &&
+      pending &&
+      pending.titleInFlight === undefined
+    ) {
+      const { title: _dropped, ...rest } = pending;
+      const { title: _previous, ...previous } = rest.previous;
+      return {
+        ...workItem,
+        title,
+        pendingSourceWrite: writesAnything(rest)
+          ? { ...rest, previous }
+          : undefined,
+      };
+    }
+    return {
+      ...workItem,
+      title,
+      pendingSourceWrite: {
+        readyAt: undoWindow
+          ? now + UNDO_WINDOW_MS
+          : Math.max(now, pending?.readyAt ?? now),
+        state: pending?.state,
+        priority: pending?.priority,
+        ...withWrittenAssignee(pending?.assignee),
+        title,
+        // A held write stays held while it carries another held value.
+        ...keptMarks(pending, { title: true }),
+        previous: {
+          ...(pending?.previous ?? {
+            sourceStatusKey: workItem.sourceStatusKey,
+            sourceStatusLabel: workItem.sourceStatusLabel,
+            importedPriority: workItem.importedPriority,
+            priority: workItem.priority,
+          }),
+          title: sourceTitle,
+        },
+      },
+    };
+  });
+}
+
+/**
  * Updates a backlog item from an edit surface. A priority in the patch goes
  * through `changeBacklogItemPriority`, so every surface writes it to the
- * source the same way. A refused priority refuses the whole patch.
+ * source the same way. A refused priority refuses the whole patch. A title
+ * goes to the source only with `writesTitleToSource`.
  */
 export function patchBacklogItem(
   state: LocalAppState,
@@ -257,20 +340,34 @@ export function patchBacklogItem(
   patch: WorkItemPatch,
   options: ChangePriorityOptions,
 ): LocalAppState {
-  if (!("priority" in patch)) return updateWorkItem(state, workItemId, patch);
-  const { priority: input, ...rest } = patch;
-  const priority = normalizePriorityLevel(input);
   const target = state.workItems.find(
     (workItem) => workItem._id === workItemId,
   );
-  if (!target || getPriorityRefusal(target, priority) !== undefined) {
+  if (!target) return state;
+  const priority =
+    "priority" in patch ? normalizePriorityLevel(patch.priority) : undefined;
+  if (
+    "priority" in patch &&
+    getPriorityRefusal(target, priority) !== undefined
+  ) {
     return state;
   }
-  const updated =
-    Object.keys(rest).length > 0
-      ? updateWorkItem(state, workItemId, rest)
+  const { priority: _priority, title, ...fields } = patch;
+  const renamed =
+    title !== undefined && options.writesTitleToSource
+      ? renameBacklogItemInSource(state, workItemId, title, options)
       : state;
-  return changeBacklogItemPriority(updated, workItemId, priority, options);
+  const local =
+    title !== undefined && !options.writesTitleToSource
+      ? { ...fields, title }
+      : fields;
+  const updated =
+    Object.keys(local).length > 0
+      ? updateWorkItem(renamed, workItemId, local)
+      : renamed;
+  return "priority" in patch
+    ? changeBacklogItemPriority(updated, workItemId, priority, options)
+    : updated;
 }
 
 function withPriorityWrite(
@@ -291,9 +388,12 @@ function withPriorityWrite(
       : {}),
   };
   if (
-    writtenPriority === undefined &&
-    pending?.state === undefined &&
-    pending?.assignee === undefined
+    !writesAnything({
+      state: pending?.state,
+      priority: writtenPriority,
+      assignee: pending?.assignee,
+      title: pending?.title,
+    })
   ) {
     return { ...shown, pendingSourceWrite: undefined };
   }
@@ -308,6 +408,7 @@ function withPriorityWrite(
       state: pending?.state,
       priority: writtenPriority,
       ...withWrittenAssignee(pending?.assignee),
+      ...withWrittenTitle(pending?.title),
       // A held state stays held: the user approves it in Sync review.
       ...keptMarks(pending, { priority: true }),
       previous: pending?.previous ?? {
@@ -782,6 +883,28 @@ function withWrittenAssignee(
   return assignee === undefined ? {} : { assignee };
 }
 
+/** Whether a write still has a value to send. */
+function writesAnything(
+  write: Pick<
+    LocalPendingSourceWrite,
+    "state" | "priority" | "assignee" | "title"
+  >,
+) {
+  return (
+    write.state !== undefined ||
+    write.priority !== undefined ||
+    write.assignee !== undefined ||
+    write.title !== undefined
+  );
+}
+
+/** A write's title, when it renames the item. */
+function withWrittenTitle(
+  title: string | undefined,
+): Pick<LocalPendingSourceWrite, "title"> {
+  return title === undefined ? {} : { title };
+}
+
 /** The id a write sends for its assignee, or undefined when it has none. */
 function writtenAssigneeId(write: LocalPendingSourceWrite | undefined) {
   return write?.assignee === undefined
@@ -863,9 +986,12 @@ function getSourceWrite(
       : getWrittenPriority(workItem, priority);
   const writtenAssignee = assignee !== undefined ? assignee : pending?.assignee;
   if (
-    writtenState === undefined &&
-    writtenPriority === undefined &&
-    writtenAssignee === undefined
+    !writesAnything({
+      state: writtenState,
+      priority: writtenPriority,
+      assignee: writtenAssignee,
+      title: pending?.title,
+    })
   ) {
     return { state, priority };
   }
@@ -884,6 +1010,7 @@ function getSourceWrite(
         state: writtenState,
         priority: writtenPriority,
         ...withWrittenAssignee(writtenAssignee),
+        ...withWrittenTitle(pending.title),
         ...keptMarks(pending, {
           state: state !== undefined,
           priority: priority !== undefined,
@@ -1098,8 +1225,8 @@ function withSourceWrite(
 }
 
 /**
- * Recovery can advance while the state, priority, assignee and Undo deadline
- * stay fixed.
+ * Recovery can advance while the state, priority, assignee, title and Undo
+ * deadline stay fixed.
  */
 export function hasSameSourceWriteRequest(
   left: LocalPendingSourceWrite | undefined,
@@ -1110,6 +1237,7 @@ export function hasSameSourceWriteRequest(
     left?.state === right?.state &&
     left?.priority === right?.priority &&
     writtenAssigneeId(left) === writtenAssigneeId(right) &&
+    left?.title === right?.title &&
     left?.readyAt === right?.readyAt
   );
 }
@@ -1169,9 +1297,10 @@ export function readySourceWritesNow(
 }
 
 /**
- * The queue sends the item's write. Until the source answers, its level may
- * land even when a newer change replaces the write, so the write records it
- * (`priorityInFlight`). A write with no priority changes nothing.
+ * The queue sends the item's write. Until the source answers, its level and
+ * title may land even when a newer change replaces the write, so the write
+ * records them (`priorityInFlight`, `titleInFlight`). A write with neither
+ * changes nothing.
  */
 export function markSourceWriteSent(
   state: LocalAppState,
@@ -1180,26 +1309,40 @@ export function markSourceWriteSent(
   const write = state.workItems.find(
     (workItem) => workItem._id === workItemId,
   )?.pendingSourceWrite;
+  if (!write) return state;
+  const marks: Pick<
+    LocalPendingSourceWrite,
+    "priorityInFlight" | "titleInFlight"
+  > = {
+    ...(write.priority !== undefined
+      ? { priorityInFlight: write.priority }
+      : {}),
+    ...(write.title !== undefined ? { titleInFlight: write.title } : {}),
+  };
   if (
-    write?.priority === undefined ||
-    write.priorityInFlight === write.priority
+    (marks.priorityInFlight ?? write.priorityInFlight) ===
+      write.priorityInFlight &&
+    (marks.titleInFlight ?? write.titleInFlight) === write.titleInFlight
   )
     return state;
   return updateOne(state, workItemId, (workItem) => ({
     ...workItem,
-    pendingSourceWrite: { ...write, priorityInFlight: write.priority },
+    pendingSourceWrite: { ...write, ...marks },
   }));
 }
 
 /**
  * Acknowledges the sent snapshot. A newer pending write keeps its displayed
  * values and deadline, but recovers to this successful snapshot if it fails,
- * and no longer waits on the request that landed.
+ * and no longer waits on the request that landed. `now` records when the
+ * source took it (`sourceWriteLandedAt`), so a sync answer read before then
+ * can't bring back the values it replaced.
  */
 export function completeSourceWrite(
   state: LocalAppState,
   workItemId: string,
   sentItems?: readonly LocalWorkItem[],
+  now?: number,
 ): LocalAppState {
   const target = state.workItems.find(
     (workItem) => workItem._id === workItemId,
@@ -1260,9 +1403,14 @@ export function completeSourceWrite(
         .filter((child) => child.settledWithParentId === workItemId)
         .map((child) => child._id),
     ]);
-    const { priorityInFlight: _landed, ...newerWrite } = currentWrite;
+    const {
+      priorityInFlight: _landed,
+      titleInFlight: _landedTitle,
+      ...newerWrite
+    } = currentWrite;
     return updateOne(state, workItemId, (item) => ({
       ...item,
+      ...landedAt(now),
       pendingSourceWrite: {
         ...newerWrite,
         previous: {
@@ -1271,6 +1419,7 @@ export function completeSourceWrite(
           importedPriority: sent.importedPriority,
           priority: sent.priority,
           assignee: sent.assignee,
+          title: sent.title,
           workflowStateId,
           importedWorkflowStateId: sent.importedWorkflowStateId,
           lifecycle,
@@ -1301,9 +1450,15 @@ export function completeSourceWrite(
 
   return updateOne(state, workItemId, (workItem) => ({
     ...workItem,
+    ...landedAt(now),
     pendingSourceWrite: undefined,
   }));
 }
+
+const landedAt = (
+  now: number | undefined,
+): Pick<LocalWorkItem, "sourceWriteLandedAt"> =>
+  now === undefined ? {} : { sourceWriteLandedAt: now };
 
 /**
  * Applies mapping changes deferred while a source write protected an item or
@@ -1371,6 +1526,10 @@ export function failSourceWrite(
     priority: sourceWrite.previous.priority,
     ...(sourceWrite.assignee !== undefined
       ? { assignee: sourceWrite.previous.assignee }
+      : {}),
+    ...(sourceWrite.title !== undefined &&
+    sourceWrite.previous.title !== undefined
+      ? { title: sourceWrite.previous.title }
       : {}),
   }));
   const returned =

@@ -1,3 +1,4 @@
+import { agentAccessAllows, connectionAgentAccess } from "@ajour/shared";
 import type { TrackerWrite } from "@ajour/shared/agent-tools";
 import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
 import { hasSourceWriteInUndoWindow } from "@/domain/backlog/backlog-item-lifecycle";
@@ -8,7 +9,11 @@ import {
   sendSourceWritesNow,
   type SourceWriteResult,
 } from "@/features/backlog/backlog-source-writes";
-import { getCachedPluginsOverview, postItemComment } from "@/lib/app-api";
+import {
+  fetchPluginsOverview,
+  getCachedPluginsOverview,
+  postItemComment,
+} from "@/lib/app-api";
 import { holdCommentEdit, holdRefusedComment } from "@/lib/held-edits";
 import { localStore } from "@/lib/local-store";
 import { recordMcpWrite, type McpWriteChange } from "@/lib/mcp-writes";
@@ -70,6 +75,52 @@ function groupBy<Item>(items: readonly Item[], keyOf: (item: Item) => string) {
 }
 
 /**
+ * Reads Agent access from the local API now, never a cached overview (ADR
+ * 0004), and gives the check an agent's tracker write makes on each item it
+ * writes: "Read and write" on the item's connection (spec #1067). The check
+ * runs before anything changes, so a refusal changes nothing. On a
+ * connection that allows it, Edit work items then decides whether the write
+ * goes now or waits in Sync review.
+ */
+export async function readAgentTrackerWriteAccess(): Promise<
+  (item: TrackerItem) => void
+> {
+  let overview: Awaited<ReturnType<typeof fetchPluginsOverview>>;
+  try {
+    overview = await fetchPluginsOverview();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "unknown error";
+    return () => {
+      throw new AgentToolRefusal(
+        `Ajour couldn't read its plugin settings: ${message}`,
+      );
+    };
+  }
+  return (item) => {
+    const connection = overview.connectionGroups
+      .find((group) => group.plugin.id === item.source)
+      ?.connections.find(
+        (candidate) => candidate.id === item.sourceConnectionId,
+      );
+    if (
+      connection &&
+      agentAccessAllows(connectionAgentAccess(connection), "readWrite")
+    ) {
+      return;
+    }
+    const name = connection?.label ?? item.sourceConnectionLabel ?? "item's";
+    throw new AgentToolRefusal(
+      `The user hasn't allowed agents to write to ${trackerNameOf(item)} on the "${name}" connection. They can set "Agent access" to "Read and write" on it in Ajour's Settings, under Plugins.`,
+    );
+  };
+}
+
+/** Refuses an agent's tracker write on `item` without "Read and write". */
+export async function requireAgentTrackerWriteAccess(item: TrackerItem) {
+  (await readAgentTrackerWriteAccess())(item);
+}
+
+/**
  * Refuses an agent's tracker write while one of the items, or a subitem it
  * would carry, holds a write still in its Undo window: going at once would
  * send the user's change before their Undo window closes (ADR 0001). The
@@ -104,6 +155,7 @@ function changesOf(item: LocalWorkItem): McpWriteChange[] {
     ...(write.state !== undefined ? (["state"] as const) : []),
     ...(write.priority !== undefined ? (["priority"] as const) : []),
     ...(write.assignee !== undefined ? (["assignee"] as const) : []),
+    ...(write.title !== undefined ? (["title"] as const) : []),
   ];
 }
 

@@ -260,6 +260,22 @@ describe("plugin manifest", () => {
   });
 });
 
+describe("title writes (#1094)", () => {
+  it("takes a title alone on the settle write, up to the 240 characters a sync sends", () => {
+    expect(
+      backlogSettleWriteRequestSchema.parse({
+        sourceId: "42",
+        title: "  Login works on mobile ",
+      }),
+    ).toEqual({ sourceId: "42", title: "Login works on mobile" });
+    for (const title of ["", "   ", "x".repeat(241)]) {
+      expect(() =>
+        backlogSettleWriteRequestSchema.parse({ sourceId: "42", title }),
+      ).toThrow();
+    }
+  });
+});
+
 describe("assignees", () => {
   const ana = {
     id: "ana.silva@contoso.com",
@@ -317,7 +333,7 @@ describe("assignees", () => {
     ).toEqual({ sourceId: "42", assignee: null });
     expect(() =>
       backlogSettleWriteRequestSchema.parse({ sourceId: "42" }),
-    ).toThrow(/state, a priority or an assignee/);
+    ).toThrow(/state, a priority, an assignee or a title/);
   });
 
   it("searches assignees with an optional query and returns at most 20 people", () => {
@@ -612,7 +628,26 @@ describe("agent access to comments", () => {
     ]);
   });
 
-  it("is absent without comments or written descriptions, even when the plugin declares the id", () => {
+  it.each([
+    ["settles, so writes state and priority", { settle: true }],
+    ["writes titles", { settle: true, title: { write: true } }],
+  ])(
+    "is Ajour's field on a plugin that %s, since agents' tracker writes need it (spec #1067)",
+    (_, connector) => {
+      const fields = pluginConnectionFormFields({
+        ...declaringIt,
+        capabilities: { connector },
+      });
+      expect(fields.filter((field) => field.id === "agentAccess")).toEqual([
+        expect.objectContaining({
+          label: "Agent access",
+          defaultValue: "none",
+        }),
+      ]);
+    },
+  );
+
+  it("is absent on a plugin that writes nothing and has no comments, even when the plugin declares the id", () => {
     expect(
       pluginConnectionFormFields(declaringIt).map((field) => field.id),
     ).not.toContain("agentAccess");

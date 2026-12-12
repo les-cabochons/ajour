@@ -215,6 +215,53 @@ describe("comment returns through a sync", () => {
   });
 });
 
+describe("a sync answer older than a write the source took", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    installWindow();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps an agent's title the source took while the sync ran", async () => {
+    const { localStore } = await import("@/lib/local-store");
+    const { syncBacklogConnection } = await import("@/lib/app-api");
+    vi.setSystemTime(Date.parse("2026-10-18T10:00:00Z"));
+    localStore.importSyncedWorkItems([candidate]);
+    const itemId = localStore.snapshot().workItems[0]!._id;
+    const pending = deferred();
+    const fetch = vi.fn().mockReturnValueOnce(pending.promise);
+    vi.stubGlobal("fetch", fetch);
+
+    // The sync reads the item as "Synced"; then the rename lands.
+    const sync = syncBacklogConnection("azure_devops", "c1");
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    vi.setSystemTime(Date.parse("2026-10-18T10:00:05Z"));
+    localStore.saveWorkItemEdits(
+      itemId,
+      { title: "Agent title" },
+      { writesToSource: true, writesTitleToSource: true },
+    );
+    localStore.completeSourceWrite(itemId);
+    pending.resolve(
+      Response.json(
+        answer(
+          { author: "Ana", at: "2026-10-18T09:00:00Z" },
+          { mode: "backlog", items: [candidate], commentFacts: [] },
+        ),
+      ),
+    );
+    await sync;
+
+    expect(
+      localStore.snapshot().workItems.find((item) => item._id === itemId),
+    ).toMatchObject({ title: "Agent title" });
+  });
+});
+
 describe("description conflicts a sync or a review import finds", () => {
   beforeEach(() => {
     vi.resetModules();

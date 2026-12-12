@@ -1023,7 +1023,9 @@ describe("backlog settle routes", () => {
     "  // The state echoes an assignee, so a test sees what the plugin received.",
     "  const assigned = request.assignee === undefined ? undefined",
     "    : request.assignee === null ? 'Unassigned' : 'Assigned to ' + request.assignee;",
-    "  return { state: request.state ?? assigned, priority: request.priority };",
+    "  // And a title, so a test sees the plugin received it.",
+    "  const renamed = request.title === undefined ? undefined : 'Renamed ' + request.title;",
+    "  return { state: request.state ?? assigned ?? renamed, priority: request.priority };",
     "}",
     "const people = [",
     "  { id: 'ana@acme.test', displayName: 'Ana Silva', email: 'ana@acme.test' },",
@@ -1040,6 +1042,7 @@ describe("backlog settle routes", () => {
     settle: boolean;
     assign?: boolean;
     labels?: Record<string, never>;
+    title?: { write?: boolean };
   }) {
     const root = await mkdtemp(path.join(os.tmpdir(), "ajour-settle-api-"));
     tempDirs.push(root);
@@ -1203,6 +1206,29 @@ describe("backlog settle routes", () => {
     ).resolves.toEqual({
       status: 409,
       body: { error: "This plugin does not support assignees." },
+    });
+  });
+
+  it("writes a title with a settle only through a plugin that writes titles (#1094)", async () => {
+    const settle = (connectionId: string, server: Server) =>
+      dispatchJsonRequest(server, {
+        method: "POST",
+        path: `/api/plugins/jira/connections/${connectionId}/settle`,
+        body: JSON.stringify({ sourceId: "OPEN-1", title: "New title" }),
+      });
+
+    const writes = await createServer({ settle: true, title: { write: true } });
+    await expect(settle(writes.connectionId, writes.server)).resolves.toEqual({
+      status: 200,
+      body: { state: "Renamed New title" },
+    });
+
+    const readsOnly = await createServer({ settle: true });
+    await expect(
+      settle(readsOnly.connectionId, readsOnly.server),
+    ).resolves.toEqual({
+      status: 409,
+      body: { error: "This plugin does not write titles." },
     });
   });
 
