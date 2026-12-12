@@ -2,7 +2,8 @@
 // localStorage before the app loads. `large` adds 600 backlog items and
 // 1,800 entries, the workspace the performance budgets in docs/agents/code-standards.md are measured on.
 // Its items are 10 Azure DevOps specs (Features) of 60 items each, PBIs with
-// some Tasks below them, and a turned-on Feature → PBI → Task profile (#1075);
+// some Tasks below them, the last spec one chain 59 deep, and a turned-on
+// Feature → PBI → Task profile (#1075);
 // `empty` leaves storage clear, as on a fresh install. `now`, in Unix
 // milliseconds, places the workspace around that time instead of the clock's.
 export function seedScript(options = {}) {
@@ -82,15 +83,17 @@ export function seedScript(options = {}) {
     const states = ["ws-todo", "ws-doing", "ws-review"];
     const tasks = [["p-atlas","t-atlas-dev"],["p-harbor","t-harbor-dev"],["p-internal","t-int-admin"]];
     // 10 specs of 60: each block's first item is the Feature, then PBIs
-    // under it, every fourth item a Task under the PBI before it.
+    // under it, every fourth item a Task under the PBI before it. The last
+    // block is one chain, each item under the one before it.
     let pbi = "";
     for (let i = 0; i < 600; i += 1) {
       const [pid, tid] = tasks[i % 3];
       const sourceId = String(90000 + i);
       const spec = i % 60 === 0;
-      const task = !spec && i % 4 === 0 && pbi !== "";
+      const chain = !spec && i >= 540;
+      const task = chain ? i > 541 : !spec && i % 4 === 0 && pbi !== "";
       const type = spec ? "Feature" : task ? "Task" : "Product Backlog Item";
-      const parentSourceId = spec ? undefined : task ? pbi : String(90000 + i - (i % 60));
+      const parentSourceId = spec ? undefined : chain ? String(90000 + i - 1) : task ? pbi : String(90000 + i - (i % 60));
       if (!spec && !task) pbi = sourceId;
       if (spec) pbi = "";
       workItems.push(wi("big-" + i, "Work item " + i + ": " + ["refactor","fix","review","write","test"][i % 5] + " the " + ["sync","export","grid","dock","palette"][i % 5], { priority: (i % 4) + 1, workflowStateId: states[i % 3], projectId: pid, taskId: tid, remainingEstimateHours: (i % 8) + 1, originalEstimateHours: (i % 8) + 2, createdAt: t0 - 1e6 - i * 1000, ...ado(sourceId, type, "active", "Active"), ...(parentSourceId ? { parentSourceId } : {}) }));

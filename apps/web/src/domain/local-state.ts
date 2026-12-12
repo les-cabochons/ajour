@@ -18,7 +18,7 @@ import type {
   TeamTaskFields,
   TimeSyncEntryValues,
 } from "@ajour/shared";
-import type { ProcessSettings } from "@/domain/backlog/process-profiles";
+import type { ProcessSettings } from "@/domain/backlog/process-settings";
 import type { PriorityLevel } from "@/domain/backlog/priority";
 import type { LocalProjectIcon } from "@/domain/projects/project-icon";
 import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";

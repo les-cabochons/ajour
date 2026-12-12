@@ -93,6 +93,7 @@ beforeEach(() => {
         labels: [{ name: "wayfinder:map" }],
       }),
       issue("11", "Which surfaces show specs", { parentSourceId: "10" }),
+      issue("12", "Who has each item", { parentSourceId: "10" }),
       issue("20", "Fix the login typo"),
     ]);
   }
@@ -102,18 +103,24 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   localStore.setProcessSettings("github-1", undefined);
-  updateBacklogView({ grouping: "state" });
+  updateBacklogView({ grouping: "state", layout: "list", filters: [] });
+  localStore.setBacklogSortMode("custom");
   vi.unstubAllGlobals();
 });
 
-async function renderBacklog() {
+async function renderBacklog({ waitForRows = true } = {}) {
   await renderRoutes({
     shell: ({ children }) => <ShortcutProvider>{children}</ShortcutProvider>,
     routes: { "/backlog": BacklogPage },
     path: "/backlog",
   });
-  await screen.findByText("Fix the login typo");
+  if (waitForRows) await screen.findByText("Fix the login typo");
 }
+
+const rowTitles = (region: HTMLElement) =>
+  within(region)
+    .getAllByRole("listitem")
+    .map((row) => row.querySelector(".backlog-item-title")?.textContent);
 
 const group = (name: string) => screen.getByRole("region", { name });
 
@@ -163,7 +170,7 @@ it("asks to turn on a process for the connection, linking to its Process section
   expect(link.getAttribute("href")).toContain("connection=github-1");
   expect(link.getAttribute("href")).toContain("section=process");
   // Nothing disappears: every item shows under No spec.
-  expect(within(group("No spec")).getAllByRole("listitem").length).toBe(6);
+  expect(within(group("No spec")).getAllByRole("listitem").length).toBe(7);
 });
 
 it("collapses a workflow state's group from its header", async () => {
@@ -176,4 +183,58 @@ it("collapses a workflow state's group from its header", async () => {
   });
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
   expect(screen.queryByText("Fix the login typo")).toBeNull();
+});
+
+it("keeps the Process notice when the filters match nothing", async () => {
+  updateBacklogView({ filters: [{ field: "type", value: "Epic" }] });
+  await renderBacklog({ waitForRows: false });
+
+  expect(await screen.findByText("No matching items")).toBeTruthy();
+  expect(
+    screen.getByText("Turn on a process for this connection"),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("link", { name: "Process for Work GitHub" }),
+  ).toBeTruthy();
+});
+
+it("selects a range across the board's rows that a list fold hid", async () => {
+  updateBacklogView({ grouping: "state" });
+  await renderBacklog();
+  act(() => {
+    fireEvent.click(screen.getByRole("button", { name: "Collapse No state" }));
+  });
+  act(() => {
+    updateBacklogView({ layout: "board" });
+  });
+
+  const cards = await screen.findAllByRole("listitem");
+  expect(cards.length).toBe(7);
+  const title = (card: HTMLElement) =>
+    card.querySelector<HTMLElement>(".backlog-item-title")!;
+  act(() => {
+    fireEvent.click(title(cards[0]!));
+  });
+  act(() => {
+    fireEvent.click(title(cards.at(-1)!), { shiftKey: true });
+  });
+  expect(document.querySelectorAll(".is-selected").length).toBe(7);
+});
+
+it("moves a spec's own items in the custom order", async () => {
+  localStore.setProcessSettings("github-1", { profileIds: ["wayfinder"] });
+  localStore.setBacklogSortMode("custom");
+  await renderBacklog();
+
+  const map = group("Agent work in Backlog");
+  const before = rowTitles(map);
+  expect(before).toHaveLength(2);
+  const first = within(map).getAllByRole("listitem")[0]!;
+  act(() => {
+    first.focus();
+    fireEvent.keyDown(first, { key: "ArrowDown", altKey: true });
+  });
+  expect(rowTitles(group("Agent work in Backlog"))).toEqual(
+    [...before].reverse(),
+  );
 });

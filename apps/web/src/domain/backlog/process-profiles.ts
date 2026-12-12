@@ -5,11 +5,18 @@ import {
   type ProcessWith,
   type ProcessWithChange,
 } from "@ajour/shared";
+import type {
+  ProcessProfileCopy,
+  ProcessSettings,
+} from "@/domain/backlog/process-settings";
 import {
   getWorkItemHierarchy,
+  isSubitem,
   type WorkItemHierarchy,
 } from "@/domain/backlog/work-item-hierarchy";
 import type { LocalWorkItem } from "@/domain/local-state";
+
+export type { ProcessProfileCopy, ProcessSettings };
 
 /**
  * The process profile module (ADR 0035, spec #1067). It is the one place
@@ -26,45 +33,8 @@ import type { LocalWorkItem } from "@/domain/local-state";
  * `readProcess` returns.
  */
 
-/**
- * The profiles a connection turns on, by id, in order: the first whose spec
- * rule matches an item makes it a spec. A source project can override the
- * list, the same scope as the workflow-state mappings; an empty override
- * turns every profile off there.
- */
-export interface ProcessSettings {
-  profileIds: string[];
-  /**
-   * Source project name → its own ordered list. A project can be named
-   * like an object's member (`constructor`, `__proto__`): read it with
-   * `projectOverride`, and build it with the functions here, which keep the
-   * record free of a prototype.
-   */
-  projects?: Record<string, string[]>;
-  /**
-   * The user's copies of the plugin's profiles, kept on this computer.
-   * The lists name a copy by its id, `copy:…`, which no plugin profile id
-   * can be.
-   */
-  copies?: ProcessProfileCopy[];
-}
-
 /** Starts every copy's id; a plugin's profile ids can't hold a colon. */
 export const COPY_ID_PREFIX = "copy:";
-
-/**
- * A copy of a plugin's profile (#1089): marked Customized, with Reset. It
- * keeps the plugin's version it started from, so Settings can say when
- * the plugin's version changes.
- */
-export interface ProcessProfileCopy {
-  /** The copied profile's id in the plugin. */
-  from: string;
-  /** The plugin's version when the user copied it, reset it or kept the copy. */
-  base: ProcessProfile;
-  /** The user's profile; its id is the copy's, `copy:…`. */
-  profile: ProcessProfile;
-}
 
 export function isCopyId(profileId: string) {
   return profileId.startsWith(COPY_ID_PREFIX);
@@ -126,6 +96,11 @@ export interface ProcessReading {
   specOf(item: LocalWorkItem): ProcessSpec | undefined;
   /** Where the item sits in its spec's tree; undefined outside every spec. */
   levelOf(item: LocalWorkItem): ProcessLevel | undefined;
+  /**
+   * How far below its spec the item sits, through its parent links: 0 for
+   * the spec, 1 for its children. Undefined outside every spec.
+   */
+  depthOf(item: LocalWorkItem): number | undefined;
 }
 
 const NONE: readonly ProcessProfile[] = [];
@@ -137,7 +112,8 @@ function copiesOf(settings: ProcessSettings | undefined) {
 
 /**
  * Whether a profile's spec rule matches an item: its source type, one of
- * its labels, or the top of a tree with children.
+ * its labels, or the top of a tree with children in Backlog. An item with a
+ * parent link is never the top, even when its parent isn't in Backlog.
  */
 function matchesSpecRule(
   profile: ProcessProfile,
@@ -156,7 +132,7 @@ function matchesSpecRule(
   }
   return (
     treeTop === true &&
-    hierarchy.parentOf(item) === undefined &&
+    !isSubitem(item) &&
     hierarchy.subitemsOf(item).length > 0
   );
 }
@@ -250,26 +226,48 @@ export function readProcess(input: {
   }
   type Place = { spec: ProcessSpec; depth: number } | null;
   const places = new Map<LocalWorkItem, Place>();
+  /**
+   * The item's spec and depth, from its nearest parent already read: one
+   * walk up to a known item, a spec or the top, then each item on the way
+   * takes its parent's place one deeper. Every item is read once, so a deep
+   * tree costs a walk per item, not one per item and ancestor. Manual
+   * subitems read their parents' spec too. A cycle in the parent links
+   * holds no spec.
+   */
   function placeOf(item: LocalWorkItem): Place {
     const cached = places.get(item);
     if (cached !== undefined) return cached;
-    let place: Place = null;
-    if (anyOn && item.sourceConnectionId) {
-      const own = ownSpec(item);
-      if (own) place = { spec: own, depth: 0 };
-      else {
-        const ancestors = hierarchyOf().ancestorsOf(item);
-        for (let index = 0; index < ancestors.length; index += 1) {
-          const spec = ownSpec(ancestors[index]!);
-          if (spec) {
-            place = { spec, depth: index + 1 };
-            break;
-          }
-        }
-      }
+    if (!anyOn) {
+      places.set(item, null);
+      return null;
     }
-    places.set(item, place);
-    return place;
+    const walked: LocalWorkItem[] = [];
+    const onWalk = new Set<LocalWorkItem>();
+    let above: Place = null;
+    for (
+      let at: LocalWorkItem | undefined = item;
+      at && !onWalk.has(at);
+      at = hierarchyOf().parentOf(at)
+    ) {
+      const known = places.get(at);
+      if (known !== undefined) {
+        above = known;
+        break;
+      }
+      const own = ownSpec(at);
+      if (own) {
+        above = { spec: own, depth: 0 };
+        places.set(at, above);
+        break;
+      }
+      walked.push(at);
+      onWalk.add(at);
+    }
+    for (let index = walked.length - 1; index >= 0; index -= 1) {
+      above = above && { spec: above.spec, depth: above.depth + 1 };
+      places.set(walked[index]!, above);
+    }
+    return places.get(item)!;
   }
 
   return {
@@ -282,6 +280,9 @@ export function readProcess(input: {
       return place.depth === 0
         ? "spec"
         : levelAtDepth(place.spec.profile, item, place.depth);
+    },
+    depthOf(item) {
+      return placeOf(item)?.depth;
     },
     isOn(connectionId) {
       const connection = connections.get(connectionId);

@@ -800,23 +800,23 @@ The layout, grouping, swimlanes, done window, toggles and properties are saved p
 
 ### Folding groups
 
-- Every list group header leads with a chevron that folds the group to its header and unfolds it. Alt+click folds or unfolds every group of the list at once, for an overview. Folding hides the group's rows from the selection and keyboard moves. It lasts until the page closes. Board columns don't fold.
+- Every list group header leads with a chevron that folds the group to its header and unfolds it. Alt+click folds or unfolds every group of the list at once, for an overview. Folding hides the group's rows from the selection and keyboard moves. It lasts until the page closes. Board columns don't fold: on the board, a group folded in the list shows and selects as any other.
 
 ### Group: Spec
 
 Group: Spec (#1075) reads specs from the process profiles turned on in each connection's Process section (ADR 0035). The process profile module decides which items are specs, backlog items and subitems:
 
-- **A spec** is an item that matches the spec rule of the first profile on its source project's list (or its connection's): its source type, one of its labels, or the top of a tree with children.
+- **A spec** is an item that matches the spec rule of the first profile on its source project's list (or its connection's): its source type, one of its labels, or the top of a tree with children. The top of a tree has no parent link and at least one child in Backlog; an item whose parent stays in the tracker is never the top.
 - **Its items** are its children. Subitems are their children and anything deeper. A profile that narrows a level to some types hands a child to the other level when only that level names its type.
-- **An item's spec** is its nearest ancestor that is a spec, at any depth. A spec inside another spec heads its own group.
+- **An item's spec** is its nearest ancestor that is a spec, at any depth. A spec inside another spec heads its own group. A subitem added in Ajour under a synced item belongs to that item's spec.
 
 The list shows:
 
 - **One group per spec, headed by the spec.** The header shows the chevron (its tooltip says Collapse or Expand and the group's name), the spec's title (a link to its item page), the profile's label such as Map for a Wayfinder map, the spec's source state as "Active in Azure DevOps", and the count of its rows. The spec itself is not one of the rows. A spec header has no "+".
-- **The spec's items under it, each with its subitems below it at any depth, indented by their depth in the tree.** Siblings follow the page's ordering. A subitem whose parent is hidden by a filter takes the place of its first shown subitem. A spec shown with none of its items shown keeps its header. Blocking order, Spec progress, With and "n need you" come with later tickets.
+- **The spec's items under it, each with its subitems below it at any depth, indented by their depth in the tree, up to 8 levels.** Siblings follow the page's ordering. A subitem whose parent is hidden by a filter takes the place of its first shown subitem. A spec shown with none of its items shown keeps its header. Blocking order, Spec progress, With and "n need you" come with later tickets.
 - **Groups in the order of their first row, or of the spec itself.** Items outside every spec come last under **No spec**, as No project does, so nothing disappears.
-- **A drag never moves an item to another spec.** Within a group, the custom order still moves top-level items.
-- **With no profile on for any connection,** the list starts with "Turn on a process for this connection" and a link per connection whose plugin ships profiles, "Process for <connection>". The link opens Settings at that plugin's page with the connection's form open, its Process section scrolled into view and its heading focused. Every item then shows under No spec. With no connection that ships a profile, the line says "None of your connections ships a process profile yet."
+- **A drag never moves an item to another spec.** Within a spec's group, the custom order moves the spec's own items among themselves, each with its subitems; under No spec it moves top-level items.
+- **With no profile on for any connection,** the list starts, even when it shows no item, with "Turn on a process for this connection" and a link per connection whose plugin ships profiles, "Process for <connection>". The link opens Settings at that plugin's page with the connection's form open, its Process section scrolled into view and its heading focused. Every item then shows under No spec. With no connection that ships a profile, the line says "None of your connections ships a process profile yet."
 
 ### Search and filters
 
