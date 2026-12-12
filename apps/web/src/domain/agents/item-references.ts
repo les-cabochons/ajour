@@ -341,12 +341,17 @@ function parseAddress(
   return undefined;
 }
 
-/** The address without its query, fragment or trailing slash. */
+/**
+ * The address without its fragment or its path's trailing slash. The query
+ * stays: a tracker Ajour has no parser for may name the item there, as in
+ * `show_bug.cgi?id=12`. Parsers read the path alone, so a known tracker's
+ * address still matches with or without one.
+ */
 function cleanAddress(text: string | undefined): string | undefined {
   if (!text) return undefined;
   try {
     const url = new URL(text);
-    return `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, "")}`;
+    return `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, "")}${url.search}`;
   } catch {
     return undefined;
   }

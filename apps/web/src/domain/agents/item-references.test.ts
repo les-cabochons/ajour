@@ -104,6 +104,16 @@ const worlds = {
       sourceExternalId: undefined,
     } as LocalWorkItem,
   ],
+  /** A plugin Ajour has no parser for, whose addresses name the item in their query. */
+  queryAddresses: [
+    synced({
+      source: "bugzilla",
+      sourceConnectionId: "bugs",
+      sourceConnectionLabel: "Bugs",
+      sourceExternalId: "12",
+      sourceUrl: "https://bugs.example.com/show_bug.cgi?id=12",
+    }),
+  ],
   /** No synced item yet. */
   empty: [],
 } satisfies Record<string, LocalWorkItem[]>;
@@ -508,6 +518,22 @@ const cases: Record<string, Case> = {
     world: "one",
     item: `${CONTOSO}/Mercury/_git/api/pullrequest/12`,
     expected: { refused: /pull request/ },
+  },
+  "another plugin's stored address that names its item in the query": {
+    world: "queryAddresses",
+    item: "https://bugs.example.com/show_bug.cgi?id=12#c3",
+    expected: { found: "bugs:12" },
+  },
+  "another item's address on a plugin that names its item in the query": {
+    world: "queryAddresses",
+    item: "https://bugs.example.com/show_bug.cgi?id=13",
+    expected: { refused: /show_bug\.cgi\?id=13/ },
+  },
+  "another item's address in the query, with that connection named": {
+    world: "queryAddresses",
+    item: "https://bugs.example.com/show_bug.cgi?id=13",
+    connection: "bugs",
+    expected: { refused: /show_bug\.cgi\?id=13/ },
   },
   "the stored URL of an older Azure DevOps item, in another form": {
     world: "olderAzure",
