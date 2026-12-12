@@ -110,12 +110,17 @@ export type LocalStateUndoStaleReason =
   | "would_lock_week"
   | "has_dependents";
 
-/** Updates a replacement action's snapshots without hiding independent edits. */
+/**
+ * Updates a replacement action's snapshots without hiding independent edits.
+ * `generation` is the `sourceWriteGeneration` the write brought, which both
+ * snapshots keep.
+ */
 export function completeSourceWriteInUndo(
   undo: LocalStateUndo,
   current: LocalAppState,
   workItemId: string,
   sentItems: readonly LocalWorkItem[],
+  generation?: number,
 ): LocalStateUndo {
   const acknowledge = (record: LocalWorkItem | undefined) => {
     if (!record) return record;
@@ -129,6 +134,7 @@ export function completeSourceWriteInUndo(
       },
       workItemId,
       sentItems,
+      generation,
     ).workItems.find((item) => item._id === record._id);
   };
   return {

@@ -44,10 +44,7 @@ export function syncWithParentDescription(
     title: "Backlog parent",
     workItemType: "Task",
     state: "Active",
-    depth: 0,
-    selectable: true,
     selected: true,
-    childCount: 0,
     pushedAt: Date.parse("2026-10-19T09:00:00Z"),
     description,
   };

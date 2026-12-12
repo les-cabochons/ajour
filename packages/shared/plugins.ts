@@ -8,6 +8,7 @@ import {
 } from "./agent-task-templates.ts";
 import { teamCapabilitySchema, teamCreateRequestSchema } from "./team-sync.ts";
 import { processProfilesCapabilitySchema } from "./process-profiles.ts";
+import { backlogActivityCapabilitySchema } from "./backlog-activity.ts";
 import {
   backlogCommentsCapabilitySchema,
   backlogItemCommentFactsSchema,
@@ -47,6 +48,22 @@ export const backlogDescriptionCapabilitySchema = z.object({
 export type BacklogDescriptionCapability = z.infer<
   typeof backlogDescriptionCapabilitySchema
 >;
+/** The longest title Ajour writes to a source: the longest one a sync sends. */
+export const BACKLOG_TITLE_MAX_LENGTH = 240;
+
+/**
+ * A backlog plugin's title writes: with `write`, its settle write takes a
+ * `title`, so an agent's title edit reaches the source (#1094). `maxLength`
+ * is the source's limit; Ajour writes at most 240 characters either way.
+ */
+export const backlogTitleCapabilitySchema = z.object({
+  write: z.boolean().optional(),
+  maxLength: z.number().int().min(1).max(10_000).optional(),
+});
+export type BacklogTitleCapability = z.infer<
+  typeof backlogTitleCapabilitySchema
+>;
+
 /**
  * A label on a synced item: a GitHub label or an Azure DevOps tag. The
  * plugin sends a color, as six hex digits, when its source has one.
@@ -65,6 +82,16 @@ export const backlogLabelsSchema = z.array(backlogLabelSchema).max(100);
 export const backlogLabelsCapabilitySchema = z.object({});
 export type BacklogLabelsCapability = z.infer<
   typeof backlogLabelsCapabilitySchema
+>;
+
+/**
+ * `connector.changedSince`: `syncConnection` can list only the items that
+ * changed after a time (`syncOptions.changedSince`), for Ajour's quick
+ * checks between full syncs. Later options add keys here.
+ */
+export const backlogChangedSinceCapabilitySchema = z.object({});
+export type BacklogChangedSinceCapability = z.infer<
+  typeof backlogChangedSinceCapabilitySchema
 >;
 export const PLUGIN_ARCHIVE_EXTENSION = ".ajour-connector";
 
@@ -105,9 +132,6 @@ export type BacklogTaskIconDisplayMode = z.infer<
 >;
 export const DEFAULT_BACKLOG_TASK_ICON_DISPLAY_MODE: BacklogTaskIconDisplayMode =
   "always";
-
-export const backlogImportDepthSchema = z.union([z.literal(0), z.literal(1)]);
-export type BacklogImportDepth = z.infer<typeof backlogImportDepthSchema>;
 
 export const pluginFieldValueSchema = z.union([
   z.string().max(4000),
@@ -407,6 +431,12 @@ export const pluginCapabilitiesObjectSchema = z.object({
       /** Two-way descriptions. See ADR 0009. */
       description: backlogDescriptionCapabilitySchema.optional(),
       /**
+       * Title writes: a `title` on the settle write, which needs `settle`.
+       * Titles always sync from the source; without `write`, Ajour writes
+       * none.
+       */
+      title: backlogTitleCapabilitySchema.optional(),
+      /**
        * `describeItemTypes`: each item type's icon, its fields, and the
        * fields it would use for a `typeOverrides` field's columns, for the
        * connection form. A read: no access choice gates it.
@@ -418,11 +448,23 @@ export const pluginCapabilitiesObjectSchema = z.object({
        */
       labels: backlogLabelsCapabilitySchema.optional(),
       /**
+       * Changed since: `syncConnection` lists only the items changed after
+       * `syncOptions.changedSince`, so Ajour can check often between full
+       * syncs. Without it, Ajour runs full syncs only.
+       */
+      changedSince: backlogChangedSinceCapabilitySchema.optional(),
+      /**
        * Process profiles: how to read a way of working out of synced
        * items. Data, never code; the user turns them on per connection.
        * See ADR 0035 and `process-profiles.ts`.
        */
       processProfiles: processProfilesCapabilitySchema.optional(),
+      /**
+       * `listItemActivity`: an item's creation and its state and assignee
+       * changes, for the backlog peek's Activity. Read when it opens and
+       * never stored (ADR 0008). A read: no access choice gates it.
+       */
+      activity: backlogActivityCapabilitySchema.optional(),
     })
     .optional(),
   codeHost: z.object({}).optional(),
@@ -603,9 +645,11 @@ export const pluginManifestSchema = pluginManifestObjectSchema.superRefine(
 export type PluginManifest = z.infer<typeof pluginManifestSchema>;
 
 /**
- * What connected agents may do with a connection's comments and synced
- * descriptions (map #234, spec #301): None, the default, Read, or Read and
- * write. Agents' models run at their provider, so what they read leaves the
+ * What connected agents may do with a connection's items (map #234, spec
+ * #301, spec #1067): None, the default, Read, or Read and write. Read covers
+ * comments; Read and write also covers every write an agent makes to the
+ * tracker: comments, descriptions, and the state, priority and title of its
+ * items. Agents' models run at their provider, so what they read leaves the
  * machine (ADR 0004). Ajour owns the setting: a plugin cannot declare it or
  * set its default.
  */
@@ -619,7 +663,7 @@ const agentAccessField: PluginField = {
   label: "Agent access",
   type: "select",
   helpText:
-    "What connected agents may do with this connection's comments and synced descriptions. What an agent reads goes to its model provider.",
+    "What connected agents may do with this connection's items: read comments, or also write comments, descriptions, state, priority and titles. What an agent reads goes to its model provider.",
   required: true,
   secret: false,
   defaultValue: "none",
@@ -630,6 +674,23 @@ const agentAccessField: PluginField = {
   ],
   capability: "connector",
 };
+
+/**
+ * Whether the plugin's connections get Agent access: a plugin with comments,
+ * or one that writes to its tracker (descriptions, settle writes of state
+ * and priority, or titles), which agents can do only with Read and write.
+ */
+export function pluginOffersAgentAccess(
+  plugin: Pick<PluginManifest, "capabilities">,
+) {
+  const connector = plugin.capabilities.connector;
+  return Boolean(
+    connector?.comments ||
+    connector?.description?.write ||
+    connector?.settle ||
+    connector?.title?.write,
+  );
+}
 
 /**
  * Whether the user may edit a synced description whose conversion to Markdown
@@ -753,10 +814,7 @@ export function pluginConnectionFormFields(
   }
   return [
     ...fields,
-    ...(plugin.capabilities.connector?.comments ||
-    plugin.capabilities.connector?.description?.write
-      ? [agentAccessField]
-      : []),
+    ...(pluginOffersAgentAccess(plugin) ? [agentAccessField] : []),
     ...(plugin.capabilities.connector?.description?.write
       ? [allowLossyField]
       : []),
@@ -841,9 +899,43 @@ export const pluginConnectionSummarySchema = z.object({
   access: z.array(z.string().min(1).max(40)).max(20).optional(),
   connectedAt: z.number().int().positive(),
   lastSyncAt: z.number().int().positive().optional(),
-  /** Backlog-only freshness. Other capabilities cannot advance it. */
+  /**
+   * Backlog-only freshness: the last backlog sync or changed-since check
+   * that succeeded. Other capabilities cannot advance it.
+   */
   backlogLastSyncAt: z.number().int().positive().optional(),
+  /**
+   * The last full backlog sync that succeeded. Changed-since checks leave
+   * it, so the connection's interval still brings a full sync.
+   */
+  backlogLastFullSyncAt: z.number().int().positive().optional(),
+  /**
+   * The tracker's time at the start of the last full backlog sync, read from
+   * the `Date` of its answers (#1073). A changed-since check asks from it,
+   * less an overlap. Absent when the tracker's answers carried no time, or
+   * its clock differed from this one by more than the overlap: the
+   * connection then gets full syncs only.
+   */
+  backlogTrackerWatermark: z.number().int().positive().optional(),
+  /**
+   * When the connection's requests last met a rate-limit answer (see the
+   * API's `isRateLimitAnswer`). The connection keeps to its interval until a
+   * full sync succeeds without one, which clears it.
+   */
+  backlogRateLimitedAt: z.number().int().positive().optional(),
+  /**
+   * When the rate limit said the service takes requests again: its
+   * `Retry-After`, or GitHub's `X-RateLimit-Reset`. No sync runs before it.
+   * A full sync that clears the rate limit clears it.
+   */
+  backlogRetryAfterAt: z.number().int().positive().optional(),
   backlogLastErrorAt: z.number().int().positive().optional(),
+  /**
+   * The backlog syncs and checks that failed in a row, until one succeeds.
+   * The scheduler waits longer after each (1, 2, 4, 8 minutes, up to the
+   * interval).
+   */
+  backlogFailureCount: z.number().int().positive().optional(),
   backlogLastErrorTrigger: z.enum(["manual", "auto"]).optional(),
   backlogLastError: z.string().max(1000).optional(),
   lastError: z.string().max(1000).optional(),
@@ -1275,6 +1367,12 @@ export const backlogSyncRequestSchema = z.object({
    * could only guess.
    */
   externalId: z.string().trim().min(1).max(400).optional(),
+  /**
+   * A changed-since check: the plugin lists only the items changed since
+   * the last full sync, and the answer archives nothing. Needs a plugin with
+   * `connector.changedSince` and a full sync before it.
+   */
+  changedSince: z.boolean().optional(),
   trigger: z.enum(["manual", "auto", "source_write"]).default("manual"),
   workItems: z.array(backlogSyncRequestWorkItemSchema).max(1000).default([]),
 });
@@ -1473,19 +1571,51 @@ export const backlogImportCandidateInputSchema = z.object({
   remainingEstimateHours: z.number().finite().nonnegative().optional(),
   completedEstimateHours: z.number().finite().nonnegative().optional(),
   parentSourceId: z.string().trim().min(1).max(400).optional(),
-  parentTitle: z.string().trim().max(240).optional(),
-  depth: backlogImportDepthSchema,
-  selectable: z.boolean().default(true),
+  /** Whether the candidate starts checked in Sync review. Checked when absent. */
   selected: z.boolean().optional(),
-  childCount: z.number().int().nonnegative().default(0),
   pushedAt: z.number().int().positive().optional(),
+  /*
+   * Plugin API 3 fields Ajour ignores (ADR 0037), until API 4 removes them.
+   * One exception: a candidate marked not selectable is how an older plugin
+   * sends a context parent, so Ajour reads it as a context item and never
+   * stages or commits it.
+   */
+  parentTitle: z.string().trim().max(240).optional(),
+  depth: z.number().int().nonnegative().optional(),
+  selectable: z.boolean().optional(),
+  childCount: z.number().int().nonnegative().optional(),
 });
 export type BacklogImportCandidateInput = z.infer<
   typeof backlogImportCandidateInputSchema
 >;
 
-export const backlogImportCandidateSchema =
-  backlogImportCandidateInputSchema.extend({
+/** The plugin API 3 candidate fields Ajour ignores and never stages. */
+export const IGNORED_CANDIDATE_FIELDS = {
+  parentTitle: true,
+  depth: true,
+  selectable: true,
+  childCount: true,
+} as const;
+export type IgnoredCandidateField = keyof typeof IGNORED_CANDIDATE_FIELDS;
+
+/**
+ * Whether a plugin sent the candidate as a context parent, the way older
+ * plugins did: marked not selectable. Ajour reads it as a context item, and
+ * never stages or commits it.
+ */
+export function isSentAsContextParent(
+  item: Pick<BacklogImportCandidateInput, "selectable">,
+) {
+  return item.selectable === false;
+}
+
+/**
+ * A candidate as Ajour stages and commits it: the plugin's item without the
+ * fields Ajour ignores, each with its own id and whether it is checked.
+ */
+export const backlogImportCandidateSchema = backlogImportCandidateInputSchema
+  .omit(IGNORED_CANDIDATE_FIELDS)
+  .extend({
     id: z.string().min(1).max(200),
     selected: z.boolean(),
     pushedAt: z.number().int().positive(),
@@ -1600,7 +1730,8 @@ export type BacklogItemTypesResult = z.infer<
  * Writes a settle to one backlog item. Only changed fields are sent. The
  * plugin turns the priority level into a value of its source priority field.
  * `assignee`, only sent to a plugin with `connector.assign`, is an id from
- * its sync or `searchAssignees`; `null` unassigns the item.
+ * its sync or `searchAssignees`; `null` unassigns the item. `title`, only
+ * sent to a plugin with `connector.title.write`, is the item's new title.
  */
 export const backlogSettleWriteRequestSchema = z
   .object({
@@ -1608,13 +1739,15 @@ export const backlogSettleWriteRequestSchema = z
     state: z.string().trim().min(1).max(120).optional(),
     priority: backlogPriorityLevelSchema.optional(),
     assignee: backlogPersonSchema.shape.id.nullable().optional(),
+    title: z.string().trim().min(1).max(BACKLOG_TITLE_MAX_LENGTH).optional(),
   })
   .refine(
     (request) =>
       request.state !== undefined ||
       request.priority !== undefined ||
-      request.assignee !== undefined,
-    "A settle write needs a state, a priority or an assignee.",
+      request.assignee !== undefined ||
+      request.title !== undefined,
+    "A settle write needs a state, a priority, an assignee or a title.",
   );
 export type BacklogSettleWriteRequest = z.infer<
   typeof backlogSettleWriteRequestSchema
@@ -1626,6 +1759,12 @@ export const backlogSettleWriteResultSchema = z.object({
   stateCategory: z.string().trim().max(120).optional(),
   stateDone: z.boolean().optional(),
   priority: backlogPriorityLevelSchema.optional(),
+  /**
+   * The tracker's id for the change the write made, when it gives one, such
+   * as the item's Azure DevOps revision after it. Activity names the change
+   * by the same `revision`.
+   */
+  revision: z.string().trim().min(1).max(100).optional(),
 });
 export type BacklogSettleWriteResult = z.infer<
   typeof backlogSettleWriteResultSchema
@@ -1819,6 +1958,14 @@ export const backlogSyncResultSchema = z.object({
    * refresh's set updates the ones it names.
    */
   sourceItems: z.array(backlogSourceItemSchema).default([]),
+  /**
+   * The source ids of the connection's context items in a full sync's
+   * answer: items it reported that are not candidates. The web archives a
+   * backlog item among them as missing from sync (ADR 0037). Empty for a
+   * one-item refresh, whose answer can't tell a context item from a
+   * candidate it left out.
+   */
+  contextSourceIds: z.array(z.string().trim().min(1).max(400)).default([]),
   viewer: backlogPersonSchema.optional(),
   commentFacts: z.array(backlogItemCommentFactsSchema).max(1000).default([]),
   /**

@@ -218,7 +218,8 @@ export function ProcessSection({
           ref={heading}
           id={headingId}
           tabIndex={-1}
-          className="text-sm font-semibold text-foreground outline-none"
+          // Only Backlog's link focuses it: the ring shows where it landed.
+          className="rounded-sm text-sm font-semibold text-foreground outline-none focus:ring-2 focus:ring-ring"
         >
           Process
         </h4>

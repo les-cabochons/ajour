@@ -109,11 +109,13 @@ export function BacklogRefresh({
       ...row,
       lastSuccessAt,
       warning,
+      // A changed-since check runs quietly: it shows once it answers.
       running: syncs.some(
         (s) =>
           s.pluginId === row.pluginId &&
           s.connectionId === row.connection.id &&
-          s.running > 0,
+          s.running > 0 &&
+          !s.check,
       ),
       error:
         statuses.find((s) => s.failedAt === failedAt)?.error ??

@@ -19,6 +19,8 @@ import type {
   DataShapeSheet,
   DescribeItemTypesRequest,
   DescribeItemTypesResult,
+  ItemActivityRequest,
+  ItemActivityResult,
   PluginConnection,
   PluginHttpMethod,
   ProjectSourceSyncRequest,
@@ -232,7 +234,12 @@ export type PluginModule = {
   syncConnection?: (
     connection: PluginConnection,
     workItems: BacklogSyncWorkItem[],
-    options?: { sourceIds?: string[] },
+    /**
+     * `sourceIds`: refresh only these items. `changedSince`: with
+     * `connector.changedSince`, list only the items changed at or after this
+     * ISO time, done ones included, and nothing else (#1073).
+     */
+    options?: { sourceIds?: string[]; changedSince?: string },
   ) => Awaitable<BacklogSyncResult>;
   listSettleStates?: (
     connection: PluginConnection,
@@ -263,6 +270,15 @@ export type PluginModule = {
     connection: PluginConnection,
     request: DescribeItemTypesRequest,
   ) => Awaitable<DescribeItemTypesResult>;
+  /**
+   * An item's creation and its state and assignee changes, newest first,
+   * for `connector.activity`. Ajour reads them when the backlog peek opens
+   * and never stores them.
+   */
+  listItemActivity?: (
+    connection: PluginConnection,
+    request: ItemActivityRequest,
+  ) => Awaitable<ItemActivityResult>;
   syncProjects?: (
     connection: PluginConnection,
     request: ProjectSourceSyncRequest,

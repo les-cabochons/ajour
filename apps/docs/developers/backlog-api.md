@@ -11,7 +11,7 @@ Export these as named functions from your entry point. Each can be `async`.
 | `validateConnection`     | Always                                      | The user saves a connection.                                                                                                           |
 | `syncConnection`         | `capabilities.connector`                    | The user presses **Sync**, the connection's timer fires, or the user saves time on one of your items, so estimate changes get written. |
 | `listSettleStates`       | `capabilities.connector.settle`             | The settle dialog opens for one of your items.                                                                                         |
-| `writeSettle`            | `capabilities.connector.settle`             | A settle or move is due, after the Undo toast closes.                                                                                  |
+| `writeSettle`            | `capabilities.connector.settle`             | A settle or move is due, after the Undo toast closes. An agent's title edit, with `connector.title.write`, comes at once.              |
 | `searchAssignees`        | `capabilities.connector.assign`             | The settle dialog's Assignee field opens, and each name the user types in it.                                                          |
 | `readDescription`        | `capabilities.connector.description`        | The user opens the description editor, and before each save of the description.                                                        |
 | `writeDescription`       | `capabilities.connector.description.write`  | The user saves an edited description, or picks Keep mine in Sync review.                                                               |
@@ -22,6 +22,7 @@ Export these as named functions from your entry point. Each can be `async`.
 | `setItemCommentReaction` | `capabilities.connector.comments.reactions` | The user adds or removes their reaction.                                                                                               |
 | `searchItemPeople`       | `capabilities.connector.comments.mentions`  | The user types `@` in a comment, and each name after it.                                                                               |
 | `describeItemTypes`      | `capabilities.connector.itemTypes`          | The user opens a saved connection's form, when it has a `typeOverrides` field.                                                         |
+| `listItemActivity`       | `capabilities.connector.activity`           | The backlog peek opens on one of your items.                                                                                           |
 
 ```ts
 export async function validateConnection(
@@ -32,6 +33,8 @@ export async function validateConnection(
 export async function syncConnection(
   connection: PluginConnection,
   workItems: BacklogSyncWorkItem[],
+  // `sourceIds`: refresh only these items. `changedSince`: see Changed since.
+  syncOptions?: { sourceIds?: string[]; changedSince?: string },
 ): Promise<BacklogPluginSyncResult>;
 
 export async function listSettleStates(
@@ -93,6 +96,11 @@ export async function searchItemPeople(
   connection: PluginConnection,
   request: BacklogSearchItemPeopleRequest,
 ): Promise<BacklogSearchItemPeopleResult>;
+
+export async function listItemActivity(
+  connection: PluginConnection,
+  request: BacklogItemActivityRequest,
+): Promise<BacklogItemActivityResult>;
 ```
 
 To fail, throw an `Error`. Its message reaches the user, with secret connection values replaced by `[secret]`. See [Errors](#errors).
@@ -129,7 +137,9 @@ Give each item its parent's `sourceId` in `parentSourceId`. Ajour works out the 
 
 The items in `items` are the **candidates**: the items in the connection's scope, which the user can bring into the backlog. Return the items around them in `contextItems`: for every candidate, its direct parent and all of its direct children, in every state, done included, whatever their type or owner, when they are not candidates themselves. Ajour shows them as source items: a parent or subitem that opens in your tool, never in Ajour.
 
-A context item has no description. Ajour never stages it, never archives a backlog item for it, never adds its `state` to the source states in **Settings › Workflow** and never writes to it. Each sync replaces the context items Ajour keeps for the connection, so send them every time.
+A context item has no description. Ajour never stages or commits it, never adds its `state` to the source states in **Settings › Workflow** and never writes to it. Each sync replaces the context items Ajour keeps for the connection, so send them every time.
+
+Sync review and **Auto sync to backlog** commit only the selected candidates, never their parent. When a full sync returns one of the user's backlog items as a context item instead of a candidate, Ajour archives that backlog item as missing from sync, in every sync mode, unless **Keep when missing from sync** is on. A sync scoped to `sourceIds` or `changedSince` never archives this way: its answer leaves out unchanged candidates, so a changed child can name the user's own parent as context.
 
 Ajour ignores `depth`, `childCount`, `parentTitle` and `selectable`. Older plugins sent a context parent as a candidate with `selectable: false`: Ajour reads such a candidate as a context item and never stages it.
 
@@ -184,9 +194,13 @@ Return the states an item can move to, for the settle dialog. Ajour passes the i
 
 ## writeSettle
 
-Ajour sends only what changed: `state`, `priority`, `assignee`, or several of them. Write them, then return the item's values in the tool after the write. Ajour stores them as the item's source values.
+Ajour sends only what changed: `state`, `priority`, `assignee`, `title`, or several of them. Write them, then return the item's values in the tool after the write. Ajour stores them as the item's source values.
 
 With `connector.assign`, `assignee` is the id of a person from your sync or `searchAssignees`, and `null` unassigns the item. See [Assignees](#assignees).
+
+With `connector.title.write`, `title` is the item's new title. See [Titles](#titles).
+
+If your tool gives the change an id, such as a revision number, return it as `revision`, and return the same `revision` on the changes of [`listItemActivity`](#listitemactivity) that the write made. Ajour marks an agent's write in Activity only when its answer has a `revision`: without one, the answer doesn't say your tool changed anything, as when it was asked to close an issue the user had already closed, so Ajour can't tell the agent's change from the user's.
 
 Ajour sends the write once the Undo toast closes, about 8 seconds after the user acts, or at the next launch if Ajour quit first. If you throw, Ajour restores the item's previous values and shows your message until the user dismisses it.
 
@@ -206,6 +220,15 @@ The ids are yours, and Ajour only hands them back. Use the id your write takes, 
 
 When a connection declares access choices, a typed `query` needs the one that lists `searchAssignees`, as people search does. Without it, Ajour lists the empty query's people and filters them by the typed name itself.
 
+## Titles
+
+Declare `capabilities.connector.title` with `write: true` when your tool lets Ajour rename an item. Titles always sync from your tool; the flag only adds the write, on [writeSettle](#writesettle), so it also needs `connector.settle`.
+
+- **Who renames.** An agent's title edit through Ajour's MCP server reaches your tool, at once, with no Undo toast (ADR 0034). The user's own title edits stay in Ajour, so the next sync brings your title back. Without the flag, Ajour refuses an agent's title edit on your items and says the title follows your tool.
+- **`writeSettle`.** `title` is 1 to 240 characters, trimmed: Ajour never writes a longer title than a sync can send. Rename the item, and write nothing when it already has that title. A title can come alone or with a state, priority or assignee.
+- **Limits.** Set `maxLength` when your tool takes fewer than 240 characters, measured as your tool measures it. Ajour refuses a longer title rather than cutting it.
+- **Access.** A title write needs the access choice that lists `writeSettle`, such as Edit work items. When it is off, Ajour holds the title for the user to review in Sync review, as it holds a settle.
+
 ## Labels
 
 Declare `capabilities.connector.labels` (`{}`) when your tool puts labels or tags on items. Return each item's `labels` from `syncConnection`, done items included:
@@ -214,6 +237,30 @@ Declare `capabilities.connector.labels` (`{}`) when your tool puts labels or tag
 - `color`: six hex digits, without `#`, when your tool gives the label a color.
 
 Send at most 100 per item. Leave `labels` out, or send `[]`, for an item without any: Ajour records an empty list. Ajour keeps the labels of the last sync, so one you removed in your tool leaves Ajour's item at the next sync. Without the flag, Ajour drops any `labels` you send.
+
+## Changed since
+
+Declare `capabilities.connector.changedSince` (`{}`) when your tool can list the items changed after a time. Between full syncs, Ajour then calls `syncConnection` with `syncOptions.changedSince`, an ISO time: about every minute while the user has the backlog on screen, and every 5 minutes while an agent handoff works. Full syncs still run at the connection's interval.
+
+- Return only the items in your sync's scope that changed at or after that time, done items included, so Ajour archives the ones that closed. Return nothing else: Ajour archives no item a check leaves out.
+- Return every changed item or fail. When your tool caps a list, or a read fails, throw: a check that returns part of the list would count as fresh. After a failed check, Ajour runs a full sync next.
+- The time is in your tool's clock: a few minutes before the last full sync, as the `Date` header of its answers told Ajour. It stays the same until the next full sync, so a cached answer can serve a repeat, such as GitHub's 304 to an `If-None-Match` with the first page's ETag. When your tool's answers carry no `Date`, or its clock is more than 5 minutes from the user's, Ajour runs full syncs instead of checks.
+- Read only the changed items' comments and estimates. The others wait for the next full sync.
+
+Ajour watches the answers your requests get. A 429, a `Retry-After` header, an `X-RateLimit-Delay` header, or a 403 with `X-RateLimit-Remaining: 0`, on any request of the connection drops it back to its interval until a full sync succeeds without one, and Ajour sends no sync before the time a `Retry-After` or GitHub's `X-RateLimit-Reset` names, so you don't have to report rate limits. After a failed sync, Ajour waits 1, 2, 4, then 8 minutes, up to the connection's interval, before the next.
+
+Without the flag, Ajour runs a full sync every 5 minutes while an agent handoff works, and nothing faster while the user has the backlog on screen.
+
+## listItemActivity
+
+Declare `capabilities.connector.activity` (`{}`) to list an item's activity in the backlog peek: its creation and its state and assignee changes. Ajour asks when the peek opens, with the item's `sourceId` and a `limit` of up to 100, and never stores the answer. See [ADR 0008](https://github.com/les-cabochons/ajour/blob/main/docs/adr/0008-backlog-comments-are-fetched-and-written-at-once.md).
+
+- Return at most `limit` changes, newest first. Each has an `id` unique within the item, a `kind` (`created`, `state` or `assignee`), and `at`, when your tool recorded it, in ISO 8601.
+- For a state change, `from` and `to` are the state names your sync sends. For an assignee change, they are the people's display names. Leave one out for none, such as `from` on a first assignment.
+- Return `actor`, who made the change, in the same id space as comment authors, and the user as `viewer`. Ajour's MCP server writes with the user's credentials, so your tool names the user for those changes: Ajour marks them "via Ajour MCP" from its own record of the writes it made, and only on changes whose `actor` is the `viewer`.
+- Ajour marks a change only when it is sure. The change must have the values the write set: the state name your `writeSettle` returned, or the assignee's display name. `writeSettle` must have returned a `revision`, and the change must carry the same `revision`, or, when your changes carry none, come within two minutes of the write. When more than one change could be the write's, Ajour marks none. Leave `from` out when you don't know the previous value, rather than guess it.
+- Include the `created` change only when it is among the newest `limit`.
+- A read needs no access choice. If you call an endpoint the sync doesn't, declare it under the access choice that reads the backlog.
 
 ## describeItemTypes
 
@@ -270,7 +317,7 @@ Declare the features your tool supports under `capabilities.connector.comments`.
 - Return the user as `viewer`, in the same id space as comment authors, so Ajour can tell which comments are theirs.
 - Set `restrictedTo` to the group or role that may read a restricted comment, such as a Jira role.
 - Ajour never stores the comment text it fetches. It holds the newest page in memory for five minutes, so throw rather than return a partial page. See [ADR 0008](https://github.com/les-cabochons/ajour/blob/main/docs/adr/0008-backlog-comments-are-fetched-and-written-at-once.md).
-- Ajour adds its own **Agent access** field to your connection form: None, the default, Read, or Read and write. It covers comments, and descriptions when you declare `description.write`. The value never reaches your plugin. Calls for an agent arrive like the user's.
+- Ajour adds its own **Agent access** field to your connection form: None, the default, Read, or Read and write. It covers comments, descriptions when you declare `description.write`, and the state, priority and title writes of `settle` and `title.write`: an agent makes none of them without Read and write. A plugin that declares only `settle` or `title.write` gets the field too. The value never reaches your plugin. Calls for an agent arrive like the user's.
 
 ## postItemComment
 
@@ -301,6 +348,29 @@ This block lists the shapes of the contract. `@ajour/plugin-sdk` ships the same 
 
 ```ts
 export type BacklogPriorityLevel = "urgent" | "high" | "medium" | "low";
+
+export interface BacklogItemActivityRequest {
+  sourceId: string;
+  /** 1 to 100. */
+  limit: number;
+}
+
+export interface BacklogItemActivityResult {
+  viewer?: BacklogPerson;
+  /** Newest first, at most `limit`. */
+  changes: {
+    id: string;
+    kind: "created" | "state" | "assignee";
+    /** ISO 8601. */
+    at: string;
+    actor?: BacklogPerson;
+    /** States, or people by display name. Absent means none. */
+    from?: string;
+    to?: string;
+    /** The `revision` your `writeSettle` returned for the write that made it. */
+    revision?: string;
+  }[];
+}
 export type PluginFieldValue = string | number | boolean;
 export type PluginFieldValues = Record<string, PluginFieldValue>;
 export type PluginSummaryValues = Record<string, string | number | boolean>;
@@ -521,6 +591,8 @@ export interface BacklogSettleWriteRequest {
   priority?: BacklogPriorityLevel;
   /** With `connector.assign`: a person's id, or `null` to unassign. */
   assignee?: string | null;
+  /** With `connector.title.write`: the item's new title, 1 to 240 characters. */
+  title?: string;
 }
 
 export interface BacklogSearchAssigneesRequest {
@@ -568,6 +640,8 @@ export interface BacklogSettleWriteResult {
   stateCategory?: string;
   stateDone?: boolean;
   priority?: BacklogPriorityLevel;
+  /** Your tool's id for the change, also sent on its activity changes. */
+  revision?: string;
 }
 
 export type BacklogReaction =

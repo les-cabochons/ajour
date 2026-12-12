@@ -1414,6 +1414,10 @@ export const catalog = defineCatalog({
           mode: operational<"review" | "backlog">(),
           /** The synced items Ajour sent, for their updates. */
           items_sent: operational<number>(),
+          /** A changed-since check rather than a full sync (#1073). */
+          changed_since: operational<boolean>(),
+          /** The service answered one of the sync's requests with a rate limit. */
+          rate_limited: operational<boolean>(),
           items_received: operational<number>(),
           staged_count: operational<number>(),
           updated_count: operational<number>(),
@@ -1428,6 +1432,11 @@ export const catalog = defineCatalog({
           held_estimate_count: operational<number>(),
           /** In the renderer: the items the answer added straight to the backlog. */
           imported_count: operational<number>(),
+          /**
+           * In the renderer: a check's answer was dropped, as a full sync
+           * started after it had already applied its own (#1073).
+           */
+          superseded: operational<boolean>(),
         },
         /** In the renderer: the item a one-item sync, such as a refresh, was scoped to. */
         backlog_item: { id: operational() },
@@ -1450,6 +1459,8 @@ export const catalog = defineCatalog({
           priority_sent: operational<boolean>(),
           /** Whether the write assigns or unassigns the item. Never who. */
           assignee_sent: operational<boolean>(),
+          /** Whether the write renames the item. Never the title. */
+          title_sent: operational<boolean>(),
           /** In the renderer: from the end of the Undo window until the send. */
           delay_ms: operational<number>(),
           /** In the renderer: `deferred` waits for the Undo window, `superseded` for a newer write. */
@@ -1464,6 +1475,20 @@ export const catalog = defineCatalog({
       kinds: ["command", "request", "plugin_operation"],
       reasons: pluginRequestReasons,
       fields: { ...requestFields, ...pluginOperationFields },
+    },
+    /**
+     * A synced item's activity for the backlog peek (#1086): its count,
+     * never its states or people. The renderer's hop adds Ajour's item ID.
+     */
+    "activity.list": {
+      kinds: ["command", "request", "plugin_operation"],
+      reasons: pluginRequestReasons,
+      fields: {
+        ...requestFields,
+        ...pluginOperationFields,
+        backlog_item: { id: operational() },
+        activity: { change_count: operational<number>() },
+      },
     },
     /** A synced item's description written to its source. Its length, never its text. */
     "description.write": {

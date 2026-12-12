@@ -236,6 +236,76 @@ describe("specs, backlog items and subitems", () => {
     expect(process.specOf(child)).toBeUndefined();
   });
 
+  it("puts a manual subitem under its synced parent's spec", () => {
+    const feature = synced("ado-1", "100", { sourceWorkItemType: "Feature" });
+    const pbi = synced("ado-1", "101", {
+      sourceWorkItemType: "Product Backlog Item",
+      parentSourceId: "100",
+    });
+    const manual = {
+      _id: "manual-child",
+      title: "Manual child",
+      status: "active",
+      source: "manual",
+      parentWorkItemId: pbi._id,
+      createdAt: 0,
+    } as LocalWorkItem;
+    const manualUnderSpec = {
+      ...manual,
+      _id: "manual-item",
+      parentWorkItemId: feature._id,
+    } as LocalWorkItem;
+    const process = readProcess({
+      connections: [
+        connection("ado-1", [featurePbiTask], ["feature-pbi-task"]),
+      ],
+      items: [feature, pbi, manual, manualUnderSpec],
+    });
+    expect(process.specOf(manual)?.spec).toBe(feature);
+    expect(process.levelOf(manual)).toBe("subitem");
+    expect(process.depthOf(manual)).toBe(2);
+    expect(process.specOf(manualUnderSpec)?.spec).toBe(feature);
+    expect(process.levelOf(manualUnderSpec)).toBe("item");
+  });
+
+  it("doesn't make an item with a parent the top of a tree when its parent isn't in Backlog", () => {
+    const issue = synced("github-1", "2", { parentSourceId: "1" });
+    const child = synced("github-1", "3", { parentSourceId: "2" });
+    const process = readProcess({
+      connections: [connection("github-1", [skills], ["matt-pocock-skills"])],
+      items: [issue, child],
+    });
+    expect(process.levelOf(issue)).toBeUndefined();
+    expect(process.specOf(child)).toBeUndefined();
+  });
+
+  it("reads a deep tree in linear time", () => {
+    const count = 20_000;
+    const chain = Array.from({ length: count }, (_, index) =>
+      synced("ado-1", String(index), {
+        sourceWorkItemType: index === 0 ? "Feature" : "Task",
+        ...(index > 0 ? { parentSourceId: String(index - 1) } : {}),
+      }),
+    );
+    const startedAt = performance.now();
+    const process = readProcess({
+      connections: [
+        connection("ado-1", [featurePbiTask], ["feature-pbi-task"]),
+      ],
+      items: chain,
+    });
+    // From the bottom up, the worst order for a walk without memo.
+    for (let index = count - 1; index >= 0; index -= 1) {
+      process.specOf(chain[index]!);
+    }
+    const elapsed = performance.now() - startedAt;
+    expect(process.specOf(chain[count - 1]!)?.spec).toBe(chain[0]);
+    expect(process.depthOf(chain[count - 1]!)).toBe(count - 1);
+    expect(process.depthOf(chain[0]!)).toBe(0);
+    // A walk to the top per item takes 200M steps here, minutes, not this.
+    expect(elapsed).toBeLessThan(5000);
+  });
+
   it("changes nothing while no profile is on", () => {
     const feature = synced("ado-1", "100", { sourceWorkItemType: "Feature" });
     const pbi = synced("ado-1", "101", { parentSourceId: "100" });

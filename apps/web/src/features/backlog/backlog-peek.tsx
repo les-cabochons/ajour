@@ -43,10 +43,14 @@ import {
 import { parseWorkItemReference } from "@/features/backlog/work-item-timer-comment";
 import { getSubitemProgress } from "@/domain/backlog/subitem-progress";
 import { SubitemRow, toSubitemRowEntry } from "@/features/backlog/subitem-row";
+import { activitySourceOf } from "@/domain/backlog/item-activity";
+import { BacklogItemActivity } from "@/features/backlog/backlog-item-activity";
+import { usePluginsOverview } from "@/lib/use-plugins-overview";
 
 /**
  * The peek on the right of the backlog page: a smaller item page. It keeps the
- * page's header, estimate figures, properties, description and subitems, and lets
+ * page's header, estimate figures, properties, description and subitems, then
+ * the item's Activity when its plugin reads it, and lets
  * state, priority, project and task change in place. The row's context menu
  * and the item page carry the other actions. See "Peek" in docs/agents/ux-spec.md.
  */
@@ -94,6 +98,7 @@ export function BacklogPeek({
   );
   const project = state.projects.find((p) => p._id === item.projectId);
   const sourceToolName = useSourceToolName(item);
+  const activitySource = activitySourceOf(item, usePluginsOverview());
   const actions = getBacklogSurfaceActions(item, state, now);
   const startAction = actions.find((action) => action.id === "start-entry");
   const stopAction = actions.find((action) => action.id === "stop-entry");
@@ -242,6 +247,13 @@ export function BacklogPeek({
             ))}
           </div>
         </section>
+      ) : null}
+      {activitySource ? (
+        <BacklogItemActivity
+          key={item._id}
+          itemId={item._id}
+          source={activitySource}
+        />
       ) : null}
     </div>
   );

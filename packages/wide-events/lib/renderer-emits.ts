@@ -148,6 +148,7 @@ export const APP_API_CLIENT = {
   searchBacklogAssignees: "assignee.search",
   writeBacklogSettle: "backlog.write_source",
   readBacklogDescription: "description.read",
+  listItemActivity: "activity.list",
   writeBacklogDescription: "description.write",
   listBacklogImportCandidates: "backlog_import.list",
   updateBacklogImportSelection: "backlog_import.select",

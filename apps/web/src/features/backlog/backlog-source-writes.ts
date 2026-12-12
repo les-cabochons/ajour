@@ -1,5 +1,8 @@
 import { showErrorToast } from "@/components/ui/toast";
-import { isCapabilityActive } from "@ajour/shared";
+import {
+  isCapabilityActive,
+  type BacklogSettleWriteResult,
+} from "@ajour/shared";
 import type { LocalWorkItem } from "@/domain/local-state";
 import { hasSameSourceWriteRequest } from "@/domain/backlog/backlog-item-lifecycle";
 import { isCommentSourceOf } from "@/domain/backlog/comments";
@@ -108,7 +111,8 @@ export async function sendPendingSourceWrites(workItemIds?: readonly string[]) {
  * `deferred`; one a newer change replaced while it was sent is `superseded`.
  */
 export type SourceWriteResult =
-  | { kind: "sent" }
+  /** `written`: the source's answer, such as its state and revision after. */
+  | { kind: "sent"; written?: BacklogSettleWriteResult }
   | { kind: "held" }
   | { kind: "failed"; message: string; recovered: string }
   | { kind: "deferred" }
@@ -177,6 +181,7 @@ function sendSourceWrite(
           state_sent: write.state !== undefined,
           priority_sent: write.priority !== undefined,
           assignee_sent: write.assignee !== undefined,
+          title_sent: write.title !== undefined,
         },
       });
       const delay = (write.readyAt ?? 0) - Date.now();
@@ -201,30 +206,36 @@ function sendSourceWrite(
         );
 
       sending.add(workItem._id);
-      // From here its level may land, even if a newer change replaces it.
-      if (write.priority !== undefined) {
+      // From here its level and title may land, even if a newer change
+      // replaces it.
+      if (write.priority !== undefined || write.title !== undefined) {
         job.enter(() => localStore.markSourceWriteSent(workItem._id));
       }
       try {
         if (!workItem.sourceId || !workItem.sourceConnectionId) {
           throw new Error("The item is no longer linked to its source.");
         }
-        await writeBacklogSettle(workItem.source, workItem.sourceConnectionId, {
-          sourceId: workItem.sourceId,
-          state: write.state,
-          priority: sourcePriorityFromLevel(write.priority),
-          // Only the id goes: the plugin's own, from its sync or search.
-          ...(write.assignee !== undefined
-            ? { assignee: write.assignee?.id ?? null }
-            : {}),
-        });
+        const written = await writeBacklogSettle(
+          workItem.source,
+          workItem.sourceConnectionId,
+          {
+            sourceId: workItem.sourceId,
+            state: write.state,
+            priority: sourcePriorityFromLevel(write.priority),
+            // Only the id goes: the plugin's own, from its sync or search.
+            ...(write.assignee !== undefined
+              ? { assignee: write.assignee?.id ?? null }
+              : {}),
+            ...(write.title !== undefined ? { title: write.title } : {}),
+          },
+        );
         job.set({ source_write: { result: "sent" } });
         // Its settle comments go next, as child jobs in its trace.
         job.enter(() => {
           localStore.completeSourceWrite(workItem._id, sentItems);
           void sendSettleComments(workItem._id);
         });
-        return { kind: "sent" };
+        return { kind: "sent", written };
       } catch (error) {
         const message =
           error instanceof Error ? error.message : "Unknown error";

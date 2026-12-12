@@ -63,10 +63,7 @@ function issue(
     title,
     workItemType: "Issue",
     state: "Open",
-    depth: 0,
-    selectable: true,
     selected: true,
-    childCount: 0,
     pushedAt: 1,
     ...extra,
   };

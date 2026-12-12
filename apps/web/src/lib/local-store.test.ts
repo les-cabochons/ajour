@@ -56,10 +56,7 @@ function buildImportCandidate(overrides: Record<string, unknown> = {}) {
     originalEstimateHours: 12,
     remainingEstimateHours: 8,
     completedEstimateHours: 4,
-    depth: 0 as const,
-    selectable: true,
     selected: true,
-    childCount: 0,
     pushedAt: 1,
     ...overrides,
   };
@@ -360,7 +357,12 @@ describe("localStore workflow state sync", () => {
       else localStore.failSourceWrite(parentId);
       expect(
         localStore.snapshot().workItems.find((item) => item._id === parentId),
-      ).toEqual({ ...closed, pendingSourceWrite: undefined });
+      ).toEqual({
+        ...closed,
+        pendingSourceWrite: undefined,
+        // The close landed, so a sync that read the item before keeps it.
+        landedSourceWriteGeneration: expect.any(Number),
+      });
       const child = localStore
         .snapshot()
         .workItems.find((item) => item._id === childId)!;
@@ -600,7 +602,6 @@ describe("localStore workflow state sync", () => {
       id: "child",
       sourceId: "child-source",
       parentSourceId: parent.sourceId,
-      depth: 1,
     });
     localStore.importSyncedWorkItems([parent, child]);
     const parentId = localStore
@@ -694,7 +695,6 @@ describe("localStore workflow state sync", () => {
         id: "child",
         sourceId: "child-source",
         parentSourceId: parent.sourceId,
-        depth: 1,
       });
       localStore.importSyncedWorkItems([parent, child]);
       const parentId = localStore
@@ -821,7 +821,6 @@ describe("localStore workflow state sync", () => {
         id: "child",
         sourceId: "child-source",
         parentSourceId: parent.sourceId,
-        depth: 1,
       });
       localStore.importSyncedWorkItems(
         includeSubitems ? [parent, child] : [parent],
@@ -920,7 +919,6 @@ describe("localStore workflow state sync", () => {
         id: "child",
         sourceId: "child-source",
         parentSourceId: parent.sourceId,
-        depth: 1,
       });
       localStore.importSyncedWorkItems(
         includeSubitems ? [parent, child] : [parent],
@@ -1082,7 +1080,6 @@ describe("localStore workflow state sync", () => {
         id: "child",
         sourceId: "child-source",
         parentSourceId: parent.sourceId,
-        depth: 1,
       });
       localStore.importSyncedWorkItems(
         children === "synced" ? [parent, child] : [parent],
@@ -1315,7 +1312,6 @@ describe("localStore workflow state sync", () => {
     const child = buildImportCandidate({
       id: "child-candidate",
       sourceId: "child-source",
-      depth: 1,
       parentSourceId: parent.sourceId,
     });
     localStore.importSyncedWorkItems([parent, child]);
