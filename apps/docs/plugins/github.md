@@ -50,10 +50,19 @@ When you open a pull request in [Deck](/deck/), the plugin reads its changed fil
 Press **Sync** on the connection: open issues assigned to you wait in [Sync review](/plugins/sync-review), or go straight to the backlog with **Auto sync to backlog**.
 
 - Each issue brings its title, repository and description.
+- Each issue brings its issue type, such as Bug or Feature, which shows as its type chip. An issue in a repository without issue types shows as **Issue**.
+- Each issue brings its parent issue and all its sub-issues, closed ones included. Those that aren't in your backlog show as source items and open on GitHub. See [Parents and subitems](#parents-and-subitems).
+- The owner Ajour shows is the issue's first assignee, by display name, or by login when they have none.
 - When an issue closes on GitHub, Ajour archives it.
 - When you settle an issue, Ajour can close it, as completed or as not planned, or reopen it.
 - GitHub issues have no estimates or priorities, so Ajour writes none back.
 - Comments stay on GitHub. The item page shows none for an issue.
+
+### Parents and subitems
+
+An issue's parent and subitems come from GitHub's sub-issues. A parent or sub-issue in your backlog opens in Ajour. Any other one, such as a teammate's sub-issue or a parent assigned to no one, is a source item: it shows with a dashed dot and the external-link icon, and opens on GitHub. Syncing a sub-issue never adds its parent to your backlog. Needs GitHub plugin 0.22.0.
+
+GitHub Enterprise Server added issue types and sub-issues in later versions. On a version without them, the plugin syncs as before: every issue flat, typed **Issue**. It finds this out on the connection's first sync, without failing it.
 
 To use only pull requests, turn off **Backlog items** under **Capabilities** on the plugin's page. If you had the plugin before it brought issues, the update added them turned off: turn on **Backlog items** there.
 
