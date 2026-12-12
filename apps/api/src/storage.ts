@@ -97,6 +97,7 @@ import {
   pluginAllowsOnPremises,
   pluginSyncsNotes,
   agentAccessSchema,
+  pluginOffersAgentAccess,
   connectionAgentAccess,
   pluginOriginSchema,
   isSignedPlugin,
@@ -1225,10 +1226,7 @@ function toEditableValues(
     ...editableFieldValues(plugin.connectionFields, connection.config),
   };
   // Ajour's own setting, set last so no plugin field or config can stand in.
-  if (
-    plugin.capabilities.connector?.comments ||
-    plugin.capabilities.connector?.description?.write
-  ) {
+  if (pluginOffersAgentAccess(plugin)) {
     editableValues[AGENT_ACCESS_FIELD_ID] = connectionAgentAccess(connection);
   } else {
     delete editableValues[AGENT_ACCESS_FIELD_ID];

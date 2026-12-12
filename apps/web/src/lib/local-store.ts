@@ -3158,6 +3158,8 @@ const store = {
     workItems: BacklogImportCandidate[],
     options?: {
       archiveMissingFromConnectionId?: string;
+      /** When the sync asked the source, so writes it took since stand. */
+      startedAt?: number;
     },
   ) {
     const imported = updateStateWithResult((state) => {
@@ -3199,7 +3201,10 @@ const store = {
     return imported;
   },
   /** Archives the synced items a sync reports in a done category. */
-  archiveDoneSyncedWorkItems(doneItems: BacklogDoneWorkItem[]) {
+  archiveDoneSyncedWorkItems(
+    doneItems: BacklogDoneWorkItem[],
+    options: { startedAt?: number } = {},
+  ) {
     if (doneItems.length === 0) {
       return 0;
     }
@@ -3220,10 +3225,12 @@ const store = {
             : [],
         ),
       );
-      const result = archiveDoneSyncedWorkItems(mapped, doneItems, {
-        createId,
-        now: Date.now,
-      });
+      const result = archiveDoneSyncedWorkItems(
+        mapped,
+        doneItems,
+        { createId, now: Date.now },
+        options,
+      );
       // A done item's description syncs too, and its timelog maps the item.
       const next = withDescriptionTimelogs(
         state,
@@ -3598,10 +3605,12 @@ const store = {
     sentItems?: readonly LocalWorkItem[],
   ) {
     updateState((state) => {
+      const landedAt = Date.now();
       const acknowledged = applyCompleteSourceWrite(
         state,
         workItemId,
         sentItems,
+        landedAt,
       );
       const next = reconcileSourceWriteMappings(state, acknowledged, {
         createId,
@@ -3615,6 +3624,7 @@ const store = {
             state,
             workItemId,
             sentItems,
+            landedAt,
           ),
         }));
       }

@@ -196,6 +196,9 @@ beforeEach(() => {
   writeBacklogSettle.mockReset();
   writeBacklogSettle.mockResolvedValue({});
   getCachedPluginsOverview.mockReset();
+  // Agents may write to the synced item's tracker unless a test says not.
+  fetchPluginsOverview.mockReset();
+  fetchPluginsOverview.mockResolvedValue(pluginsOverview("readWrite"));
   syncBacklogConnection.mockReset();
   canWriteToSource.mockReturnValue(false);
   listBacklogSettleStates.mockResolvedValue({
@@ -2476,6 +2479,119 @@ describe("an agent's title edit on a synced item (#1094)", () => {
     });
     expect(itemOf(localStore, workItemId)?.pendingSourceWrite).toBeUndefined();
   });
+});
+
+describe("Agent access on an agent's tracker writes (spec #1067)", () => {
+  const writesTitles = { title: { write: true } };
+
+  beforeEach(() => {
+    writeBacklogSettle.mockReset();
+    writeBacklogSettle.mockResolvedValue({});
+    getCachedPluginsOverview.mockReturnValue(
+      pluginsOverview("readWrite", writesTitles),
+    );
+  });
+
+  type Write = "title" | "priority" | "move" | "settle";
+  const writes: Write[] = ["title", "priority", "move", "settle"];
+
+  /**
+   * Makes the agent's `write` on a synced item at level High, with `access`
+   * on its connection, and Edit work items on or off there.
+   */
+  async function attempt(
+    write: Write,
+    access: "none" | "read" | "readWrite",
+    editWorkItems: boolean,
+  ) {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore, undefined, "high");
+    const done = localStore
+      .snapshot()
+      .workflowStates.find((state) => state.done)!;
+    localStore.setWorkflowStateMapping({
+      source: "azure_devops",
+      connectionId: "ado-1",
+      sourceStatusKey: "closed",
+      sourceStatusLabel: "Closed",
+      workflowStateId: done._id,
+    });
+    fetchPluginsOverview.mockResolvedValue(
+      pluginsOverview(access, writesTitles),
+    );
+    if (!editWorkItems) {
+      const { AppApiError } = await import("@/lib/app-api");
+      writeBacklogSettle.mockRejectedValue(
+        new AppApiError("Editing work items is off.", 403, "editWorkItems"),
+      );
+    }
+    const find = () =>
+      localStore.snapshot().workItems.find((item) => item._id === workItemId)!;
+    const before = find();
+    const [tool, input] = {
+      title: ["edit_work_item", { item: workItemId, title: "Renamed" }],
+      priority: ["edit_work_item", { item: workItemId, priority: 3 }],
+      move: ["move_work_item", { item: workItemId, workflowStateId: done._id }],
+      settle: ["settle_work_item", { item: workItemId, sourceState: "In QA" }],
+    }[write] as [string, unknown];
+    const result = await call(tool, input);
+    return { result, before, after: find() };
+  }
+
+  it.each(
+    writes.flatMap((write) =>
+      (["none", "read"] as const).flatMap((access) =>
+        [true, false].map((editWorkItems) => ({
+          write,
+          access,
+          editWorkItems,
+        })),
+      ),
+    ),
+  )(
+    "refuses a $write write with $access access (Edit work items $editWorkItems), changing nothing",
+    async ({ write, access, editWorkItems }) => {
+      const { result, before, after } = await attempt(
+        write,
+        access,
+        editWorkItems,
+      );
+
+      expect(result).toMatchObject({
+        ok: false,
+        error:
+          'The user hasn\'t allowed agents to write to Azure DevOps on the "Main connection" connection. They can set "Agent access" to "Read and write" on it in Ajour\'s Settings, under Plugins.',
+      });
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+      expect(after).toEqual(before);
+    },
+  );
+
+  it.each(writes)(
+    "writes a %s write at once with Read and write access",
+    async (write) => {
+      const { result } = await attempt(write, "readWrite", true);
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: { trackerWrite: { outcome: "written" } },
+      });
+      expect(writeBacklogSettle).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(writes)(
+    "holds a %s write for Sync review with Read and write access when Edit work items is off",
+    async (write) => {
+      const { result, after } = await attempt(write, "readWrite", false);
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: { trackerWrite: { outcome: "held" } },
+      });
+      expect(after.pendingSourceWrite?.heldAt).toEqual(expect.any(Number));
+    },
+  );
 });
 
 describe("agent comment tools", () => {

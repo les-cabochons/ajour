@@ -628,7 +628,26 @@ describe("agent access to comments", () => {
     ]);
   });
 
-  it("is absent without comments or written descriptions, even when the plugin declares the id", () => {
+  it.each([
+    ["settles, so writes state and priority", { settle: true }],
+    ["writes titles", { settle: true, title: { write: true } }],
+  ])(
+    "is Ajour's field on a plugin that %s, since agents' tracker writes need it (spec #1067)",
+    (_, connector) => {
+      const fields = pluginConnectionFormFields({
+        ...declaringIt,
+        capabilities: { connector },
+      });
+      expect(fields.filter((field) => field.id === "agentAccess")).toEqual([
+        expect.objectContaining({
+          label: "Agent access",
+          defaultValue: "none",
+        }),
+      ]);
+    },
+  );
+
+  it("is absent on a plugin that writes nothing and has no comments, even when the plugin declares the id", () => {
     expect(
       pluginConnectionFormFields(declaringIt).map((field) => field.id),
     ).not.toContain("agentAccess");

@@ -93,7 +93,10 @@ function keptMarks(
     assignee?: boolean;
     title?: boolean;
   },
-): Pick<LocalPendingSourceWrite, "heldAt" | "priorityInFlight"> {
+): Pick<
+  LocalPendingSourceWrite,
+  "heldAt" | "priorityInFlight" | "titleInFlight"
+> {
   if (!pending) return {};
   const carriesHeldValue =
     (pending.state !== undefined && !sets.state) ||
@@ -106,6 +109,9 @@ function keptMarks(
       : {}),
     ...(pending.priorityInFlight !== undefined
       ? { priorityInFlight: pending.priorityInFlight }
+      : {}),
+    ...(pending.titleInFlight !== undefined
+      ? { titleInFlight: pending.titleInFlight }
       : {}),
   };
 }
@@ -262,8 +268,10 @@ export function changeBacklogItemPriority(
 /**
  * Renames a synced item in its source: the item shows the title at once, and
  * its write sends it, joining any write still waiting. A title back at the
- * one the source has leaves the write without one. A failed write puts the
- * source's title back.
+ * one the source has leaves the write without one, unless a request on its
+ * way may still set another (`titleInFlight`): the source's title is then
+ * written after it, as a level is. A failed write puts the source's title
+ * back.
  */
 export function renameBacklogItemInSource(
   state: LocalAppState,
@@ -278,7 +286,11 @@ export function renameBacklogItemInSource(
     if (workItem.source === "manual" || workItem.title === title) {
       return workItem;
     }
-    if (title === sourceTitle && pending) {
+    if (
+      title === sourceTitle &&
+      pending &&
+      pending.titleInFlight === undefined
+    ) {
       const { title: _dropped, ...rest } = pending;
       const { title: _previous, ...previous } = rest.previous;
       return {
@@ -1285,9 +1297,10 @@ export function readySourceWritesNow(
 }
 
 /**
- * The queue sends the item's write. Until the source answers, its level may
- * land even when a newer change replaces the write, so the write records it
- * (`priorityInFlight`). A write with no priority changes nothing.
+ * The queue sends the item's write. Until the source answers, its level and
+ * title may land even when a newer change replaces the write, so the write
+ * records them (`priorityInFlight`, `titleInFlight`). A write with neither
+ * changes nothing.
  */
 export function markSourceWriteSent(
   state: LocalAppState,
@@ -1296,26 +1309,40 @@ export function markSourceWriteSent(
   const write = state.workItems.find(
     (workItem) => workItem._id === workItemId,
   )?.pendingSourceWrite;
+  if (!write) return state;
+  const marks: Pick<
+    LocalPendingSourceWrite,
+    "priorityInFlight" | "titleInFlight"
+  > = {
+    ...(write.priority !== undefined
+      ? { priorityInFlight: write.priority }
+      : {}),
+    ...(write.title !== undefined ? { titleInFlight: write.title } : {}),
+  };
   if (
-    write?.priority === undefined ||
-    write.priorityInFlight === write.priority
+    (marks.priorityInFlight ?? write.priorityInFlight) ===
+      write.priorityInFlight &&
+    (marks.titleInFlight ?? write.titleInFlight) === write.titleInFlight
   )
     return state;
   return updateOne(state, workItemId, (workItem) => ({
     ...workItem,
-    pendingSourceWrite: { ...write, priorityInFlight: write.priority },
+    pendingSourceWrite: { ...write, ...marks },
   }));
 }
 
 /**
  * Acknowledges the sent snapshot. A newer pending write keeps its displayed
  * values and deadline, but recovers to this successful snapshot if it fails,
- * and no longer waits on the request that landed.
+ * and no longer waits on the request that landed. `now` records when the
+ * source took it (`sourceWriteLandedAt`), so a sync answer read before then
+ * can't bring back the values it replaced.
  */
 export function completeSourceWrite(
   state: LocalAppState,
   workItemId: string,
   sentItems?: readonly LocalWorkItem[],
+  now?: number,
 ): LocalAppState {
   const target = state.workItems.find(
     (workItem) => workItem._id === workItemId,
@@ -1376,9 +1403,14 @@ export function completeSourceWrite(
         .filter((child) => child.settledWithParentId === workItemId)
         .map((child) => child._id),
     ]);
-    const { priorityInFlight: _landed, ...newerWrite } = currentWrite;
+    const {
+      priorityInFlight: _landed,
+      titleInFlight: _landedTitle,
+      ...newerWrite
+    } = currentWrite;
     return updateOne(state, workItemId, (item) => ({
       ...item,
+      ...landedAt(now),
       pendingSourceWrite: {
         ...newerWrite,
         previous: {
@@ -1418,9 +1450,15 @@ export function completeSourceWrite(
 
   return updateOne(state, workItemId, (workItem) => ({
     ...workItem,
+    ...landedAt(now),
     pendingSourceWrite: undefined,
   }));
 }
+
+const landedAt = (
+  now: number | undefined,
+): Pick<LocalWorkItem, "sourceWriteLandedAt"> =>
+  now === undefined ? {} : { sourceWriteLandedAt: now };
 
 /**
  * Applies mapping changes deferred while a source write protected an item or

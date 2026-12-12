@@ -119,6 +119,17 @@ function createSyncedWorkItem(
   };
 }
 
+/**
+ * Whether the source took a write of the item after a sync started at
+ * `syncStartedAt`, whose answer may then predate it.
+ */
+function landedSince(item: LocalWorkItem, syncStartedAt: number | undefined) {
+  return (
+    syncStartedAt !== undefined &&
+    (item.sourceWriteLandedAt ?? -Infinity) >= syncStartedAt
+  );
+}
+
 function mergeSyncedWorkItem(
   existingWorkItem: LocalWorkItem,
   importedWorkItem: BacklogImportCandidate,
@@ -126,6 +137,7 @@ function mergeSyncedWorkItem(
   factories: SyncedWorkItemFactories,
   changesEndSnoozeEarly: boolean,
   preserveSource: boolean,
+  syncStartedAt: number | undefined,
 ): LocalWorkItem {
   const nextImportedState = createSyncedWorkItem(
     importedWorkItem,
@@ -296,8 +308,10 @@ function mergeSyncedWorkItem(
           settledAssigneeId: existingWorkItem.settledAssigneeId,
         }
       : {}),
-    // A title waiting to be written stays until the source has it.
-    ...(existingWorkItem.pendingSourceWrite?.title !== undefined
+    // A title waiting to be written stays until the source has it, and one
+    // the source took after this sync started stays too.
+    ...(existingWorkItem.pendingSourceWrite?.title !== undefined ||
+    landedSince(existingWorkItem, syncStartedAt)
       ? { title: existingWorkItem.title }
       : {}),
     ...(reopened
@@ -470,7 +484,16 @@ function changedSinceSettled(
 export function importSyncedWorkItems(
   state: LocalAppState,
   workItems: BacklogImportCandidate[],
-  options: { archiveMissingFromConnectionId?: string } | undefined,
+  options:
+    | {
+        archiveMissingFromConnectionId?: string;
+        /**
+         * When the sync asked the source. Its answer keeps the values of a
+         * write the source took since, as it keeps a pending write's.
+         */
+        startedAt?: number;
+      }
+    | undefined,
   factories: SyncedWorkItemFactories,
 ) {
   const uniqueWorkItems = Array.from(
@@ -492,7 +515,10 @@ export function importSyncedWorkItems(
       )
       .map((workItem) => [getWorkItemSourceKey(workItem), workItem] as const),
   );
-  const pendingMoveItemIds = getPendingSourceWriteItemIds(state);
+  const pendingMoveItemIds = getPendingSourceWriteItemIds(
+    state,
+    options?.startedAt,
+  );
   const importedKeysForConnection = new Set<string>();
   const importedItems: LocalWorkItem[] = [];
   /** Settled items this sync brought back, whose carried subitems return with them. */
@@ -524,6 +550,7 @@ export function importSyncedWorkItems(
         factories,
         state.userPreferences.changesEndSnoozeEarly === true,
         pendingMoveItemIds.has(existingWorkItem._id),
+        options?.startedAt,
       );
       if (JSON.stringify(mergedWorkItem) === JSON.stringify(existingWorkItem)) {
         continue;
@@ -653,16 +680,22 @@ export function importSyncedWorkItems(
  * DevOps Completed or Removed, or Jira Done. This covers active, snoozed and
  * settled items alike, and the subitems a settle carried go with their parent.
  * Done items Ajour has not imported are ignored. Archived items return only
- * when their changed source state maps to an open workflow state.
+ * when their changed source state maps to an open workflow state. An item
+ * whose write the source took after the sync started (`startedAt`) keeps
+ * its state, as one with a write waiting does.
  */
 export function archiveDoneSyncedWorkItems(
   state: LocalAppState,
   doneItems: BacklogDoneWorkItem[],
   factories: SyncedWorkItemFactories,
+  options: { startedAt?: number } = {},
 ): { state: LocalAppState; archivedCount: number } {
   let nextState = state;
   let archivedCount = 0;
-  const pendingMoveItemIds = getPendingSourceWriteItemIds(state);
+  const pendingMoveItemIds = getPendingSourceWriteItemIds(
+    state,
+    options.startedAt,
+  );
 
   for (const doneItem of doneItems) {
     const key = getWorkItemSourceKey(doneItem);

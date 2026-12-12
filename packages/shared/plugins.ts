@@ -625,9 +625,11 @@ export const pluginManifestSchema = pluginManifestObjectSchema.superRefine(
 export type PluginManifest = z.infer<typeof pluginManifestSchema>;
 
 /**
- * What connected agents may do with a connection's comments and synced
- * descriptions (map #234, spec #301): None, the default, Read, or Read and
- * write. Agents' models run at their provider, so what they read leaves the
+ * What connected agents may do with a connection's items (map #234, spec
+ * #301, spec #1067): None, the default, Read, or Read and write. Read covers
+ * comments; Read and write also covers every write an agent makes to the
+ * tracker: comments, descriptions, and the state, priority and title of its
+ * items. Agents' models run at their provider, so what they read leaves the
  * machine (ADR 0004). Ajour owns the setting: a plugin cannot declare it or
  * set its default.
  */
@@ -641,7 +643,7 @@ const agentAccessField: PluginField = {
   label: "Agent access",
   type: "select",
   helpText:
-    "What connected agents may do with this connection's comments and synced descriptions. What an agent reads goes to its model provider.",
+    "What connected agents may do with this connection's items: read comments, or also write comments, descriptions, state, priority and titles. What an agent reads goes to its model provider.",
   required: true,
   secret: false,
   defaultValue: "none",
@@ -652,6 +654,23 @@ const agentAccessField: PluginField = {
   ],
   capability: "connector",
 };
+
+/**
+ * Whether the plugin's connections get Agent access: a plugin with comments,
+ * or one that writes to its tracker (descriptions, settle writes of state
+ * and priority, or titles), which agents can do only with Read and write.
+ */
+export function pluginOffersAgentAccess(
+  plugin: Pick<PluginManifest, "capabilities">,
+) {
+  const connector = plugin.capabilities.connector;
+  return Boolean(
+    connector?.comments ||
+    connector?.description?.write ||
+    connector?.settle ||
+    connector?.title?.write,
+  );
+}
 
 /**
  * Whether the user may edit a synced description whose conversion to Markdown
@@ -775,10 +794,7 @@ export function pluginConnectionFormFields(
   }
   return [
     ...fields,
-    ...(plugin.capabilities.connector?.comments ||
-    plugin.capabilities.connector?.description?.write
-      ? [agentAccessField]
-      : []),
+    ...(pluginOffersAgentAccess(plugin) ? [agentAccessField] : []),
     ...(plugin.capabilities.connector?.description?.write
       ? [allowLossyField]
       : []),

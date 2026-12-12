@@ -131,39 +131,10 @@ import {
   UnsignedBadge,
 } from "./plugin-catalog-ui";
 import { PluginSourcesSection } from "./plugin-sources-ui";
+import { agentAccessLabel } from "./agent-access-label";
 
 /** The one notice Plugins shows when the web build runs without the app API. */
 const PLUGINS_NEED_DESKTOP_APP = "Plugins need the desktop app.";
-
-/**
- * What agents may do with the connection's comments and synced descriptions,
- * when the user allowed any.
- */
-function agentAccessLabel(
-  group: PluginOverviewGroup,
-  connection: PluginConnectionSummary,
-) {
-  const connector = group.plugin.capabilities.connector;
-  const comments = Boolean(connector?.comments);
-  const descriptions = Boolean(connector?.description?.write);
-  if (
-    (!comments && !descriptions) ||
-    !isCapabilitySwitchedOn(group, "connector")
-  ) {
-    return null;
-  }
-  switch (connectionAgentAccess(connection)) {
-    case "read":
-      return comments ? "Agents read comments" : null;
-    case "readWrite":
-      if (!comments) return "Agents change descriptions";
-      return descriptions
-        ? "Agents read and write comments and descriptions"
-        : "Agents read and write comments";
-    default:
-      return null;
-  }
-}
 
 /**
  * How the connection syncs, per capability that is on. Auto sync imports work

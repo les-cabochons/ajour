@@ -681,10 +681,11 @@ let settleWrites: Record<string, unknown>[] = [];
 Given(
   "MCP is on and {string} renames a synced item to {string}",
   async ({ page }, clientName: string, title: string) => {
+    // A tracker write needs Read and write Agent access (spec #1067).
     await agentCommentFixture(
       page,
       clientName,
-      "none",
+      "readWrite",
       "edit_work_item",
       { title },
       { settle: true, title: { write: true } },

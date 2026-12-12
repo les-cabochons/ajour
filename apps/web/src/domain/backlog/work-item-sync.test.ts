@@ -14,6 +14,9 @@ import {
   restoreBacklogItem,
   moveBacklogItemToState,
   archiveBacklogItem,
+  changeBacklogItemPriority,
+  changeBacklogItemSourceState,
+  completeSourceWrite,
   renameBacklogItemInSource,
   settleBacklogItem,
   unsettleBacklogItem,
@@ -843,6 +846,92 @@ describe("backlog sync of settled items", () => {
     expect(written.workItems[0]?.title).toBe(
       "Agent title, as the source took it",
     );
+  });
+
+  describe("an answer older than a write the source took", () => {
+    /** The imported item, renamed, re-levelled and moved in its source, and the write landed at 2,000. */
+    function landedAt2000() {
+      const imported = importSyncedWorkItems(
+        createState(),
+        [createCandidate()],
+        undefined,
+        factories,
+      ).state;
+      const renamed = renameBacklogItemInSource(
+        imported,
+        "work-item-1",
+        "Agent title",
+        { now: 500 },
+      );
+      const levelled = changeBacklogItemPriority(renamed, "work-item-1", 1, {
+        writesToSource: true,
+        now: 500,
+      });
+      const moved = changeBacklogItemSourceState(
+        levelled,
+        "work-item-1",
+        "Resolved",
+        500,
+      );
+      return completeSourceWrite(moved, "work-item-1", undefined, 2_000);
+    }
+
+    it("keeps the title, level and state the write set when the sync started before it landed", () => {
+      const stale = importSyncedWorkItems(
+        landedAt2000(),
+        [createCandidate()],
+        { startedAt: 1_500 },
+        factories,
+      ).state;
+
+      expect(stale.workItems[0]).toMatchObject({
+        title: "Agent title",
+        priority: 1,
+        importedPriority: 1,
+        sourceStatusLabel: "Resolved",
+      });
+    });
+
+    it("follows the source again in a sync that started after the write landed", () => {
+      const fresh = importSyncedWorkItems(
+        landedAt2000(),
+        [createCandidate({ title: "Theirs", priority: "low", state: "New" })],
+        { startedAt: 2_500 },
+        factories,
+      ).state;
+
+      expect(fresh.workItems[0]).toMatchObject({
+        title: "Theirs",
+        priority: 4,
+        sourceStatusLabel: "New",
+      });
+    });
+
+    it("neither archives it as missing nor as done", () => {
+      const landed = landedAt2000();
+      const missing = importSyncedWorkItems(
+        landed,
+        [],
+        { archiveMissingFromConnectionId: "connection-1", startedAt: 1_500 },
+        factories,
+      ).state;
+      expect(missing.workItems[0]?.status).toBe("active");
+
+      const done = archiveDoneSyncedWorkItems(
+        landed,
+        [
+          {
+            source: "azure_devops",
+            connectionId: "connection-1",
+            sourceId: "source-1",
+            state: "Closed",
+          },
+        ],
+        factories,
+        { startedAt: 1_500 },
+      ).state;
+      expect(done.workItems[0]?.status).toBe("active");
+    });
   });
 
   it("keeps a settled item settled when nothing changed in the source", () => {

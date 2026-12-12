@@ -956,6 +956,12 @@ export interface LocalWorkItem {
    * the Undo toast closes, or at the next launch. See ADR 0001.
    */
   pendingSourceWrite?: LocalPendingSourceWrite;
+  /**
+   * When the source last took a write of this item. A sync that started
+   * before then may have read the item before the write, so its answer
+   * keeps the values the write set, as a pending write's are kept.
+   */
+  sourceWriteLandedAt?: number;
   createdAt: number;
   archivedAt?: number;
 }
@@ -1019,6 +1025,12 @@ export interface LocalPendingSourceWrite {
    * request on its way when Ajour quit still counts at the next launch.
    */
   priorityInFlight?: PriorityLevel;
+  /**
+   * The title of a request the queue sent for this item and the source has
+   * not answered yet, kept like `priorityInFlight`: a title back at the
+   * source's still needs a write while it may land.
+   */
+  titleInFlight?: string;
   /** The item's source values before the settle, put back if the write fails. */
   previous: {
     sourceStatusKey?: string;
@@ -1248,11 +1260,23 @@ export interface TimelineMutationResult {
 }
 
 /** Pending source moves protect the item and any children reopened with it. */
+/**
+ * The items whose source values a sync keeps: those with a write waiting,
+ * the subitems it carries, and, for a sync that started at `syncStartedAt`,
+ * those whose write the source took since, which its answer may predate.
+ */
 export function getPendingSourceWriteItemIds(
   state: Pick<LocalAppState, "workItems">,
+  syncStartedAt?: number,
 ) {
   const ids = new Set<string>();
   for (const item of state.workItems) {
+    if (
+      syncStartedAt !== undefined &&
+      (item.sourceWriteLandedAt ?? -Infinity) >= syncStartedAt
+    ) {
+      ids.add(item._id);
+    }
     if (!item.pendingSourceWrite) continue;
     ids.add(item._id);
     for (const child of item.pendingSourceWrite.previous.carriedChildren ??

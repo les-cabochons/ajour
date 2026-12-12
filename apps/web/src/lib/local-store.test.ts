@@ -360,7 +360,12 @@ describe("localStore workflow state sync", () => {
       else localStore.failSourceWrite(parentId);
       expect(
         localStore.snapshot().workItems.find((item) => item._id === parentId),
-      ).toEqual({ ...closed, pendingSourceWrite: undefined });
+      ).toEqual({
+        ...closed,
+        pendingSourceWrite: undefined,
+        // The close landed, so a sync that read the item before keeps it.
+        sourceWriteLandedAt: expect.any(Number),
+      });
       const child = localStore
         .snapshot()
         .workItems.find((item) => item._id === childId)!;

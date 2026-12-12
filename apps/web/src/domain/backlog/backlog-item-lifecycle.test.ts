@@ -33,7 +33,10 @@ import {
   unsnoozeBacklogItem,
 } from "@/domain/backlog/backlog-item-lifecycle";
 import { updateWorkflowState } from "@/domain/backlog/workflow-states";
-import { holdSourceWrite } from "@/domain/backlog/held-edits";
+import {
+  holdSourceWrite,
+  releaseHeldSourceWrite,
+} from "@/domain/backlog/held-edits";
 import { reorderWorkItems } from "@/domain/backlog/work-item-transitions";
 
 function createState(overrides: Partial<LocalAppState> = {}): LocalAppState {
@@ -715,6 +718,33 @@ describe("renaming a synced item in its source (#1094)", () => {
       title: "Source title",
       pendingSourceWrite: undefined,
     });
+  });
+
+  it("writes the source's title back while a sent rename may still land", () => {
+    // Sync review sends a held rename to B; while it runs, an agent asks
+    // for the source's title A again.
+    const held = holdSourceWrite(rename(state(), "B"), "a", 1_500);
+    const sent = markSourceWriteSent(releaseHeldSourceWrite(held, "a"), "a");
+    const back = rename(sent, "Source title");
+    expect(find(back, "a")).toMatchObject({
+      title: "Source title",
+      pendingSourceWrite: { title: "Source title" },
+    });
+
+    // The rename to B landed: the write back to A still goes, and a failure
+    // of it puts back B, which the source has now.
+    const landed = completeSourceWrite(back, "a", sent.workItems);
+    expect(find(landed, "a")?.pendingSourceWrite).toMatchObject({
+      title: "Source title",
+      previous: { title: "B" },
+    });
+    expect(find(failSourceWrite(landed, "a"), "a")?.title).toBe("B");
+
+    // A rename the source refused set nothing, so going back writes nothing.
+    const refused = holdSourceWrite(sent, "a", 2_000);
+    expect(
+      find(rename(refused, "Source title"), "a")?.pendingSourceWrite,
+    ).toBeUndefined();
   });
 
   it("keeps a held title, still held, when a priority change or a move joins its write", () => {
