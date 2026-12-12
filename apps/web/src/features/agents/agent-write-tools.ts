@@ -23,7 +23,7 @@ import {
 } from "@/domain/agents/agent-read-model";
 import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
 import { isBacklogItemSnoozed } from "@/domain/backlog/backlog-item-lifecycle";
-import { isSubtaskWorkItem } from "@/domain/backlog/work-item-hierarchy";
+import { isSubitem } from "@/domain/backlog/work-item-hierarchy";
 import {
   NO_PROPERTY_PLUGINS,
   type PropertyPlugins,
@@ -133,7 +133,7 @@ export function backlogActionOptions(
     subitemCount: state.workItems.filter(
       (candidate) => candidate.parentWorkItemId === item._id,
     ).length,
-    isSubitem: isSubtaskWorkItem(item),
+    isSubitem: isSubitem(item),
     isRunning: Boolean(findWorkItemTimer(state.timers, item._id)),
     isSnoozed: isBacklogItemSnoozed(item, now),
   };

@@ -153,6 +153,10 @@ import {
   connectionAgentAccess,
   type AgentAccess,
 } from "../../../packages/shared/plugins.ts";
+import {
+  parentSourceIdentityKey,
+  sourceIdentityKey,
+} from "../../../packages/shared/source-identity.ts";
 import { timeSyncRequestSchema } from "../../../packages/shared/time-sync.ts";
 import {
   codeHostOperationSchema,
@@ -633,9 +637,7 @@ function collectAutoSyncItems(
 ): BacklogImportCandidate[] {
   const candidates = materializeAutoSyncCandidates(items);
   const candidatesBySourceKey = new Map(
-    candidates.map(
-      (item) => [`${item.connectionId}:${item.sourceId}`, item] as const,
-    ),
+    candidates.map((item) => [sourceIdentityKey(item), item] as const),
   );
   const committedIds = new Set(
     candidates
@@ -644,17 +646,12 @@ function collectAutoSyncItems(
   );
 
   for (const item of candidates) {
-    if (
-      !committedIds.has(item.id) ||
-      item.depth !== 1 ||
-      !item.parentSourceId
-    ) {
+    const parentKey = parentSourceIdentityKey(item);
+    if (!committedIds.has(item.id) || item.depth !== 1 || !parentKey) {
       continue;
     }
 
-    const parent = candidatesBySourceKey.get(
-      `${item.connectionId}:${item.parentSourceId}`,
-    );
+    const parent = candidatesBySourceKey.get(parentKey);
     if (parent) {
       committedIds.add(parent.id);
     }

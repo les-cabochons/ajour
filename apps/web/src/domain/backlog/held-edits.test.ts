@@ -28,7 +28,6 @@ function item(overrides: Partial<LocalWorkItem> = {}): LocalWorkItem {
     sourceId: "42",
     sourceConnectionId: "contoso",
     sourceConnectionLabel: "Contoso",
-    hierarchyLevel: 0,
     createdAt: 1,
     ...overrides,
   } as LocalWorkItem;

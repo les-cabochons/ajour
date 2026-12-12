@@ -158,6 +158,41 @@ describe("AppApiStorage", () => {
     });
   });
 
+  it("dismisses a subitem's parent only in its own connection", async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), "ajour-storage-"));
+    tempDirs.push(tempDir);
+
+    const storage = new AppApiStorage(path.join(tempDir, "app-api-state.json"));
+    // Two connections hold items with the same source ids.
+    const inConnection = (connectionId: string) => [
+      buildImportCandidate({ connectionId, sourceId: "7", externalId: "7" }),
+      buildImportCandidate({
+        connectionId,
+        sourceId: "8",
+        externalId: "8",
+        parentSourceId: "7",
+        depth: 1,
+      }),
+    ];
+    await storage.stageImportItems([
+      ...inConnection("ado-1"),
+      ...inConnection("ado-2"),
+    ]);
+    const parentInFirst = (await storage.listStagedImports()).items.find(
+      (item) => item.connectionId === "ado-1" && item.sourceId === "7",
+    )!;
+
+    await expect(
+      storage.dismissImports([parentInFirst.id]),
+    ).resolves.toMatchObject({ dismissedCount: 2 });
+    expect(
+      (await storage.listStagedImports()).items.map(
+        (item) => `${item.connectionId}/${item.sourceId}`,
+      ),
+    ).toEqual(expect.arrayContaining(["ado-2/7", "ado-2/8"]));
+    expect((await storage.listStagedImports()).totalCount).toBe(2);
+  });
+
   it("restores the last dismissal exactly, so later syncs update the items again", async () => {
     const tempDir = await mkdtemp(path.join(os.tmpdir(), "ajour-storage-"));
     tempDirs.push(tempDir);

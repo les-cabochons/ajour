@@ -2,8 +2,11 @@ import { webcrypto } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   assertValidParentWorkItem,
+  getDescendantWorkItems,
   getDirectChildWorkItems,
+  getParentWorkItem,
   inferInheritedParentMapping,
+  isSubitem,
 } from "./work-item-hierarchy";
 import type { LocalWorkItem } from "@/domain/local-state";
 
@@ -110,7 +113,6 @@ describe("work item hierarchy", () => {
       _id: "child",
       title: "Child",
       parentWorkItemId: "root",
-      hierarchyLevel: 1 as const,
     };
     const otherRoot = {
       ...root,
@@ -169,6 +171,93 @@ describe("work item hierarchy", () => {
     expect(
       getDirectChildWorkItems(parent, list).map((item) => item._id),
     ).toEqual(["later-b", "later-a", "older"]);
+  });
+
+  it("keeps parents and subitems apart across two connections with the same source id", () => {
+    const synced = (
+      _id: string,
+      connection: string,
+      overrides: Partial<LocalWorkItem> = {},
+    ) =>
+      workItem({
+        _id,
+        source: "azure_devops",
+        sourceConnectionId: connection,
+        ...overrides,
+      });
+    const parentA = synced("parent-a", "ado-a", { sourceId: "7" });
+    const parentB = synced("parent-b", "ado-b", { sourceId: "7" });
+    const childA = synced("child-a", "ado-a", {
+      sourceId: "8",
+      parentSourceId: "7",
+    });
+    const childB = synced("child-b", "ado-b", {
+      sourceId: "8",
+      parentSourceId: "7",
+    });
+    const list = [parentA, childB, parentB, childA];
+
+    expect(getDirectChildWorkItems(parentA, list)).toEqual([childA]);
+    expect(getDirectChildWorkItems(parentB, list)).toEqual([childB]);
+    expect(getParentWorkItem(childA, list)).toBe(parentA);
+    expect(getParentWorkItem(childB, list)).toBe(parentB);
+  });
+
+  it("does not take an item of another source as the parent", () => {
+    const parent = workItem({
+      _id: "jira-7",
+      source: "jira",
+      sourceConnectionId: "shared",
+      sourceId: "7",
+    });
+    const child = workItem({
+      _id: "ado-8",
+      source: "azure_devops",
+      sourceConnectionId: "shared",
+      sourceId: "8",
+      parentSourceId: "7",
+    });
+
+    expect(getParentWorkItem(child, [parent, child])).toBeUndefined();
+    expect(getDirectChildWorkItems(parent, [parent, child])).toEqual([]);
+  });
+
+  it("finds a manual subitem's parent by its id", () => {
+    const parent = workItem({ _id: "parent", source: "jira", sourceId: "7" });
+    const child = workItem({ _id: "child", parentWorkItemId: "parent" });
+
+    expect(getParentWorkItem(child, [child, parent])).toBe(parent);
+    expect(getParentWorkItem(parent, [child, parent])).toBeUndefined();
+  });
+
+  it("lists descendants at every depth and stops at a cycle", () => {
+    const top = workItem({ _id: "top" });
+    const middle = workItem({ _id: "middle", parentWorkItemId: "top" });
+    const bottom = workItem({ _id: "bottom", parentWorkItemId: "middle" });
+    const unrelated = workItem({ _id: "unrelated" });
+    const loopA = workItem({ _id: "loop-a", parentWorkItemId: "loop-b" });
+    const loopB = workItem({ _id: "loop-b", parentWorkItemId: "loop-a" });
+    const list = [bottom, top, unrelated, middle, loopA, loopB];
+
+    expect(getDescendantWorkItems(top, list).map((item) => item._id)).toEqual([
+      "middle",
+      "bottom",
+    ]);
+    expect(getDescendantWorkItems(loopA, list).map((item) => item._id)).toEqual(
+      ["loop-b"],
+    );
+  });
+
+  it("counts an item with a parent link as a subitem, whatever its stored level", () => {
+    expect(isSubitem(workItem({ _id: "a", parentWorkItemId: "p" }))).toBe(true);
+    expect(isSubitem(workItem({ _id: "b", parentSourceId: "7" }))).toBe(true);
+    expect(isSubitem(workItem({ _id: "c" }))).toBe(false);
+    expect(
+      isSubitem({
+        ...workItem({ _id: "d" }),
+        hierarchyLevel: 1,
+      } as LocalWorkItem),
+    ).toBe(false);
   });
 
   it("reads a replaced list instead of the index of the one before", () => {

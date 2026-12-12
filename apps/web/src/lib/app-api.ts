@@ -2,6 +2,10 @@ import {
   handoffTemplatesSchema,
   type HandoffTemplates,
 } from "@ajour/shared/handoff-templates";
+import {
+  parentSourceIdentityKey,
+  sourceIdentityKey,
+} from "@ajour/shared/source-identity";
 import { z } from "zod";
 import {
   detectToolsResultSchema,
@@ -2728,32 +2732,34 @@ export async function commitSelectedBacklogImportsToLocalStore() {
 }
 
 export function buildImportHierarchy(items: BacklogImportCandidate[]) {
-  const itemsBySourceId = new Map(
-    items.map((item) => [item.sourceId, item] as const),
+  const itemsByKey = new Map(
+    items.map((item) => [sourceIdentityKey(item), item] as const),
   );
   const childrenByParent = new Map<string, BacklogImportCandidate[]>();
 
   for (const item of items) {
-    if (!item.parentSourceId) {
+    const parentKey = parentSourceIdentityKey(item);
+    if (!parentKey) {
       continue;
     }
 
-    const siblings = childrenByParent.get(item.parentSourceId) ?? [];
+    const siblings = childrenByParent.get(parentKey) ?? [];
     siblings.push(item);
-    childrenByParent.set(item.parentSourceId, siblings);
+    childrenByParent.set(parentKey, siblings);
   }
 
   for (const siblings of childrenByParent.values()) {
     siblings.sort((left, right) => left.title.localeCompare(right.title));
   }
 
-  const roots = items.filter(
-    (item) => !item.parentSourceId || !itemsBySourceId.has(item.parentSourceId),
-  );
+  const roots = items.filter((item) => {
+    const parentKey = parentSourceIdentityKey(item);
+    return !parentKey || !itemsByKey.has(parentKey);
+  });
 
   return roots.map((item) => ({
     item,
-    children: childrenByParent.get(item.sourceId) ?? [],
+    children: childrenByParent.get(sourceIdentityKey(item)) ?? [],
   }));
 }
 

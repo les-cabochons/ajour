@@ -211,10 +211,10 @@ describe("work item transitions", () => {
       factories,
     );
 
+    expect(child.state.workItems[0]).not.toHaveProperty("hierarchyLevel");
     expect(child.state.workItems[0]).toMatchObject({
       _id: child.result,
       parentWorkItemId: parent.result,
-      hierarchyLevel: 1,
       projectId: "project-1",
       taskId: "task-1",
       inheritsParentMapping: true,
@@ -357,6 +357,100 @@ describe("work item transitions", () => {
       archivedAt: 500,
     });
     expect(deleted.workItems).toEqual([]);
+  });
+
+  it("drops a stored hierarchy level when it loads", () => {
+    const workItem = normalizePersistedWorkItem(
+      {
+        _id: "stored",
+        title: "Stored subitem",
+        status: "active",
+        source: "azure_devops",
+        sourceId: "8",
+        sourceConnectionId: "ado-a",
+        parentSourceId: "7",
+        hierarchyLevel: 1,
+        createdAt: 1,
+      } as Parameters<typeof normalizePersistedWorkItem>[0],
+      () => 100,
+    );
+
+    expect(workItem).not.toHaveProperty("hierarchyLevel");
+    expect(workItem.parentSourceId).toBe("7");
+  });
+
+  describe("two connections holding the same source ids", () => {
+    const synced = (
+      _id: string,
+      connection: string,
+      overrides: Partial<LocalAppState["workItems"][number]> = {},
+    ): LocalAppState["workItems"][number] => ({
+      _id,
+      title: _id,
+      status: "active",
+      source: "azure_devops",
+      sourceConnectionId: connection,
+      createdAt: 1,
+      ...overrides,
+    });
+    const state = () =>
+      createState({
+        workItems: [
+          synced("parent-a", "ado-a", {
+            sourceId: "7",
+            projectId: "project-1",
+            taskId: "task-1",
+          }),
+          synced("child-a", "ado-a", {
+            sourceId: "8",
+            parentSourceId: "7",
+            projectId: "project-1",
+            taskId: "task-1",
+            inheritsParentMapping: true,
+          }),
+          synced("grandchild-a", "ado-a", {
+            parentWorkItemId: "child-a",
+            projectId: "project-1",
+            taskId: "task-1",
+            inheritsParentMapping: true,
+          }),
+          synced("parent-b", "ado-b", {
+            sourceId: "7",
+            projectId: "project-1",
+            taskId: "task-1",
+          }),
+          synced("child-b", "ado-b", {
+            sourceId: "8",
+            parentSourceId: "7",
+            projectId: "project-1",
+            taskId: "task-1",
+            inheritsParentMapping: true,
+          }),
+        ],
+      });
+
+    it("deletes an item's subitems at every depth and only in its connection", () => {
+      expect(
+        deleteWorkItem(state(), "parent-a").workItems.map((item) => item._id),
+      ).toEqual(["parent-b", "child-b"]);
+    });
+
+    it("passes a mapping change down to inheriting subitems only in its connection", () => {
+      const updated = updateWorkItem(state(), "parent-a", {
+        projectId: "project-2",
+        taskId: "task-2",
+      });
+      const mapping = (id: string) => {
+        const item = updated.workItems.find(
+          (candidate) => candidate._id === id,
+        );
+        return [item?.projectId, item?.taskId];
+      };
+
+      expect(mapping("child-a")).toEqual(["project-2", "task-2"]);
+      expect(mapping("grandchild-a")).toEqual(["project-2", "task-2"]);
+      expect(mapping("child-b")).toEqual(["project-1", "task-1"]);
+    });
   });
 
   it("resolves and dismisses estimate conflicts without persistence concerns", () => {

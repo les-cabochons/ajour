@@ -492,9 +492,10 @@ describe("synced work item imports", () => {
     expect(createId).not.toHaveBeenCalled();
     expect(refreshed.state.workItems[0]).toMatchObject({
       description: "Local note",
-      hierarchyLevel: 1,
       parentSourceId: "parent-1",
     });
+    // The depth follows from the parent link; a sync never stores it.
+    expect(refreshed.state.workItems[0]).not.toHaveProperty("hierarchyLevel");
   });
 
   it("syncs a full description both ways when the plugin sends one", () => {

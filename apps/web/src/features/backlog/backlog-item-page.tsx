@@ -28,9 +28,8 @@ import {
 import { isBacklogItemSnoozed } from "@/domain/backlog/backlog-item-lifecycle";
 import {
   getDirectChildWorkItems,
-  getWorkItemLookupKeys,
-  getWorkItemParentKey,
-  isSubtaskWorkItem,
+  getParentWorkItem,
+  isSubitem,
 } from "@/domain/backlog/work-item-hierarchy";
 import { getLocalProjectDisplayName } from "@/domain/local-state";
 import { formatClockDuration } from "@/domain/time/duration";
@@ -173,10 +172,9 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
       (candidate) => candidate._id === itemId,
     );
     if (!current) return;
-    const isSubitem = isSubtaskWorkItem(current);
     const requested = getBacklogItemActions(current, {
       isRunning: Boolean(findWorkItemTimer(currentState.timers, current._id)),
-      isSubitem,
+      isSubitem: isSubitem(current),
       subitemCount: 0,
       otherSourceStateCount: getOtherSourceStates(current).length,
     }).find((candidate) => candidate.id === action);
@@ -214,15 +212,15 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
   }
 
   const item = workItem;
-  const isSubitem = isSubtaskWorkItem(item);
+  const itemIsSubitem = isSubitem(item);
   const isSnoozed = isBacklogItemSnoozed(item, now);
   // An archived item is read-only until Restore, like its Edit action.
   const readOnly = item.status === "archived";
   const actions = getBacklogItemActions(item, {
     isRunning: Boolean(findWorkItemTimer(state.timers, item._id)),
-    isSubitem,
+    isSubitem: itemIsSubitem,
     isSnoozed,
-    subitemCount: isSubitem ? 0 : subitems.length,
+    subitemCount: itemIsSubitem ? 0 : subitems.length,
     settleOpensDialog: settleOpensDialog(item),
     otherSourceStateCount: getOtherSourceStates(item).length,
   });
@@ -244,12 +242,7 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
             ? "Stop the clock on this item"
             : "Start the clock on this item now",
     }));
-  const parentKey = getWorkItemParentKey(item);
-  const parent = parentKey
-    ? state.workItems.find((candidate) =>
-        getWorkItemLookupKeys(candidate).includes(parentKey),
-      )
-    : undefined;
+  const parent = getParentWorkItem(item, state.workItems);
   const project = state.projects.find((entry) => entry._id === item.projectId);
   // The item's project, or Backlog without one, whichever page it was opened
   // from: the back link already returns there.
@@ -587,7 +580,7 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
                   lifecycleRow={false}
                 />
               </section>
-              {!isSubitem ? (
+              {!itemIsSubitem ? (
                 <SubitemsCard
                   parent={item}
                   subitems={subitems}

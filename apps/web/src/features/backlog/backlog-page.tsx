@@ -90,7 +90,7 @@ import {
   type BacklogGroup,
 } from "@/domain/backlog/backlog-view";
 import { getPriorityLevelName } from "@/domain/backlog/priority";
-import { isSubtaskWorkItem } from "@/domain/backlog/work-item-hierarchy";
+import { isSubitem } from "@/domain/backlog/work-item-hierarchy";
 import { PriorityIcon } from "@/features/backlog/priority-icon";
 import type { BacklogItemActionId } from "@/domain/actions/object-actions";
 import type { LocalAppState, LocalWorkItem } from "@/domain/local-state";
@@ -582,9 +582,7 @@ export function BacklogPage() {
             {
               projectId: group.projectId,
               taskId: undefined,
-              ...(isSubtaskWorkItem(other)
-                ? { inheritsParentMapping: false }
-                : {}),
+              ...(isSubitem(other) ? { inheritsParentMapping: false } : {}),
             },
             "Project changed",
           ),
@@ -605,9 +603,7 @@ export function BacklogPage() {
           {
             projectId: group.projectId,
             taskId: undefined,
-            ...(isSubtaskWorkItem(committed)
-              ? { inheritsParentMapping: false }
-              : {}),
+            ...(isSubitem(committed) ? { inheritsParentMapping: false } : {}),
           },
           "Project changed",
           orderedIds,

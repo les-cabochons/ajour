@@ -8,9 +8,8 @@ import type {
 import { getPendingSourceWriteItemIds } from "@/domain/local-state";
 import {
   getDirectChildWorkItems,
-  getWorkItemLookupKeys,
-  getWorkItemParentKey,
-  isSubtaskWorkItem,
+  getWorkItemHierarchy,
+  isSubitem,
 } from "@/domain/backlog/work-item-hierarchy";
 import {
   reorderWorkItems,
@@ -1775,11 +1774,6 @@ function orderSidebarBacklogItems(
   const indexById = new Map(
     state.workItems.map((workItem, index) => [workItem._id, index]),
   );
-  const indexByLookupKey = new Map(
-    state.workItems.flatMap((workItem, index) =>
-      getWorkItemLookupKeys(workItem).map((key) => [key, index] as const),
-    ),
-  );
   // An archived project's items leave the sidebar with it, as its tasks
   // leave the task menu.
   const archivedProjectIds = new Set(
@@ -1791,22 +1785,19 @@ function orderSidebarBacklogItems(
     (workItem) =>
       workItem.status === "active" &&
       !isBacklogItemSnoozed(workItem, now) &&
-      (!isSubtaskWorkItem(workItem) || workItem.priority !== undefined) &&
+      (!isSubitem(workItem) || workItem.priority !== undefined) &&
       !(workItem.projectId && archivedProjectIds.has(workItem.projectId)),
   );
   const ownIndex = (workItem: LocalWorkItem) => indexById.get(workItem._id)!;
 
   if (state.backlogSortMode === "custom") {
     // A subitem is anchored to its parent's place, right after the parent.
+    const hierarchy = getWorkItemHierarchy(state.workItems);
     const anchor = (workItem: LocalWorkItem) => {
-      const parentKey = getWorkItemParentKey(workItem);
-      const parentIndex = parentKey
-        ? indexByLookupKey.get(parentKey)
-        : undefined;
-      return parentIndex ?? ownIndex(workItem);
+      const parent = hierarchy.parentOf(workItem);
+      return parent ? ownIndex(parent) : ownIndex(workItem);
     };
-    const depth = (workItem: LocalWorkItem) =>
-      isSubtaskWorkItem(workItem) ? 1 : 0;
+    const depth = (workItem: LocalWorkItem) => (isSubitem(workItem) ? 1 : 0);
 
     return [...listed].sort(
       (left, right) =>

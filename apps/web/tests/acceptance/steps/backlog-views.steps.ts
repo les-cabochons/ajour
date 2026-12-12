@@ -1543,7 +1543,6 @@ Given(
           title: "Synced root card",
           parentWorkItemId: undefined,
           parentSourceId: undefined,
-          hierarchyLevel: 0,
           inheritsParentMapping: false,
           source: "azure_devops",
           sourceId: "source-child",

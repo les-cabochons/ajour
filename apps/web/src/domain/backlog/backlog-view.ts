@@ -4,7 +4,7 @@ import {
   PRIORITY_LEVELS,
   type PriorityLevel,
 } from "@/domain/backlog/priority";
-import { isSubtaskWorkItem } from "@/domain/backlog/work-item-hierarchy";
+import { isSubitem } from "@/domain/backlog/work-item-hierarchy";
 import { isDoneWorkflowState } from "@/domain/backlog/workflow-states";
 import {
   getLocalProjectDisplayName,
@@ -284,7 +284,7 @@ export function getDisplaySettingsHiding(
   workItem: LocalWorkItem,
 ): ("showSubitems" | "showSettled")[] {
   const hiding: ("showSubitems" | "showSettled")[] = [];
-  if (!settings.showSubitems && isSubtaskWorkItem(workItem)) {
+  if (!settings.showSubitems && isSubitem(workItem)) {
     hiding.push("showSubitems");
   }
   if (!settings.showSettled && workItem.status === "settled") {
@@ -341,7 +341,7 @@ export function selectBacklogViewItems(
       }
     }
     if (!settings.showSettled && workItem.status === "settled") return false;
-    if (!settings.showSubitems && isSubtaskWorkItem(workItem)) return false;
+    if (!settings.showSubitems && isSubitem(workItem)) return false;
 
     for (const group of filtersByField.values()) {
       if (
@@ -460,7 +460,7 @@ export function isBacklogReorderPeer(
 ): boolean {
   switch (ordering) {
     case "custom":
-      return !isSubtaskWorkItem(item) && !isSubtaskWorkItem(peer);
+      return !isSubitem(item) && !isSubitem(peer);
     case "priority_asc":
     case "priority_desc":
       return item.priority === peer.priority;

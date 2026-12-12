@@ -1,7 +1,7 @@
 import type { LocalWorkItem, LocalWorkItemDraft } from "@/domain/local-state";
 import { normalizeDescriptionText } from "@/domain/backlog/description-sync";
 import type { WorkItemPatch } from "@/domain/backlog/work-item-transitions";
-import { isSubtaskWorkItem } from "@/domain/backlog/work-item-hierarchy";
+import { isSubitem } from "@/domain/backlog/work-item-hierarchy";
 import { getPriorityRefusal } from "@/domain/backlog/backlog-item-lifecycle";
 import { isPriorityLevel, type PriorityLevel } from "@/domain/backlog/priority";
 import { PLANNED_HOURS_LIMIT, readDurationInput } from "@/domain/time/duration";
@@ -450,16 +450,16 @@ export function evaluateBacklogTaskEditor(
   } = {},
 ): BacklogTaskEditorState {
   const original = target.kind === "edit" ? target.workItem : undefined;
-  const isSubitem = original
-    ? isSubtaskWorkItem(original)
+  const editsSubitem = original
+    ? isSubitem(original)
     : Boolean(target.kind === "create" && target.parent);
   const isSynced = Boolean(original && original.source !== "manual");
   const descriptionChanged =
     fields.description !==
     (options.base ?? createBacklogTaskEditorSeed(target)).description;
   const validation = validateBacklogTaskEditor(fields, {
-    isSubtask: isSubitem,
-    requireParent: !original && isSubitem,
+    isSubtask: editsSubitem,
+    requireParent: !original && editsSubitem,
     // An item already at No priority keeps saving its other fields.
     noPriorityRefusal:
       original?.priority !== undefined
@@ -476,7 +476,7 @@ export function evaluateBacklogTaskEditor(
 
   return {
     isNew: !original,
-    isSubitem,
+    isSubitem: editsSubitem,
     isSynced,
     validation,
     hasChanges: !hasSameFields(
@@ -486,7 +486,7 @@ export function evaluateBacklogTaskEditor(
         : createBacklogTaskEditorSeed(target),
     ),
     priorityReset:
-      isSynced && !isSubitem && fields.priority.trim() !== syncedPriority
+      isSynced && !editsSubitem && fields.priority.trim() !== syncedPriority
         ? syncedPriority
         : null,
     statusReset:
@@ -494,14 +494,14 @@ export function evaluateBacklogTaskEditor(
     draft:
       !original && validation.canSave
         ? buildBacklogTaskDraft(fields, {
-            isSubtask: isSubitem,
-            requireParent: isSubitem,
+            isSubtask: editsSubitem,
+            requireParent: editsSubitem,
           })
         : null,
     patch:
       original && validation.canSave
         ? buildBacklogTaskPatch(original, fields, {
-            isSubtask: isSubitem,
+            isSubtask: editsSubitem,
             descriptionReadOnly: options.descriptionReadOnly,
             base: options.base,
           })
