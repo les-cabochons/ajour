@@ -216,6 +216,27 @@ export function findMappedWorkflowStateId(
 }
 
 /**
+ * The workflow state an item lands in with another source state: the one
+ * its source project maps the state to. Undefined while nothing maps it.
+ */
+export function findWorkflowStateForSourceState(
+  mappings: LocalWorkflowStateMapping[],
+  item: Pick<
+    LocalWorkItem,
+    "source" | "sourceConnectionId" | "sourceProjectName"
+  >,
+  sourceStatusLabel: string,
+) {
+  return findMappedWorkflowStateId(
+    mappings,
+    item.source,
+    item.sourceConnectionId,
+    normalizeSourceStatusKey(sourceStatusLabel),
+    item.sourceProjectName,
+  );
+}
+
+/**
  * The source states of a source project that map to a workflow state, in
  * mapping order. A connection-wide mapping counts unless the project maps
  * that source state elsewhere.
@@ -391,7 +412,8 @@ function workflowStateForBucket(
  * Maps new source states the user hasn't mapped yet, for the whole
  * connection: one whose name matches a workflow state, ignoring case, maps to
  * it; then one the source project's process profile buckets
- * (`stateBucketOf`) maps as its bucket says; then one in the tool's done
+ * (`stateBucketOf`) maps as its bucket says, for that source project alone;
+ * then one in the tool's done
  * category maps to the first done state. Anything else stays unmapped, and
  * a mapping that exists, the user's included, never changes.
  */
@@ -433,16 +455,21 @@ export function autoMapSourceStates(
           },
           label,
         );
-    const workflowStateId =
-      sameName?._id ??
-      (bucket
+    const fromBucket =
+      !sameName && bucket
         ? workflowStateForBucket(state.workflowStates, bucket)?._id
-        : undefined) ??
-      (entry.done ? firstDone?._id : undefined);
+        : undefined;
+    const workflowStateId =
+      sameName?._id ?? fromBucket ?? (entry.done ? firstDone?._id : undefined);
     if (workflowStateId) {
       added.push({
         source: entry.source,
         connectionId: entry.connectionId,
+        // A bucket comes from the profile on this source project, so its
+        // mapping stays with the project.
+        ...(fromBucket && entry.sourceProjectName
+          ? { sourceProjectName: entry.sourceProjectName }
+          : {}),
         sourceStatusKey,
         sourceStatusLabel: label,
         workflowStateId,

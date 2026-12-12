@@ -2,6 +2,7 @@ import { normalizeSourceStatusKey } from "@ajour/shared";
 import { getOpenSubitems } from "@/domain/backlog/backlog-item-lifecycle";
 import { showErrorToast } from "@/components/ui/toast";
 import {
+  findWorkflowStateForSourceState,
   getSourceStatesMappedTo,
   planWorkflowStateWrite,
 } from "@/domain/backlog/workflow-states";
@@ -242,6 +243,17 @@ export type BacklogMoveResult =
       sourceWriteIds: string[];
     };
 
+/** What a move saves with it, beyond the workflow state. */
+interface BacklogMoveOptions {
+  patch?: Omit<WorkItemPatch, "workflowStateId">;
+  orderedIds?: string[];
+  /**
+   * The item's own source state to write, in place of its write rule's. It
+   * must map to the workflow state the item moves to.
+   */
+  sourceWrite?: string;
+}
+
 /**
  * Moves a backlog item to a workflow state. A done state closes the item,
  * with its open subitems when `choices` says so, and leaving one reopens it.
@@ -253,10 +265,7 @@ export async function moveBacklogItem(
   workItem: LocalWorkItem,
   workflowStateId: string | undefined,
   choices: BacklogMoveChoices,
-  options: {
-    patch?: Omit<WorkItemPatch, "workflowStateId">;
-    orderedIds?: string[];
-  } = {},
+  options: BacklogMoveOptions = {},
 ): Promise<BacklogMoveResult> {
   // The move's event opens before its dialogs, so a cancelled move is
   // recorded too. The store command after them runs inside it and joins it.
@@ -294,13 +303,7 @@ async function planMove(
   workItem: LocalWorkItem,
   workflowStateId: string | undefined,
   choices: BacklogMoveChoices,
-  {
-    patch,
-    orderedIds,
-  }: {
-    patch?: Omit<WorkItemPatch, "workflowStateId">;
-    orderedIds?: string[];
-  },
+  { patch, orderedIds, sourceWrite }: BacklogMoveOptions,
 ): Promise<BacklogMoveResult> {
   const cancelled = { kind: "cancelled" } as const;
   const state = localStore.snapshot();
@@ -368,14 +371,18 @@ async function planMove(
   const itemWrite =
     workflowStateId === undefined
       ? ""
-      : await unit.enter(() =>
-          resolveSourceWrite(
-            workItem,
-            workflowStateId,
-            name,
-            choices.chooseSourceState,
-          ),
-        );
+      : sourceWrite !== undefined
+        ? canWriteToSource(workItem)
+          ? sourceWrite
+          : null
+        : await unit.enter(() =>
+            resolveSourceWrite(
+              workItem,
+              workflowStateId,
+              name,
+              choices.chooseSourceState,
+            ),
+          );
   if (itemWrite === null) return cancelled;
   if (!readyToCommit()) return cancelled;
   if (itemWrite) sourceWrites[workItem._id] = itemWrite;
@@ -585,9 +592,10 @@ export async function changeSourceStateWithUndo(workItem: LocalWorkItem) {
 
 /**
  * Moves a spec to the source state its Spec progress says (#1078), from the
- * spec header's hint. The spec keeps its workflow state; the new source
- * state is written when the Undo toast closes. Nothing happens when the
- * plugin doesn't list the state for the spec.
+ * spec header's hint, like any move: to the workflow state the source state
+ * maps to, closing the spec on a done state, with the Undo window. The new
+ * source state is written when the Undo toast closes. Nothing happens when
+ * the plugin doesn't list the state for the spec or nothing maps it.
  */
 export async function moveSpecToSourceStateWithUndo(
   spec: LocalWorkItem,
@@ -598,17 +606,57 @@ export async function moveSpecToSourceStateWithUndo(
   const available = await loadSourceStatesOrShowError(spec);
   if (!available) return;
   const label = findListedSourceState(available, sourceStatusLabel);
-  if (!label) {
+  const current = readWritableItem(spec);
+  if (!current) return;
+  const workflowStateId = label
+    ? findWorkflowStateForSourceState(
+        localStore.snapshot().workflowStateMappings,
+        current,
+        label,
+      )
+    : undefined;
+  if (!label || !workflowStateId) {
     showErrorToast({
       title: "Couldn't move the spec",
-      description: `${toolName} has no state ${sourceStatusLabel} for it.`,
+      description: label
+        ? `${label} in ${toolName} isn't mapped to a workflow state.`
+        : `${toolName} has no state ${sourceStatusLabel} for it.`,
     });
     return;
   }
-  if (!readWritableItem(spec)) return;
-  offerUndo(localStore.changeWorkItemSourceState(spec._id, label), {
-    title: `Moved to ${label} in ${toolName}`,
+  const title = `Moved to ${label} in ${toolName}`;
+  if (workflowStateId === current.workflowStateId) {
+    offerUndo(localStore.changeWorkItemSourceState(current._id, label), {
+      title,
+      subject: "spec",
+      onWindowClosed: () => void sendPendingSourceWrites([current._id]),
+    });
+    return;
+  }
+  let result: BacklogMoveResult;
+  try {
+    result = await moveBacklogItem(
+      current,
+      workflowStateId,
+      {
+        includeSubitems: (item) => resolveIncludeSubitems(item, "close"),
+        chooseSourceState: askUserForSourceState,
+      },
+      { sourceWrite: label },
+    );
+  } catch (error) {
+    if (!(error instanceof SourceStatesLoadError)) throw error;
+    showSourceStatesError(error);
+    return;
+  }
+  if (result.kind !== "moved") return;
+  const { sourceWriteIds } = result;
+  offerUndo(result.undoToken, {
+    title,
     subject: "spec",
-    onWindowClosed: () => void sendPendingSourceWrites([spec._id]),
+    onWindowClosed:
+      sourceWriteIds.length > 0
+        ? () => void sendPendingSourceWrites(sourceWriteIds)
+        : undefined,
   });
 }

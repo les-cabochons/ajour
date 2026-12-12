@@ -73,6 +73,7 @@ import {
 import { useWorkItemIconData } from "@/features/backlog/work-item-icons";
 import {
   GroupFoldButton,
+  hasSpecMove,
   SpecHeading,
   SpecProgressHint,
   TurnOnProcessNotice,
@@ -1193,9 +1194,14 @@ export function BacklogPage() {
                             </span>
                             {group.kind === "spec" &&
                               group.spec &&
-                              // Mounted only with a state to move to: most
-                              // headers agree and skip the hint's hook.
-                              process.specProgressOf(group.spec)?.moveTo && (
+                              // Mounted only with a state to move to that
+                              // maps to a workflow state: most headers
+                              // agree and skip the hint's hook.
+                              hasSpecMove(
+                                state.workflowStateMappings,
+                                group.spec,
+                                process.specProgressOf(group.spec),
+                              ) && (
                                 <SpecProgressHint
                                   spec={group.spec}
                                   progress={process.specProgressOf(group.spec)}

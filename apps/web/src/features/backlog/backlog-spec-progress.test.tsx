@@ -65,6 +65,8 @@ function issue(
     state: "Open",
     selected: true,
     pushedAt: 1,
+    // GitHub reports Closed in its done category.
+    ...(extra.state === "Closed" ? { stateDone: true } : {}),
     ...extra,
   };
 }
@@ -89,44 +91,57 @@ const overview = {
 } as unknown as PluginsOverview;
 
 const settleStates = vi.fn();
+/** The settle writes the source took. */
+const written: unknown[] = [];
+/** The states each plugin lists for a settle. */
+const sourceStates: Record<string, string[]> = {
+  github: ["Open", "Closed"],
+  azure_devops: ["New", "Active", "Resolved", "Closed"],
+};
 beforeEach(() => {
   installDomShims();
   undos.length = 0;
+  written.length = 0;
   settleStates.mockReset();
   vi.stubGlobal(
     "fetch",
-    vi.fn((url: string) => {
-      if (String(url).includes("/settle-states")) {
-        settleStates(String(url));
-        return Promise.resolve(
-          new Response(
-            JSON.stringify({
-              states: [
-                { name: "Open", category: "Open", done: false },
-                { name: "Closed", category: "Closed", done: true },
-              ],
-            }),
-            { status: 200, headers: { "content-type": "application/json" } },
-          ),
-        );
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const route = String(url);
+      if (route.includes("/settle-states")) {
+        settleStates(route);
+        const pluginId = route.split("/plugins/")[1]!.split("/")[0]!;
+        return Response.json({
+          states: sourceStates[pluginId]!.map((name) => ({
+            name,
+            category: name,
+            done: name === "Closed",
+          })),
+        });
       }
-      return Promise.reject(new Error("offline"));
+      if (route.endsWith("/settle")) {
+        written.push(JSON.parse(String(init?.body)));
+        return Response.json({});
+      }
+      throw new Error("offline");
     }),
   );
-  localStore.importSyncedWorkItems([
-    issue("1", "Invoice export to PDF"),
-    issue("2", "Export one invoice", { parentSourceId: "1" }),
-    issue("3", "Pick the paper size", { parentSourceId: "1" }),
-    issue("10", "Agent work in Backlog"),
-    issue("11", "Which surfaces show specs", {
-      parentSourceId: "10",
-      state: "Closed",
-    }),
-    issue("12", "Who has each item", {
-      parentSourceId: "10",
-      state: "Closed",
-    }),
-  ]);
+  localStore.importSyncedWorkItems(
+    [
+      issue("1", "Invoice export to PDF"),
+      issue("2", "Export one invoice", { parentSourceId: "1" }),
+      issue("3", "Pick the paper size", { parentSourceId: "1" }),
+      issue("10", "Agent work in Backlog"),
+      issue("11", "Which surfaces show specs", {
+        parentSourceId: "10",
+        state: "Closed",
+      }),
+      issue("12", "Who has each item", {
+        parentSourceId: "10",
+        state: "Closed",
+      }),
+    ],
+    { stateBucketOf: (_ref, state) => skills.stateBuckets?.[state] },
+  );
   cachePluginsOverview(overview);
   localStore.setProcessSettings("github-1", {
     profileIds: ["matt-pocock-skills"],
@@ -135,6 +150,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   localStore.setProcessSettings("github-1", undefined);
   updateBacklogView({ grouping: "state" });
   vi.unstubAllGlobals();
@@ -185,18 +201,183 @@ it("moves a spec whose state disagrees in one click, with the Undo window", asyn
     expect.stringContaining("/plugins/github/connections/github-1/"),
   );
   expect(undos[0]!.title).toBe("Moved to Closed in GitHub");
-  // Nothing is written until the Undo window closes.
+  // The spec moves with its source state, like any move: Closed maps to
+  // Done, so it closes. Nothing is written until the Undo window closes.
   expect(spec("Agent work in Backlog")).toMatchObject({
     sourceStatusLabel: "Closed",
+    workflowStateId: "workflow_state_done",
+    status: "archived",
     pendingSourceWrite: { state: "Closed" },
   });
+  expect(written).toEqual([]);
   expect(undos[0]!.closed).toBeTypeOf("function");
 
   act(() => {
     localStore.undo(undos[0]!.token!);
   });
+  expect(spec("Agent work in Backlog")).toMatchObject({
+    sourceStatusLabel: "Open",
+    workflowStateId: "workflow_state_todo",
+    status: "active",
+  });
   expect(spec("Agent work in Backlog").pendingSourceWrite).toBeUndefined();
-  expect(spec("Agent work in Backlog").sourceStatusLabel).toBe("Open");
+});
+
+it("keeps the spec closed after the write and the next sync", async () => {
+  await renderBacklog();
+
+  act(() => {
+    fireEvent.click(
+      within(group("Agent work in Backlog")).getByRole("button", {
+        name: "Move to Closed",
+      }),
+    );
+  });
+  await waitFor(() => expect(undos).toHaveLength(1));
+  // The Undo window closes once its time is up.
+  const now = Date.now();
+  vi.spyOn(Date, "now").mockReturnValue(now + 60_000);
+  await act(async () => {
+    undos[0]!.closed!();
+  });
+  await waitFor(() =>
+    expect(spec("Agent work in Backlog").pendingSourceWrite).toBeUndefined(),
+  );
+  expect(written).toEqual([expect.objectContaining({ state: "Closed" })]);
+
+  act(() => {
+    localStore.importSyncedWorkItems(
+      [issue("10", "Agent work in Backlog", { state: "Closed" })],
+      { stateBucketOf: (_ref, state) => skills.stateBuckets?.[state] },
+    );
+  });
+  expect(spec("Agent work in Backlog")).toMatchObject({
+    sourceStatusLabel: "Closed",
+    workflowStateId: "workflow_state_done",
+    status: "archived",
+  });
+});
+
+it("moves a spec to an open state its profile's bucket maps, without closing it", async () => {
+  const featurePbi: ProcessProfile = {
+    id: "feature-pbi-task",
+    name: "Feature → PBI → Task",
+    spec: { itemTypes: ["Feature"] },
+    with: [],
+    stateBuckets: {
+      New: "notStarted",
+      Active: "inProgress",
+      Resolved: "inReview",
+      Closed: "done",
+    },
+  };
+  const ado = {
+    id: "azure_devops",
+    displayName: "Azure DevOps",
+    capabilities: {
+      connector: { processProfiles: [featurePbi], settle: true },
+    },
+  };
+  cachePluginsOverview({
+    ...overview,
+    plugins: [plugin, ado],
+    connectionGroups: [
+      ...overview.connectionGroups,
+      {
+        plugin: ado,
+        enabled: true,
+        connections: [{ id: "ado-1", label: "Work Azure DevOps" }],
+      },
+    ],
+  } as unknown as PluginsOverview);
+  localStore.setProcessSettings("ado-1", { profileIds: ["feature-pbi-task"] });
+  const workItem = (
+    number: string,
+    title: string,
+    extra: Partial<BacklogImportCandidate>,
+  ) =>
+    issue(number, title, {
+      id: `ado-candidate-${number}`,
+      source: "azure_devops",
+      connectionId: "ado-1",
+      connectionLabel: "Work Azure DevOps",
+      tenantLabel: "Azure DevOps",
+      ...extra,
+    });
+  localStore.importSyncedWorkItems(
+    [
+      workItem("100", "Invoice archive", {
+        workItemType: "Feature",
+        state: "New",
+      }),
+      workItem("101", "Archive one invoice", {
+        workItemType: "Product Backlog Item",
+        state: "Active",
+        parentSourceId: "100",
+      }),
+      workItem("102", "Restore an invoice", {
+        workItemType: "Product Backlog Item",
+        state: "New",
+        parentSourceId: "100",
+      }),
+    ],
+    // Active fills In progress through the profile's bucket.
+    { stateBucketOf: (_ref, state) => featurePbi.stateBuckets?.[state] },
+  );
+  await renderBacklog();
+
+  const archive = group("Invoice archive");
+  expect(progressIn(archive)).toBe("In progress 0 of 2");
+  act(() => {
+    fireEvent.click(
+      within(archive).getByRole("button", { name: "Move to Active" }),
+    );
+  });
+
+  await waitFor(() => expect(undos).toHaveLength(1));
+  expect(undos[0]!.title).toBe("Moved to Active in Azure DevOps");
+  expect(spec("Invoice archive")).toMatchObject({
+    sourceStatusLabel: "Active",
+    workflowStateId: "workflow_state_in_progress",
+    status: "active",
+    pendingSourceWrite: { state: "Active" },
+  });
+  localStore.setProcessSettings("ado-1", undefined);
+});
+
+it("offers no move to a state that maps to no workflow state", async () => {
+  // Shipped comes first among the done states, and no sync has reported it,
+  // so nothing maps it.
+  const shipping = {
+    ...plugin,
+    capabilities: {
+      connector: {
+        processProfiles: [
+          {
+            ...skills,
+            stateBuckets: {
+              Open: "notStarted",
+              Shipped: "done",
+              Closed: "done",
+            },
+          },
+        ],
+        settle: true,
+      },
+    },
+  };
+  cachePluginsOverview({
+    ...overview,
+    plugins: [shipping],
+    connectionGroups: [{ ...overview.connectionGroups[0]!, plugin: shipping }],
+  } as unknown as PluginsOverview);
+  await renderBacklog();
+
+  const agentWork = group("Agent work in Backlog");
+  expect(progressIn(agentWork)).toBe("Done 2 of 2");
+  expect(
+    within(agentWork).queryByRole("button", { name: /^Move to/ }),
+  ).toBeNull();
 });
 
 it("offers no move on a connection that can't write to its source", async () => {

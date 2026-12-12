@@ -259,9 +259,10 @@ export function readProcess(input: {
   /** The stored backlog items specs and levels are read from. */
   items?: readonly LocalWorkItem[];
   /**
-   * The workflow, for a source state no profile names: an item closed or
-   * in a done state is done, one in a later open state than the first is
-   * in progress, and any other not started.
+   * The workflow, for a source state no profile names, read by the
+   * workflow state the source state maps to, else the item's own: an item
+   * in a done state (or, without a mapping, closed) is done, one in a later
+   * open state than the first is in progress, and any other not started.
    */
   workflowStates?: readonly LocalWorkflowState[];
 }): ProcessReading {
@@ -381,10 +382,21 @@ export function readProcess(input: {
   function bucketOf(profile: ProcessProfile, item: LocalWorkItem) {
     const named = namedStateBucket(profile, item.sourceStatusLabel);
     if (named) return named;
-    const workflowState = item.workflowStateId
-      ? workflowStates.get(item.workflowStateId)
+    // The source state's mapping, so a move made in Ajour alone doesn't count.
+    const imported = item.importedWorkflowStateId
+      ? workflowStates.get(item.importedWorkflowStateId)
       : undefined;
-    if (item.status === "archived" || workflowState?.done) return "done";
+    const workflowState =
+      imported ??
+      (item.workflowStateId
+        ? workflowStates.get(item.workflowStateId)
+        : undefined);
+    if (
+      imported
+        ? imported.done
+        : item.status === "archived" || workflowState?.done
+    )
+      return "done";
     return workflowState && workflowState._id !== firstOpenStateId
       ? "inProgress"
       : "notStarted";

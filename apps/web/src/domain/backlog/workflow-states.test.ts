@@ -994,6 +994,48 @@ describe("a process profile's state buckets filling unmapped source states (#107
     expect(mappedTo(state, "removed")).toBe(idOf("Done"));
   });
 
+  it("scopes a bucket's mapping to the source project whose profile names it", () => {
+    // Billing's profile buckets Resolved; Payroll, on the same connection,
+    // has no profile that names it.
+    const perProject: SourceStateBucketLookup = (ref, sourceState) =>
+      ref.sourceProjectName === "Billing" ? buckets[sourceState] : undefined;
+    const state = autoMapSourceStates(
+      createState({ workflowStates: workflow }),
+      [
+        reported("Resolved"),
+        { ...reported("Resolved"), sourceProjectName: "Payroll" },
+      ],
+      perProject,
+    );
+    expect(mappedTo(state, "resolved")).toBe(idOf("In review"));
+    expect(
+      findMappedWorkflowStateId(
+        state.workflowStateMappings,
+        "azure_devops",
+        "c1",
+        "resolved",
+        "Payroll",
+      ),
+    ).toBeUndefined();
+    expect(state.workflowStateMappings).toEqual([
+      expect.objectContaining({
+        sourceProjectName: "Billing",
+        sourceStatusKey: "resolved",
+      }),
+    ]);
+  });
+
+  it("keeps a same-named or done-category mapping for the whole connection", () => {
+    const state = autoMapSourceStates(
+      createState({ workflowStates: workflow }),
+      [reported("In progress"), { ...reported("Shipped"), done: true }],
+      stateBucketOf,
+    );
+    expect(
+      state.workflowStateMappings.map((mapping) => mapping.sourceProjectName),
+    ).toEqual([undefined, undefined]);
+  });
+
   it("never changes a mapping the user made, for the connection or the source project", () => {
     const state = createState({
       workflowStates: workflow,

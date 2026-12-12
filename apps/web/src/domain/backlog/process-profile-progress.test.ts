@@ -208,6 +208,37 @@ describe("Spec progress", () => {
     ).toMatchObject({ progress: "done", done: 1, total: 1 });
   });
 
+  it("reads such a state by its source state's mapping first, so a move in Ajour alone doesn't count", () => {
+    // In progress in the source, moved back to To do in Ajour.
+    expect(
+      progressOf(feature("New"), [
+        child("Blocked", {
+          workflowStateId: "todo",
+          importedWorkflowStateId: "doing",
+        }),
+      ]),
+    ).toMatchObject({ progress: "inProgress" });
+    // Still To do in the source, closed in Ajour while the write waits.
+    expect(
+      progressOf(feature("New"), [
+        child("Waiting", {
+          workflowStateId: "done",
+          status: "archived",
+          importedWorkflowStateId: "todo",
+        }),
+      ]),
+    ).toMatchObject({ progress: "notStarted", done: 0 });
+    // Done in the source.
+    expect(
+      progressOf(feature("New"), [
+        child("Resolved", {
+          workflowStateId: "todo",
+          importedWorkflowStateId: "done",
+        }),
+      ]),
+    ).toMatchObject({ progress: "done", done: 1 });
+  });
+
   it("is undefined for a spec with no items, an item that isn't a spec, and while no profile is on", () => {
     const spec = feature("New");
     const item = child("New");

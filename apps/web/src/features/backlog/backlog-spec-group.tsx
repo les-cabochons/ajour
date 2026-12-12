@@ -10,7 +10,11 @@ import type {
   SpecProgress,
   SpecProgressState,
 } from "@/domain/backlog/process-profiles";
-import type { LocalWorkItem } from "@/domain/local-state";
+import { findWorkflowStateForSourceState } from "@/domain/backlog/workflow-states";
+import type {
+  LocalWorkflowStateMapping,
+  LocalWorkItem,
+} from "@/domain/local-state";
 import { SettingsLink } from "@/features/settings/settings-link";
 import { moveSpecToSourceStateWithUndo } from "@/features/backlog/backlog-item-moves";
 import { canWriteToSource } from "@/features/backlog/backlog-source-writes";
@@ -122,10 +126,27 @@ export function SpecHeading({
 }
 
 /**
+ * Whether a spec header shows the Spec progress hint: its progress names a
+ * state to move to, and that state maps to a workflow state, where the move
+ * puts the spec.
+ */
+export function hasSpecMove(
+  mappings: LocalWorkflowStateMapping[],
+  spec: LocalWorkItem,
+  progress: SpecProgress | undefined,
+) {
+  return Boolean(
+    progress?.moveTo &&
+    findWorkflowStateForSourceState(mappings, spec, progress.moveTo),
+  );
+}
+
+/**
  * The quiet hint at a spec header's end when its source state disagrees
  * with its Spec progress (#1078): it moves the spec's state in one click,
  * with the Undo window. Nothing while they agree, while the profile names
- * no state to move to, or while the spec can't write to its source.
+ * no state to move to, or while the spec can't write to its source. The
+ * page mounts it only when `hasSpecMove` says so.
  */
 export function SpecProgressHint({
   spec,
