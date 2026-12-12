@@ -100,7 +100,6 @@ describe("native context menu items", () => {
         },
         {
           subitemCount: 0,
-          isSubitem: false,
           isRunning: false,
           sourceName: "Jira",
         },

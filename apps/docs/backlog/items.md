@@ -82,13 +82,13 @@ This works in synced descriptions too, so you can map items in the source tool b
 | **Remaining** | What is left. The sidebar shows this one.  |
 | **Completed** | What was spent, as recorded in the source. |
 
-**Logged in Ajour** is the sum of your time entries on the item. An estimate that changed both in Ajour and in the source shows **Conflict** until you choose in [Sync review](/plugins/sync-review). On a parent, the item editor on the Backlog page has a button next to each estimate that resets it to the total of its subitems.
+**Logged in Ajour** is the sum of your time entries on the item. An estimate that changed both in Ajour and in the source shows **Conflict** until you choose in [Sync review](/plugins/sync-review).
 
 For synced items, backlog plugins write estimate changes back to the source when they sync. See the [Azure DevOps](/plugins/azure-devops) and [Jira](/plugins/jira) pages for which fields they use.
 
 ## Subitems
 
-A subitem is one level under its parent. Subitems cannot have subitems. When you close a parent that has open subitems, Ajour asks whether to close them too. Set a default in **Settings › Backlog › Subitems**.
+Subitems can have subitems of their own, at any depth: **Add subitem** works on every item, from its page, the sidebar, the command palette or the editor. An item can't go under one of its own subitems. When you close a parent that has open subitems, Ajour asks whether to close them too. Set a default in **Settings › Backlog › Subitems**.
 
 To add subitems on the item page, press **+** on the **Subitems** card, type a name and press <kbd>Enter</kbd>. Each subitem takes the parent's project and task, and the field stays open for the next one. <kbd>Esc</kbd> closes it.
 
@@ -110,7 +110,7 @@ Right-click an item, press **…**, or focus it and press <kbd>.</kbd>. Lines sp
 | **Change source state…**    | Picks the exact source state, when several map to the same workflow state.                                                                                                                                       |
 | **Open in …**               | Opens the item in its source tool.                                                                                                                                                                               |
 | **Archive**                 | Archives a synced item in Ajour. The source tool keeps it as it is.                                                                                                                                              |
-| **Delete**                  | Deletes the item and its subitems, with Undo.                                                                                                                                                                    |
+| **Delete**                  | Deletes the item and its subitems at every depth, with Undo.                                                                                                                                                     |
 
 ## Keep when missing from sync
 

@@ -37,18 +37,19 @@ const labelOf = (
     ?.label;
 
 describe("backlog item action options", () => {
-  it("counts the item's direct subitems in its Delete label", () => {
+  it("counts the item's subitems at every depth in its Delete label", () => {
     const parent = item("parent");
     const workItems = [
       parent,
       item("a", { parentWorkItemId: "parent" }),
       item("b", { parentWorkItemId: "parent" }),
+      item("a-1", { parentWorkItemId: "a" }),
       item("other"),
     ];
 
     const options = getBacklogItemActionOptions(parent, facts(workItems));
 
-    expect(labelOf(parent, options, "delete")).toBe("Delete (and 2 subitems)");
+    expect(labelOf(parent, options, "delete")).toBe("Delete (and 3 subitems)");
   });
 
   it("counts a synced item's subitems by source id within its connection", () => {
@@ -74,21 +75,19 @@ describe("backlog item action options", () => {
     ).toBe(1);
   });
 
-  it("knows a subitem by its manual or synced parent link", () => {
-    const manual = item("manual", { parentWorkItemId: "parent" });
-    const synced = item("synced", {
-      source: "github",
-      sourceId: "12",
-      parentSourceId: "11",
-    });
+  it("offers Add subitem on a subitem, at any depth", () => {
+    const top = item("top");
+    const child = item("child", { parentWorkItemId: "top" });
+    const grandchild = item("grandchild", { parentWorkItemId: "child" });
+    const workItems = [top, child, grandchild];
 
-    for (const subitem of [manual, synced])
-      expect(
-        getBacklogItemActionOptions(subitem, facts([subitem])).isSubitem,
-      ).toBe(true);
-    expect(
-      getBacklogItemActionOptions(item("top"), facts([item("top")])).isSubitem,
-    ).toBe(false);
+    for (const workItem of [child, grandchild]) {
+      const addSubitem = getBacklogItemActions(
+        workItem,
+        getBacklogItemActionOptions(workItem, facts(workItems)),
+      ).find((action) => action.id === "add-subitem");
+      expect(addSubitem?.disabledReason).toBeUndefined();
+    }
   });
 
   it("offers Stop on the item whose entry runs, and Unsnooze while a snooze hides it", () => {
