@@ -131,3 +131,59 @@ it("lists a handoff plugin under the Handoff tools filter", async () => {
   expect(card.textContent).toContain("Handoff tools");
   expect(screen.queryByRole("link", { name: "View Process test" })).toBeNull();
 });
+it("opens a connection's form at its Process section when Backlog links there", async () => {
+  const backlogPlugin = {
+    ...plugin,
+    id: "github",
+    displayName: "GitHub",
+    processes: undefined,
+    capabilities: {
+      connector: {
+        processProfiles: [
+          {
+            id: "matt-pocock-skills",
+            name: "Matt Pocock skills",
+            spec: { treeTop: true },
+            with: [],
+          },
+        ],
+      },
+    },
+  };
+  const connection = {
+    id: "github-1",
+    pluginId: "github",
+    label: "Work GitHub",
+    tenantLabel: "GitHub",
+    autoSync: true,
+    autoSyncIntervalMinutes: 15,
+    connectedAt: 1,
+    pendingImportCount: 0,
+    selectedImportCount: 0,
+    configSummary: [],
+    editableValues: {},
+  };
+  vi.mocked(api.getPluginsOverview).mockResolvedValue({
+    ...overview(),
+    plugins: [backlogPlugin],
+    connectionGroups: [
+      { plugin: backlogPlugin, enabled: true, connections: [connection] },
+    ],
+  } as unknown as PluginsOverview);
+  await renderRoutes({
+    routes: {
+      "/": () => (
+        <SettingsPluginsPage
+          pluginId="github"
+          openSection={{ connectionId: "github-1", section: "process" }}
+        />
+      ),
+    },
+  });
+  const heading = await screen.findByRole("heading", { name: "Process" });
+  expect(screen.getByText("Edit Work GitHub")).toBeTruthy();
+  await waitFor(() => expect(document.activeElement).toBe(heading));
+  // The landing shows: the 2px accent focus ring.
+  expect(heading.className).toContain("focus:ring-2");
+  expect(heading.className).toContain("focus:ring-ring");
+});

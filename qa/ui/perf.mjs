@@ -1,6 +1,7 @@
-// Measures the renderer on the large seeded workspace (600 backlog items,
-// 1,800 entries): cold load, a Start click, a store write on the Backlog page
-// and the work per second while a timer runs. Run it on the base branch and on
+// Measures the renderer on the large seeded workspace (600 backlog items in
+// 10 specs, 1,800 entries): cold load, a Start click, a store write on the
+// Backlog page, the same grouped by spec, and the work per second while a
+// timer runs. Run it on the base branch and on
 // the change, with `just ui-perf`, and compare the two: the dev server serves
 // unbundled modules and React's development build, so the absolute numbers sit
 // well above the production figures in docs/agents/code-standards.md. Medians of `RUNS`
@@ -174,6 +175,20 @@ const storeWrite = await measureAction(
   return done - started;
 })()`,
 );
+// The same write with the list grouped by spec (#1075): 10 spec headers
+// over their trees.
+const storeWriteBySpec = await measureAction(
+  "/backlog",
+  `(async () => {
+  const { localStore } = await import("/src/lib/local-store.ts");
+  await new Promise(requestAnimationFrame);
+  const started = performance.now();
+  localStore.snoozeWorkItem("big-1", Date.now() + 3600000);
+  const done = await ${settle};
+  return done - started;
+})()`,
+  { backlogGrouping: "spec" },
+);
 const timer = await measureTimerRenderer();
 
 await browser.close();
@@ -195,6 +210,9 @@ console.log(
 console.log(`  cold load, Time page until rows render:   ${fmt(coldLoad)}`);
 console.log(`  Start click until painted:                ${fmt(startClick)}`);
 console.log(`  store write on the Backlog page:          ${fmt(storeWrite)}`);
+console.log(
+  `  store write, Backlog grouped by spec:     ${fmt(storeWriteBySpec)}`,
+);
 console.log(
   `  renderer work per second, timer running:  ${fmt(timer.task)}  (script ${fmt(timer.script)}, style ${fmt(timer.style)}, layout ${fmt(timer.layout)})`,
 );

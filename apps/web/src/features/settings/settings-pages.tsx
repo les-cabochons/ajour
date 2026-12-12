@@ -1,6 +1,7 @@
 import { lazy, Suspense, type ReactNode } from "react";
 import { PageSkeleton } from "@/components/page-skeleton";
 import {
+  connectionSectionOf,
   parsePluginDetailSearch,
   replaceTargetOf,
 } from "@/features/settings/plugin-detail-search";
@@ -213,6 +214,8 @@ export function settingsPageElement(location: SettingsLocation) {
         pluginId={decodeURIComponent(plugin[1]!)}
         // The Vault's Replace names the secret to replace.
         replace={replaceTargetOf(parsePluginDetailSearch(search))}
+        // Backlog's Group: Spec links to a connection's Process section.
+        openSection={connectionSectionOf(parsePluginDetailSearch(search))}
       />
     );
   }

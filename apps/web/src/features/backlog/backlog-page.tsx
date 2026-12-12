@@ -71,6 +71,12 @@ import {
   type BacklogTaskEditorTarget,
 } from "@/features/backlog/backlog-task-editor";
 import { useWorkItemIconData } from "@/features/backlog/work-item-icons";
+import {
+  GroupFoldButton,
+  SpecHeading,
+  TurnOnProcessNotice,
+} from "@/features/backlog/backlog-spec-group";
+import { useProcessReading } from "@/features/backlog/use-process-reading";
 import { useHandoffMarks } from "@/lib/handoffs";
 import { useWatchBacklog } from "@/lib/backlog-watch";
 import { moveBacklogItemWithUndo } from "@/features/backlog/backlog-item-moves";
@@ -82,6 +88,7 @@ import {
 import {
   ARCHIVED_STATE_FILTER,
   getNewItemFilterPreset,
+  getShownBacklogGrouping,
   groupBacklogItems,
   isBacklogReorderPeer,
   orderBacklogItems,
@@ -148,6 +155,9 @@ type EditorRequest =
       parentId?: string;
       preset?: Partial<BacklogTaskEditorFields>;
     };
+/** Rows deeper than this keep its indent, so a deep tree's titles still fit. */
+const MAX_INDENTED_DEPTH = 8;
+
 export function BacklogPage() {
   useBacklogRefreshOnOpen();
   // While it's on screen, synced items check for changes every minute.
@@ -176,7 +186,15 @@ export function BacklogPage() {
   const editorRef = useRef<BacklogItemEditorFormHandle>(null);
   const draft = useRef<BacklogTaskEditorFields | null>(null);
   const board = !narrow && view.layout === "board";
-  const grouping = board && view.grouping === "none" ? "state" : view.grouping;
+  const grouping = getShownBacklogGrouping(view.grouping, board);
+  const {
+    process,
+    offers: processOffers,
+    anyOn: processOn,
+  } = useProcessReading(state);
+  // Group: Spec reads specs from turned-on profiles; with none on, the list
+  // says so and links to each connection's Process section.
+  const processOff = grouping === "spec" && !processOn;
   // The page's search narrows the rows on top of the filters (#652).
   const { query } = useBacklogSearch();
   const search = useMemo(
@@ -233,18 +251,44 @@ export function BacklogPage() {
           ],
     [state, shelf.grouped, board, view.swimlanes, grouping],
   );
+  const specs = useMemo(
+    () => ({ process, workItems: state.workItems }),
+    [process, state.workItems],
+  );
   const groupsByLane = lanes.map((lane) => ({
     lane,
     groups: groupBacklogItems(state, lane.items, grouping, {
       keepEmpty: board,
+      specs,
     }),
   }));
+  /** Folds a group, or with Alt every group of the lane, as Linear does. */
+  function toggleGroup(
+    lane: BacklogGroup,
+    groups: readonly BacklogGroup[],
+    key: string,
+    everyGroup: boolean,
+  ) {
+    setCollapsed((current) => {
+      const next = new Set(current);
+      const fold = !current.has(key);
+      const keys = everyGroup
+        ? groups.map((group) => `${lane.key}/${group.key}`)
+        : [key];
+      for (const each of keys) {
+        if (fold) next.add(each);
+        else next.delete(each);
+      }
+      return next;
+    });
+  }
   const shownItemIds = [
     ...groupsByLane.flatMap(({ lane, groups }) =>
       collapsed.has(lane.key)
         ? []
         : groups.flatMap((group) =>
-            collapsed.has(`${lane.key}/${group.key}`)
+            // Only the list folds a group; the board shows every column.
+            !board && collapsed.has(`${lane.key}/${group.key}`)
               ? []
               : group.items.map((item) => item._id),
           ),
@@ -471,9 +515,11 @@ export function BacklogPage() {
         grouping === "priority"
           ? { ...dragged, priority: item.priority }
           : dragged;
-      return isBacklogReorderPeer(state.backlogSortMode, landed, item);
+      return isBacklogReorderPeer(state.backlogSortMode, landed, item, {
+        bySpec: grouping === "spec" ? process : undefined,
+      });
     },
-    [grouping, state.backlogSortMode, workItemById],
+    [grouping, process, state.backlogSortMode, workItemById],
   );
   function reorder(itemId: string, group: BacklogGroup, step: -1 | 1) {
     if (!canReorderItem(itemId, itemId)) return;
@@ -522,7 +568,10 @@ export function BacklogPage() {
     const isPeer = (id: string) => {
       const peer = id === itemId ? landed : currentById.get(id);
       return Boolean(
-        peer && isBacklogReorderPeer(current.backlogSortMode, landed, peer),
+        peer &&
+        isBacklogReorderPeer(current.backlogSortMode, landed, peer, {
+          bySpec: group.kind === "spec" ? process : undefined,
+        }),
       );
     };
     const orderedIds =
@@ -538,7 +587,11 @@ export function BacklogPage() {
           ? committed.priority === group.priority
           : group.kind === "project"
             ? committed.projectId === group.projectId
-            : true;
+            : group.kind === "spec"
+              ? process.specOf(committed)?.spec === group.spec
+              : true;
+    // A drop never moves an item to another spec.
+    if (!sameGroup && group.kind === "spec") return;
     if (sameGroup) {
       if (orderedIds)
         withEventAttribution({ surface: "drag" }, () =>
@@ -617,14 +670,24 @@ export function BacklogPage() {
     targets,
     canReorder: canReorderItem,
     disabled: narrow,
+    // Grouped by spec, a drop never moves an item to another spec, so only
+    // its own spec's group takes it.
+    accepts: (itemId, key) => {
+      const item = grouping === "spec" && workItemById.get(itemId);
+      if (!item) return true;
+      const spec = process.specOf(item)?.spec;
+      return key.slice(key.indexOf("/") + 1) === `spec:${spec?._id ?? "none"}`;
+    },
     onDrop: (itemId, key, order) => void drop(itemId, key, order),
   });
-  // Subitems keep their slots on this page while the moved items trade theirs.
+  // Subitems keep their slots on this page while the moved items trade
+  // theirs. Under a spec, subitems move with their parent instead, so the
+  // line goes past the last peer's subitems.
   const dropMark = getBacklogDropMark(
     drag.drag,
     targets,
     canReorderItem,
-    "keep-slot",
+    grouping === "spec" ? "follow-peer" : "keep-slot",
   );
   async function add(group?: BacklogGroup, lane?: BacklogGroup) {
     if (!(await leaveDraft())) return;
@@ -886,9 +949,22 @@ export function BacklogPage() {
     place: { group: BacklogGroup; key: string; column: number } | null,
   ) {
     const asCard = board && place !== null;
+    // Under a spec, a subitem sits indented below its parent.
+    const depth =
+      place?.group.kind === "spec"
+        ? (place.group.depths.get(item._id) ?? 0)
+        : 0;
     return (
       <div
         key={item._id}
+        data-depth={depth > 0 ? depth : undefined}
+        style={
+          depth > 0
+            ? ({
+                "--backlog-depth": Math.min(depth, MAX_INDENTED_DEPTH),
+              } as React.CSSProperties)
+            : undefined
+        }
         ref={(el) => {
           if (el) drag.rowRefs.current.set(item._id, el);
           else drag.rowRefs.current.delete(item._id);
@@ -1022,6 +1098,7 @@ export function BacklogPage() {
               )}
             </Empty>
           )}
+          {processOff && <TurnOnProcessNotice offers={processOffers} />}
           {groupsByLane.map(({ lane, groups }) => (
             <section
               key={lane.key}
@@ -1072,6 +1149,15 @@ export function BacklogPage() {
                       >
                         {group.kind !== "all" && (
                           <div className="backlog-group-header">
+                            {!board && (
+                              <GroupFoldButton
+                                label={group.label}
+                                folded={collapsed.has(key)}
+                                onToggle={(everyGroup) =>
+                                  toggleGroup(lane, groups, key, everyGroup)
+                                }
+                              />
+                            )}
                             {group.kind === "state" && (
                               <span
                                 className="backlog-state-dot"
@@ -1087,7 +1173,14 @@ export function BacklogPage() {
                                 decorative
                               />
                             )}
-                            <h2>{group.label}</h2>
+                            {group.kind === "spec" && group.spec ? (
+                              <SpecHeading
+                                spec={group.spec}
+                                label={group.showAs}
+                              />
+                            ) : (
+                              <h2>{group.label}</h2>
+                            )}
                             {group.kind === "project" && group.archived && (
                               <span className="text-muted-foreground">
                                 Archived
@@ -1109,6 +1202,7 @@ export function BacklogPage() {
                                 </Button>
                               )}
                             {!(group.kind === "state" && group.done) &&
+                              !(group.kind === "spec" && group.spec) &&
                               canUseProjectGroup(group, state) &&
                               canUseProjectGroup(lane, state) && (
                                 <TooltipButton
@@ -1127,9 +1221,10 @@ export function BacklogPage() {
                           role="list"
                           className={board ? "backlog-column-items" : ""}
                         >
-                          {group.items.map((item) =>
-                            renderRow(item, { group, key, column }),
-                          )}
+                          {(board || !collapsed.has(key)) &&
+                            group.items.map((item) =>
+                              renderRow(item, { group, key, column }),
+                            )}
                           {board && group.items.length === 0 && (
                             <p className="backlog-column-empty">No items</p>
                           )}

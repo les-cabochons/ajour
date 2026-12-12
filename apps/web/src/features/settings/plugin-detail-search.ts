@@ -30,6 +30,18 @@ export function parsePluginDetailSearch(
   };
 }
 
+/** A connection's section to open, as Backlog's link to its Process section. */
+export type PluginConnectionSection = { connectionId: string; section: string };
+
+/** The connection section a plugin page's search names, if it names one. */
+export function connectionSectionOf(
+  search: PluginDetailSearch,
+): PluginConnectionSection | undefined {
+  return search.connection && search.section && !search.field
+    ? { connectionId: search.connection, section: search.section }
+    : undefined;
+}
+
 /** The secret a plugin page's search names, if it names one. */
 export function replaceTargetOf(
   search: PluginDetailSearch,

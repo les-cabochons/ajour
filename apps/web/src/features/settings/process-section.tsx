@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { ProcessProfile } from "@ajour/shared";
 import {
   RiArrowDownLine as MoveDownIcon,
@@ -53,9 +53,12 @@ export function ProcessSection({
   profiles,
   value,
   sourceProjects,
+  focused = false,
   disabled,
   onChange,
 }: {
+  /** Scrolls the section into view and focuses its heading, as Backlog's link asks. */
+  focused?: boolean;
   /** The profiles the connection's plugin ships. */
   profiles: readonly ProcessProfile[];
   value: ProcessSettings | undefined;
@@ -65,7 +68,13 @@ export function ProcessSection({
   onChange: (next: ProcessSettings | undefined) => void;
 }) {
   const headingId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
   const [editing, setEditing] = useState<string>();
+  useEffect(() => {
+    if (!focused) return;
+    heading.current?.scrollIntoView({ block: "start" });
+    heading.current?.focus({ preventScroll: true });
+  }, [focused]);
   const [comparing, setComparing] = useState<string>();
   // Copies stay reachable after the plugin drops its last profile.
   if (profiles.length === 0 && (value?.copies ?? []).length === 0) return null;
@@ -205,7 +214,13 @@ export function ProcessSection({
       className="flex flex-col gap-3 border-t border-[var(--border-row)] pt-4"
     >
       <div className="flex flex-col gap-1">
-        <h4 id={headingId} className="text-sm font-semibold text-foreground">
+        <h4
+          ref={heading}
+          id={headingId}
+          tabIndex={-1}
+          // Only Backlog's link focuses it: the ring shows where it landed.
+          className="rounded-sm text-sm font-semibold text-foreground outline-none focus:ring-2 focus:ring-ring"
+        >
           Process
         </h4>
         <p className="text-xs text-muted-foreground">
