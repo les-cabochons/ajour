@@ -24,7 +24,7 @@ import {
 import {
   getCachedPluginsOverview,
   listBacklogSettleStates,
-  processStateBucketOf,
+  readStateBucketLookup,
 } from "@/lib/app-api";
 import { localStore } from "@/lib/local-store";
 
@@ -64,25 +64,15 @@ export function WorkflowSourceMapping({
         ),
       );
       const states = results.flatMap((result) => result.states);
-      const stateBucketOf = processStateBucketOf();
       localStore.autoMapSourceStates(
-        states.map((sourceState) => {
-          const bucket = stateBucketOf(
-            {
-              sourceConnectionId: project.connectionId,
-              sourceProjectName: project.sourceProjectName,
-            },
-            sourceState.name,
-          );
-          return {
-            source: project.source,
-            connectionId: project.connectionId,
-            sourceProjectName: project.sourceProjectName,
-            label: sourceState.name,
-            done: sourceState.done,
-            ...(bucket ? { bucket } : {}),
-          };
-        }),
+        states.map((sourceState) => ({
+          source: project.source,
+          connectionId: project.connectionId,
+          sourceProjectName: project.sourceProjectName,
+          label: sourceState.name,
+          done: sourceState.done,
+        })),
+        readStateBucketLookup(),
       );
       setLoaded((current) => ({
         ...current,

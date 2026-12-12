@@ -103,7 +103,6 @@ import type { DeckSectionDefinition } from "@/domain/deck/deck-sections";
 import { normalizeDeckSections } from "@/domain/deck/deck-section-edits";
 import {
   normalizeProcessSettings,
-  type ProcessReading,
   type ProcessSettings,
 } from "@/domain/backlog/process-profiles";
 import type { DeckPullRequestDiff } from "@ajour/shared/deck";
@@ -136,6 +135,7 @@ import {
   autoMapSourceStates as applyAutoMapSourceStates,
   setWorkflowStateWriteRule as applySetWorkflowStateWriteRule,
   type ReportedSourceState,
+  type SourceStateBucketLookup,
   normalizeWorkflowStates,
   reconcileImportedWorkflowStates,
   setWorkflowStateMapping as applyWorkflowStateMapping,
@@ -3010,12 +3010,18 @@ const store = {
       applyDeleteWorkflowState(state, statusId, { moveItemsTo }),
     );
   },
-  /** Maps new source states that match a workflow state or a done category. */
-  autoMapSourceStates(reported: ReportedSourceState[]) {
+  /**
+   * Maps new source states that match a workflow state, a process
+   * profile's bucket (`stateBucketOf`) or a done category.
+   */
+  autoMapSourceStates(
+    reported: ReportedSourceState[],
+    stateBucketOf?: SourceStateBucketLookup,
+  ) {
     updateState((state) =>
       applyWorkflowStateLifecycle(
         state,
-        applyAutoMapSourceStates(state, reported),
+        applyAutoMapSourceStates(state, reported, stateBucketOf),
         { createId, now: Date.now },
       ),
     );
@@ -3179,7 +3185,7 @@ const store = {
        * writes it took since stand.
        */
       sinceGeneration?: number;
-      stateBucketOf?: ProcessReading["stateBucketOf"];
+      stateBucketOf?: SourceStateBucketLookup;
     },
   ) {
     const { stateBucketOf, ...importOptions } = options ?? {};
@@ -3189,26 +3195,20 @@ const store = {
           state,
           autoMapSourceStates(
             state,
-            workItems.flatMap((workItem) => {
-              if (!workItem.state) return [];
-              const bucket = stateBucketOf?.(
-                {
-                  sourceConnectionId: workItem.connectionId,
-                  sourceProjectName: workItem.projectName,
-                },
-                workItem.state,
-              );
-              return [
-                {
-                  source: workItem.source,
-                  connectionId: workItem.connectionId,
-                  sourceProjectName: workItem.projectName,
-                  label: workItem.state,
-                  done: workItem.stateDone,
-                  ...(bucket ? { bucket } : {}),
-                },
-              ];
-            }),
+            workItems.flatMap((workItem) =>
+              workItem.state
+                ? [
+                    {
+                      source: workItem.source,
+                      connectionId: workItem.connectionId,
+                      sourceProjectName: workItem.projectName,
+                      label: workItem.state,
+                      done: workItem.stateDone,
+                    },
+                  ]
+                : [],
+            ),
+            stateBucketOf,
           ),
           { createId, now: Date.now },
         ),

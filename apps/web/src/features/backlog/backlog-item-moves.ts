@@ -1,3 +1,4 @@
+import { normalizeSourceStatusKey } from "@ajour/shared";
 import { getOpenSubitems } from "@/domain/backlog/backlog-item-lifecycle";
 import { showErrorToast } from "@/components/ui/toast";
 import {
@@ -514,29 +515,48 @@ export function getOtherSourceStates(workItem: LocalWorkItem): string[] {
     );
 }
 
-/** Change source state…: picks another source state of the same workflow state. */
-export async function changeSourceStateWithUndo(workItem: LocalWorkItem) {
-  if (!canWriteToSource(workItem)) return;
-  const currentItem = () => {
-    const current = readUnchangedItem(workItem);
-    return current && canWriteToSource(current) ? current : undefined;
-  };
-  if (!currentItem()) return;
-  let available: string[];
+/**
+ * The item, while it is unchanged since `workItem` was read and can still
+ * write to its source; undefined once either stops holding.
+ */
+function readWritableItem(workItem: LocalWorkItem) {
+  const current = readUnchangedItem(workItem);
+  return current && canWriteToSource(current) ? current : undefined;
+}
+
+/**
+ * The item's source states from its plugin, or null after a toast says why
+ * they couldn't load.
+ */
+async function loadSourceStatesOrShowError(
+  workItem: LocalWorkItem,
+): Promise<string[] | null> {
   try {
-    available = await loadSourceStates(workItem);
+    return await loadSourceStates(workItem);
   } catch (error) {
     if (!(error instanceof SourceStatesLoadError)) throw error;
     showSourceStatesError(error);
-    return;
+    return null;
   }
-  const current = currentItem();
+}
+
+/** The plugin's spelling of a source state it lists, whatever the case. */
+function findListedSourceState(available: readonly string[], label: string) {
+  const key = normalizeSourceStatusKey(label);
+  return available.find(
+    (candidate) => normalizeSourceStatusKey(candidate) === key,
+  );
+}
+
+/** Change source state…: picks another source state of the same workflow state. */
+export async function changeSourceStateWithUndo(workItem: LocalWorkItem) {
+  if (!readWritableItem(workItem)) return;
+  const available = await loadSourceStatesOrShowError(workItem);
+  if (!available) return;
+  const current = readWritableItem(workItem);
   if (!current) return;
-  const options = getOtherSourceStates(current).filter((label) =>
-    available.some(
-      (candidate) =>
-        candidate.trim().toLowerCase() === label.trim().toLowerCase(),
-    ),
+  const options = getOtherSourceStates(current).filter(
+    (label) => findListedSourceState(available, label) !== undefined,
   );
   if (options.length === 0) return;
   const workflowStateName = localStore
@@ -553,7 +573,7 @@ export async function changeSourceStateWithUndo(workItem: LocalWorkItem) {
     allowNoWrite: false,
   });
   if (!label) return;
-  const selected = currentItem();
+  const selected = readWritableItem(workItem);
   if (!selected || !getOtherSourceStates(selected).includes(label)) return;
 
   offerUndo(localStore.changeWorkItemSourceState(workItem._id, label), {
@@ -574,23 +594,10 @@ export async function moveSpecToSourceStateWithUndo(
   sourceStatusLabel: string,
   toolName: string,
 ) {
-  const current = () => {
-    const item = readUnchangedItem(spec);
-    return item && canWriteToSource(item) ? item : undefined;
-  };
-  if (!current()) return;
-  let available: string[];
-  try {
-    available = await loadSourceStates(spec);
-  } catch (error) {
-    if (!(error instanceof SourceStatesLoadError)) throw error;
-    showSourceStatesError(error);
-    return;
-  }
-  const wanted = sourceStatusLabel.trim().toLowerCase();
-  const label = available.find(
-    (candidate) => candidate.trim().toLowerCase() === wanted,
-  );
+  if (!readWritableItem(spec)) return;
+  const available = await loadSourceStatesOrShowError(spec);
+  if (!available) return;
+  const label = findListedSourceState(available, sourceStatusLabel);
   if (!label) {
     showErrorToast({
       title: "Couldn't move the spec",
@@ -598,7 +605,7 @@ export async function moveSpecToSourceStateWithUndo(
     });
     return;
   }
-  if (!current()) return;
+  if (!readWritableItem(spec)) return;
   offerUndo(localStore.changeWorkItemSourceState(spec._id, label), {
     title: `Moved to ${label} in ${toolName}`,
     subject: "spec",

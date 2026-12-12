@@ -1706,7 +1706,7 @@ export function importProjectsWithDataShape(
  * A source state's bucket in the process profiles turned on now, which
  * maps the source states the user hasn't mapped (#1078).
  */
-export function processStateBucketOf(): ProcessReading["stateBucketOf"] {
+export function readStateBucketLookup(): ProcessReading["stateBucketOf"] {
   const { connections } = processConnectionsOf(
     getCachedPluginsOverview(),
     localStore.snapshot().processProfiles,
@@ -2557,7 +2557,7 @@ async function runBacklogSync(
     const importResult =
       result.mode === "backlog"
         ? localStore.importSyncedWorkItems(result.items, {
-            stateBucketOf: processStateBucketOf(),
+            stateBucketOf: readStateBucketLookup(),
             sinceGeneration,
             // A check lists only changed items: the rest aren't missing.
             archiveMissingFromConnectionId:
@@ -2849,7 +2849,7 @@ export async function commitSelectedBacklogImportsToLocalStore() {
 
   const beforeImport = localStore.snapshot().workItems;
   const importResult = localStore.importSyncedWorkItems(committed.items, {
-    stateBucketOf: processStateBucketOf(),
+    stateBucketOf: readStateBucketLookup(),
   });
   // Updating an item from review can put its description in conflict too.
   announceDescriptionConflicts(

@@ -23,9 +23,9 @@ Feature: Agent work in Backlog
     And the profiles count Open as not started and Closed as done
     And "Which surfaces show specs" is Closed in the source
     When I open the Backlog grouped by spec
-    Then the spec "Invoice export to PDF" reads "Open in Example" and "Not started 0/1"
-    And the spec "Agent work in Backlog" reads "Open in Example" and "Done 1/1"
+    Then the spec "Invoice export to PDF" reads "Open in Example" and "Not started 0 of 1"
+    And the spec "Agent work in Backlog" reads "Open in Example" and "Done 1 of 1"
     When I move the spec "Agent work in Backlog" to "Closed" from its hint
-    Then the spec "Agent work in Backlog" reads "Closed in Example" and "Done 1/1"
+    Then the spec "Agent work in Backlog" reads "Closed in Example" and "Done 1 of 1"
     When I undo with the toast button
-    Then the spec "Agent work in Backlog" reads "Open in Example" and "Done 1/1"
+    Then the spec "Agent work in Backlog" reads "Open in Example" and "Done 1 of 1"

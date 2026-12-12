@@ -4,6 +4,7 @@ import type { MouseEvent } from "react";
 import { TooltipButton } from "@/components/tooltip-button";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import { Value } from "@/components/ui/value";
 import type {
   ProcessOffer,
   SpecProgress,
@@ -13,7 +14,10 @@ import type { LocalWorkItem } from "@/domain/local-state";
 import { SettingsLink } from "@/features/settings/settings-link";
 import { moveSpecToSourceStateWithUndo } from "@/features/backlog/backlog-item-moves";
 import { canWriteToSource } from "@/features/backlog/backlog-source-writes";
-import { useSourceToolPlugins } from "@/features/backlog/open-in-source-link";
+import {
+  useSourceToolName,
+  useSourceToolPlugins,
+} from "@/features/backlog/open-in-source-link";
 
 /**
  * The parts of Backlog's Group: Spec (#1075) and of its folding group
@@ -54,10 +58,24 @@ const SPEC_PROGRESS_WORDS: Record<SpecProgressState, string> = {
   done: "Done",
 };
 
-/** "In progress 3/6": the progress and its items done out of those counted. */
-export function formatSpecProgress({ progress, done, total }: SpecProgress) {
-  const word = SPEC_PROGRESS_WORDS[progress];
-  return total > 0 ? `${word} ${done}/${total}` : word;
+/**
+ * "In progress 3 of 6": the progress, then its items done out of those
+ * counted as a `Value`, a fraction reading "a of b" (ui-rules.md).
+ */
+function SpecProgressText({ progress, done, total }: SpecProgress) {
+  return (
+    <span className="backlog-spec-progress">
+      {SPEC_PROGRESS_WORDS[progress]}
+      {total > 0 ? (
+        <>
+          {" "}
+          <Value tone="muted">
+            {done} of {total}
+          </Value>
+        </>
+      ) : null}
+    </span>
+  );
 }
 
 /**
@@ -98,11 +116,7 @@ export function SpecHeading({
             : spec.sourceStatusLabel}
         </span>
       ) : null}
-      {progress ? (
-        <span className="backlog-spec-progress">
-          {formatSpecProgress(progress)}
-        </span>
-      ) : null}
+      {progress ? <SpecProgressText {...progress} /> : null}
     </>
   );
 }
@@ -120,19 +134,14 @@ export function SpecProgressHint({
   spec: LocalWorkItem;
   progress?: SpecProgress;
 }) {
-  const plugins = useSourceToolPlugins();
+  const tool = useSourceToolName(spec);
   const moveTo = progress?.moveTo;
   if (!moveTo || !canWriteToSource(spec)) return null;
-  const tool = plugins?.find(
-    (plugin) => plugin.id === spec.source,
-  )?.displayName;
   return (
     <Button
       variant="ghost"
       size="sm"
-      onClick={() =>
-        void moveSpecToSourceStateWithUndo(spec, moveTo, tool ?? "the source")
-      }
+      onClick={() => void moveSpecToSourceStateWithUndo(spec, moveTo, tool)}
     >
       Move to {moveTo}
     </Button>

@@ -150,6 +150,9 @@ async function renderBacklog() {
 }
 
 const group = (name: string) => screen.getByRole("region", { name });
+/** A spec header's Spec progress, as it reads. */
+const progressIn = (region: HTMLElement) =>
+  region.querySelector(".backlog-spec-progress")?.textContent;
 const spec = (title: string) =>
   localStore.snapshot().workItems.find((item) => item.title === title)!;
 
@@ -158,14 +161,12 @@ it("shows the spec's source state beside its Spec progress", async () => {
 
   const invoice = group("Invoice export to PDF");
   expect(within(invoice).getByText("Open in GitHub")).toBeTruthy();
-  expect(within(invoice).getByText("Not started 0/2")).toBeTruthy();
+  expect(progressIn(invoice)).toBe("Not started 0 of 2");
   // They agree: no hint.
   expect(
     within(invoice).queryByRole("button", { name: /^Move to/ }),
   ).toBeNull();
-  expect(
-    within(group("Agent work in Backlog")).getByText("Done 2/2"),
-  ).toBeTruthy();
+  expect(progressIn(group("Agent work in Backlog"))).toBe("Done 2 of 2");
 });
 
 it("moves a spec whose state disagrees in one click, with the Undo window", async () => {
@@ -211,7 +212,7 @@ it("offers no move on a connection that can't write to its source", async () => 
   await renderBacklog();
 
   const agentWork = group("Agent work in Backlog");
-  expect(within(agentWork).getByText("Done 2/2")).toBeTruthy();
+  expect(progressIn(agentWork)).toBe("Done 2 of 2");
   expect(
     within(agentWork).queryByRole("button", { name: /^Move to/ }),
   ).toBeNull();

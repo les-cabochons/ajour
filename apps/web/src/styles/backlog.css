@@ -789,13 +789,9 @@
     white-space: nowrap;
   }
 
-  /* "Active in Azure DevOps · In progress 3/6" (#1078). */
+  /* "Active in Azure DevOps · In progress 3 of 6" (#1078). */
   .backlog-spec-state + .backlog-spec-progress::before {
     content: "· ";
-  }
-
-  .backlog-spec-progress {
-    font-variant-numeric: tabular-nums;
   }
 
   .backlog-spec-notice {

@@ -136,6 +136,12 @@ describe("Spec progress", () => {
     ).toMatchObject({ progress: "done", done: 2, total: 2 });
   });
 
+  it("is done with every item dropped, with nothing left to count", () => {
+    expect(
+      progressOf(feature("Active"), [child("Removed"), child("Removed")]),
+    ).toMatchObject({ progress: "done", done: 0, total: 0 });
+  });
+
   it("counts the spec's items, not their subitems", () => {
     const pbi = child("Active");
     const task = child("New", {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { ProcessStateBucket } from "@ajour/shared";
 import {
   failSourceWrite,
   moveBacklogItemToState,
@@ -20,6 +21,7 @@ import {
   setWorkflowStateWriteRule,
   setWorkflowStateMapping,
   updateWorkflowState,
+  type SourceStateBucketLookup,
 } from "@/domain/backlog/workflow-states";
 
 function createState(overrides: Partial<LocalAppState> = {}): LocalAppState {
@@ -936,15 +938,26 @@ describe("a process profile's state buckets filling unmapped source states (#107
   const workflow = normalizeWorkflowStates([], () => 0);
   const idOf = (name: string) =>
     workflow.find((state) => state.name === name)!._id;
-  const reported = (
-    label: string,
-    bucket?: "notStarted" | "inProgress" | "inReview" | "done" | "dropped",
-  ) => ({
+  const buckets: Record<string, ProcessStateBucket> = {
+    Active: "inProgress",
+    Resolved: "inReview",
+    Approved: "notStarted",
+    Closed: "done",
+    Removed: "dropped",
+    Committed: "inProgress",
+    Doing: "inReview",
+    New: "notStarted",
+  };
+  const asked: unknown[] = [];
+  const stateBucketOf: SourceStateBucketLookup = (ref, sourceState) => {
+    asked.push({ ...ref, sourceState });
+    return buckets[sourceState];
+  };
+  const reported = (label: string) => ({
     source: "azure_devops" as const,
     connectionId: "c1",
     sourceProjectName: "Billing",
     label,
-    ...(bucket ? { bucket } : {}),
   });
   const mappedTo = (state: LocalAppState, key: string) =>
     findMappedWorkflowStateId(
@@ -956,16 +969,24 @@ describe("a process profile's state buckets filling unmapped source states (#107
     );
 
   it("maps a bucketed state to the workflow state the bucket names, else not started to the first open state and done or dropped to the first done state", () => {
+    asked.length = 0;
     const state = autoMapSourceStates(
       createState({ workflowStates: workflow }),
       [
-        reported("Active", "inProgress"),
-        reported("Resolved", "inReview"),
-        reported("Approved", "notStarted"),
-        reported("Closed", "done"),
-        reported("Removed", "dropped"),
+        reported("Active"),
+        reported("Resolved"),
+        reported("Approved"),
+        reported("Closed"),
+        reported("Removed"),
       ],
+      stateBucketOf,
     );
+    // The profile is asked where the state sits: its connection and project.
+    expect(asked[0]).toEqual({
+      sourceConnectionId: "c1",
+      sourceProjectName: "Billing",
+      sourceState: "Active",
+    });
     expect(mappedTo(state, "active")).toBe(idOf("In progress"));
     expect(mappedTo(state, "resolved")).toBe(idOf("In review"));
     expect(mappedTo(state, "approved")).toBe(idOf("To do"));
@@ -994,10 +1015,11 @@ describe("a process profile's state buckets filling unmapped source states (#107
         },
       ],
     });
-    const next = autoMapSourceStates(state, [
-      reported("Active", "inProgress"),
-      reported("Committed", "inProgress"),
-    ]);
+    const next = autoMapSourceStates(
+      state,
+      [reported("Active"), reported("Committed")],
+      stateBucketOf,
+    );
     expect(next.workflowStateMappings).toEqual(state.workflowStateMappings);
   });
 
@@ -1010,11 +1032,11 @@ describe("a process profile's state buckets filling unmapped source states (#107
       ],
       () => 0,
     );
-    const state = autoMapSourceStates(createState({ workflowStates: custom }), [
-      reported("Doing", "inReview"),
-      reported("Active", "inProgress"),
-      reported("New", "notStarted"),
-    ]);
+    const state = autoMapSourceStates(
+      createState({ workflowStates: custom }),
+      [reported("Doing"), reported("Active"), reported("New")],
+      stateBucketOf,
+    );
     expect(mappedTo(state, "doing")).toBe("doing");
     expect(mappedTo(state, "active")).toBeUndefined();
     expect(mappedTo(state, "new")).toBe("backlog");

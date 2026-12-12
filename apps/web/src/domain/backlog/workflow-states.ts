@@ -349,9 +349,16 @@ export interface ReportedSourceState {
   sourceProjectName?: string;
   label: string;
   done?: boolean;
-  /** The state's bucket in the source project's process profile (#1078). */
-  bucket?: ProcessStateBucket;
 }
+
+/**
+ * A source state's bucket in the process profile turned on where it sits
+ * (#1078): the process reading's `stateBucketOf`.
+ */
+export type SourceStateBucketLookup = (
+  ref: { sourceConnectionId?: string; sourceProjectName?: string },
+  sourceState: string,
+) => ProcessStateBucket | undefined;
 
 /** The workflow state's name each open bucket looks for. */
 const BUCKET_STATE_NAMES: Partial<Record<ProcessStateBucket, string>> = {
@@ -383,14 +390,15 @@ function workflowStateForBucket(
 /**
  * Maps new source states the user hasn't mapped yet, for the whole
  * connection: one whose name matches a workflow state, ignoring case, maps to
- * it; then one the source project's process profile buckets maps as its
- * bucket says; then one in the tool's done category maps to the first done
- * state. Anything else stays unmapped, and a mapping that exists, the
- * user's included, never changes.
+ * it; then one the source project's process profile buckets
+ * (`stateBucketOf`) maps as its bucket says; then one in the tool's done
+ * category maps to the first done state. Anything else stays unmapped, and
+ * a mapping that exists, the user's included, never changes.
  */
 export function autoMapSourceStates(
   state: LocalAppState,
   reported: readonly ReportedSourceState[],
+  stateBucketOf?: SourceStateBucketLookup,
 ): LocalAppState {
   const added: LocalWorkflowStateMapping[] = [];
   const firstDone = getFirstDoneWorkflowState(state.workflowStates);
@@ -416,10 +424,19 @@ export function autoMapSourceStates(
         normalizeWorkflowStateName(workflowState.name).toLowerCase() ===
         normalizeWorkflowStateName(label).toLowerCase(),
     );
+    const bucket = sameName
+      ? undefined
+      : stateBucketOf?.(
+          {
+            sourceConnectionId: entry.connectionId,
+            sourceProjectName: entry.sourceProjectName,
+          },
+          label,
+        );
     const workflowStateId =
       sameName?._id ??
-      (entry.bucket
-        ? workflowStateForBucket(state.workflowStates, entry.bucket)?._id
+      (bucket
+        ? workflowStateForBucket(state.workflowStates, bucket)?._id
         : undefined) ??
       (entry.done ? firstDone?._id : undefined);
     if (workflowStateId) {
