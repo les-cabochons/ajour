@@ -1191,12 +1191,16 @@ export function BacklogPage() {
                             <span className="backlog-group-count">
                               {group.items.length}
                             </span>
-                            {group.kind === "spec" && group.spec && (
-                              <SpecProgressHint
-                                spec={group.spec}
-                                progress={process.specProgressOf(group.spec)}
-                              />
-                            )}
+                            {group.kind === "spec" &&
+                              group.spec &&
+                              // Mounted only with a state to move to: most
+                              // headers agree and skip the hint's hook.
+                              process.specProgressOf(group.spec)?.moveTo && (
+                                <SpecProgressHint
+                                  spec={group.spec}
+                                  progress={process.specProgressOf(group.spec)}
+                                />
+                              )}
                             {doneInColumns &&
                               !inArchive &&
                               group.kind === "state" &&
