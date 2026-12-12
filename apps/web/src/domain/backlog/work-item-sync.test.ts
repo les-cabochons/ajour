@@ -14,6 +14,7 @@ import {
   restoreBacklogItem,
   moveBacklogItemToState,
   archiveBacklogItem,
+  renameBacklogItemInSource,
   settleBacklogItem,
   unsettleBacklogItem,
 } from "@/domain/backlog/backlog-item-lifecycle";
@@ -801,6 +802,47 @@ describe("backlog sync of settled items", () => {
       importedPriority: 1,
       pendingSourceWrite: { state: "Waiting", priority: 1 },
     });
+  });
+
+  it("keeps a title waiting to be written, held too, until the source has it (#1094)", () => {
+    const imported = importSyncedWorkItems(
+      createState(),
+      [createCandidate()],
+      undefined,
+      factories,
+    ).state;
+    const renamed = renameBacklogItemInSource(
+      imported,
+      "work-item-1",
+      "Agent title",
+      { now: 500 },
+    );
+
+    const waiting = importSyncedWorkItems(
+      renamed,
+      [createCandidate()],
+      undefined,
+      factories,
+    ).state;
+    expect(waiting.workItems[0]).toMatchObject({
+      title: "Agent title",
+      pendingSourceWrite: { title: "Agent title" },
+    });
+
+    const written = importSyncedWorkItems(
+      {
+        ...waiting,
+        workItems: [
+          { ...waiting.workItems[0]!, pendingSourceWrite: undefined },
+        ],
+      },
+      [createCandidate({ title: "Agent title, as the source took it" })],
+      undefined,
+      factories,
+    ).state;
+    expect(written.workItems[0]?.title).toBe(
+      "Agent title, as the source took it",
+    );
   });
 
   it("keeps a settled item settled when nothing changed in the source", () => {

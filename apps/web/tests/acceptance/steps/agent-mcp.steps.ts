@@ -565,6 +565,7 @@ async function agentCommentFixture(
   agentAccess: string,
   tool: string,
   input: Record<string, unknown>,
+  connector: Record<string, unknown> = {},
 ) {
   await page.addInitScript(() => {
     if (sessionStorage.getItem("agent-comment-fixture")) return;
@@ -608,6 +609,16 @@ async function agentCommentFixture(
         ...commentsOverview,
         connectionGroups: commentsOverview.connectionGroups.map((group) => ({
           ...group,
+          plugin: {
+            ...group.plugin,
+            capabilities: {
+              ...group.plugin.capabilities,
+              connector: {
+                ...group.plugin.capabilities.connector,
+                ...connector,
+              },
+            },
+          },
           connections: group.connections.map((connection) => ({
             ...connection,
             agentAccess,
@@ -662,6 +673,57 @@ Given(
       "list_work_item_comments",
       {},
     );
+  },
+);
+
+let settleWrites: Record<string, unknown>[] = [];
+
+Given(
+  "MCP is on and {string} renames a synced item to {string}",
+  async ({ page }, clientName: string, title: string) => {
+    await agentCommentFixture(
+      page,
+      clientName,
+      "none",
+      "edit_work_item",
+      { title },
+      { settle: true, title: { write: true } },
+    );
+    settleWrites = [];
+    await page.route(
+      `${apiUrl}/api/plugins/example/connections/fixture/settle`,
+      async (route) => {
+        settleWrites.push(route.request().postDataJSON());
+        await route.fulfill({ json: { state: "Active" }, headers: cors });
+      },
+    );
+  },
+);
+
+Then(
+  "the source was asked to rename the item to {string}",
+  async ({}, title: string) => {
+    await expect
+      .poll(() => settleWrites)
+      .toEqual([{ sourceId: "source-1", title }]);
+  },
+);
+
+Then(
+  "the bridge received the title {string}, written to the tracker",
+  async ({}, title: string) => {
+    await expect
+      .poll(() => mcp.postedResults[0])
+      .toMatchObject({
+        requestId: "call-1",
+        ok: true,
+        output: {
+          workItemId: "synced",
+          title,
+          undoToken: null,
+          trackerWrite: { outcome: "written", message: "Written to Example." },
+        },
+      });
   },
 );
 

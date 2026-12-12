@@ -1649,6 +1649,8 @@ function updateWorkItemState(
  */
 interface PriorityWriteOptions {
   writesToSource?: boolean;
+  /** An agent's title edit, on an item whose plugin writes titles. */
+  writesTitleToSource?: boolean;
 }
 
 function priorityWrite(
@@ -1657,6 +1659,7 @@ function priorityWrite(
 ): ChangePriorityOptions {
   return {
     writesToSource: options?.writesToSource ?? false,
+    writesTitleToSource: options?.writesTitleToSource ?? false,
     now: Date.now(),
     undoWindow,
   };

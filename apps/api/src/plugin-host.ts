@@ -432,6 +432,11 @@ const requireAssign = requireFeature(
   "does not support assignees",
 );
 
+const requireTitleWrite = requireFeature(
+  (manifest) => manifest.capabilities.connector?.title?.write,
+  "does not write titles",
+);
+
 const requireItemTypes = requireFeature(
   (manifest) => manifest.capabilities.connector?.itemTypes,
   "does not describe item types",
@@ -1483,6 +1488,7 @@ export class PluginManager {
       (manifest) => {
         requireSettle(manifest);
         if (request.assignee !== undefined) requireAssign(manifest);
+        if (request.title !== undefined) requireTitleWrite(manifest);
       },
     );
   }

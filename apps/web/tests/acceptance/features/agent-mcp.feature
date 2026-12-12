@@ -21,6 +21,13 @@ Feature: Agents through MCP
     And the bridge received the posted comment
     And no Undo toast showed
 
+  Scenario: An agent's title edit goes to the tracker at once, with no Undo
+    Given MCP is on and "Claude Code" renames a synced item to "Login works on mobile"
+    When I open the app
+    Then the source was asked to rename the item to "Login works on mobile"
+    And the bridge received the title "Login works on mobile", written to the tracker
+    And no Undo toast showed
+
   Scenario: An agent can't read comments the user didn't allow
     Given MCP is on and "Claude Code" reads the comments of a synced item whose connection allows "none"
     When I open the app

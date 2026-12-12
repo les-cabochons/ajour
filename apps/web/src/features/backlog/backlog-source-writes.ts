@@ -177,6 +177,7 @@ function sendSourceWrite(
           state_sent: write.state !== undefined,
           priority_sent: write.priority !== undefined,
           assignee_sent: write.assignee !== undefined,
+          title_sent: write.title !== undefined,
         },
       });
       const delay = (write.readyAt ?? 0) - Date.now();
@@ -217,6 +218,7 @@ function sendSourceWrite(
           ...(write.assignee !== undefined
             ? { assignee: write.assignee?.id ?? null }
             : {}),
+          ...(write.title !== undefined ? { title: write.title } : {}),
         });
         job.set({ source_write: { result: "sent" } });
         // Its settle comments go next, as child jobs in its trace.

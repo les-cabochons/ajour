@@ -11,7 +11,7 @@ Export these as named functions from your entry point. Each can be `async`.
 | `validateConnection`     | Always                                      | The user saves a connection.                                                                                                           |
 | `syncConnection`         | `capabilities.connector`                    | The user presses **Sync**, the connection's timer fires, or the user saves time on one of your items, so estimate changes get written. |
 | `listSettleStates`       | `capabilities.connector.settle`             | The settle dialog opens for one of your items.                                                                                         |
-| `writeSettle`            | `capabilities.connector.settle`             | A settle or move is due, after the Undo toast closes.                                                                                  |
+| `writeSettle`            | `capabilities.connector.settle`             | A settle or move is due, after the Undo toast closes. An agent's title edit, with `connector.title.write`, comes at once.              |
 | `searchAssignees`        | `capabilities.connector.assign`             | The settle dialog's Assignee field opens, and each name the user types in it.                                                          |
 | `readDescription`        | `capabilities.connector.description`        | The user opens the description editor, and before each save of the description.                                                        |
 | `writeDescription`       | `capabilities.connector.description.write`  | The user saves an edited description, or picks Keep mine in Sync review.                                                               |
@@ -178,9 +178,11 @@ Return the states an item can move to, for the settle dialog. Ajour passes the i
 
 ## writeSettle
 
-Ajour sends only what changed: `state`, `priority`, `assignee`, or several of them. Write them, then return the item's values in the tool after the write. Ajour stores them as the item's source values.
+Ajour sends only what changed: `state`, `priority`, `assignee`, `title`, or several of them. Write them, then return the item's values in the tool after the write. Ajour stores them as the item's source values.
 
 With `connector.assign`, `assignee` is the id of a person from your sync or `searchAssignees`, and `null` unassigns the item. See [Assignees](#assignees).
+
+With `connector.title.write`, `title` is the item's new title. See [Titles](#titles).
 
 Ajour sends the write once the Undo toast closes, about 8 seconds after the user acts, or at the next launch if Ajour quit first. If you throw, Ajour restores the item's previous values and shows your message until the user dismisses it.
 
@@ -199,6 +201,15 @@ Declare `capabilities.connector.assign` when your tool lets the user reassign an
 The ids are yours, and Ajour only hands them back. Use the id your write takes, which may not be your mention id: Azure DevOps mentions use the identity id, while its assigned-to field takes the unique name.
 
 When a connection declares access choices, a typed `query` needs the one that lists `searchAssignees`, as people search does. Without it, Ajour lists the empty query's people and filters them by the typed name itself.
+
+## Titles
+
+Declare `capabilities.connector.title` with `write: true` when your tool lets Ajour rename an item. Titles always sync from your tool; the flag only adds the write, on [writeSettle](#writesettle), so it also needs `connector.settle`.
+
+- **Who renames.** An agent's title edit through Ajour's MCP server reaches your tool, at once, with no Undo toast (ADR 0034). The user's own title edits stay in Ajour, so the next sync brings your title back. Without the flag, Ajour refuses an agent's title edit on your items and says the title follows your tool.
+- **`writeSettle`.** `title` is 1 to 240 characters, trimmed: Ajour never writes a longer title than a sync can send. Rename the item, and write nothing when it already has that title. A title can come alone or with a state, priority or assignee.
+- **Limits.** Set `maxLength` when your tool takes fewer than 240 characters, measured as your tool measures it. Ajour refuses a longer title rather than cutting it.
+- **Access.** A title write needs the access choice that lists `writeSettle`, such as Edit work items. When it is off, Ajour holds the title for the user to review in Sync review, as it holds a settle.
 
 ## Labels
 
@@ -493,6 +504,8 @@ export interface BacklogSettleWriteRequest {
   priority?: BacklogPriorityLevel;
   /** With `connector.assign`: a person's id, or `null` to unassign. */
   assignee?: string | null;
+  /** With `connector.title.write`: the item's new title, 1 to 240 characters. */
+  title?: string;
 }
 
 export interface BacklogSearchAssigneesRequest {

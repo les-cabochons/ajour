@@ -619,6 +619,7 @@ const appApiRuntimesByServer = new WeakMap<Server, AppApiRuntime>();
 const MAX_JSON_BODY_BYTES = 16 * 1024 * 1024;
 /** The refusal of an assignee search or write by a plugin without `assign`. */
 const ASSIGNEES_UNSUPPORTED = "This plugin does not support assignees.";
+const TITLES_UNSUPPORTED = "This plugin does not write titles.";
 
 function materializeAutoSyncCandidates(
   items: BacklogImportCandidateInput[],
@@ -5524,6 +5525,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           state_sent: writeRequest.state !== undefined,
           priority_sent: writeRequest.priority !== undefined,
           assignee_sent: writeRequest.assignee !== undefined,
+          title_sent: writeRequest.title !== undefined,
         },
       });
       // The id came from the plugin's own sync or search, so a plugin that
@@ -5534,6 +5536,14 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       ) {
         unit.refuse("not_supported");
         writeJson(response, 409, { error: ASSIGNEES_UNSUPPORTED });
+        return;
+      }
+      if (
+        writeRequest.title !== undefined &&
+        !target.plugin.capabilities.connector?.title?.write
+      ) {
+        unit.refuse("not_supported");
+        writeJson(response, 409, { error: TITLES_UNSUPPORTED });
         return;
       }
       if (

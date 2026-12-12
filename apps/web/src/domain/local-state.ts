@@ -1001,6 +1001,11 @@ export interface LocalPendingSourceWrite {
    */
   assignee?: BacklogPerson | null;
   /**
+   * The item's new title, written by a plugin with `connector.title.write`.
+   * Only an agent's title edit writes one (#1094); the user's stay local.
+   */
+  title?: string;
+  /**
    * When the connection refused the write because editing work items was
    * off. A held write stays, with the item as the user left it, and goes
    * only once the user approves it in Sync review.
@@ -1022,6 +1027,8 @@ export interface LocalPendingSourceWrite {
     priority?: PriorityLevel;
     /** The item's assignee, put back when a write that assigns fails. */
     assignee?: BacklogPerson | null;
+    /** The item's title, put back when a write that renames it fails. */
+    title?: string;
     /** Set by a move, which a failed write undoes. */
     workflowStateId?: string;
     importedWorkflowStateId?: string;

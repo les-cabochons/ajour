@@ -104,6 +104,7 @@ function changesOf(item: LocalWorkItem): McpWriteChange[] {
     ...(write.state !== undefined ? (["state"] as const) : []),
     ...(write.priority !== undefined ? (["priority"] as const) : []),
     ...(write.assignee !== undefined ? (["assignee"] as const) : []),
+    ...(write.title !== undefined ? (["title"] as const) : []),
   ];
 }
 

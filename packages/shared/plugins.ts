@@ -47,6 +47,22 @@ export const backlogDescriptionCapabilitySchema = z.object({
 export type BacklogDescriptionCapability = z.infer<
   typeof backlogDescriptionCapabilitySchema
 >;
+/** The longest title Ajour writes to a source: the longest one a sync sends. */
+export const BACKLOG_TITLE_MAX_LENGTH = 240;
+
+/**
+ * A backlog plugin's title writes: with `write`, its settle write takes a
+ * `title`, so an agent's title edit reaches the source (#1094). `maxLength`
+ * is the source's limit; Ajour writes at most 240 characters either way.
+ */
+export const backlogTitleCapabilitySchema = z.object({
+  write: z.boolean().optional(),
+  maxLength: z.number().int().min(1).max(10_000).optional(),
+});
+export type BacklogTitleCapability = z.infer<
+  typeof backlogTitleCapabilitySchema
+>;
+
 /**
  * A label on a synced item: a GitHub label or an Azure DevOps tag. The
  * plugin sends a color, as six hex digits, when its source has one.
@@ -406,6 +422,12 @@ export const pluginCapabilitiesObjectSchema = z.object({
       comments: backlogCommentsCapabilitySchema.optional(),
       /** Two-way descriptions. See ADR 0009. */
       description: backlogDescriptionCapabilitySchema.optional(),
+      /**
+       * Title writes: a `title` on the settle write, which needs `settle`.
+       * Titles always sync from the source; without `write`, Ajour writes
+       * none.
+       */
+      title: backlogTitleCapabilitySchema.optional(),
       /**
        * `describeItemTypes`: each item type's icon, its fields, and the
        * fields it would use for a `typeOverrides` field's columns, for the
@@ -1593,7 +1615,8 @@ export type BacklogItemTypesResult = z.infer<
  * Writes a settle to one backlog item. Only changed fields are sent. The
  * plugin turns the priority level into a value of its source priority field.
  * `assignee`, only sent to a plugin with `connector.assign`, is an id from
- * its sync or `searchAssignees`; `null` unassigns the item.
+ * its sync or `searchAssignees`; `null` unassigns the item. `title`, only
+ * sent to a plugin with `connector.title.write`, is the item's new title.
  */
 export const backlogSettleWriteRequestSchema = z
   .object({
@@ -1601,13 +1624,15 @@ export const backlogSettleWriteRequestSchema = z
     state: z.string().trim().min(1).max(120).optional(),
     priority: backlogPriorityLevelSchema.optional(),
     assignee: backlogPersonSchema.shape.id.nullable().optional(),
+    title: z.string().trim().min(1).max(BACKLOG_TITLE_MAX_LENGTH).optional(),
   })
   .refine(
     (request) =>
       request.state !== undefined ||
       request.priority !== undefined ||
-      request.assignee !== undefined,
-    "A settle write needs a state, a priority or an assignee.",
+      request.assignee !== undefined ||
+      request.title !== undefined,
+    "A settle write needs a state, a priority, an assignee or a title.",
   );
 export type BacklogSettleWriteRequest = z.infer<
   typeof backlogSettleWriteRequestSchema

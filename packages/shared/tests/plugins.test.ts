@@ -260,6 +260,22 @@ describe("plugin manifest", () => {
   });
 });
 
+describe("title writes (#1094)", () => {
+  it("takes a title alone on the settle write, up to the 240 characters a sync sends", () => {
+    expect(
+      backlogSettleWriteRequestSchema.parse({
+        sourceId: "42",
+        title: "  Login works on mobile ",
+      }),
+    ).toEqual({ sourceId: "42", title: "Login works on mobile" });
+    for (const title of ["", "   ", "x".repeat(241)]) {
+      expect(() =>
+        backlogSettleWriteRequestSchema.parse({ sourceId: "42", title }),
+      ).toThrow();
+    }
+  });
+});
+
 describe("assignees", () => {
   const ana = {
     id: "ana.silva@contoso.com",

@@ -1450,6 +1450,8 @@ export const catalog = defineCatalog({
           priority_sent: operational<boolean>(),
           /** Whether the write assigns or unassigns the item. Never who. */
           assignee_sent: operational<boolean>(),
+          /** Whether the write renames the item. Never the title. */
+          title_sent: operational<boolean>(),
           /** In the renderer: from the end of the Undo window until the send. */
           delay_ms: operational<number>(),
           /** In the renderer: `deferred` waits for the Undo window, `superseded` for a newer write. */

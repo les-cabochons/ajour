@@ -1958,7 +1958,10 @@ describe("agent work item tools", () => {
 });
 
 /** The synced item's plugin, with comments, and its connection's agent access. */
-function pluginsOverview(agentAccess?: "none" | "read" | "readWrite") {
+function pluginsOverview(
+  agentAccess?: "none" | "read" | "readWrite",
+  connector: Record<string, unknown> = {},
+) {
   const plugin = {
     id: "azure_devops",
     version: "1.0.0",
@@ -1966,7 +1969,9 @@ function pluginsOverview(agentAccess?: "none" | "read" | "readWrite") {
     displayName: "Azure DevOps",
     iconSvg: "<svg />",
     entrypoint: "plugin.js",
-    capabilities: { connector: { settle: true, comments: { maxLength: 40 } } },
+    capabilities: {
+      connector: { settle: true, comments: { maxLength: 40 }, ...connector },
+    },
     connectionFields: [],
   };
   return {
@@ -2297,6 +2302,159 @@ describe("an agent's tracker writes (ADR 0034)", () => {
     expect(
       localStore.snapshot().workItems.find((item) => item._id === workItemId),
     ).toMatchObject({ priority: 3, remainingEstimateHours: undefined });
+  });
+});
+
+describe("an agent's title edit on a synced item (#1094)", () => {
+  beforeEach(() => {
+    writeBacklogSettle.mockReset();
+    writeBacklogSettle.mockResolvedValue({});
+    getCachedPluginsOverview.mockReturnValue(
+      pluginsOverview("readWrite", { title: { write: true } }),
+    );
+    showUndoToast.mockClear();
+  });
+
+  const itemOf = (
+    localStore: Awaited<ReturnType<typeof setup>>["localStore"],
+    workItemId: string,
+  ) => localStore.snapshot().workItems.find((item) => item._id === workItemId);
+
+  it("writes a new title to the tracker at once, and keeps an Undo for the local fields of the same edit", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+
+    const result = await call("edit_work_item", {
+      workItemId,
+      title: "Renamed in Ajour",
+      remainingEstimateHours: 4,
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        title: "Renamed in Ajour",
+        undoToken: expect.any(String),
+        trackerWrite: {
+          outcome: "written",
+          message: "Written to Azure DevOps.",
+        },
+      },
+    });
+    expect(writeBacklogSettle).toHaveBeenCalledExactlyOnceWith(
+      "azure_devops",
+      "ado-1",
+      { sourceId: "101", title: "Renamed in Ajour" },
+    );
+    expect(showUndoToast).not.toHaveBeenCalled();
+    const { mcpWritesOf } = await import("@/lib/mcp-writes");
+    expect(mcpWritesOf(workItemId)).toEqual([
+      expect.objectContaining({ changes: ["title"] }),
+    ]);
+    // The agent's Undo takes back the estimate only: the title is written.
+    const undoToken = (result as { output: { undoToken: string } }).output
+      .undoToken;
+    expect(await call("undo", { undoToken })).toMatchObject({ ok: true });
+    expect(itemOf(localStore, workItemId)).toMatchObject({
+      title: "Renamed in Ajour",
+      remainingEstimateHours: undefined,
+    });
+  });
+
+  it("refuses a title edit when the item's plugin can't write titles, and changes nothing", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    getCachedPluginsOverview.mockReturnValue(pluginsOverview("readWrite"));
+
+    expect(
+      await call("edit_work_item", {
+        workItemId,
+        title: "Renamed in Ajour",
+        remainingEstimateHours: 4,
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "Azure DevOps doesn't take title changes from Ajour, so this item's title follows Azure DevOps. Change it there.",
+    });
+    expect(writeBacklogSettle).not.toHaveBeenCalled();
+    expect(itemOf(localStore, workItemId)).toMatchObject({
+      title: "Synced",
+      remainingEstimateHours: undefined,
+    });
+  });
+
+  it("refuses a title longer than the tracker takes", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    getCachedPluginsOverview.mockReturnValue(
+      pluginsOverview("readWrite", { title: { write: true, maxLength: 10 } }),
+    );
+
+    expect(
+      await call("edit_work_item", { workItemId, title: "Eleven char" }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "Azure DevOps takes titles of at most 10 characters. This one has 11.",
+    });
+    expect(writeBacklogSettle).not.toHaveBeenCalled();
+  });
+
+  it("holds the title like the user's write when editing work items is off, and says the tracker is unchanged", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    const { AppApiError } = await import("@/lib/app-api");
+    writeBacklogSettle.mockRejectedValue(
+      new AppApiError("Editing work items is off.", 403, "editWorkItems"),
+    );
+
+    const result = await call("edit_work_item", {
+      workItemId,
+      title: "Renamed in Ajour",
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        title: "Renamed in Ajour",
+        undoToken: null,
+        trackerWrite: {
+          outcome: "held",
+          message:
+            'Held for Sync review: editing work items is off on the "Main connection" connection, so Azure DevOps is unchanged.',
+        },
+      },
+    });
+    expect(itemOf(localStore, workItemId)?.pendingSourceWrite).toMatchObject({
+      title: "Renamed in Ajour",
+      heldAt: expect.any(Number),
+    });
+  });
+
+  it("puts the title back when the tracker refuses it, and says why", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    writeBacklogSettle.mockRejectedValue(new Error("The token can't write."));
+
+    const result = await call("edit_work_item", {
+      workItemId,
+      title: "Renamed in Ajour",
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        title: "Synced",
+        trackerWrite: {
+          outcome: "failed",
+          message: expect.stringContaining(
+            "Not written to Azure DevOps: The token can't write.",
+          ),
+        },
+      },
+    });
+    expect(itemOf(localStore, workItemId)?.pendingSourceWrite).toBeUndefined();
   });
 });
 

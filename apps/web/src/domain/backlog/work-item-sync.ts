@@ -296,6 +296,10 @@ function mergeSyncedWorkItem(
           settledAssigneeId: existingWorkItem.settledAssigneeId,
         }
       : {}),
+    // A title waiting to be written stays until the source has it.
+    ...(existingWorkItem.pendingSourceWrite?.title !== undefined
+      ? { title: existingWorkItem.title }
+      : {}),
     ...(reopened
       ? {
           status: "active" as const,
