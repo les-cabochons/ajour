@@ -163,10 +163,12 @@ async function mockRunner(
     },
   );
   await page.route(`${apiUrl}/api/agent-runs`, async (route) => {
-    state.runRequests.push(route.request().postDataJSON());
+    const request = route.request().postDataJSON() as { chat: string };
+    state.runRequests.push(request);
     runRequested = true;
     await route.fulfill({
       status: 201,
+      // The run is the first turn of its task chat (#1015).
       json: {
         id: "run-1",
         pluginId: "ajp-workday",
@@ -174,6 +176,9 @@ async function mockRunner(
         weekOf: "2026-10-12",
         sessionId: "session-1",
         startedAt: Date.now(),
+        chat: request.chat,
+        turnId: "turn-run-1",
+        conversationId: "conv-run-1",
       },
       headers: cors,
     });
@@ -361,7 +366,10 @@ Then(
   async ({}, taskId: string, weekOf: string) => {
     await expect
       .poll(() => runner.runRequests)
-      .toEqual([{ pluginId: "ajp-workday", taskId, weekOf }]);
+      // The run opens as a task chat, which the window names (#1015).
+      .toEqual([
+        { pluginId: "ajp-workday", taskId, weekOf, chat: expect.any(String) },
+      ]);
   },
 );
 
@@ -411,7 +419,15 @@ Then(
   async ({}, weekOf: string) => {
     await expect
       .poll(() => runner.runRequests)
-      .toEqual([{ pluginId: "ajp-workday", taskId: "enter-week", weekOf }]);
+      // The run opens as a task chat, which the window names (#1015).
+      .toEqual([
+        {
+          pluginId: "ajp-workday",
+          taskId: "enter-week",
+          weekOf,
+          chat: expect.any(String),
+        },
+      ]);
   },
 );
 
@@ -421,11 +437,11 @@ Then(
     // Starting a run opens the panel, which loads on its first open.
     const panel = page.getByRole("complementary", { name: "Agent" });
     await expect(panel).toBeVisible();
+    // It opens the run's task chat, whose card stays at its top (#1015).
+    const card = panel.getByRole("region", { name: title, exact: true });
+    await expect(card).toBeVisible();
     await expect(
-      panel.getByRole("region", { name: title, exact: true }),
-    ).toBeVisible();
-    await expect(
-      panel.getByRole("button", { name: "Stop", exact: true }),
+      card.getByRole("button", { name: "Stop", exact: true }),
     ).toBeVisible();
   },
 );
