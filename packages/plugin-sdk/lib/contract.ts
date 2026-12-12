@@ -110,6 +110,7 @@ export type PluginManifest = {
           settle?: boolean | undefined;
           assign?: boolean | undefined;
           changedSince?: {} | undefined;
+          specTrees?: {} | undefined;
           processProfiles?:
             | {
                 id: string;
@@ -854,6 +855,17 @@ export type BacklogSyncResult = {
         }[];
         localWorkItemId: string;
       }[]
+    | undefined;
+};
+
+/** The spec rules a full sync receives as `syncOptions.specTrees` (#1076). */
+export type BacklogSpecTrees = {
+  rules: ({ itemTypes: string[] } | { labels: string[] } | { treeTop: true })[];
+  projects?:
+    | Record<
+        string,
+        ({ itemTypes: string[] } | { labels: string[] } | { treeTop: true })[]
+      >
     | undefined;
 };
 

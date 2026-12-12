@@ -179,3 +179,35 @@ export const processProfilesCapabilitySchema = z
       seen.add(profile.id);
     });
   });
+
+/**
+ * A spec rule as a sync sends it to the plugin (ADR 0036): one of an item
+ * type, a label, or the top of a tree with children, without `showAs`.
+ */
+export const specTreeRuleSchema = z.union([
+  z.object({ itemTypes: trackerValuesSchema }).strict(),
+  z.object({ labels: trackerValuesSchema }).strict(),
+  z.object({ treeTop: z.literal(true) }).strict(),
+]);
+export type SpecTreeRule = z.infer<typeof specTreeRuleSchema>;
+
+const specTreeRulesSchema = z.array(specTreeRuleSchema).max(50);
+
+/**
+ * The specs whose whole trees a full sync brings into the backlog, from the
+ * process profiles the connection turns on (ADR 0036). An item is a spec
+ * when any rule of its source project matches it: `projects` gives a source
+ * project its own rules, and an empty list there turns spec trees off for
+ * it; every other project follows `rules`.
+ */
+export const backlogSpecTreesSchema = z.object({
+  rules: specTreeRulesSchema,
+  projects: z
+    .record(z.string().trim().min(1).max(240), specTreeRulesSchema)
+    .refine(
+      (projects) => Object.keys(projects).length <= 200,
+      "Spec trees name at most 200 source projects.",
+    )
+    .optional(),
+});
+export type BacklogSpecTrees = z.infer<typeof backlogSpecTreesSchema>;

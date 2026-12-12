@@ -121,6 +121,10 @@ import {
   type BacklogSyncResult,
 } from "@ajour/shared";
 import { newDescriptionConflicts } from "@/domain/backlog/description-sync";
+import {
+  specTreeScopeOf,
+  type ProcessSettings,
+} from "@/domain/backlog/process-profiles";
 import type { LocalWorkItemEstimateFieldState } from "@/domain/local-state";
 import { announceDescriptionConflicts } from "@/lib/sync-conflict-events";
 import {
@@ -2388,6 +2392,26 @@ function syncEstimateField(
   };
 }
 
+/**
+ * The spec trees a sync of the connection asks for, from the process
+ * profiles it turns on (ADR 0036), or undefined while none is on. Their
+ * rules come from the plugin's profiles, read first when Ajour hasn't read
+ * them yet: a full sync that left the trees out would archive them.
+ */
+async function specTreesOf(
+  pluginId: string,
+  connectionId: string,
+  settings: ProcessSettings,
+) {
+  const overview = getCachedPluginsOverview() ?? (await getPluginsOverview());
+  const plugin = overview.plugins.find((entry) => entry.id === pluginId);
+  return specTreeScopeOf({
+    connectionId,
+    available: plugin?.capabilities.connector?.processProfiles ?? [],
+    settings,
+  });
+}
+
 async function runBacklogSync(
   job: Unit<AjourCatalog, "backlog.sync">,
   pluginId: string,
@@ -2443,9 +2467,24 @@ async function runBacklogSync(
             : undefined,
         }) satisfies BacklogSyncRequestWorkItem,
     );
+  // A check asks for no tree: it lists only changed items and archives
+  // nothing. Every other sync asks. An upload of all changes is a full sync,
+  // whose answer without the trees would report their items as context,
+  // which leaves the backlog (ADR 0037). A one-item sync archives nothing,
+  // but a plugin may answer it with a full sync: without the trees, someone
+  // else's tree item would be missing from it, and the sync would fail. The
+  // GitHub plugin reads just the named item and walks no tree. Only a
+  // connection with process settings waits for them.
+  const processSettings = input?.changedSince
+    ? undefined
+    : localStore.snapshot().processProfiles?.[connectionId];
+  const specTrees = processSettings
+    ? await specTreesOf(pluginId, connectionId, processSettings)
+    : undefined;
   const payload = backlogSyncRequestSchema.parse({
     trigger,
     ...input,
+    ...(specTrees ? { specTrees } : {}),
     workItems: syncedWorkItems,
   });
   job.set({

@@ -36,6 +36,7 @@ import type {
   ReadyPlugin,
 } from "./plugin-runtime.ts";
 import { PluginStopBudget } from "./plugin-stop-budget.ts";
+import type { BacklogSpecTrees } from "../../../packages/shared/process-profiles.ts";
 import { HANDOFF_NEEDS_CONNECTION } from "./handoffs.ts";
 import {
   DEFAULT_PLUGIN_RUNTIME_SETTINGS,
@@ -873,7 +874,11 @@ export class PluginManager {
     connection: PluginInvocationConnection,
     workItems: BacklogSyncWorkItem[] = [],
     admit?: PluginAdmission,
-    syncOptions?: { sourceIds?: string[]; changedSince?: string },
+    syncOptions?: {
+      sourceIds?: string[];
+      changedSince?: string;
+      specTrees?: BacklogSpecTrees;
+    },
   ): Promise<BacklogPluginSyncResult> {
     const payload = {
       connection: pluginInvocationConnectionSchema.parse(connection),
