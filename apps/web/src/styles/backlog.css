@@ -840,6 +840,52 @@
     color: var(--text);
   }
 
+  /* A parent or subitem that opens in its source tool
+     (`features/backlog/work-item-reference.tsx`, ADR 0037): a hollow dashed
+     dot, muted text, the external-link icon always shown and the owner's
+     initials in a 16px circle. Hover brings the text to full color. */
+  .source-item-reference {
+    display: inline-flex;
+    min-width: 0;
+    align-items: center;
+    gap: 0.3125rem;
+    color: var(--text-tertiary);
+  }
+
+  .source-item-reference:hover,
+  .source-item-reference:focus-visible {
+    color: var(--text);
+  }
+
+  .source-item-dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    flex: none;
+    border: 1px dashed var(--text-tertiary);
+    border-radius: 50%;
+  }
+
+  .source-item-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .source-item-icon {
+    width: 0.75rem;
+    height: 0.75rem;
+    flex: none;
+    color: var(--text-tertiary);
+  }
+
+  .initials-badge.source-item-initials {
+    width: 1rem;
+    height: 1rem;
+    font-size: var(--text-2xs);
+    letter-spacing: -0.04em;
+  }
+
   /* A synced item without a type or a parent has nothing to say here. */
   .backlog-item-page-meta:empty {
     display: none;

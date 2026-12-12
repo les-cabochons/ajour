@@ -3961,3 +3961,256 @@ describe("saving a connection's secrets", () => {
     expect(vaultedToken(vault)).toBe(TOKEN);
   });
 });
+
+describe("backlog sync context items", () => {
+  const tempDirs: string[] = [];
+  const servers: Server[] = [];
+
+  afterEach(async () => {
+    for (const server of servers.splice(0)) {
+      server.emit("close");
+    }
+    await Promise.all(
+      tempDirs
+        .splice(0)
+        .map((directory) => rm(directory, { recursive: true, force: true })),
+    );
+  });
+
+  // TASK-1 sits under STORY-1, someone else's item, and has a done child.
+  // OLD-1 is how an older plugin sends a context parent: a candidate marked
+  // not selectable, with TASK-2 one level under it.
+  const contextPluginSource = [
+    "export async function validateConnection({ config }) {",
+    "  return { normalizedConfig: config, connectionSummary: {} };",
+    "}",
+    "const candidate = (sourceId, extra) => ({",
+    "  source: 'jira', connectionLabel: 'Main Jira', tenantLabel: 'Acme',",
+    "  sourceId, externalId: sourceId, title: 'Title ' + sourceId,",
+    "  workItemType: 'Task', state: 'In Progress', stateDone: false,",
+    "  depth: 0, selectable: true, childCount: 0, ...extra,",
+    "});",
+    "export async function syncConnection(connection) {",
+    "  return {",
+    "    items: [",
+    "      candidate('TASK-1', { parentSourceId: 'STORY-1', depth: 1, sourceUrl: 'https://acme.test/TASK-1' }),",
+    "      candidate('TASK-2', { parentSourceId: 'OLD-1', depth: 1 }),",
+    "      candidate('OLD-1', { workItemType: 'Story', state: 'Legacy', selectable: false, childCount: 1 }),",
+    "    ].map((item) => ({ connectionId: connection.id, ...item })),",
+    "    contextItems: [",
+    "      { sourceId: 'STORY-1', externalId: '#1', sourceUrl: 'https://acme.test/STORY-1',",
+    "        title: 'Undo a cell edit', workItemType: 'Story', state: 'Ready', stateDone: false,",
+    "        assignedTo: 'Maya Chen' },",
+    "      { sourceId: 'SUB-1', externalId: '#3', title: 'Write the test', workItemType: 'Task',",
+    "        state: 'Closed', stateDone: true, parentSourceId: 'TASK-1', remainingEstimateHours: 0 },",
+    "    ],",
+    "    workItemUpdates: [],",
+    "  };",
+    "}",
+  ].join("\n");
+
+  async function createServer({
+    autoSync = false,
+    pluginSource = contextPluginSource,
+  } = {}) {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ajour-context-api-"));
+    tempDirs.push(root);
+    const pluginDirectory = await createPlugin(
+      path.join(root, "source"),
+      pluginSource,
+    );
+    const server = createAppApiServer({
+      pluginRuntime: new InProcessPluginRuntime(),
+      ...windowServerOptions,
+      vault: new MemorySecretVault(),
+      statePath: path.join(root, "state.json"),
+      installedPluginDirectory: path.join(root, "installed"),
+      developmentPluginDirectories: [pluginDirectory],
+      allowDevelopmentPlugins: true,
+    });
+    servers.push(server);
+    const connectionResponse = await dispatchJsonRequest(server, {
+      method: "POST",
+      path: "/api/plugins/jira/connections",
+      body: JSON.stringify({
+        values: {
+          label: "Main Jira",
+          tenantLabel: "Acme",
+          autoSync,
+          autoSyncIntervalMinutes: 15,
+          baseUrl: "https://acme.atlassian.net",
+        },
+      }),
+    });
+    const connectionId = (
+      connectionResponse.body as { connection: { id: string } }
+    ).connection.id;
+    return { server, connectionId };
+  }
+
+  type SyncBody = {
+    items: { sourceId: string }[];
+    doneItems: { sourceId: string }[];
+    sourceItems: { sourceId: string }[];
+  };
+
+  async function sync(
+    server: Server,
+    connectionId: string,
+    body: Record<string, unknown>,
+  ) {
+    const synced = await dispatchJsonRequest(server, {
+      method: "POST",
+      path: `/api/plugins/jira/connections/${connectionId}/sync`,
+      body: JSON.stringify({ workItems: [], ...body }),
+    });
+    expect(synced.status).toBe(200);
+    return synced.body as SyncBody;
+  }
+
+  const sourceIds = (items: { sourceId: string }[]) =>
+    items.map((item) => item.sourceId).sort();
+
+  it("passes candidates and context items to the web as source items, and stages none of the context", async () => {
+    const { server, connectionId } = await createServer();
+
+    const body = await sync(server, connectionId, { trigger: "manual" });
+
+    expect(body.doneItems).toEqual([]);
+    expect(sourceIds(body.sourceItems)).toEqual([
+      "OLD-1",
+      "STORY-1",
+      "SUB-1",
+      "TASK-1",
+      "TASK-2",
+    ]);
+    expect(
+      body.sourceItems.find((item) => item.sourceId === "STORY-1"),
+    ).toEqual({
+      source: "jira",
+      connectionId,
+      sourceId: "STORY-1",
+      externalId: "#1",
+      sourceUrl: "https://acme.test/STORY-1",
+      title: "Undo a cell edit",
+      workItemType: "Story",
+      state: "Ready",
+      stateDone: false,
+      assignedTo: "Maya Chen",
+    });
+    expect(body.sourceItems.find((item) => item.sourceId === "SUB-1")).toEqual(
+      expect.objectContaining({
+        parentSourceId: "TASK-1",
+        stateDone: true,
+        remainingEstimateHours: 0,
+      }),
+    );
+    expect(body.sourceItems.find((item) => item.sourceId === "TASK-1")).toEqual(
+      expect.objectContaining({
+        parentSourceId: "STORY-1",
+        sourceUrl: "https://acme.test/TASK-1",
+      }),
+    );
+    expect(body.sourceItems[0]).not.toHaveProperty("description");
+
+    const staged = await dispatchJsonRequest(server, {
+      method: "GET",
+      path: "/api/backlog/imports",
+    });
+    expect(
+      sourceIds((staged.body as { items: { sourceId: string }[] }).items),
+    ).toEqual(["TASK-1", "TASK-2"]);
+
+    const statuses = await dispatchJsonRequest(server, {
+      method: "GET",
+      path: "/api/backlog/source-statuses",
+    });
+    expect(
+      (statuses.body as { items: { label: string }[] }).items.map(
+        (status) => status.label,
+      ),
+    ).toEqual(["In Progress"]);
+  });
+
+  it("commits only candidates in an auto sync, never a context item or a not-selectable parent", async () => {
+    const { server, connectionId } = await createServer({ autoSync: true });
+
+    const body = await sync(server, connectionId, { trigger: "auto" });
+
+    expect(sourceIds(body.items)).toEqual(["TASK-1", "TASK-2"]);
+    expect(body.doneItems).toEqual([]);
+    expect(sourceIds(body.sourceItems)).toEqual([
+      "OLD-1",
+      "STORY-1",
+      "SUB-1",
+      "TASK-1",
+      "TASK-2",
+    ]);
+  });
+
+  it("passes only the item's own parent and children with a one-item refresh", async () => {
+    const { server, connectionId } = await createServer();
+
+    const body = await sync(server, connectionId, {
+      refresh: true,
+      sourceId: "TASK-1",
+    });
+
+    expect(sourceIds(body.items)).toEqual(["TASK-1"]);
+    expect(sourceIds(body.sourceItems)).toEqual(["STORY-1", "SUB-1", "TASK-1"]);
+  });
+
+  it("keeps a not-selectable parent with a one-item refresh of its child", async () => {
+    const { server, connectionId } = await createServer();
+
+    const body = await sync(server, connectionId, {
+      refresh: true,
+      sourceId: "TASK-2",
+    });
+
+    expect(sourceIds(body.items)).toEqual(["TASK-2"]);
+    expect(sourceIds(body.sourceItems)).toEqual(["OLD-1", "TASK-2"]);
+    expect(body.sourceItems.find((item) => item.sourceId === "OLD-1")).toEqual(
+      expect.objectContaining({
+        source: "jira",
+        connectionId,
+        workItemType: "Story",
+        state: "Legacy",
+      }),
+    );
+  });
+
+  it("leaves out a not-selectable parent that belongs to another connection", async () => {
+    const { server, connectionId } = await createServer({
+      pluginSource: contextPluginSource.replace(
+        "selectable: false, childCount: 1 }",
+        "selectable: false, childCount: 1, connectionId: 'other-connection' }",
+      ),
+    });
+
+    const refreshed = await sync(server, connectionId, {
+      refresh: true,
+      sourceId: "TASK-2",
+    });
+    const full = await sync(server, connectionId, { trigger: "manual" });
+
+    expect(sourceIds(refreshed.sourceItems)).toEqual(["TASK-2"]);
+    expect(sourceIds(full.sourceItems)).not.toContain("OLD-1");
+  });
+
+  it("passes source items with a source write sync, which commits nothing", async () => {
+    const { server, connectionId } = await createServer();
+
+    const body = await sync(server, connectionId, { trigger: "source_write" });
+
+    expect(body.items).toEqual([]);
+    expect(body.doneItems).toEqual([]);
+    expect(sourceIds(body.sourceItems)).toEqual([
+      "OLD-1",
+      "STORY-1",
+      "SUB-1",
+      "TASK-1",
+      "TASK-2",
+    ]);
+  });
+});

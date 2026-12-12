@@ -1219,7 +1219,7 @@ describe("MCP endpoint", () => {
     expect(
       await agent.callTool({
         name: "move_work_item",
-        arguments: { workItemId: "w1", workflowStateId: "review" },
+        arguments: { item: "w1", workflowStateId: "review" },
       }),
     ).toMatchObject({
       structuredContent: { trackerWrite, undoToken: null },
@@ -1238,7 +1238,7 @@ describe("MCP endpoint", () => {
 
     const result = await agent.callTool({
       name: "get_work_item",
-      arguments: { workItemId: "x" },
+      arguments: { item: "x" },
     });
 
     expect(result.isError).toBe(true);
@@ -1250,6 +1250,25 @@ describe("MCP endpoint", () => {
         agent_tool: expect.objectContaining({ name: "get_work_item" }),
       }),
     );
+  });
+
+  it("tells a caller that still sends workItemId to send item", async () => {
+    const { baseUrl } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl);
+    await openFakeRenderer(baseUrl, (call) => ({
+      requestId: call.requestId,
+      ok: true,
+      output: {},
+    }));
+    const agent = await connectAgent(baseUrl, token);
+
+    const result = await agent.callTool({
+      name: "get_work_item",
+      arguments: { workItemId: "w1" },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(resultText(result)).toContain("replace `workItemId` with `item`");
   });
 
   it("logs a renderer exception as an error and shows it in the indicator", async () => {
@@ -1593,7 +1612,7 @@ describe("agent sessions over MCP", () => {
     await agent.callTool({ name: "list_projects", arguments: {} });
     await agent.callTool({
       name: "edit_work_item",
-      arguments: { workItemId: "w1", title: "New" },
+      arguments: { item: "w1", title: "New" },
     });
     const after = await renderer.waitFor(
       "agents",

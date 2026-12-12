@@ -6,7 +6,10 @@ import {
   type DataToolOutput,
 } from "@ajour/shared/agent-tools";
 import { showErrorToast } from "@/components/ui/toast";
-import { findWorkItemOrRefuse } from "@/domain/agents/agent-read-model";
+import {
+  findWorkItemOrRefuse,
+  sourceReferenceOf,
+} from "@/domain/agents/agent-read-model";
 import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
 import { chatAgentName } from "@/domain/agents/chat-client";
 import {
@@ -93,7 +96,7 @@ export async function listCommentsForAgent(
   rawInput: unknown,
 ): Promise<DataToolOutput<"list_work_item_comments">> {
   const input = readToolInputSchemas.list_work_item_comments.parse(rawInput);
-  const item = findWorkItemOrRefuse(localStore.snapshot(), input.workItemId);
+  const item = findWorkItemOrRefuse(localStore.snapshot(), input.item);
   // The tool call's unit, which the call after the access check joins.
   const enter = reentry();
   const source = await requireAgentCommentAccess(item, "read");
@@ -155,7 +158,7 @@ export async function postCommentForAgent(
   unit?: Unit<AjourCatalog, "agent_tool.call">,
 ): Promise<BridgeToolResult> {
   const input = writeToolInputSchemas.post_work_item_comment.parse(call.input);
-  const item = findWorkItemOrRefuse(localStore.snapshot(), input.workItemId);
+  const item = findWorkItemOrRefuse(localStore.snapshot(), input.item);
   // The tool call's unit, which the post after the access check joins.
   const enter = reentry();
   const source = await requireAgentCommentAccess(item, "readWrite");
@@ -178,6 +181,7 @@ export async function postCommentForAgent(
     ok: true,
     output: {
       workItemId: item._id,
+      ...sourceReferenceOf(item),
       trackerWrite,
       undoToken: null,
     } satisfies DataToolOutput<"post_work_item_comment">,
