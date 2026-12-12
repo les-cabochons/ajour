@@ -33,3 +33,13 @@ Feature: The agent panel's chat about the timesheet
     When the agent adds "Planning" and "Retro" on Monday
     Then the chat shows the receipt "Added 2 entries" with 2 rows
     And the Day list shows "Planning" 1 times
+
+  Scenario: I go back from a chat to the week
+    Given I have a week of saved entries
+    And MCP is off and Claude Code is picked for the chat
+    When I open Monday's Day list
+    And I open the agent panel with Ctrl+J
+    And I ask the agent "Fill my week"
+    Then the chat shows my message "Fill my week"
+    When I go back to the week from the chat
+    Then the agent panel shows the week's home

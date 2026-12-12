@@ -928,7 +928,7 @@ The chat about the timesheet, and everything agents do on their own (the timeshe
 
 - The agent indicator shows whenever MCP is on, or Settings › Agents picks an agent that is installed. Idle, it reads "Agent". Clicking it, Cmd+J (Ctrl+J on Windows), or the command palette's "Open or close the agent panel" opens the panel, and again closes it; so do Close and Escape. Turning MCP off no longer closes or hides it: the chat works without MCP.
 - In a wide window the panel docks beside the page as a side panel, 380px by default and resizable, and the page stays usable. While it is open the indicator steps aside, so it never covers the composer, and toasts show left of the panel. In the narrow view the panel is a full-height sheet over the page.
-- Its 44px header holds the open chat's title, from its first message, or "Agent" on the home. The title opens the recent chats, with New chat; New chat also has its own button. Closing the panel keeps the open chat and a reply still coming; opening it again shows it as it was. The composer takes the focus as the panel opens and on each new chat.
+- Its 44px header holds the open chat's title, from its first message, or "Agent" on the home. The title opens the recent chats, with New chat; New chat also has its own button. In a chat, "Back to the week" before the title goes back to the home, as New chat does; the home has no Back. Closing the panel keeps the open chat and a reply still coming; opening it again shows it as it was. The composer takes the focus as the panel opens and on each new chat.
 
 ### The home
 
