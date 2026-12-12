@@ -510,6 +510,11 @@ export interface McpClientTimesheetChatBinding {
   chat: string;
   /** The agent the conversation runs, set when its client is created. */
   cli: AgentCliId;
+  /**
+   * The plugin task's run a task chat began with (#1015). Its client also
+   * has the session tools, for the session Ajour began for that run.
+   */
+  run?: string;
 }
 
 /**

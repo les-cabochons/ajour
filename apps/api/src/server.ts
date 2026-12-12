@@ -2375,6 +2375,9 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
   const agentRunner: AgentRunner = new AgentRunner({
     storage: {
       getMcpSettings: () => storage.getMcpSettings(),
+      setMcpEnabled: async (enabled) => {
+        await storage.setMcpEnabled(enabled);
+      },
       getAgentRunnerSettings: () => storage.getAgentRunnerSettings(),
       // A run gets the secrets the vault can give back; a secret still in
       // plain text, or one that can't be read, is left out.

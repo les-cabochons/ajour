@@ -2123,7 +2123,8 @@ describe("agent task settings route", () => {
       tempDirs.push(bin);
       // A `claude` that exits at once on macOS and Linux. Windows cannot run a
       // file without an extension, so there the spawn fails. Either way the
-      // run ends its session and emits its agent.run.
+      // task chat's turn fails, and the run ends its session and emits its
+      // agent.run.
       await writeFile(path.join(bin, "claude"), "#!/bin/sh\nexit 0\n", {
         mode: 0o755,
       });
@@ -2149,18 +2150,21 @@ describe("agent task settings route", () => {
         taskId: "enter-week",
         weekOf: "2026-10-12",
       });
+      // The run's task chat logs its turn and conversation too.
+      const runEvents = () =>
+        events.filter(
+          (event) =>
+            event.name === "agent.session" || event.name === "agent.run",
+        );
       await vi.waitFor(
         () =>
-          expect(
-            events
-              .map((event) => event.name)
-              .filter((name) => name.startsWith("agent.")),
-          ).toEqual(["agent.session", "agent.run"]),
+          expect(runEvents().map((event) => event.name)).toEqual([
+            "agent.session",
+            "agent.run",
+          ]),
         { timeout: 10_000 },
       );
-      const [ended, run] = events.filter((event) =>
-        event.name.startsWith("agent."),
-      );
+      const [ended, run] = runEvents();
       expect(run!.agent?.run_id).toEqual(expect.any(String));
       expect(ended).toMatchObject({
         agent: {

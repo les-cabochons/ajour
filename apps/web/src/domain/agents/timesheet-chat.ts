@@ -1,4 +1,5 @@
 import type { AgentTurnAction, AgentTurnEvent } from "@ajour/shared/agent-runs";
+import type { AgentSession, AgentsSnapshot } from "@ajour/shared/agent-tools";
 import {
   applyReplyEvent,
   failReply,
@@ -17,6 +18,10 @@ import {
  * Each write the turn made comes in once as an action, before the reply's
  * text. An entry write carries its receipt: the entries it changed and its
  * one Undo, which the user can press from the chat.
+ *
+ * A task chat is one Ajour starts for a plugin's agent task, such as Enter
+ * in Workday (ADR 0038): Ajour's message names the task, and the run is
+ * the first reply. Its session's card stays at the top of the chat.
  */
 
 /** What a message carried from the page, as its chip names it. */
@@ -36,6 +41,10 @@ export type TimesheetChatEntry =
       id: string;
       at: number;
       text: string;
+      /** Set on the message Ajour wrote to start a task chat. */
+      from?: "ajour";
+      /** A quiet line under Ajour's message, such as MCP turned on. */
+      note?: string;
       context?: ChatMessageContext;
       /**
        * How many images went with it. Their pixels stay in the window's
@@ -80,6 +89,57 @@ export interface TimesheetChat {
   entries: TimesheetChatEntry[];
   /** The conversation the chat's turns run in, once one started. */
   conversationId?: string;
+  /** Set on a task chat: the run that started it. */
+  task?: TaskChatRun;
+}
+
+/** The plugin task's run a task chat started with. */
+export interface TaskChatRun {
+  pluginId: string;
+  taskId: string;
+  /** The task's label, such as "Enter in Workday". */
+  label: string;
+  weekOf: string;
+  runId: string;
+  /** The run's session, whose card the chat shows at its top. */
+  sessionId: string;
+  /**
+   * The session's last state the window saw, kept so the chat's row shows
+   * it after a restart, when the local API no longer knows the session.
+   */
+  state?: AgentSession["state"];
+}
+
+/** The task chat's run's session, while the local API still knows it. */
+export function taskChatSession(
+  chat: TimesheetChat,
+  snapshot: AgentsSnapshot | null,
+): AgentSession | undefined {
+  const { task } = chat;
+  if (!task) return undefined;
+  return snapshot?.sessions.find((session) => session.id === task.sessionId);
+}
+
+/** A task chat's run's state: its session's, or the last one seen. */
+export function taskChatState(
+  chat: TimesheetChat,
+  snapshot: AgentsSnapshot | null,
+): AgentSession["state"] | undefined {
+  return taskChatSession(chat, snapshot)?.state ?? chat.task?.state;
+}
+
+/** Keeps the task chat's run's state as its session reports it. */
+export function rememberTaskState(
+  chat: TimesheetChat,
+  sessions: readonly Pick<AgentSession, "id" | "state">[],
+): TimesheetChat {
+  const { task } = chat;
+  if (!task) return chat;
+  const state = sessions.find(
+    (session) => session.id === task.sessionId,
+  )?.state;
+  if (!state || state === task.state) return chat;
+  return { ...chat, task: { ...task, state } };
 }
 
 /** The longest title, from the first message's first line. */
@@ -94,6 +154,54 @@ export function chatTitle(text: string): string {
 
 export function newChat(id: string, now: number): TimesheetChat {
   return { id, title: "", createdAt: now, updatedAt: now, entries: [] };
+}
+
+/**
+ * The chat Ajour starts for a task's run, once the run started: Ajour's
+ * message, then the run's turn as the first reply.
+ */
+export function startedTaskChat({
+  id,
+  title,
+  task,
+  opener,
+  turnId,
+  conversationId,
+  now,
+}: {
+  id: string;
+  title: string;
+  task: TaskChatRun;
+  opener: { id: string; text: string; note?: string };
+  turnId: string;
+  conversationId: string;
+  now: number;
+}): TimesheetChat {
+  return {
+    id,
+    title: chatTitle(title),
+    createdAt: now,
+    updatedAt: now,
+    conversationId,
+    task,
+    entries: [
+      {
+        kind: "message",
+        id: opener.id,
+        at: now,
+        text: opener.text,
+        from: "ajour",
+        ...(opener.note ? { note: opener.note } : {}),
+      },
+      {
+        kind: "reply",
+        id: replyIdOf(opener.id),
+        at: now,
+        turnId,
+        reply: startReply(),
+      },
+    ],
+  };
 }
 
 /** The reply still coming, if any: only one at a time. */

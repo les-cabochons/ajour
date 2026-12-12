@@ -1,5 +1,3 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type {
   AgentClientRef,
@@ -11,6 +9,7 @@ import type {
   AgentCliId,
   AgentCliStatus,
   AgentRun,
+  AgentRunStarted,
   AgentRunnerOverview,
   AgentRunnerSettings,
   AgentTaskStatus,
@@ -32,7 +31,6 @@ import {
   fillTemplate,
   listTemplateSlots,
 } from "../../../../packages/shared/agent-task-templates.ts";
-import type { AgentTaskMcpTool } from "../../../../packages/shared/plugin-api-4.ts";
 import type { AjourCatalog } from "../../../../packages/wide-events/catalog.ts";
 import {
   errorIdentity,
@@ -43,41 +41,40 @@ import {
   type AgentSessions,
 } from "../agent-sessions.ts";
 import type { ApiEvents } from "../events.ts";
-import type { AgentCliAdapter, RunnerEvent } from "./adapter.ts";
+import type { AgentCliAdapter } from "./adapter.ts";
 import type { AgentBrowser } from "./playwright-mcp.ts";
 import { spawnRefusalMessage } from "../process-spawn/index.ts";
 import { defaultReadVersion } from "./cli-path.ts";
-import {
-  DEFAULT_KILL_GRACE_MS,
-  startCliProcess,
-  type CliProcess,
-} from "./cli-process.ts";
+import { DEFAULT_KILL_GRACE_MS } from "./cli-process.ts";
 import { buildPrompt } from "./prompts.ts";
 import { editableValues } from "../connection-credentials.ts";
-import { AgentRunError, childEnv, versionOnly } from "./launch.ts";
+import { AgentRunError, versionOnly } from "./launch.ts";
 import {
   AgentConversations,
   type ConversationTurnRequest,
+  type TaskTurnEnding,
   type TurnOptions,
 } from "./conversations.ts";
 import type {
   McpClientPullRequestBinding,
   McpClientTimesheetChatBinding,
 } from "../storage.ts";
-import { TurnSlot, TurnSlotAbortedError, type TurnLease } from "./turn-slot.ts";
+import { TurnSlot } from "./turn-slot.ts";
 
 export { AgentRunError, DEFAULT_KILL_GRACE_MS };
 
 /**
- * Runs one plugin agent task at a time: a per-run MCP client, a session the
- * runner begins, the CLI in an empty temp folder, and cleanup on every exit.
- * See docs/specs/2026-10-15-ajour-agent-runner-design.md. Core tasks run as
- * turns of a pull request's conversation (conversations.ts). A run and a
- * turn share one slot, so one of them runs at a time across the app.
+ * Runs one plugin agent task at a time, as the first turn of its task chat,
+ * a chat Ajour starts in the agent panel (#1015): the chat's client with the
+ * session tools, a session the runner begins, and the browser. Core tasks
+ * run as turns of a pull request's or a timesheet chat's conversation
+ * (conversations.ts). A run's turn and every other turn share one slot, so
+ * one of them runs at a time across the app. See
+ * docs/specs/2026-10-15-ajour-agent-runner-design.md.
  */
 
 const STALL_LIMIT_MS = 10 * 60_000;
-/** How long a CLI may keep running after its session ended before tick stops it. */
+/** How long a run's turn may keep going after its session ended before tick ends it. */
 const ENDED_GRACE_MS = 2 * 60_000;
 const ALL_CLIS: {
   id: AgentCliStatus["id"];
@@ -91,19 +88,19 @@ const ALL_CLIS: {
 
 interface RunnerStorage {
   getMcpSettings(): Promise<{ enabled: boolean }>;
+  /** Starting a plugin task turns MCP on (#1015). */
+  setMcpEnabled(enabled: boolean): Promise<void>;
   getAgentRunnerSettings(): Promise<AgentRunnerSettings>;
   getAgentTaskValues(pluginId: string): Promise<PluginFieldValues>;
   /** The plugin's secret settings the vault holds, with their states. Never a value. */
   getAgentTaskSecretFields?(pluginId: string): Promise<SecretFieldSummary[]>;
   /**
-   * `tools`, when given, limits the client to those data tools.
    * `pullRequest` binds a conversation's client to one pull request, and
    * `timesheetChat` to one of the agent panel's chats.
    */
   createMcpClient(
     name: string,
     scope?:
-      | { tools: readonly AgentTaskMcpTool[] }
       | { pullRequest: McpClientPullRequestBinding }
       | { timesheetChat: McpClientTimesheetChatBinding },
   ): Promise<McpClientCreateResponse>;
@@ -127,10 +124,8 @@ interface RunnerPlugins {
       apiVersion: number;
       displayName: string;
       capabilities: {
-        // A task declares its MCP tools.
-        agentTask?: {
-          tasks: (AgentTask & { tools?: readonly AgentTaskMcpTool[] })[];
-        };
+        // A task's declared MCP tools don't narrow its task chat's.
+        agentTask?: { tasks: AgentTask[] };
       };
     }[]
   >;
@@ -162,7 +157,7 @@ export interface AgentRunnerOptions {
   /** Where each run's one `agent.run` event goes. */
   events: ApiEvents;
   now?: () => number;
-  /** Time between SIGTERM and SIGKILL. Tests shorten it. Defaults to 5 seconds. */
+  /** Time between SIGTERM and SIGKILL of a conversation's CLI. Tests shorten it. Defaults to 5 seconds. */
   killGraceMs?: number;
   /** Where each conversation turn's events go: the window's event stream. */
   publishTurnEvent?: (event: AgentTurnEvent) => void;
@@ -195,18 +190,10 @@ export interface AgentRunnerOptions {
 
 /** The steps of a launch, in order. agent.run names the one that failed. */
 type LaunchStep =
-  | "find_executable"
-  | "read_prompt"
-  | "create_client"
-  | "begin_session"
-  | "create_work_folder"
-  | "build_invocation"
-  | "write_files"
-  | "spawn";
+  "read_prompt" | "create_client" | "begin_session" | "start_turn";
 
 /** What ends a run. A failure here never stops the others. */
-type CleanupStep =
-  "end_session" | "withdraw_browser" | "revoke_client" | "remove_work_folder";
+type CleanupStep = "end_session" | "withdraw_browser" | "revoke_client";
 
 interface StepFailure<Step extends string> {
   step: Step;
@@ -226,19 +213,11 @@ interface ActiveRun {
   run: AgentRun;
   event: RunEvent;
   client: AgentClientRef;
-  /** Its ending comes when it closes, or after a grace period once it exited or was stopped. */
-  cli: CliProcess;
-  workDirectory: string;
+  /** Why the runner itself stopped the run's turn. */
   stopReason?: StopReason;
-  mcpFailure?: string;
-  finalSummary?: string;
-  failure?: string;
-  toolCalls: number;
   stalledSince?: number;
-  /** When tick first saw the session ended while the CLI still ran. */
+  /** When tick first saw the session ended while the turn still went. */
   endedSince?: number;
-  /** The app's one agent slot, held for the whole run. */
-  lease: TurnLease;
   /** Set by the first finalize() call, which later calls return. */
   finalized?: Promise<void>;
 }
@@ -254,8 +233,6 @@ interface SessionEnding {
 /** A task as the runner sees it: what Settings shows, and what a run needs. */
 interface RunnerTask {
   status: AgentTaskStatus;
-  /** The data tools its run's MCP client is limited to. */
-  tools?: readonly AgentTaskMcpTool[];
   /** Its settings marked secret, which never reach the agent. */
   secretSettings: readonly { id: string; label: string }[];
 }
@@ -268,7 +245,7 @@ export class AgentRunner {
    * quick starts cannot both pass the one-run check before the first has a
    * process.
    */
-  private starting: Promise<AgentRun> | null = null;
+  private starting: Promise<AgentRunStarted> | null = null;
   private readonly slot = new TurnSlot();
   private readonly conversations: AgentConversations;
   /** Aborted when Ajour quits, so a run waiting for the slot gives up. */
@@ -451,7 +428,6 @@ export class AgentRunner {
     secrets: "hidden" | "included",
   ): Promise<RunnerTask[]> {
     const tasks: RunnerTask[] = [];
-    const mcpEnabled = (await this.options.storage.getMcpSettings()).enabled;
     const cli = clis.find((candidate) => candidate.id === settings.cli);
     for (const plugin of await this.options.plugins.listPlugins()) {
       if (!(await this.options.plugins.isPluginEnabled(plugin.id))) continue;
@@ -481,8 +457,8 @@ export class AgentRunner {
           ),
           ...saved,
         };
+        // MCP off is no blocker: starting the task turns it on (#1015).
         const blockers = [
-          ...(mcpEnabled ? [] : ["Turn on MCP in Settings > MCP"]),
           ...(cli?.supported && cli.installed
             ? []
             : ["Pick an installed agent in Settings › Agents"]),
@@ -532,9 +508,6 @@ export class AgentRunner {
               : {}),
             blockers,
           },
-          // A task's run gets only the tools it declares, and none if it
-          // somehow declares no list.
-          tools: task.tools ?? [],
           secretSettings,
         });
       }
@@ -543,14 +516,15 @@ export class AgentRunner {
   }
 
   /**
-   * Starts a plugin task's run. A second one is refused, and one that finds
-   * a conversation's turn running waits for it to end. `signal` aborts that
-   * wait, as when the request that asked for the run closes.
+   * Starts a plugin task's run, as the first turn of its task chat. A second
+   * one is refused. Its turn waits for the slot while another turn runs.
+   * Starting it turns MCP on, and the answer says so. `signal` aborts a
+   * start the request that asked for it no longer wants.
    */
   async start(
     request: PluginTaskRunRequest,
     { signal }: { signal?: AbortSignal } = {},
-  ): Promise<AgentRun> {
+  ): Promise<AgentRunStarted> {
     if (this.active || this.starting) {
       throw new AgentRunError(
         "An agent task is already running. Stop it first.",
@@ -558,8 +532,7 @@ export class AgentRunner {
       );
     }
     // No await between the check and this line: `starting` is set in the
-    // same tick, so a second start is refused while this one waits for the
-    // slot or launches.
+    // same tick, so a second start is refused while this one launches.
     const attempt = this.launch(request, signal);
     this.starting = attempt;
     try {
@@ -596,52 +569,18 @@ export class AgentRunner {
     return { settings, found, status, adapter, cliStatus };
   }
 
-  /**
-   * Waits for the slot: a conversation's turn may hold it. Aborted by Ajour
-   * quitting or by `signal`. Says whether it had to wait.
-   */
-  private async acquireSlot(
-    signal: AbortSignal | undefined,
-  ): Promise<{ lease: TurnLease; waited: boolean }> {
-    let waited = false;
-    try {
-      const lease = await this.slot.acquire("agent-run", {
-        signal: signal
-          ? AbortSignal.any([this.stopping.signal, signal])
-          : this.stopping.signal,
-        onWait: () => {
-          waited = true;
-        },
-      });
-      return { lease, waited };
-    } catch (error) {
-      if (!(error instanceof TurnSlotAbortedError)) throw error;
-      throw this.stopping.signal.aborted
-        ? new AgentRunError("Ajour is quitting.", 409)
-        : new AgentRunError("The agent task's start was cancelled.", 409);
-    }
-  }
-
   private async launch(
     request: PluginTaskRunRequest,
     signal: AbortSignal | undefined,
-  ): Promise<AgentRun> {
-    // Checked before any wait, so a run that can't start says so at once.
-    let prepared = await this.prepareRun(request);
-    // The run holds the slot until it ends.
-    const { lease, waited } = await this.acquireSlot(signal);
-    try {
-      // A turn can hold the slot for minutes, and the settings, MCP, the CLI
-      // or the browser can change meanwhile: check again with what holds now.
-      if (waited) prepared = await this.prepareRun(request);
-      if (signal?.aborted) {
-        throw new AgentRunError("The agent task's start was cancelled.", 409);
-      }
-    } catch (error) {
-      lease.release();
-      throw error;
+  ): Promise<AgentRunStarted> {
+    const { settings, found, status, adapter, cliStatus } =
+      await this.prepareRun(request);
+    if (this.stopping.signal.aborted) {
+      throw new AgentRunError("Ajour is quitting.", 409);
     }
-    const { settings, found, status, adapter, cliStatus } = prepared;
+    if (signal?.aborted) {
+      throw new AgentRunError("The agent task's start was cancelled.", 409);
+    }
     // Every declared field has a slot: an unset optional one fills as "".
     const settingValues = Object.fromEntries(
       status.settings.map((field) => [
@@ -663,6 +602,7 @@ export class AgentRunner {
     // its agent.run, with the step that failed. The run outlives the request
     // that starts it, so its event is its own.
     const runId = randomUUID();
+    const chat = request.chat ?? randomUUID();
     const event: RunEvent = this.options.events.start("agent.run", {
       kind: "job",
       trigger: "user",
@@ -678,20 +618,10 @@ export class AgentRunner {
       },
       plugin: { id: request.pluginId },
     });
-    let step: LaunchStep = "find_executable";
+    let step: LaunchStep = "read_prompt";
     let client: AgentClientRef | undefined;
     let session: AgentSession | undefined;
-    let workDirectory: string | undefined;
     try {
-      const pathValue = await this.options.loginShellPath();
-      const executable = await this.options.findExecutable(
-        adapter.executableName,
-        pathValue,
-      );
-      if (!executable)
-        throw new AgentRunError(`${adapter.label} is not installed.`, 400);
-
-      step = "read_prompt";
       const taskPrompt = await this.options.plugins.readAgentTaskPrompt(
         request.pluginId,
         request.taskId,
@@ -710,10 +640,12 @@ export class AgentRunner {
       }
 
       step = "create_client";
-      // The MCP server enforces the task's tools, whatever the CLI is told.
+      // The task chat's client: the user's tools, as a timesheet chat's,
+      // and the session tools for the run's session. Named as a chat's, so
+      // the window shows its writes once, as receipts in the chat.
       const created = await this.options.storage.createMcpClient(
-        `${status.label} run`,
-        ...(found.tools ? [{ tools: found.tools }] : []),
+        `${adapter.label}, timesheet chat`,
+        { timesheetChat: { chat, cli: adapter.id, run: runId } },
       );
       client = { id: created.client.id, name: created.client.name };
       event.set({ agent: { client_id: client.id } });
@@ -748,59 +680,47 @@ export class AgentRunner {
       );
       event.set({ agent: { session_id: session.id } });
 
-      step = "create_work_folder";
-      workDirectory = await mkdtemp(path.join(this.options.tempRoot, "run-"));
-
-      step = "build_invocation";
-      const invocation = adapter.buildInvocation({
-        executable,
-        workDirectory,
-        prompt: buildPrompt({
-          taskPrompt,
-          values: {
-            // Without the secret ones, so none can fill the prompt.
-            ...Object.fromEntries(
-              Object.entries(settingValues).filter(
-                ([slot]) =>
-                  !found.secretSettings.some(
-                    (field) => slot === `settings.${field.id}`,
-                  ),
-              ),
+      step = "start_turn";
+      const prompt = buildPrompt({
+        taskPrompt,
+        values: {
+          // Without the secret ones, so none can fill the prompt.
+          ...Object.fromEntries(
+            Object.entries(settingValues).filter(
+              ([slot]) =>
+                !found.secretSettings.some(
+                  (field) => slot === `settings.${field.id}`,
+                ),
             ),
-            weekOf: request.weekOf,
-            sessionId: session.id,
-          },
-        }),
-        ajourMcpUrl: this.options.ajourMcpUrl,
-        playwright: this.options.browser.server(settings.browserMode),
-        model: settings.model,
-        baseEnv: { ...childEnv(process.env), PATH: pathValue },
-        token: created.token,
-      });
-
-      step = "write_files";
-      for (const [name, content] of Object.entries(invocation.files)) {
-        await writeFile(path.join(workDirectory, name), content, {
-          mode: 0o600,
-        });
-      }
-
-      // A spawn that fails later, such as a missing executable, reaches
-      // finalize() through the process's ending.
-      step = "spawn";
-      let active: ActiveRun | undefined;
-      const cli = startCliProcess({
-        invocation,
-        label: adapter.label,
-        cwd: workDirectory,
-        stdin: "ignore",
-        ...(this.options.killGraceMs === undefined
-          ? {}
-          : { killGraceMs: this.options.killGraceMs }),
-        onLine: (line) => {
-          const parsed = adapter.parseEvent(line);
-          if (parsed && active) this.onEvent(active, parsed);
+          ),
+          weekOf: request.weekOf,
+          sessionId: session.id,
         },
+      });
+      // The turn can't end before this start answers, but its ending waits
+      // here for the run all the same.
+      const ending: { run?: ActiveRun; early?: TaskTurnEnding } = {};
+      // Its time runs once its turn took the slot, not while it waits for
+      // another turn.
+      const sessionId = session.id;
+      this.options.sessions.hold(sessionId);
+      const turn = await this.conversations.startTurn(
+        { task: "timesheet.chat", chat, message: status.label },
+        {
+          taskRun: {
+            client: { id: created.client.id, token: created.token },
+            browser: this.options.browser.server(settings.browserMode),
+            prompt,
+            started: () => this.options.sessions.release(sessionId),
+            ended: (turnEnding) => {
+              if (ending.run) void this.finalize(ending.run, turnEnding);
+              else ending.early = turnEnding;
+            },
+          },
+        },
+      );
+      event.set({
+        agent: { turn_id: turn.id, conversation_id: turn.conversationId },
       });
       const run: AgentRun = {
         id: runId,
@@ -809,28 +729,28 @@ export class AgentRunner {
         weekOf: request.weekOf,
         sessionId: session.id,
         startedAt: this.now(),
+        chat,
+        turnId: turn.id,
+        conversationId: turn.conversationId,
       };
-      active = {
-        run,
-        event,
-        client,
-        cli,
-        workDirectory,
-        toolCalls: 0,
-        lease,
-      };
-      const started = active;
-      // The ending comes when the CLI closes, or a grace period after it
-      // exited or was stopped: something it started can hold its output
-      // open, and then the close never comes (#341).
-      void cli.finished.then(({ code }) => this.finalize(started, code));
+      const active: ActiveRun = { run, event, client };
       this.active = active;
-      return run;
+      ending.run = active;
+      if (ending.early) void this.finalize(active, ending.early);
+      // Its chat's client reaches the user's data with MCP off too, but the
+      // user chose to have MCP on for agent tasks.
+      const mcpTurnedOn = !(await this.options.storage.getMcpSettings())
+        .enabled;
+      if (mcpTurnedOn) await this.options.storage.setMcpEnabled(true);
+      return { ...run, ...(mcpTurnedOn ? { mcpTurnedOn: true } : {}) };
     } catch (error) {
+      if (this.active?.run.id === runId) {
+        // Only turning MCP on failed: the run goes on.
+        return this.active.run;
+      }
       const cleanupFailures = client
         ? await this.cleanUp(
             client,
-            workDirectory,
             session && {
               sessionId: session.id,
               outcome: "failed",
@@ -838,7 +758,6 @@ export class AgentRunner {
             },
           )
         : [];
-      lease.release();
       endRunEvent(event, {
         outcome: "failed",
         toolCalls: 0,
@@ -849,93 +768,93 @@ export class AgentRunner {
     }
   }
 
-  private onEvent(active: ActiveRun, event: RunnerEvent) {
-    // A run that is ending already has its outcome.
-    if (active.finalized) return;
-    switch (event.kind) {
-      case "tool-call":
-        active.toolCalls += 1;
-        return;
-      case "finished":
-        active.finalSummary = event.summary;
-        return;
-      case "failed":
-        active.failure = event.message;
-        return;
-      case "mcp-failed":
-        active.mcpFailure = event.server;
-        active.stopReason = "mcp";
-        this.terminate(active);
-        return;
-    }
-  }
-
   /**
-   * Ends the run exactly once, whichever comes first: the CLI's close, or
-   * the give-up that any ending starts. A later call gets the same promise.
+   * Ends the run exactly once, when its turn ended. A later call gets the
+   * same promise.
    */
-  private finalize(active: ActiveRun, code: number | null): Promise<void> {
-    active.finalized ??= this.endRun(active, code).catch(() => {
+  private finalize(active: ActiveRun, ending: TaskTurnEnding): Promise<void> {
+    active.finalized ??= this.endRun(active, ending).catch(() => {
       // endRun() handles its own failures. This keeps a bug in it from
       // becoming an unhandled rejection, which would crash the API.
     });
     return active.finalized;
   }
 
-  /** Ends the session, cleans up and emits the run's one agent.run event. */
-  private async endRun(active: ActiveRun, code: number | null) {
-    // The outcome is decided here, so the stop reason that led to it is too.
-    const { stopReason } = active;
+  /**
+   * Ends the session and emits the run's one agent.run event. The task
+   * chat's conversation keeps its client, and revokes it when it closes.
+   */
+  private async endRun(active: ActiveRun, ending: TaskTurnEnding) {
     const session = this.options.sessions.get(active.run.sessionId);
     const open = session?.state === "active" || session?.state === "stalled";
     // A session the agent ended itself keeps its outcome.
-    const ending = open ? describeEnding(active, code) : undefined;
+    const sessionEnding = open ? describeEnding(active, ending) : undefined;
     const outcome =
-      ending?.outcome ?? (session?.state as AgentSessionOutcome | undefined);
-    // Whatever fails here, the runner accepts a new run.
-    const cleanupFailures = await this.cleanUp(
-      active.client,
-      active.workDirectory,
-      ending && { sessionId: active.run.sessionId, ...ending },
-    );
+      sessionEnding?.outcome ??
+      (session?.state as AgentSessionOutcome | undefined);
+    const stopReason =
+      active.stopReason ??
+      (ending.failure === "mcp_failed"
+        ? "mcp"
+        : ending.stopReason === "user" || ending.stopReason === "shutdown"
+          ? ending.stopReason
+          : undefined);
+    const cleanupFailures = sessionEnding
+      ? this.endSession(active.client, {
+          sessionId: active.run.sessionId,
+          ...sessionEnding,
+        })
+      : [];
     if (this.active === active) this.active = null;
-    active.lease.release();
     endRunEvent(active.event, {
       outcome,
-      exitCode: code,
       stopReason,
-      toolCalls: active.toolCalls,
-      ...(active.cli.neverStarted && active.cli.error
-        ? { launchFailure: { step: "spawn", error: active.cli.error } }
-        : {}),
+      toolCalls: ending.toolCalls,
       cleanupFailures,
+      // Its CLI never started: the turn's launch failed.
+      ...(ending.failure === "launch"
+        ? {
+            launchFailure: {
+              step: "start_turn" as const,
+              error: new Error(
+                ending.message ?? "Ajour could not start the agent.",
+              ),
+            },
+          }
+        : {}),
     });
   }
 
+  /** Ends the session, recording its error, and says whether that failed. */
+  private endSession(
+    client: AgentClientRef,
+    ending: SessionEnding & { sessionId: string },
+  ): StepFailure<CleanupStep>[] {
+    try {
+      if (ending.error) {
+        this.options.sessions.recordError(ending.error, client);
+      }
+      this.options.sessions.end(client, {
+        sessionId: ending.sessionId,
+        outcome: ending.outcome,
+        summary: ending.summary,
+      });
+      return [];
+    } catch (error) {
+      return [{ step: "end_session", error }];
+    }
+  }
+
   /**
-   * Ends the session when given its ending, revokes the client and removes
-   * the folder, each whatever the others did. Returns every step that failed.
+   * A launch that failed before its turn took the client: ends the session
+   * when given its ending, and revokes the client, each whatever the other
+   * did. Returns every step that failed.
    */
   private async cleanUp(
     client: AgentClientRef,
-    workDirectory: string | undefined,
     ending?: SessionEnding & { sessionId: string },
   ): Promise<StepFailure<CleanupStep>[]> {
-    const failures: StepFailure<CleanupStep>[] = [];
-    if (ending) {
-      try {
-        if (ending.error) {
-          this.options.sessions.recordError(ending.error, client);
-        }
-        this.options.sessions.end(client, {
-          sessionId: ending.sessionId,
-          outcome: ending.outcome,
-          summary: ending.summary,
-        });
-      } catch (error) {
-        failures.push({ step: "end_session", error });
-      }
-    }
+    const failures = ending ? this.endSession(client, ending) : [];
     // Its own step, so a withdraw that failed never keeps the client.
     try {
       await this.options.browser.withdraw(client.id);
@@ -947,54 +866,40 @@ export class AgentRunner {
     } catch (error) {
       failures.push({ step: "revoke_client", error });
     }
-    if (workDirectory) {
-      try {
-        await rm(workDirectory, { recursive: true, force: true });
-      } catch (error) {
-        failures.push({ step: "remove_work_folder", error });
-      }
-    }
     return failures;
   }
 
-  /** Stops the CLI; the run ends within the grace period whatever it does. */
-  private terminate(active: ActiveRun) {
-    active.cli.terminate();
-  }
-
   /**
-   * The user pressed Stop. False when that run is not going. A run that is
-   * already ending, or whose CLI already exited, keeps its own outcome: Stop
-   * then only makes sure it ends.
+   * The user pressed Stop on the run's card. False when that run is not
+   * going. Stop in its chat stops the same turn.
    */
   stop(runId: string): boolean {
     const active = this.active;
     if (!active || active.run.id !== runId) return false;
     if (active.finalized) return true;
-    if (!active.cli.exited) active.stopReason ??= "user";
-    this.terminate(active);
+    active.stopReason ??= "user";
+    this.conversations.cancelTurn(active.run.turnId, "user");
     return true;
   }
 
   /**
-   * Kills a run whose session stayed stalled for 10 minutes, or whose CLI kept
-   * running 2 minutes after its session ended. Runs with the stall timer.
+   * Fails a run whose session stayed stalled for 10 minutes, and completes
+   * one whose turn kept going 2 minutes after its session ended. Runs with
+   * the stall timer.
    */
   tick() {
     const active = this.active;
-    if (!active || active.stopReason || active.finalized || active.cli.exited) {
-      return;
-    }
+    if (!active || active.stopReason || active.finalized) return;
     const session = this.options.sessions.get(active.run.sessionId);
     const open = session?.state === "active" || session?.state === "stalled";
     if (session && !open) {
-      // The agent ended the session but the CLI keeps running. Stop shows only
-      // for open sessions in older panels, so Ajour ends it after a grace period.
+      // The agent ended the session but its turn goes on: Ajour ends the
+      // turn after a grace period, as done.
       active.stalledSince = undefined;
       active.endedSince ??= this.now();
       if (this.now() - active.endedSince >= ENDED_GRACE_MS) {
         active.stopReason = "ended";
-        this.terminate(active);
+        this.conversations.cancelTurn(active.run.turnId, "completed");
       }
       return;
     }
@@ -1006,75 +911,51 @@ export class AgentRunner {
     active.stalledSince ??= this.now();
     if (this.now() - active.stalledSince >= STALL_LIMIT_MS) {
       active.stopReason = "stalled";
-      this.terminate(active);
+      this.conversations.cancelTurn(active.run.turnId, "stalled");
     }
   }
 
   /**
-   * Ajour is quitting: wait for a start in progress, stop its run and wait
-   * for the CLI to close. If it still has not closed after the kill grace
-   * period plus a second, end the run without it, so Ajour can quit. A close
-   * that arrives later changes nothing.
+   * Ajour is quitting: wait for a start in progress, then close the
+   * conversations, which stops the run's turn and so ends the run.
    */
   async shutdown() {
     this.stopping.abort();
-    const conversations = this.conversations.shutdown();
     if (this.starting) await this.starting.catch(() => undefined);
-    await conversations;
     const active = this.active;
-    if (!active) return;
-    if (!active.finalized && !active.cli.exited) {
-      active.stopReason ??= "shutdown";
-    }
-    this.terminate(active);
-    await active.cli.finished;
-    await this.finalize(active, active.cli.exited?.code ?? null);
+    if (active && !active.finalized) active.stopReason ??= "shutdown";
+    await this.conversations.shutdown();
+    await active?.finalized;
   }
 }
 
-function describeEnding(active: ActiveRun, code: number | null): SessionEnding {
-  const errorOutput = active.cli.errorLines.join("\n");
-  const failure = active.failure ?? active.cli.error?.message;
-  // A CLI that never started failed, whatever stop came meanwhile.
-  if (active.cli.neverStarted && active.cli.error) {
-    const summary = active.cli.error.message;
-    return { outcome: "failed", summary, error: summary };
+function describeEnding(
+  active: ActiveRun,
+  ending: TaskTurnEnding,
+): SessionEnding {
+  if (active.stopReason === "stalled") {
+    return { outcome: "failed", summary: "The agent stopped answering." };
   }
-  switch (active.stopReason) {
-    case "user":
-      return { outcome: "cancelled", summary: "Stopped by the user." };
-    case "shutdown":
-      return { outcome: "cancelled", summary: "Ajour quit during the run." };
-    case "stalled":
-      return { outcome: "failed", summary: "The agent stopped answering." };
-    case "ended":
-      // The session is already ended, so endRun() never asks for this.
-      return { outcome: "failed", summary: "The agent kept running." };
-    case "mcp":
-      return {
-        outcome: "failed",
-        summary: `The ${active.mcpFailure} MCP server did not start.`,
-        error: `The ${active.mcpFailure} MCP server did not start.${errorOutput ? `\n${errorOutput}` : ""}`,
-      };
+  if (active.stopReason === "shutdown") {
+    return { outcome: "cancelled", summary: "Ajour quit during the run." };
   }
-  if (code === 0 && !failure) {
-    return {
-      outcome: "done",
-      summary: active.finalSummary || "The agent finished.",
-    };
+  switch (ending.outcome) {
+    case "done":
+      return { outcome: "done", summary: "The agent finished." };
+    case "cancelled":
+      return ending.stopReason === "shutdown"
+        ? { outcome: "cancelled", summary: "Ajour quit during the run." }
+        : { outcome: "cancelled", summary: "Stopped by the user." };
+    case "failed": {
+      const summary = ending.message ?? "The agent failed.";
+      return { outcome: "failed", summary, error: summary };
+    }
   }
-  const summary = failure ?? `The agent exited with code ${code ?? "unknown"}.`;
-  return {
-    outcome: "failed",
-    summary,
-    error: errorOutput ? `${summary}\n${errorOutput}` : summary,
-  };
 }
 
 /** How a run ended, for its agent.run event. */
 interface RunEnding {
   outcome: AgentSessionOutcome | undefined;
-  exitCode?: number | null;
   stopReason?: StopReason;
   toolCalls: number;
   launchFailure?: StepFailure<LaunchStep>;
@@ -1090,7 +971,6 @@ function endRunEvent(event: RunEvent, ending: RunEnding) {
   const [firstCleanupFailure] = ending.cleanupFailures;
   event.set({
     agent: {
-      exit_code: ending.exitCode,
       stop_reason: ending.stopReason,
       tool_call_count: ending.toolCalls,
     },

@@ -451,23 +451,14 @@ export function describeAccess(
     ...labels.tasks.map((task) => task.id),
     ...summary.mcpTools.map((entry) => entry.task),
   ]);
+  // A task's run is a task chat, with the Ajour tools any chat has: the
+  // tools a task declares no longer narrow them (ADR 0038).
   for (const id of taskIds) {
-    const tools = summary.mcpTools
-      .filter((entry) => entry.task === id)
-      .map((entry) => entry.tool);
-    const newTools = (difference?.mcpTools ?? [])
-      .filter((entry) => entry.task === id)
-      .map((entry) => entry.tool);
     const promptChanged = (difference?.agentPrompts ?? []).includes(id);
     const parts = onlyNew
-      ? [
-          newTools.length > 0 ? `Can now use ${list(newTools)}.` : undefined,
-          promptChanged ? "Its instructions changed." : undefined,
-        ]
+      ? [promptChanged ? "Its instructions changed." : undefined]
       : [
-          tools.length > 0
-            ? `Gets these Ajour tools: ${list(tools)}.`
-            : "Gets no Ajour tools.",
+          "Runs as a chat in the agent panel, with the Ajour tools a chat has.",
           promptChanged ? "Its instructions changed." : undefined,
         ];
     add({
@@ -475,7 +466,7 @@ export function describeAccess(
       kind: "agent",
       title: taskLabel(id),
       detail: parts.filter(Boolean).join(" "),
-      isNew: newTools.length > 0 || promptChanged,
+      isNew: promptChanged,
     });
   }
   if (!onlyNew && taskIds.length === 0) {

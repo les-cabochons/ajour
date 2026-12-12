@@ -6,7 +6,6 @@ import {
   type BrowserServerSpec,
   type ConversationAdapter,
   type ConversationEvent,
-  type RunnerEvent,
 } from "../adapter.ts";
 
 /**
@@ -88,10 +87,13 @@ function networkReadRule(root: string): string[] {
 }
 
 /**
- * A pull request's conversation. Claude Code reads one user message per turn
- * on its open stdin and streams partial messages, with only Ajour's server
- * and no built-in tool. A later process continues it with `--resume`. Flags
- * from docs/research/agent-sessions-for-deck.md (Claude Code 2.1.318).
+ * A conversation. Claude Code reads one user message per turn on its open
+ * stdin and streams partial messages, with only Ajour's server, and a task
+ * chat's browser, and no built-in tool. A later process continues it with
+ * `--resume`. Flags from docs/research/agent-sessions-for-deck.md (Claude
+ * Code 2.1.318). The MCP config file holds `${AJOUR_MCP_TOKEN}`, which
+ * Claude Code expands from the environment, so no file holds the token.
+ * Never `--bare`: it drops subscription login.
  */
 const claudeCodeConversation: ConversationAdapter = {
   mode: "warm",
@@ -233,13 +235,7 @@ const claudeCodeConversation: ConversationAdapter = {
   },
 };
 
-/**
- * Claude Code, run headless with only Ajour's MCP servers. The MCP config
- * file holds `${AJOUR_MCP_TOKEN}`, which Claude Code expands from the
- * environment, so no file holds the token. Flags confirmed by
- * qa/agents/smoke-claude-code.sh (see the spec's smoke test results).
- * Never `--bare`: it drops subscription login.
- */
+/** Claude Code, run headless with only Ajour's MCP servers. */
 export const claudeCodeAdapter: AgentCliAdapter = {
   id: "claude-code",
   label: "Claude Code",
@@ -247,74 +243,6 @@ export const claudeCodeAdapter: AgentCliAdapter = {
 
   parseVersion(output) {
     return output.match(/\d+\.\d+\.\d+/)?.[0];
-  },
-
-  buildInvocation(input) {
-    const mcpConfig = {
-      mcpServers: {
-        ajour: {
-          type: "http",
-          url: input.ajourMcpUrl,
-          headers: { Authorization: "Bearer ${AJOUR_MCP_TOKEN}" },
-        },
-        playwright: playwrightServer(input.playwright),
-      },
-    };
-    const args = [
-      "-p",
-      "Do the task in your instructions now.",
-      "--append-system-prompt-file",
-      path.join(input.workDirectory, "prompt.md"),
-      "--mcp-config",
-      path.join(input.workDirectory, "mcp.json"),
-      "--strict-mcp-config",
-      "--setting-sources",
-      "",
-      "--disable-slash-commands",
-      "--tools",
-      "",
-      "--allowedTools",
-      "mcp__ajour",
-      "mcp__playwright",
-      "--permission-mode",
-      "dontAsk",
-      "--output-format",
-      "stream-json",
-      "--verbose",
-      // Nothing resumes a run, so its transcript stays off disk, as Codex's
-      // --ephemeral keeps it (Claude Code 2.1.327).
-      "--no-session-persistence",
-      ...(input.model ? ["--model", input.model] : []),
-    ];
-    return {
-      command: input.executable,
-      args,
-      env: { ...input.baseEnv, AJOUR_MCP_TOKEN: input.token, ...ISOLATED_ENV },
-      files: {
-        "prompt.md": input.prompt,
-        "mcp.json": JSON.stringify(mcpConfig, null, 2),
-      },
-    };
-  },
-
-  parseEvent(line): RunnerEvent | null {
-    const event = parseLine(line);
-    if (event?.type === "system" && event.subtype === "init") {
-      const failed = failedMcpServer(event);
-      return failed ? { kind: "mcp-failed", server: failed } : null;
-    }
-    if (event?.type === "assistant") {
-      return callsTool(event) ? { kind: "tool-call" } : null;
-    }
-    if (event?.type === "result") {
-      // The result carries the useful explanation, such as a session limit
-      // and its reset time.
-      const failure = resultFailure(event);
-      return failure
-        ? { kind: "failed", message: failure }
-        : { kind: "finished", summary: String(event.result ?? "") };
-    }
-    return null;
   },
 
   conversation: claudeCodeConversation,

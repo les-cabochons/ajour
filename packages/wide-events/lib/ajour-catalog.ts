@@ -478,6 +478,8 @@ export const catalog = defineCatalog({
         "outside_pull_request",
         /** A timesheet chat's client called a session tool: a chat turn has none (ADR 0025). */
         "outside_chat",
+        /** A task chat's client called a scheduled task write: a plugin's prompt started it (#1023). */
+        "task_chat_refused",
         /** A pull request conversation's agent asked to merge: Ajour has no such tool (#796). */
         "merge_refused",
         /** In the renderer: the local API refused the window's claim of the call (#796). */
@@ -626,23 +628,18 @@ export const catalog = defineCatalog({
           /** Only when it looks like a version: raw `--version` output stays out. */
           cli_version: operational(),
           browser_mode: operational(),
+          /** The task chat's first turn and its conversation, which the run is (#1015). */
+          turn_id: operational(),
+          conversation_id: operational(),
           stop_reason: operational<
             "user" | "stalled" | "mcp" | "shutdown" | "ended"
           >(),
-          exit_code: operational<number | null>(),
           tool_call_count: operational<number>(),
         },
         plugin: { id: operational() },
         launch: {
           failed_step: operational<
-            | "find_executable"
-            | "read_prompt"
-            | "create_client"
-            | "begin_session"
-            | "create_work_folder"
-            | "build_invocation"
-            | "write_files"
-            | "spawn"
+            "read_prompt" | "create_client" | "begin_session" | "start_turn"
           >(),
         },
         cleanup: {
@@ -650,12 +647,7 @@ export const catalog = defineCatalog({
           /** Every cleanup step that failed. */
           failed_steps:
             operational<
-              (
-                | "end_session"
-                | "withdraw_browser"
-                | "revoke_client"
-                | "remove_work_folder"
-              )[]
+              ("end_session" | "withdraw_browser" | "revoke_client")[]
             >(),
           /** The first failed step's error: its type and code, never its message. */
           error: { type: operational(), code: operational() },

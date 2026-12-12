@@ -104,7 +104,11 @@ describe("the Access section's lines", () => {
     expect(items[1]!.detail).toBe(
       "Reaches vssps.dev.azure.com, worked out from the connection's address.",
     );
-    expect(items[4]!.detail).toBe("Gets these Ajour tools: get_week_status.");
+    // A task's run is a task chat, with the user's tools whatever it
+    // declares (#1015).
+    expect(items[4]!.detail).toBe(
+      "Runs as a chat in the agent panel, with the Ajour tools a chat has.",
+    );
     expect(items.every((item) => !item.isNew)).toBe(true);
   });
 
@@ -237,7 +241,7 @@ describe("the consent panel's lines", () => {
     expect(items[1]).toMatchObject({ isNew: true });
   });
 
-  it("says a prompt changed, a tool was added and the plugin is always ready", () => {
+  it("says a prompt changed and the plugin is always ready, and not a declared tool, which no longer limits a task", () => {
     const items = describeAccess(
       { ...view, summary: { ...view.summary, startMode: "alwaysReady" } },
       labels,
@@ -253,7 +257,7 @@ describe("the consent panel's lines", () => {
     );
 
     expect(items.map((item) => [item.title, item.detail])).toEqual([
-      ["Enter the week", "Can now use submit_week. Its instructions changed."],
+      ["Enter the week", "Its instructions changed."],
       ["Always ready", "Stays loaded in the background, using about 30 MB."],
     ]);
   });
