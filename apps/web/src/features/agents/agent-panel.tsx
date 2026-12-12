@@ -7,6 +7,7 @@ import {
 } from "react";
 import {
   RiArrowDownSLine,
+  RiArrowLeftSLine,
   RiCalendarScheduleLine,
   RiCloseLine,
   RiEditBoxLine,
@@ -120,7 +121,10 @@ function undoReceipt(
   );
 }
 
-/** The panel's header: the chat's title, with the recent chats, New chat and Close. */
+/**
+ * The panel's header: Back to the home while a chat is open, the chat's
+ * title with the recent chats, New chat and Close.
+ */
 function PanelHeader({
   title,
   renderTitle,
@@ -128,6 +132,7 @@ function PanelHeader({
   openId,
   onClose,
   onNewChat,
+  onHome,
 }: {
   title: string;
   renderTitle(children: ReactNode): ReactNode;
@@ -135,10 +140,22 @@ function PanelHeader({
   openId: string | null;
   onClose(): void;
   onNewChat(): void;
+  onHome(): void;
 }) {
   const recent = chats.filter((chat) => chat.entries.length > 0).slice(0, 10);
   return (
-    <header className="agent-panel-header">
+    <header
+      className="agent-panel-header"
+      data-back={openId !== null || undefined}
+    >
+      {openId !== null ? (
+        <TooltipButton
+          label="Back to the week"
+          render={<Button variant="ghost" size="icon-sm" onClick={onHome} />}
+        >
+          <RiArrowLeftSLine />
+        </TooltipButton>
+      ) : null}
       {recent.length > 0 ? (
         <DropdownMenu>
           <DropdownMenuTrigger
@@ -323,6 +340,7 @@ function PanelContent({
         openId={openId}
         onClose={onClose}
         onNewChat={newChat}
+        onHome={newChat}
       />
       <div className="agent-panel-body">
         {chat ? (
