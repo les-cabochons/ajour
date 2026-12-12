@@ -135,6 +135,20 @@ Feature: Time entries sync through a time sync plugin
     Then the planner holds 90 minutes on "Ticket #101 - Login" today
     And today's "Tinkering" entry is on "Home lab"
 
+  Scenario: A task's override sends its time to another task of the planner, and the project's other tasks follow the project
+    Given the example planner manages "Acme - Support", with Time entries on
+    And I have a local project "Home lab" with a task "Tinkering"
+    And the local project also has a task "Writing"
+    When I open the "home" project page
+    And I pick "Acme - Support · Ticket #101 - Login" for the project's "Time entries to Example planner" row
+    And I edit the task "Writing"
+    Then the task's "Time entries to Example planner" field says "Same as project (Acme - Support · Ticket #101 - Login)"
+    When I pick "Acme - Support · Ticket #102 - Export" for the task's "Time entries to Example planner" field and save
+    And I log "1:30" on "Writing" today
+    And I log "0:45" on "Tinkering" today
+    Then the planner holds 90 minutes on "Ticket #102 - Export" and 45 minutes on "Ticket #101 - Login" today
+    And today's "Writing" entry is on "Home lab"
+
   Scenario: With Send notes on, a note reaches the planner as its description, and a description written there comes back as the note
     Given the example planner manages "Acme - Support", with Time entries on
     When I open the example planner's settings

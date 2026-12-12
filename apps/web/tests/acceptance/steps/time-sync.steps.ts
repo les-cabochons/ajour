@@ -811,6 +811,109 @@ Given(
   },
 );
 
+Given(
+  "the local project also has a task {string}",
+  async ({ page }, taskName: string) => {
+    // After the local project's own script, once per test.
+    await page.addInitScript(
+      ({ taskName }) => {
+        if (sessionStorage.getItem("time-sync-local-task")) return;
+        sessionStorage.setItem("time-sync-local-task", "true");
+        const state = JSON.parse(
+          localStorage.getItem("ajour.local-state.v2") ?? "{}",
+        );
+        const home = state.projects.find(
+          (project: { _id: string }) => project._id === "home",
+        );
+        home.tasks.push({
+          _id: taskName.toLowerCase(),
+          name: taskName,
+          status: "active",
+          createdAt: 2,
+        });
+        localStorage.setItem("ajour.local-state.v2", JSON.stringify(state));
+      },
+      { taskName },
+    );
+  },
+);
+
+/** The open task editor. The project's toast is a dialog too. */
+function taskEditor(page: Page) {
+  return page.getByRole("dialog", { name: "Edit task" });
+}
+
+When("I edit the task {string}", async ({ page }, task: string) => {
+  await page
+    .getByRole("row")
+    .filter({ hasText: task })
+    .getByText(task, { exact: true })
+    .dblclick();
+  await expect(taskEditor(page)).toBeVisible();
+});
+
+/** A task's time sync field in the open task editor. */
+function taskTargetPicker(page: Page, label: string) {
+  return taskEditor(page).getByRole("combobox", { name: label, exact: true });
+}
+
+Then(
+  "the task's {string} field says {string}",
+  async ({ page }, label: string, value: string) => {
+    const picker = taskTargetPicker(page, label);
+    await expect(picker).toHaveValue("");
+    await expect(picker).toHaveAttribute("placeholder", value);
+  },
+);
+
+When(
+  "I pick {string} for the task's {string} field and save",
+  async ({ page }, choice: string, label: string) => {
+    await taskTargetPicker(page, label).click();
+    await page.getByRole("option", { name: choice, exact: true }).click();
+    await expect(taskTargetPicker(page, label)).toHaveValue(choice);
+    await taskEditor(page).getByRole("button", { name: "Save" }).click();
+    await expect(taskEditor(page)).toHaveCount(0);
+  },
+);
+
+Then(
+  "the planner holds {int} minutes on {string} and {int} minutes on {string} today",
+  async (
+    { page },
+    firstMinutes: number,
+    firstTask: string,
+    secondMinutes: number,
+    secondTask: string,
+  ) => {
+    await expect
+      .poll(
+        () =>
+          remoteEntries(page)
+            .map((entry) => ({
+              localDate: entry.localDate,
+              minutes: entry.minutes,
+              taskName: entry.taskName,
+              projectRemoteId: entry.projectRemoteId,
+            }))
+            .sort((left, right) => right.minutes - left.minutes),
+        { timeout: 15_000 },
+      )
+      .toEqual(
+        [
+          { minutes: firstMinutes, taskName: firstTask },
+          { minutes: secondMinutes, taskName: secondTask },
+        ]
+          .sort((left, right) => right.minutes - left.minutes)
+          .map((expected) => ({
+            localDate: today(),
+            ...expected,
+            projectRemoteId: "ACME-SUP",
+          })),
+      );
+  },
+);
+
 /** A time sync target row's picker on the open project page. */
 function targetPicker(page: Page, label: string) {
   return page

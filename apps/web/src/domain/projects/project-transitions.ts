@@ -832,6 +832,18 @@ function withConnectionValue<T>(
   return Object.keys(next).length ? next : undefined;
 }
 
+/**
+ * A task's overrides with the connection's set to `override`, or back to
+ * Same as project with undefined. Undefined when none is left (#1100).
+ */
+export function withTaskTimeSyncOverride(
+  overrides: LocalTaskTimeSyncOverrides | undefined,
+  connection: TimeSyncTargetConnection,
+  override: LocalTaskTimeSyncOverride | undefined,
+): LocalTaskTimeSyncOverrides | undefined {
+  return withConnectionValue(overrides, connection, override);
+}
+
 function withTimeSyncTarget(
   targets: LocalTimeSyncTargets | undefined,
   connection: TimeSyncTargetConnection,
