@@ -787,9 +787,15 @@
     text-decoration: underline;
   }
 
+  /* In a narrow list, such as beside the sidebar and the peek at 1024px,
+     the state and the progress give way first, so the title keeps its room
+     and the hint after the count stays whole. */
   .backlog-spec-state,
   .backlog-spec-progress {
-    flex: none;
+    flex: 0 100 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     color: var(--text-tertiary);
     font-size: var(--text-xs);
     white-space: nowrap;
