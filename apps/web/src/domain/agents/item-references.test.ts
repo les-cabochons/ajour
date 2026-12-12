@@ -90,6 +90,22 @@ const worlds = {
   ],
   /** Azure DevOps Server on premises. */
   onPremises: [azure("tfs", "Factory TFS", TFS, "Plant", 900)],
+  /** GitHub repositories named like routes: `acme/issues` and `acme/discussions`. */
+  repositoriesNamedLikeRoutes: [
+    github("gh", "GitHub", "github.com", "acme/issues", 7),
+    github("gh", "GitHub", "github.com", "acme/discussions", 12),
+  ],
+  /** A GitHub issue whose owner is `pull` and repository `12`. */
+  ownerNamedPull: [github("gh", "GitHub", "github.com", "pull/12", 7)],
+  /** An Azure DevOps item saved before items kept their external id. */
+  olderAzure: [
+    {
+      ...azure("contoso", "Contoso boards", CONTOSO, "Mercury", 4123),
+      sourceExternalId: undefined,
+    } as LocalWorkItem,
+  ],
+  /** No synced item yet. */
+  empty: [],
 } satisfies Record<string, LocalWorkItem[]>;
 
 type Expected =
@@ -453,6 +469,104 @@ const cases: Record<string, Case> = {
       "PAY-99",
     ),
   },
+
+  // Addresses read by position (round 3)
+  "a GitHub discussion URL in a repository named issues": {
+    world: "repositoriesNamedLikeRoutes",
+    item: "https://github.com/acme/issues/discussions/12",
+    expected: { refused: /isn't a backlog item's address on GitHub/ },
+  },
+  "a GitHub issue URL in a repository named issues": {
+    world: "repositoriesNamedLikeRoutes",
+    item: "https://github.com/acme/issues/issues/8",
+    expected: refresh(
+      "gh",
+      "https://github.com/acme/issues/issues/8",
+      "acme/issues#8",
+    ),
+  },
+  "owner/repo#n refreshed beside a repository named issues": {
+    world: "repositoriesNamedLikeRoutes",
+    item: "acme/web#40",
+    expected: refresh(
+      "gh",
+      "https://github.com/acme/web/issues/40",
+      "acme/web#40",
+    ),
+  },
+  "a synced GitHub issue whose owner is named pull": {
+    world: "ownerNamedPull",
+    item: "https://github.com/pull/12/issues/7",
+    expected: { found: "gh:pull/12#7" },
+  },
+  "an unsynced GitHub issue whose owner is named pull": {
+    world: "ownerNamedPull",
+    item: "https://github.com/pull/12/issues/8",
+    expected: refresh("gh", "https://github.com/pull/12/issues/8", "pull/12#8"),
+  },
+  "an Azure DevOps pull request URL": {
+    world: "one",
+    item: `${CONTOSO}/Mercury/_git/api/pullrequest/12`,
+    expected: { refused: /pull request/ },
+  },
+  "the stored URL of an older Azure DevOps item, in another form": {
+    world: "olderAzure",
+    item: "https://DEV.azure.com/contoso/Mercury/_workitems/edit/4123/?view=1#top",
+    expected: { found: "contoso:4123" },
+  },
+  "an older Azure DevOps item's URL without its project": {
+    world: "olderAzure",
+    item: `${CONTOSO}/_workitems/edit/4123`,
+    expected: { found: "contoso:4123" },
+  },
+  "AB# of an older Azure DevOps item": {
+    world: "olderAzure",
+    item: "AB#4123",
+    expected: { found: "contoso:4123" },
+  },
+  "AB# with one Azure DevOps connection that has synced nothing": {
+    world: "empty",
+    item: "AB#4123",
+    known: [
+      { pluginId: "azure_devops", connectionId: "new", label: "New boards" },
+    ],
+    expected: refresh("new", "4123", "4123"),
+  },
+  "AB# beside a GitHub connection used only for Deck": {
+    world: "empty",
+    item: "AB#4123",
+    known: [
+      { pluginId: "azure_devops", connectionId: "new", label: "New boards" },
+      { pluginId: "github", connectionId: "deck", label: "Deck GitHub" },
+    ],
+    expected: refresh("new", "4123", "4123"),
+  },
+  "owner/repo#n with one GitHub connection that has synced nothing": {
+    world: "empty",
+    item: "acme/api#3",
+    known: [{ pluginId: "github", connectionId: "gh", label: "GitHub" }],
+    expected: refresh("gh", "acme/api#3", "acme/api#3"),
+  },
+  "a number alone with a GitHub connection that has synced nothing": {
+    world: "empty",
+    item: "3",
+    connection: "GitHub",
+    known: [{ pluginId: "github", connectionId: "gh", label: "GitHub" }],
+    expected: { refused: /owner\/repo#3/ },
+  },
+  "a dev.azure.com URL with one Azure DevOps connection that has synced nothing":
+    {
+      world: "empty",
+      item: `${CONTOSO}/Mercury/_workitems/edit/4123`,
+      known: [
+        { pluginId: "azure_devops", connectionId: "new", label: "New boards" },
+      ],
+      expected: refresh(
+        "new",
+        `${CONTOSO}/Mercury/_workitems/edit/4123`,
+        "4123",
+      ),
+    },
 
   // Junk
   "text that is no reference": {

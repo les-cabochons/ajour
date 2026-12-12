@@ -58,8 +58,6 @@ const REPOSITORY_ISSUE = /^([\w.-]+\/[\w.-]+)(#)(\d+)$/;
 const KEY = /^([A-Z][A-Z0-9_]*)(-)(\d+)$/i;
 /** A path segment that would move an address elsewhere. */
 const DOT_SEGMENT = /^\.{1,2}$/;
-/** A pull request's page on GitHub (`/pull/12`) or Azure DevOps (`/pullrequest/12`). */
-const PULL_REQUEST_PATH = /\/(?:pulls?|pullrequest)\/\d+(?:\/|$)/i;
 
 function trackerIdOf(text: string | undefined): TrackerId | undefined {
   if (!text) return undefined;
@@ -95,50 +93,252 @@ function trackerIdOf(text: string | undefined): TrackerId | undefined {
     : undefined;
 }
 
-/** An Azure DevOps work item page: `…/_workitems/edit/4123`. */
-interface AzureAddress {
-  /** `dev.azure.com` for a `{org}.visualstudio.com` address too. */
-  host: string;
-  /** The segments before `_workitems`, lower case: organization or collection, then project. */
-  prefix: string[];
-  workItem: string;
+/** The trackers whose addresses Ajour reads, each by its own parser. */
+type Tracker = "github" | "azure" | "jira";
+
+/** A connection's tracker, by its plugin's id. */
+const TRACKER_OF_PLUGIN: Readonly<Record<string, Tracker>> = {
+  github: "github",
+  azure_devops: "azure",
+  jira: "jira",
+};
+
+const trackerOfPlugin = (pluginId: string): Tracker | undefined =>
+  Object.hasOwn(TRACKER_OF_PLUGIN, pluginId)
+    ? TRACKER_OF_PLUGIN[pluginId]
+    : undefined;
+
+/** How each tracker names its items. */
+const SHAPE_OF_TRACKER: Readonly<Record<Tracker, Shape>> = {
+  github: "repository",
+  azure: "number",
+  jira: "key",
+};
+
+/** A reference of each shape, for a refusal. */
+const EXAMPLE_OF_SHAPE: Readonly<Record<Shape, (number: string) => string>> = {
+  number: (number) => `AB#${number}`,
+  repository: (number) => `owner/repo#${number}`,
+  key: (number) => `PROJ-${number}`,
+};
+
+/** Where an id is unique on each tracker, for a refusal. */
+const SCOPE_OF_TRACKER: Readonly<Record<Tracker, string>> = {
+  github: "GitHub host",
+  azure: "Azure DevOps organization or collection",
+  jira: "Jira site",
+};
+
+const NAME_OF_TRACKER: Readonly<Record<Tracker, string>> = {
+  github: "GitHub",
+  azure: "Azure DevOps",
+  jira: "Jira",
+};
+
+/**
+ * A backlog item's address, read by position. Two addresses name one item
+ * when their tracker, a scope and their external id are the same.
+ */
+interface ItemAddress {
+  tracker: Tracker;
+  /**
+   * Where its id is unique, in lower case: a GitHub host, an Azure DevOps
+   * organization or collection, a Jira site. A pasted Azure DevOps Server
+   * address may leave out its project, so it has two: read with and
+   * without a project.
+   */
+  scopes: string[];
+  /** Its repository, project or project key in lower case, when it names one. */
+  group: string | undefined;
+  /** The reference as the tracker shows it: `acme/api#12`, `4123` or `PAY-12`. */
+  externalId: string;
+  /** The address of another item of its tracker, with this one's host and route. */
+  withExternalId(externalId: string): string | undefined;
 }
 
-type Reference =
-  /** `4123` (also from `AB#4123` or `#4123`), `acme/api#12` or `PAY-12`. */
-  | { kind: "id"; id: TrackerId }
-  /** An Azure DevOps work item URL, in any of its collections' forms. */
-  | { kind: "azure"; address: string; workItem: string; collections: string[] }
-  | { kind: "url"; address: string }
-  | { kind: "refused"; reason: string };
+type ParsedAddress = ItemAddress | "pull request" | undefined;
 
-const notReference = (text: string): Reference => ({
-  kind: "refused",
-  reason: `No backlog item has the id or reference ${text}. Call list_work_items, or name it as its tracker does, such as AB#4123, owner/repo#12, PROJ-12 or its URL.`,
-});
+/**
+ * An item's stored address always has its project; one an agent pastes may
+ * leave it out.
+ */
+type AddressRole = "item" | "input";
 
-function parseReference(text: string): Reference {
-  if (/^https?:\/\//i.test(text)) {
-    const address = cleanAddress(text);
-    if (!address) return notReference(text);
-    if (PULL_REQUEST_PATH.test(new URL(address).pathname))
-      return {
-        kind: "refused",
-        reason: `${text} is a pull request. Work item tools take backlog items: name the issue or work item instead.`,
-      };
-    const azure = azureAddressOf(address);
-    return azure
-      ? {
-          kind: "azure",
-          address,
-          workItem: azure.workItem,
-          collections: collectionsOfInput(azure),
-        }
-      : { kind: "url", address };
+interface Path {
+  url: URL;
+  /** The path's segments as written, to keep a route's own spelling. */
+  raw: string[];
+  decoded: string[];
+  lower: string[];
+}
+
+function decodeSegment(segment: string) {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
   }
-  const azureBoards = AZURE_BOARDS.exec(text);
-  const id = trackerIdOf(azureBoards ? azureBoards[1] : text);
-  return id ? { kind: "id", id } : notReference(text);
+}
+
+function pathOf(text: string | undefined): Path | undefined {
+  let url: URL;
+  try {
+    url = new URL(text ?? "");
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
+  const raw = url.pathname.split("/").filter(Boolean);
+  const decoded = raw.map(decodeSegment);
+  if (decoded.some((segment) => DOT_SEGMENT.test(segment))) return undefined;
+  return {
+    url,
+    raw,
+    decoded,
+    lower: decoded.map((segment) => segment.toLowerCase()),
+  };
+}
+
+const ITEM_NUMBER = /^[1-9]\d*$/;
+
+const addressAt = (path: Path, segments: readonly string[]) =>
+  `${path.url.protocol}//${path.url.host}/${segments.join("/")}`;
+
+/** GitHub: `/{owner}/{repo}/issues/{n}`; `pull` or `pulls` in the route's place is a pull request. */
+function parseGitHub(path: Path): ParsedAddress {
+  const [owner, repository, , number] = path.decoded;
+  const route = path.lower[2];
+  if (!owner || !repository || !number || !ITEM_NUMBER.test(number))
+    return undefined;
+  if (route === "pull" || route === "pulls") return "pull request";
+  if (route !== "issues" || path.decoded.length !== 4) return undefined;
+  return {
+    tracker: "github",
+    scopes: [`github:${path.url.host.toLowerCase()}`],
+    group: `${owner}/${repository}`.toLowerCase(),
+    externalId: `${owner}/${repository}#${number}`,
+    withExternalId: (externalId) => {
+      const id = trackerIdOf(externalId);
+      if (id?.shape !== "repository") return undefined;
+      const [newOwner, newRepository] = id.prefix.split("/");
+      return addressAt(path, [
+        encodeURIComponent(newOwner!),
+        encodeURIComponent(newRepository!),
+        path.raw[2]!,
+        id.number,
+      ]);
+    },
+  };
+}
+
+const AZURE_CLOUD = "dev.azure.com";
+const AZURE_LEGACY = /^([^.]+)\.visualstudio\.com$/;
+
+/**
+ * Azure DevOps: `dev.azure.com/{org}[/{project}]/_workitems/edit/{id}`,
+ * `{org}.visualstudio.com[/DefaultCollection][/{project}]/_workitems/edit/{id}`,
+ * or on premises `{host}/{collection…}/{project}/_workitems/edit/{id}`;
+ * `_git/{repo}/pullrequest/{n}` is a pull request.
+ */
+function parseAzure(path: Path, role: AddressRole): ParsedAddress {
+  const { lower } = path;
+  const git = lower.indexOf("_git");
+  if (
+    git >= 0 &&
+    lower[git + 2] === "pullrequest" &&
+    ITEM_NUMBER.test(lower[git + 3] ?? "")
+  )
+    return "pull request";
+  const count = lower.length;
+  if (
+    count < 3 ||
+    lower[count - 3] !== "_workitems" ||
+    lower[count - 2] !== "edit" ||
+    !ITEM_NUMBER.test(lower[count - 1]!)
+  )
+    return undefined;
+  const host = path.url.host.toLowerCase();
+  const prefix = lower.slice(0, -3);
+  const legacy = AZURE_LEGACY.exec(host);
+  let collections: string[][];
+  let project: string | undefined;
+  if (host === AZURE_CLOUD || legacy) {
+    const [organization, ...projects] = legacy
+      ? [
+          legacy[1]!,
+          ...(prefix[0] === "defaultcollection" ? prefix.slice(1) : prefix),
+        ]
+      : prefix;
+    if (!organization || projects.length > 1) return undefined;
+    collections = [[AZURE_CLOUD, organization]];
+    project = projects[0];
+  } else {
+    if (prefix.length === 0) return undefined;
+    const withoutProject = prefix.length > 1 ? prefix.slice(0, -1) : prefix;
+    project = prefix.length > 1 ? prefix.at(-1) : undefined;
+    collections =
+      role === "item"
+        ? [[host, ...withoutProject]]
+        : [
+            [host, ...prefix],
+            [host, ...withoutProject],
+          ];
+  }
+  return {
+    tracker: "azure",
+    scopes: [
+      ...new Set(
+        collections.map((collection) => `azure:${collection.join("/")}`),
+      ),
+    ],
+    group: project,
+    externalId: lower[count - 1]!,
+    withExternalId: (externalId) =>
+      ITEM_NUMBER.test(externalId)
+        ? addressAt(path, [...path.raw.slice(0, -1), externalId])
+        : undefined,
+  };
+}
+
+/** Jira: `{site}/browse/{KEY-n}`. */
+function parseJira(path: Path): ParsedAddress {
+  const count = path.lower.length;
+  const key = KEY.exec(path.decoded[count - 1] ?? "");
+  if (count < 2 || path.lower[count - 2] !== "browse" || !key) return undefined;
+  const site = [path.url.host.toLowerCase(), ...path.lower.slice(0, -2)].join(
+    "/",
+  );
+  return {
+    tracker: "jira",
+    scopes: [`jira:${site}`],
+    group: key[1]!.toLowerCase(),
+    externalId: key[0].toUpperCase(),
+    withExternalId: (externalId) =>
+      trackerIdOf(externalId)?.shape === "key"
+        ? addressAt(path, [
+            ...path.raw.slice(0, -1),
+            encodeURIComponent(externalId.toUpperCase()),
+          ])
+        : undefined,
+  };
+}
+
+const PARSERS: Readonly<
+  Record<Tracker, (path: Path, role: AddressRole) => ParsedAddress>
+> = { github: parseGitHub, azure: parseAzure, jira: parseJira };
+
+function parseAddress(
+  text: string | undefined,
+  trackers: readonly Tracker[],
+  role: AddressRole,
+): ParsedAddress {
+  const path = pathOf(text);
+  if (!path) return undefined;
+  for (const tracker of trackers) {
+    const parsed = PARSERS[tracker](path, role);
+    if (parsed) return parsed;
+  }
+  return undefined;
 }
 
 /** The address without its query, fragment or trailing slash. */
@@ -165,199 +365,50 @@ function hostOf(text: string | undefined) {
 const sameText = (left: string | undefined, right: string) =>
   left !== undefined && left.toLowerCase() === right.toLowerCase();
 
-function decodeSegment(segment: string) {
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return segment;
-  }
+/** A synced item with its address read by its tracker's parser. */
+interface Held {
+  item: LocalWorkItem;
+  /** Its page's address, when its tracker's parser reads it. */
+  address: ItemAddress | undefined;
+  /** Its source id read the same way, so a refresh asks for another item like it. */
+  sourceAddress: ItemAddress | undefined;
+  /** The reference its tracker shows: stored, or read from its address. */
+  externalId: string | undefined;
 }
 
-const AZURE_CLOUD = "dev.azure.com";
-
-function azureAddressOf(address: string | undefined): AzureAddress | undefined {
-  let url: URL;
-  try {
-    url = new URL(address ?? "");
-  } catch {
-    return undefined;
-  }
-  const segments = url.pathname
-    .split("/")
-    .filter(Boolean)
-    .map((segment) => decodeSegment(segment).toLowerCase());
-  const count = segments.length;
-  if (
-    count < 3 ||
-    segments[count - 3] !== "_workitems" ||
-    segments[count - 2] !== "edit" ||
-    !/^[1-9]\d*$/.test(segments[count - 1]!)
-  )
-    return undefined;
-  let host = url.host.toLowerCase();
-  let prefix = segments.slice(0, -3);
-  const legacy = /^([^.]+)\.visualstudio\.com$/.exec(host);
-  if (legacy) {
-    host = AZURE_CLOUD;
-    prefix = [
-      legacy[1]!,
-      ...(prefix[0] === "defaultcollection" ? prefix.slice(1) : prefix),
-    ];
-  }
-  return { host, prefix, workItem: segments[count - 1]! };
-}
-
-/**
- * The collection a synced item's address is in, where its work item id is
- * unique: the organization in the cloud, else the path before the project,
- * which Azure DevOps puts in every item's address.
- */
-function collectionOfItem(address: AzureAddress) {
-  if (address.host === AZURE_CLOUD)
-    return `${AZURE_CLOUD}/${address.prefix[0] ?? ""}`;
-  const collection =
-    address.prefix.length > 1 ? address.prefix.slice(0, -1) : address.prefix;
-  return [address.host, ...collection].join("/");
-}
-
-/** The collections a pasted address may be in: with or without a project. */
-function collectionsOfInput(address: AzureAddress) {
-  if (address.host === AZURE_CLOUD)
-    return [`${AZURE_CLOUD}/${address.prefix[0] ?? ""}`];
-  return [
-    ...new Set([
-      [address.host, ...address.prefix].join("/"),
-      [address.host, ...address.prefix.slice(0, -1)].join("/"),
-    ]),
-  ];
-}
-
-const azureAddressOfItem = (item: LocalWorkItem) => {
-  const address = azureAddressOf(item.sourceUrl ?? item.sourceId);
-  return address && address.workItem === item.sourceExternalId
-    ? address
-    : undefined;
-};
-
-/** Where an item lives, so two connections on one tracker name one item. */
-function trackerOf(item: LocalWorkItem) {
-  const azure = azureAddressOfItem(item);
-  if (azure) return `azure:${collectionOfItem(azure)}`;
-  const host = hostOf(item.sourceUrl);
-  return host
-    ? `host:${host}`
-    : `connection:${item.source}:${item.sourceConnectionId}`;
-}
-
-/** `acme/api#7` → parts `acme`, `api`, `7` and separators `/`, `#`. */
-function splitExternalId(externalId: string) {
-  const tokens = externalId.split(/([/#])/);
-  return {
-    parts: tokens.filter((_, index) => index % 2 === 0),
-    separators: tokens.filter((_, index) => index % 2 === 1),
+function heldOf(item: LocalWorkItem, tracker: Tracker | undefined): Held {
+  const read = (text: string | undefined) => {
+    const parsed = tracker ? parseAddress(text, [tracker], "item") : undefined;
+    return typeof parsed === "object" &&
+      (!item.sourceExternalId ||
+        sameText(item.sourceExternalId, parsed.externalId))
+      ? parsed
+      : undefined;
   };
-}
-
-/**
- * Where an external id's parts sit among an address's path segments: its
- * last part ends the address, the others come before it, in order. So
- * `acme/api#7` sits at 1, 2 and 4 of `https://github.com/acme/api/issues/7`.
- */
-function partsInAddress(address: string | undefined, externalId: string) {
-  let url: URL;
-  try {
-    url = new URL(address ?? "");
-  } catch {
-    return undefined;
-  }
-  const segments = url.pathname.replace(/\/+$/, "").split("/");
-  const { parts, separators } = splitExternalId(externalId);
-  const positions: number[] = [];
-  let index = segments.length - 1;
-  if (decodeSegment(segments[index] ?? "") !== parts.at(-1)) return undefined;
-  for (let part = parts.length - 1; part >= 0; part -= 1) {
-    while (index > 0 && decodeSegment(segments[index]!) !== parts[part])
-      index -= 1;
-    if (index <= 0) return undefined;
-    positions.unshift(index);
-    index -= 1;
-  }
-  return { url, segments, positions, separators };
-}
-
-/**
- * `sibling`'s source id with its external id's parts swapped for
- * `externalId`'s: `…/_workitems/edit/4100` gives `…/_workitems/edit/4123`
- * for `4123`, and `…/acme/api/issues/7` gives `…/acme/web/issues/3` for
- * `acme/web#3`.
- */
-function guessSourceId(sibling: LocalWorkItem, externalId: string) {
-  if (!sibling.sourceExternalId) return undefined;
-  const found = partsInAddress(sibling.sourceId, sibling.sourceExternalId);
-  const { parts } = splitExternalId(externalId);
-  if (!found || parts.length !== found.positions.length) return undefined;
-  if (parts.some((part) => DOT_SEGMENT.test(part))) return undefined;
-  found.positions.forEach((position, part) => {
-    found.segments[position] = encodeURIComponent(parts[part]!);
-  });
-  found.url.pathname = found.segments.join("/");
-  found.url.search = "";
-  found.url.hash = "";
-  return found.url.toString();
-}
-
-/**
- * The external id an address names, read the way `sibling`'s address holds
- * its own: `https://acme.atlassian.net/browse/PAY-99` gives `PAY-99`. Its
- * other segments, such as GitHub's `issues` or Jira's `browse`, must be the
- * sibling's, so a discussion's address never reads as an issue's.
- */
-function externalIdOfAddress(sibling: LocalWorkItem, address: string) {
-  if (!sibling.sourceExternalId) return undefined;
-  const found = partsInAddress(sibling.sourceUrl, sibling.sourceExternalId);
-  if (!found) return undefined;
-  const url = new URL(address);
-  const segments = url.pathname.split("/");
-  if (
-    url.host.toLowerCase() !== found.url.host.toLowerCase() ||
-    segments.length !== found.segments.length ||
-    segments.some(
-      (segment, index) =>
-        !found.positions.includes(index) &&
-        decodeSegment(segment).toLowerCase() !==
-          decodeSegment(found.segments[index]!).toLowerCase(),
-    )
-  )
-    return undefined;
-  const externalId = found.positions
-    .map(
-      (position, part) =>
-        decodeSegment(segments[position]!) + (found.separators[part] ?? ""),
-    )
-    .join("");
-  return trackerIdOf(externalId)?.shape ===
-    trackerIdOf(sibling.sourceExternalId)?.shape
-    ? externalId
-    : undefined;
-}
-
-/** How closely an item's address is to `address`: its count of shared path segments. */
-function addressCloseness(item: LocalWorkItem, address: string) {
-  const own = matchOf(item.sourceUrl)?.split("/") ?? [];
-  const path = address.toLowerCase().split("/");
-  let shared = 0;
-  while (shared < path.length - 1 && own[shared] === path[shared]) shared += 1;
-  return shared;
+  const address = read(item.sourceUrl) ?? read(item.sourceId);
+  return {
+    item,
+    address,
+    sourceAddress: read(item.sourceId),
+    externalId: item.sourceExternalId ?? address?.externalId,
+  };
 }
 
 interface Connection extends KnownConnection {
   /** Its names, in lower case: Settings' and the ones its items carry. */
   names: Set<string>;
-  items: LocalWorkItem[];
-  /** The shapes of its items' tracker ids. Empty while it has none. */
+  /** Its plugin's tracker, when Ajour reads that tracker's addresses. */
+  tracker: Tracker | undefined;
+  held: Held[];
+  /**
+   * The shapes of reference it can hold: its tracker's, else its items'.
+   * Empty for a connection of another plugin with no item yet.
+   */
   shapes: Set<Shape>;
+  /** The scopes its items' addresses are in. */
+  scopes: Set<string>;
   /** Where its items live; its own key while it has none. */
-  tracker: string;
+  home: string;
 }
 
 const connectionKey = (pluginId: string, connectionId: string) =>
@@ -376,12 +427,15 @@ function connectionsOf(
       existing.names.add(connection.label.toLowerCase());
       return existing;
     }
+    const tracker = trackerOfPlugin(connection.pluginId);
     const created: Connection = {
       ...connection,
       names: new Set([connection.label.toLowerCase()]),
-      items: [],
-      shapes: new Set(),
-      tracker: `connection:${key}`,
+      tracker,
+      held: [],
+      shapes: new Set(tracker ? [SHAPE_OF_TRACKER[tracker]] : []),
+      scopes: new Set(),
+      home: `connection:${key}`,
     };
     connections.set(key, created);
     return created;
@@ -394,10 +448,16 @@ function connectionsOf(
       connectionId: item.sourceConnectionId,
       label: item.sourceConnectionLabel ?? item.sourceConnectionId,
     });
-    if (connection.items.length === 0) connection.tracker = trackerOf(item);
-    connection.items.push(item);
-    const shape = trackerIdOf(item.sourceExternalId)?.shape;
-    if (shape) connection.shapes.add(shape);
+    const held = heldOf(item, connection.tracker);
+    if (connection.held.length === 0) {
+      const host = hostOf(item.sourceUrl);
+      if (held.address) connection.home = held.address.scopes[0]!;
+      else if (host) connection.home = `host:${host}`;
+    }
+    connection.held.push(held);
+    if (held.address) connection.scopes.add(held.address.scopes[0]!);
+    const shape = trackerIdOf(held.externalId)?.shape;
+    if (!connection.tracker && shape) connection.shapes.add(shape);
   }
   return [...connections.values()];
 }
@@ -419,19 +479,19 @@ const refused = (reason: string): ItemReferenceResolution => ({
 /** The one item in `matches`, or a refusal naming the connections that hold them. */
 function oneOf(
   text: string,
-  matches: readonly LocalWorkItem[],
+  matches: readonly Held[],
   connections: readonly Connection[],
 ): ItemReferenceResolution | undefined {
-  if (matches.length === 1) return { kind: "found", item: matches[0]! };
+  if (matches.length === 1) return { kind: "found", item: matches[0]!.item };
   if (matches.length === 0) return undefined;
-  const holding = connections.filter(({ items }) =>
-    items.some((item) => matches.includes(item)),
+  const holding = connections.filter(({ held }) =>
+    held.some((one) => matches.includes(one)),
   );
   return refused(
     holding.length > 1
       ? `${text} names items on several connections (${labelsOf(holding)}). Pass \`connection\` with the one you mean.`
       : `${text} names several items on ${labelsOf(holding)} (${matches
-          .map((item) => item.sourceExternalId)
+          .map(({ externalId }) => externalId)
           .join(", ")}). Pass the one you mean.`,
   );
 }
@@ -444,13 +504,13 @@ function oneOf(
 function closest(
   text: string,
   candidates: readonly Connection[],
-  closeness: (item: LocalWorkItem) => number,
-): { connection: Connection; items: LocalWorkItem[] } | { refusal: string } {
+  closeness: (held: Held) => number,
+): { connection: Connection; held: Held[] } | { refusal: string } {
   const scored = candidates.map((connection) => {
-    const items = [...connection.items].sort(
+    const held = [...connection.held].sort(
       (left, right) => closeness(right) - closeness(left),
     );
-    return { connection, items, score: items[0] ? closeness(items[0]) : -1 };
+    return { connection, held, score: held[0] ? closeness(held[0]) : -1 };
   });
   const best = Math.max(...scored.map(({ score }) => score));
   const tied = scored.filter(({ score }) => score === best);
@@ -463,21 +523,32 @@ function closest(
   return tied[0]!;
 }
 
-/** The refresh on `connection` for a tracker id, at an address guessed from its items. */
-function refreshById(
+/**
+ * The refresh on `connection` for an external id, at the address of an item
+ * like `held`'s with that id, or at the id itself when no source id is an
+ * address its tracker's parser reads.
+ */
+function refreshFor(
   connection: Connection,
   externalId: string,
-  items: readonly LocalWorkItem[] = connection.items,
+  held: readonly Held[],
+  fallback: string,
 ): ItemReferenceResolution {
   const sourceId =
-    items
-      .map((item) => guessSourceId(item, externalId))
-      .find((guess) => guess !== undefined) ?? externalId;
+    held
+      .map((one) => one.sourceAddress?.withExternalId(externalId))
+      .find((address) => address !== undefined) ?? fallback;
   return {
     kind: "refresh",
     refresh: { ...target(connection), sourceId, externalId },
   };
 }
+
+const refreshById = (
+  connection: Connection,
+  externalId: string,
+  held: readonly Held[] = connection.held,
+) => refreshFor(connection, externalId, held, externalId);
 
 /** A tracker id on the connection the agent named. */
 function resolveIdOn(
@@ -487,25 +558,26 @@ function resolveIdOn(
 ): ItemReferenceResolution {
   const exact = oneOf(
     text,
-    connection.items.filter((item) => sameText(item.sourceExternalId, id.id)),
+    connection.held.filter(({ externalId }) => sameText(externalId, id.id)),
     [connection],
   );
   if (exact) return exact;
-  if (connection.items.length === 0) return refreshById(connection, id.id);
+  // Another plugin's connection with no item yet: nothing says how it names them.
+  if (connection.shapes.size === 0) return refreshById(connection, id.id);
   if (id.shape === "number" && !connection.shapes.has("number")) {
     // A number alone on a connection whose ids say where, such as
     // acme/api#12: the number within the connection, when only one can be meant.
     const numbered = oneOf(
       text,
-      connection.items.filter(
-        (item) => trackerIdOf(item.sourceExternalId)?.number === id.number,
+      connection.held.filter(
+        ({ externalId }) => trackerIdOf(externalId)?.number === id.number,
       ),
       [connection],
     );
     if (numbered) return numbered;
     const qualified = new Map<string, string>();
-    for (const item of connection.items) {
-      const own = trackerIdOf(item.sourceExternalId);
+    for (const { externalId } of connection.held) {
+      const own = trackerIdOf(externalId);
       if (own)
         qualified.set(
           own.prefix.toLowerCase(),
@@ -513,7 +585,15 @@ function resolveIdOn(
         );
     }
     const [only, ...others] = [...qualified.values()];
-    if (!only || others.length > 0)
+    if (!only)
+      return refused(
+        `${connection.label} has no synced item yet to say which repository or project ${text} is in. Pass it as its tracker names it, such as ${[
+          ...connection.shapes,
+        ]
+          .map((shape) => EXAMPLE_OF_SHAPE[shape](id.number))
+          .join(" or ")}.`,
+      );
+    if (others.length > 0)
       return refused(
         `${connection.label} holds items in several repositories or projects, so ${text} alone could name any of them. Pass it as its tracker names it, such as ${[
           only,
@@ -522,29 +602,28 @@ function resolveIdOn(
       );
     return refreshById(connection, only);
   }
-  if (!connection.shapes.has(id.shape))
+  if (!connection.shapes.has(id.shape)) {
+    const example =
+      connection.held.find(({ externalId }) => externalId)?.externalId ??
+      EXAMPLE_OF_SHAPE[[...connection.shapes][0]!](id.number);
     return refused(
-      `${connection.label} names its items like ${connection.items[0]!.sourceExternalId}, not like ${text}. Pass the connection that holds it.`,
+      `${connection.label} names its items like ${example}, not like ${text}. Pass the connection that holds it.`,
     );
+  }
   return refreshById(connection, id.id);
 }
 
-/** A tracker id with no connection named: resolved only when one tracker can hold it. */
+/**
+ * A tracker id with no connection named: resolved only when one tracker can
+ * hold it. A connection can hold the shape its tracker names items with,
+ * whether or not it has synced any yet.
+ */
 function resolveId(
   text: string,
   id: TrackerId,
   connections: readonly Connection[],
 ): ItemReferenceResolution {
-  // A connection with no item yet could hold what its plugin's others hold.
-  const couldHold = (connection: Connection) =>
-    connection.items.length > 0
-      ? connection.shapes.has(id.shape)
-      : connections.some(
-          (other) =>
-            other.pluginId === connection.pluginId &&
-            other.shapes.has(id.shape),
-        );
-  const candidates = connections.filter(couldHold);
+  const candidates = connections.filter(({ shapes }) => shapes.has(id.shape));
   if (candidates.length === 0)
     return refused(
       id.shape === "number"
@@ -553,84 +632,47 @@ function resolveId(
     );
   // Two trackers could each have an item with this id: refuse, even when
   // only one has it synced, since the agent may mean the other's.
-  if (new Set(candidates.map(({ tracker }) => tracker)).size > 1)
+  if (new Set(candidates.map(({ home }) => home)).size > 1)
     return refused(
       `${text} could name an item on several connections (${labelsOf(candidates)}). Pass \`connection\` with the one you mean.`,
     );
   const found = oneOf(
     text,
-    candidates.flatMap(({ items }) =>
-      items.filter((item) => sameText(item.sourceExternalId, id.id)),
+    candidates.flatMap(({ held }) =>
+      held.filter(({ externalId }) => sameText(externalId, id.id)),
     ),
     candidates,
   );
   if (found) return found;
   // Same repository or same project key first.
   const prefix = id.prefix.toLowerCase();
-  const chosen = closest(text, candidates, (item) =>
-    trackerIdOf(item.sourceExternalId)?.prefix.toLowerCase() === prefix ? 1 : 0,
+  const chosen = closest(text, candidates, ({ externalId }) =>
+    trackerIdOf(externalId)?.prefix.toLowerCase() === prefix ? 1 : 0,
   );
   return "refusal" in chosen
     ? refused(chosen.refusal)
-    : refreshById(chosen.connection, id.id, chosen.items);
+    : refreshById(chosen.connection, id.id, chosen.held);
 }
 
-/** An Azure DevOps work item URL, by its collection and its numeric id. */
-function resolveAzure(
-  text: string,
-  reference: Extract<Reference, { kind: "azure" }>,
+/** The trackers an address on `host` may be on. */
+function trackersAt(
+  host: string,
   connections: readonly Connection[],
-  named: Connection | undefined,
-): ItemReferenceResolution {
-  const inCollection = (connection: Connection) =>
-    connection.items.filter((item) => {
-      const address = azureAddressOfItem(item);
-      return (
-        address !== undefined &&
-        reference.collections.includes(collectionOfItem(address))
-      );
-    });
-  if (named && named.items.length === 0)
-    return {
-      kind: "refresh",
-      refresh: {
-        ...target(named),
-        sourceId: reference.address,
-        externalId: reference.workItem,
-      },
-    };
-  const candidates = (named ? [named] : connections).filter(
-    (connection) => inCollection(connection).length > 0,
-  );
-  if (candidates.length === 0)
-    return refused(
-      named
-        ? `${text} is in another Azure DevOps organization or collection than ${named.label}'s items, such as ${named.items[0]!.sourceUrl}. Pass the connection that holds it.`
-        : `No connection Ajour syncs is in the Azure DevOps organization or collection of ${text} (${reference.collections[0]}). Pass \`connection\` with the one that holds it.`,
-    );
-  const found = oneOf(
-    text,
-    candidates.flatMap((connection) =>
-      inCollection(connection).filter(
-        (item) => item.sourceExternalId === reference.workItem,
-      ),
-    ),
-    candidates,
-  );
-  if (found) return found;
-  const chosen = closest(text, candidates, (item) =>
-    addressCloseness(item, reference.address),
-  );
-  if ("refusal" in chosen) return refused(chosen.refusal);
-  const inItsCollection = inCollection(chosen.connection);
-  return refreshById(
-    chosen.connection,
-    reference.workItem,
-    chosen.items.filter((item) => inItsCollection.includes(item)),
-  );
+): Tracker[] {
+  if (host === AZURE_CLOUD || AZURE_LEGACY.test(host)) return ["azure"];
+  if (host === "github.com") return ["github"];
+  if (host.endsWith(".atlassian.net")) return ["jira"];
+  const used = new Set<Tracker>();
+  for (const { tracker, held } of connections)
+    if (tracker && held.some(({ item }) => hostOf(item.sourceUrl) === host))
+      used.add(tracker);
+  return used.size > 0 ? [...used] : ["azure", "jira", "github"];
 }
 
-/** Any other URL: an item's own address, or one laid out as its items' are. */
+/**
+ * A URL: an item's own address first, as stored, then the item its tracker's
+ * parser reads it as.
+ */
 function resolveUrl(
   text: string,
   address: string,
@@ -639,62 +681,96 @@ function resolveUrl(
 ): ItemReferenceResolution {
   const scope = named ? [named] : connections;
   const match = address.toLowerCase();
-  const inferred = new Map(
-    scope.map((connection) => [
-      connection,
-      connection.items
-        .map((item) => externalIdOfAddress(item, address))
-        .find((externalId) => externalId !== undefined),
-    ]),
-  );
-  const found = oneOf(
+  const exact = oneOf(
     text,
-    scope.flatMap((connection) =>
-      connection.items.filter(
-        (item) =>
-          matchOf(item.sourceUrl) === match ||
-          matchOf(item.sourceId) === match ||
-          (inferred.get(connection) !== undefined &&
-            sameText(item.sourceExternalId, inferred.get(connection)!)),
+    scope.flatMap(({ held }) =>
+      held.filter(
+        ({ item }) =>
+          matchOf(item.sourceUrl) === match || matchOf(item.sourceId) === match,
       ),
     ),
     scope,
   );
-  if (found) return found;
-  if (named && named.items.length === 0)
-    return {
-      kind: "refresh",
-      refresh: { ...target(named), sourceId: address },
-    };
-  const candidates = scope.filter((connection) => inferred.get(connection));
-  if (candidates.length === 0) {
-    const host = hostOf(address);
-    const sameHost = scope.find(({ items }) =>
-      items.some((item) => hostOf(item.sourceUrl) === host),
-    );
+  if (exact) return exact;
+
+  const host = hostOf(address)!;
+  const parsed = parseAddress(address, trackersAt(host, scope), "input");
+  if (parsed === "pull request")
     return refused(
-      sameHost
-        ? `${text} isn't a backlog item's address on ${sameHost.label}, such as ${
-            sameHost.items.find((item) => hostOf(item.sourceUrl) === host)!
-              .sourceUrl
-          }.`
+      `${text} is a pull request. Work item tools take backlog items: name the issue or work item instead.`,
+    );
+  if (!parsed) {
+    if (named && !named.tracker && named.held.length === 0)
+      return {
+        kind: "refresh",
+        refresh: { ...target(named), sourceId: address },
+      };
+    const onHost = scope
+      .flatMap(({ held, label }) => held.map(({ item }) => ({ item, label })))
+      .find(({ item }) => hostOf(item.sourceUrl) === host);
+    return refused(
+      onHost
+        ? `${text} isn't a backlog item's address on ${onHost.label}, such as ${onHost.item.sourceUrl}.`
         : `No connection Ajour syncs has items at ${host}. Pass \`connection\` with the one that holds ${text}.`,
     );
   }
-  const chosen = closest(text, candidates, (item) =>
-    addressCloseness(item, match),
+
+  const inScope = (held: Held) =>
+    held.address !== undefined &&
+    held.address.tracker === parsed.tracker &&
+    parsed.scopes.includes(held.address.scopes[0]!);
+  const candidates = scope.filter(
+    (connection) =>
+      connection.tracker === parsed.tracker &&
+      (connection.held.length === 0 ||
+        parsed.scopes.some((one) => connection.scopes.has(one))),
+  );
+  const found = oneOf(
+    text,
+    candidates.flatMap(({ held }) =>
+      held.filter(
+        (one) => inScope(one) && sameText(one.externalId, parsed.externalId),
+      ),
+    ),
+    candidates,
+  );
+  if (found) return found;
+
+  const place = SCOPE_OF_TRACKER[parsed.tracker];
+  if (candidates.length === 0) {
+    if (!named)
+      return refused(
+        `No connection Ajour syncs is in the ${place} of ${text} (${parsed.scopes[0]!.replace(/^\w+:/, "")}). Pass \`connection\` with the one that holds it.`,
+      );
+    if (named.tracker !== parsed.tracker)
+      return refused(
+        `${text} is a ${NAME_OF_TRACKER[parsed.tracker]} address, and ${named.label} isn't a ${NAME_OF_TRACKER[parsed.tracker]} connection. Pass the connection that holds it.`,
+      );
+    const example = named.held.find(({ address }) => address)?.item.sourceUrl;
+    return refused(
+      `${text} is in another ${place} than ${named.label}'s items${example ? `, such as ${example}` : ""}. Pass the connection that holds it.`,
+    );
+  }
+  if (new Set(candidates.map(({ home }) => home)).size > 1)
+    return refused(
+      `${text} could name an item on several connections (${labelsOf(candidates)}). Pass \`connection\` with the one you mean.`,
+    );
+  const chosen = closest(text, candidates, (held) =>
+    inScope(held) ? (held.address!.group === parsed.group ? 2 : 1) : 0,
   );
   if ("refusal" in chosen) return refused(chosen.refusal);
-  const externalId = inferred.get(chosen.connection)!;
-  const sourceId =
-    chosen.items
-      .map((item) => guessSourceId(item, externalId))
-      .find((guess) => guess !== undefined) ?? address;
-  return {
-    kind: "refresh",
-    refresh: { ...target(chosen.connection), sourceId, externalId },
-  };
+  return refreshFor(
+    chosen.connection,
+    parsed.externalId,
+    chosen.held.filter(inScope),
+    address,
+  );
 }
+
+const notReference = (text: string) =>
+  refused(
+    `No backlog item has the id or reference ${text}. Call list_work_items, or name it as its tracker does, such as AB#4123, owner/repo#12, PROJ-12 or its URL.`,
+  );
 
 /**
  * Finds the backlog item a tool's `item` names among the stored items, or
@@ -711,8 +787,16 @@ export function resolveItemReference(
   const byId = workItems.find((item) => item._id === text);
   if (byId) return { kind: "found", item: byId };
 
-  const reference = parseReference(text);
-  if (reference.kind === "refused") return refused(reference.reason);
+  let address: string | undefined;
+  let id: TrackerId | undefined;
+  if (/^https?:\/\//i.test(text)) {
+    address = cleanAddress(text);
+    if (!address) return notReference(text);
+  } else {
+    const azureBoards = AZURE_BOARDS.exec(text);
+    id = trackerIdOf(azureBoards ? azureBoards[1] : text);
+    if (!id) return notReference(text);
+  }
 
   const connections = connectionsOf(workItems, known);
   let named: Connection | undefined;
@@ -734,14 +818,8 @@ export function resolveItemReference(
     named = matching[0];
   }
 
-  switch (reference.kind) {
-    case "id":
-      return named
-        ? resolveIdOn(text, reference.id, named)
-        : resolveId(text, reference.id, connections);
-    case "azure":
-      return resolveAzure(text, reference, connections, named);
-    case "url":
-      return resolveUrl(text, reference.address, connections, named);
-  }
+  if (address) return resolveUrl(text, address, connections, named);
+  return named
+    ? resolveIdOn(text, id!, named)
+    : resolveId(text, id!, connections);
 }
