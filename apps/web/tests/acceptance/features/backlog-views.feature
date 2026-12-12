@@ -282,6 +282,17 @@ Feature: Backlog list and board views
       | priority | Medium      | 3     | 2        |
       | project  | No project  |       | p        |
 
+  Scenario: Add subitems to a subitem, then delete them all with their top item
+    When I add the subitem "From the sidebar" to the Backlog subitem from the sidebar
+    And I add the subitem "From the palette" to the Backlog subitem from the command palette
+    And I add the subitem "From the page" to the Backlog subitem from its page
+    Then the Backlog subitem's Subitems card lists "From the sidebar", "From the palette" and "From the page"
+    When I delete the Backlog parent from the sidebar as "Delete (and 4 subitems)"
+    Then a toast says "Backlog item and 4 subitems deleted"
+    And the Backlog parent and its subitems at every depth are gone
+    When I undo with the toast button
+    Then the Backlog parent and its subitems at every depth are back
+
   Scenario: Reorder root items around fixed subitem slots
     When I use an ungrouped Backlog list ordered by Title
     And I order the Backlog by "Custom"

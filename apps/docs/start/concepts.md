@@ -31,7 +31,7 @@ Ajour has a few objects, and each one has one job. This page names them and show
 : A piece of planned work, such as a bug or a user story. A backlog item can point at a project and task, so starting it logs time in the right place. An item is **manual**, created in Ajour, or **synced** from a backlog plugin such as Azure DevOps or Jira.
 
 **Subitem**
-: A backlog item one level under another. Subitems cannot have subitems.
+: A backlog item nested under another. Subitems can have subitems, at any depth.
 
 **Workflow state**
 : A step in your workflow, such as `To do`, `In progress`, `In review` or `Done`. You choose the states and their order. A state can be marked done. Moving an item into a done state archives it.

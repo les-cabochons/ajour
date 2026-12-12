@@ -205,15 +205,8 @@ export function assertValidParentWorkItem(
     throw new Error("A work item cannot be its own parent.");
   }
 
-  if (isSubitem(parent)) {
-    throw new Error("Subitems cannot have subitems.");
-  }
-
+  // Items nest at any depth (ADR 0037); only a cycle is refused.
   const hierarchy = getWorkItemHierarchy(workItems);
-  if (hierarchy.subitemsOf(target).length > 0) {
-    throw new Error("Items with subitems cannot be nested.");
-  }
-
   const seen = new Set<string>();
   for (
     let ancestor: LocalWorkItem | undefined = parent;

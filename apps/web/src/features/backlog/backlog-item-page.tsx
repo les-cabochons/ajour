@@ -31,7 +31,6 @@ import { isBacklogItemSnoozed } from "@/domain/backlog/backlog-item-lifecycle";
 import {
   getDirectChildWorkItems,
   getParentWorkItem,
-  isSubitem,
 } from "@/domain/backlog/work-item-hierarchy";
 import { getLocalProjectDisplayName } from "@/domain/local-state";
 import { formatClockDuration } from "@/domain/time/duration";
@@ -118,6 +117,8 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
   }, [itemId]);
   const [editingTitle, setEditingTitle] = useState(false);
   const [addingSubitem, setAddingSubitem] = useState(false);
+  // The item whose visit last closed the inline fields.
+  const visitedItemRef = useRef<string | undefined>(undefined);
   // The split Start entry button, which New entry… anchors its popover to.
   const splitRef = useRef<HTMLSpanElement>(null);
   const workItem = state.workItems.find((item) => item._id === itemId);
@@ -155,8 +156,13 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
       (previous) => captured ?? (previous?.itemId === itemId ? previous : null),
     );
     localStore.markWorkItemOpened(itemId);
-    setEditingTitle(false);
-    setAddingSubitem(false);
+    // A new visit closes the inline fields. A second run for the same item,
+    // as in StrictMode, keeps the field an `?action=` request just opened.
+    if (visitedItemRef.current !== itemId) {
+      visitedItemRef.current = itemId;
+      setEditingTitle(false);
+      setAddingSubitem(false);
+    }
     focusRef.current?.focus({ preventScroll: true });
   }, [itemId]);
   // Each visit syncs a synced item both ways, so the page shows the
@@ -214,7 +220,6 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
   }
 
   const item = workItem;
-  const itemIsSubitem = isSubitem(item);
   const isSnoozed = isBacklogItemSnoozed(item, now);
   // An archived item is read-only until Restore, like its Edit action.
   const readOnly = item.status === "archived";
@@ -587,31 +592,26 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
                   lifecycleRow={false}
                 />
               </section>
-              {!itemIsSubitem ? (
-                <SubitemsCard
-                  parent={item}
-                  subitems={subitems}
-                  workflowStates={state.workflowStates}
-                  iconData={iconData}
-                  from={from}
-                  open={resolveSubitemsOpen(
-                    cards.subitemsOpen,
-                    subitems.length,
-                  )}
-                  onOpenChange={(subitemsOpen) =>
-                    updateBacklogItemCards({ subitemsOpen })
-                  }
-                  readOnly={readOnly}
-                  adding={addingSubitem}
-                  onAdd={() => runHosted("add-subitem")}
-                  onAddingClose={(escaped) => {
-                    setAddingSubitem(false);
-                    // Escape gives the keys back to the page, as on the title.
-                    if (escaped)
-                      focusRef.current?.focus({ preventScroll: true });
-                  }}
-                />
-              ) : null}
+              {/* Every item takes subitems, at any depth (ADR 0037). */}
+              <SubitemsCard
+                parent={item}
+                subitems={subitems}
+                workflowStates={state.workflowStates}
+                iconData={iconData}
+                from={from}
+                open={resolveSubitemsOpen(cards.subitemsOpen, subitems.length)}
+                onOpenChange={(subitemsOpen) =>
+                  updateBacklogItemCards({ subitemsOpen })
+                }
+                readOnly={readOnly}
+                adding={addingSubitem}
+                onAdd={() => runHosted("add-subitem")}
+                onAddingClose={(escaped) => {
+                  setAddingSubitem(false);
+                  // Escape gives the keys back to the page, as on the title.
+                  if (escaped) focusRef.current?.focus({ preventScroll: true });
+                }}
+              />
               {handoffs.shown ? (
                 <HandoffsCard
                   itemId={itemId}

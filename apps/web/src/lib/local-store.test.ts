@@ -4089,6 +4089,30 @@ describe("localStore description timelog", () => {
     });
   });
 
+  it("deletes an item with its subitems at every depth, and Undo brings them all back", async () => {
+    const { localStore } = await import("./local-store");
+
+    const topId = localStore.addWorkItem({ title: "Top" });
+    const childId = localStore.addSubtask(topId, { title: "Child" });
+    const grandchildId = localStore.addSubtask(childId, {
+      title: "Grandchild",
+    });
+    const ids = () => localStore.snapshot().workItems.map((item) => item._id);
+
+    const undoToken = localStore.deleteWorkItem(topId);
+    expect(ids()).not.toContain(topId);
+    expect(ids()).not.toContain(childId);
+    expect(ids()).not.toContain(grandchildId);
+
+    expect(localStore.undo(undoToken!)).toBe("restored");
+    expect(ids()).toEqual(
+      expect.arrayContaining([topId, childId, grandchildId]),
+    );
+    expect(
+      localStore.snapshot().workItems.find((item) => item._id === grandchildId),
+    ).toMatchObject({ parentWorkItemId: childId });
+  });
+
   it("undoes a new editor item's timelog with its close in a done state", async () => {
     const { localStore } = await import("./local-store");
     localStore.addProject({ name: "Acme", color: "#111111" });

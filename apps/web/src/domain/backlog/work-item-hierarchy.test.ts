@@ -100,7 +100,7 @@ describe("work item hierarchy", () => {
     ]);
   });
 
-  it("rejects nesting a task that already owns subtasks", () => {
+  it("nests at any depth and refuses only a cycle", () => {
     const root = {
       _id: "root",
       title: "Root",
@@ -120,9 +120,24 @@ describe("work item hierarchy", () => {
       title: "Other root",
     };
 
+    const grandchild = {
+      ...root,
+      _id: "grandchild",
+      title: "Grandchild",
+      parentWorkItemId: "child",
+    };
+    const items = [root, child, grandchild, otherRoot];
+
+    // An item with subitems moves under another, and a subitem takes one.
     expect(() =>
-      assertValidParentWorkItem([root, child, otherRoot], "root", "other-root"),
-    ).toThrow("Items with subitems cannot be nested.");
+      assertValidParentWorkItem(items, "root", "other-root"),
+    ).not.toThrow();
+    expect(() =>
+      assertValidParentWorkItem(items, "other-root", "grandchild"),
+    ).not.toThrow();
+    expect(() =>
+      assertValidParentWorkItem(items, "root", "grandchild"),
+    ).toThrow("A task cannot be nested under one of its own descendants.");
   });
 
   it("infers inherited mapping only when a subtask follows its parent", () => {

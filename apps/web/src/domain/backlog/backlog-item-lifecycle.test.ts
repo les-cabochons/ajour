@@ -1008,6 +1008,30 @@ describe("the sidebar's backlog items", () => {
     ]);
   });
 
+  it("keeps a subitem's subitems below it in custom order, at any depth", () => {
+    const state = createState({
+      backlogSortMode: "custom",
+      workItems: [
+        item("top"),
+        item("grandchild", { parentWorkItemId: "child", priority: 2 }),
+        item("other"),
+        item("child", { parentWorkItemId: "top", priority: 2 }),
+        item("hidden-child", { parentWorkItemId: "other" }),
+        item("deep", { parentWorkItemId: "hidden-child", priority: 2 }),
+      ],
+    });
+
+    // A subitem follows its parent, and takes the place of a parent that is
+    // not listed, here below "other".
+    expect(ids(selectSidebarBacklogItems(state, 1_000))).toEqual([
+      "top",
+      "child",
+      "grandchild",
+      "other",
+      "deep",
+    ]);
+  });
+
   it("mixes subitems with their own priority among top-level items in priority order", () => {
     const state = createState({
       backlogSortMode: "priority_asc",

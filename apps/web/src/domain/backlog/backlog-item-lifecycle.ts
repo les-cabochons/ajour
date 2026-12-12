@@ -1653,10 +1653,11 @@ export function isBacklogItemReturned(workItem: LocalWorkItem, now: number) {
  * The active backlog items the sidebar lists, in the Backlog page's order.
  *
  * Top-level items show unless snoozed. A subitem shows only when it has its own
- * priority. In custom order it sits right below its parent, or in its parent's
- * place when the parent is not listed. In priority order it mixes with
- * top-level items by priority. A missing priority sorts as the largest value,
- * as on the Backlog page. Pinned items come first, in that same order.
+ * priority. In custom order it sits right below its parent, at any depth, or
+ * in its parent's place when the parent is not listed. In priority order it
+ * mixes with top-level items by priority. A missing priority sorts as the
+ * largest value, as on the Backlog page. Pinned items come first, in that same
+ * order.
  */
 export function selectSidebarBacklogItems(
   state: LocalAppState,
@@ -1791,19 +1792,33 @@ function orderSidebarBacklogItems(
   const ownIndex = (workItem: LocalWorkItem) => indexById.get(workItem._id)!;
 
   if (state.backlogSortMode === "custom") {
-    // A subitem is anchored to its parent's place, right after the parent.
+    // An item sorts by the places of its ancestors, top-level first, then
+    // its own: a subitem sits right after its parent, at any depth, and in
+    // the place of a parent that is not listed.
     const hierarchy = getWorkItemHierarchy(state.workItems);
-    const anchor = (workItem: LocalWorkItem) => {
-      const parent = hierarchy.parentOf(workItem);
-      return parent ? ownIndex(parent) : ownIndex(workItem);
+    const pathOf = (workItem: LocalWorkItem) => {
+      const path = [ownIndex(workItem)];
+      const seen = new Set([workItem._id]);
+      for (
+        let parent = hierarchy.parentOf(workItem);
+        parent && !seen.has(parent._id);
+        parent = hierarchy.parentOf(parent)
+      ) {
+        seen.add(parent._id);
+        path.unshift(ownIndex(parent));
+      }
+      return path;
     };
-    const depth = (workItem: LocalWorkItem) => (isSubitem(workItem) ? 1 : 0);
+    const paths = new Map(listed.map((item) => [item._id, pathOf(item)]));
+    const comparePaths = (left: number[], right: number[]) => {
+      for (let step = 0; step < Math.min(left.length, right.length); step++) {
+        if (left[step] !== right[step]) return left[step]! - right[step]!;
+      }
+      return left.length - right.length;
+    };
 
-    return [...listed].sort(
-      (left, right) =>
-        anchor(left) - anchor(right) ||
-        depth(left) - depth(right) ||
-        ownIndex(left) - ownIndex(right),
+    return [...listed].sort((left, right) =>
+      comparePaths(paths.get(left._id)!, paths.get(right._id)!),
     );
   }
 

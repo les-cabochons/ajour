@@ -3054,3 +3054,154 @@ Then(
     await expect(page.getByRole("link", { name: subitem })).toBeVisible();
   },
 );
+
+/**
+ * Names the new subitem in the Subitems card's field, which Add subitem from
+ * the sidebar opens on the item's page, then goes back to the Backlog.
+ */
+async function nameNewSubitem(page: Page, title: string) {
+  await expect(
+    page.getByRole("heading", { name: "Backlog subitem", level: 1 }),
+  ).toBeVisible();
+  const input = page.getByRole("textbox", { name: "New subitem name" });
+  await expect(input).toBeFocused();
+  await input.fill(title);
+  await input.press("Enter");
+  await expect(page.getByRole("link", { name: title })).toBeVisible();
+  await page.goto("/backlog");
+}
+When(
+  "I add the subitem {string} to the Backlog subitem from the sidebar",
+  async ({ page }, title: string) => {
+    await page
+      .getByRole("navigation", { name: "Primary navigation" })
+      .locator('[data-backlog-item-id="child"]')
+      .click({ button: "right" });
+    await page.getByRole("menuitem", { name: /^Add subitem/ }).click();
+    await nameNewSubitem(page, title);
+  },
+);
+When(
+  "I add the subitem {string} to the Backlog subitem from the command palette",
+  async ({ page }, title: string) => {
+    // The palette lists the focused item's actions first.
+    await page
+      .locator('.backlog-workspace [data-backlog-item-id="child"]')
+      .first()
+      .focus();
+    const isMac = await page.evaluate(() =>
+      /Mac|iPhone|iPad/.test(navigator.userAgent),
+    );
+    await page.keyboard.press(isMac ? "Meta+k" : "Control+k");
+    await page
+      .getByRole("dialog", { name: "Command palette" })
+      .getByRole("option", { name: /^Add subitem/ })
+      .click();
+    // On the Backlog page, Add subitem opens the editor dialog.
+    const editor = page.getByRole("dialog", { name: "New subitem" });
+    const titleBox = editor.getByPlaceholder("Subitem title");
+    await expect(titleBox).toBeFocused();
+    await titleBox.fill(title);
+    await editor
+      .getByRole("button", { name: "Create subitem", exact: true })
+      .click();
+    await expect(editor).toHaveCount(0);
+  },
+);
+When(
+  "I add the subitem {string} to the Backlog subitem from its page",
+  async ({ page }, title: string) => {
+    await page.goto("/backlog/child");
+    await expect(
+      page.getByRole("heading", { name: "Backlog subitem", level: 1 }),
+    ).toBeVisible();
+    await page
+      .getByRole("button", { name: "Add subitem", exact: true })
+      .click();
+    const input = page.getByRole("textbox", { name: "New subitem name" });
+    await input.fill(title);
+    await input.press("Enter");
+    await expect(page.getByRole("link", { name: title })).toBeVisible();
+  },
+);
+Then(
+  "the Backlog subitem's Subitems card lists {string}, {string} and {string}",
+  async ({ page }, first: string, second: string, third: string) => {
+    const subitems = sideCard(page, "Subitems");
+    for (const title of [first, second, third]) {
+      await expect(
+        subitems.card.getByRole("link", { name: title }),
+      ).toBeVisible();
+    }
+    const { workItems } = await readBacklogState(page);
+    expect(
+      workItems
+        .filter(
+          (item: { parentWorkItemId?: string }) =>
+            item.parentWorkItemId === "child",
+        )
+        .map((item: { title: string }) => item.title)
+        .sort(),
+    ).toEqual([first, second, third].sort());
+  },
+);
+When(
+  "I delete the Backlog parent from the sidebar as {string}",
+  async ({ page }, label: string) => {
+    await page
+      .getByRole("navigation", { name: "Primary navigation" })
+      .locator('[data-backlog-item-id="parent"]')
+      .click({ button: "right" });
+    await page.getByRole("menuitem", { name: label, exact: true }).click();
+  },
+);
+/** The ids of the Backlog parent, its subitem and the subitem's subitems. */
+async function parentChainIds(page: Page) {
+  const { workItems } = await readBacklogState(page);
+  const ids = new Set(["parent"]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const item of workItems as {
+      _id: string;
+      parentWorkItemId?: string;
+    }[]) {
+      if (
+        item.parentWorkItemId &&
+        ids.has(item.parentWorkItemId) &&
+        !ids.has(item._id)
+      ) {
+        ids.add(item._id);
+        grew = true;
+      }
+    }
+  }
+  return ids.size;
+}
+Then(
+  "the Backlog parent and its subitems at every depth are gone",
+  async ({ page }) => {
+    await expect
+      .poll(async () => {
+        const { workItems } = await readBacklogState(page);
+        return workItems.filter(
+          (item: { _id: string; parentWorkItemId?: string }) =>
+            item._id === "parent" ||
+            item._id === "child" ||
+            item.parentWorkItemId === "child",
+        ).length;
+      })
+      .toBe(0);
+  },
+);
+Then(
+  "the Backlog parent and its subitems at every depth are back",
+  async ({ page }) => {
+    // The parent, its subitem and the subitem's three subitems.
+    await expect.poll(() => parentChainIds(page)).toBe(5);
+    await expect(
+      page
+        .getByRole("navigation", { name: "Primary navigation" })
+        .locator('[data-backlog-item-id="parent"]'),
+    ).toBeVisible();
+  },
+);

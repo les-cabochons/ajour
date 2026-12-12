@@ -14,7 +14,6 @@ import {
   getParentWorkItem,
   getWorkItemHierarchy,
   inferInheritedParentMapping,
-  isSubitem,
 } from "@/domain/backlog/work-item-hierarchy";
 import {
   isPriorityLevel,
@@ -342,10 +341,6 @@ export function addWorkItem(
     );
     if (!parent) {
       throw new Error("Parent work item not found.");
-    }
-
-    if (isSubitem(parent)) {
-      throw new Error("Subitems cannot have subitems.");
     }
 
     inheritsParentMapping =

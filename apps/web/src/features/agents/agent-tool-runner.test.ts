@@ -1928,7 +1928,7 @@ describe("agent work item tools", () => {
     expect(item.taskId).toBe(task("Build")._id);
   });
 
-  it("refuses a subitem of a subitem and an item created in a done state", async () => {
+  it("creates a subitem under a subitem, and refuses an item created in a done state", async () => {
     const { call, localStore } = await setup();
     const parentId = localStore.addWorkItem({ title: "Parent" });
     const childId = localStore.addWorkItem({
@@ -1944,7 +1944,10 @@ describe("agent work item tools", () => {
         title: "Deep",
         parentWorkItemId: childId,
       }),
-    ).toMatchObject({ ok: false, error: "Subitems can't have subitems" });
+    ).toMatchObject({ ok: true });
+    expect(
+      localStore.snapshot().workItems.find((item) => item.title === "Deep"),
+    ).toMatchObject({ parentWorkItemId: childId });
     expect(
       await call("create_work_item", {
         title: "Done",

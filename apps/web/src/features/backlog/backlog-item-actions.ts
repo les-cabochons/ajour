@@ -7,7 +7,7 @@ import {
   requestChooseHandoffTools,
   requestHandoff,
 } from "@/features/backlog/handoff-request";
-import { getDirectChildWorkItems } from "@/domain/backlog/work-item-hierarchy";
+import { getDescendantWorkItems } from "@/domain/backlog/work-item-hierarchy";
 import type { LocalWorkItem } from "@/domain/local-state";
 import { settleBacklogItem } from "@/features/backlog/settle-dialog";
 import { changeSourceStateWithUndo } from "@/features/backlog/backlog-item-moves";
@@ -122,7 +122,8 @@ export function runBacklogItemAction(
         });
         return;
       case "delete": {
-        const subitemCount = getDirectChildWorkItems(
+        // Delete takes the subitems at every depth, as its label says.
+        const subitemCount = getDescendantWorkItems(
           workItem,
           localStore.snapshot().workItems,
         ).length;

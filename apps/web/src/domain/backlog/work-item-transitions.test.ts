@@ -309,31 +309,102 @@ describe("work item transitions", () => {
     ).toThrow("Work item title is required.");
   });
 
-  it("rejects nesting a task that already owns a subtask", () => {
+  it("nests a subitem under a subitem, and an item that has subitems under another", () => {
     const factories = createFactories();
-    const parent = addWorkItem(createState(), { title: "Parent" }, factories);
+    const top = addWorkItem(createState(), { title: "Top" }, factories);
     const child = addWorkItem(
-      parent.state,
-      {
-        title: "Child",
-        parentWorkItemId: parent.result,
-      },
+      top.state,
+      { title: "Child", parentWorkItemId: top.result },
       factories,
     );
-    const otherParent = addWorkItem(
+    const grandchild = addWorkItem(
       child.state,
-      { title: "Other parent" },
+      { title: "Grandchild", parentWorkItemId: child.result },
+      factories,
+    );
+    const otherTop = addWorkItem(
+      grandchild.state,
+      { title: "Other top" },
+      factories,
+    );
+
+    const moved = updateWorkItem(otherTop.state, top.result, {
+      parentWorkItemId: otherTop.result,
+    });
+
+    const byTitle = (title: string) =>
+      moved.workItems.find((item) => item.title === title)!;
+    expect(byTitle("Grandchild").parentWorkItemId).toBe(child.result);
+    expect(byTitle("Child").parentWorkItemId).toBe(top.result);
+    expect(byTitle("Top").parentWorkItemId).toBe(otherTop.result);
+  });
+
+  it("refuses to nest an item under one of its own descendants", () => {
+    const factories = createFactories();
+    const top = addWorkItem(createState(), { title: "Top" }, factories);
+    const child = addWorkItem(
+      top.state,
+      { title: "Child", parentWorkItemId: top.result },
+      factories,
+    );
+    const grandchild = addWorkItem(
+      child.state,
+      { title: "Grandchild", parentWorkItemId: child.result },
       factories,
     );
 
     expect(() =>
-      updateWorkItem(otherParent.state, parent.result, {
-        parentWorkItemId: otherParent.result,
+      updateWorkItem(grandchild.state, top.result, {
+        parentWorkItemId: grandchild.result,
       }),
-    ).toThrow("Items with subitems cannot be nested.");
+    ).toThrow("A task cannot be nested under one of its own descendants.");
   });
 
-  it("archives deterministically and deletes a task with its direct children", () => {
+  it("passes a top item's new mapping down to inheriting items three levels deep", () => {
+    const factories = createFactories();
+    const top = addWorkItem(
+      createState(),
+      { title: "Top", projectId: "project-1", taskId: "task-1" },
+      factories,
+    );
+    const child = addWorkItem(
+      top.state,
+      { title: "Child", parentWorkItemId: top.result },
+      factories,
+    );
+    const grandchild = addWorkItem(
+      child.state,
+      { title: "Grandchild", parentWorkItemId: child.result },
+      factories,
+    );
+    const own = addWorkItem(
+      grandchild.state,
+      {
+        title: "Own",
+        parentWorkItemId: child.result,
+        projectId: "project-2",
+        taskId: "task-2",
+      },
+      factories,
+    );
+
+    const changed = updateWorkItem(own.state, top.result, {
+      projectId: "project-3",
+      taskId: "task-3",
+    });
+
+    const mapping = (title: string) => {
+      const item = changed.workItems.find(
+        (candidate) => candidate.title === title,
+      )!;
+      return [item.projectId, item.taskId];
+    };
+    expect(mapping("Grandchild")).toEqual(["project-3", "task-3"]);
+    expect(mapping("Child")).toEqual(["project-3", "task-3"]);
+    expect(mapping("Own")).toEqual(["project-2", "task-2"]);
+  });
+
+  it("archives deterministically and deletes a task with its subitems at every depth", () => {
     const factories = createFactories();
     const parent = addWorkItem(createState(), { title: "Parent" }, factories);
     const child = addWorkItem(
@@ -344,7 +415,12 @@ describe("work item transitions", () => {
       },
       factories,
     );
-    const archived = archiveBacklogItem(child.state, parent.result, {
+    const grandchild = addWorkItem(
+      child.state,
+      { title: "Grandchild", parentWorkItemId: child.result },
+      factories,
+    );
+    const archived = archiveBacklogItem(grandchild.state, parent.result, {
       createId: factories.createId,
       now: () => 500,
     });
