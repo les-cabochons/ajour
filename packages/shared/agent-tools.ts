@@ -808,6 +808,34 @@ const readToolOutputSchemas = {
   get_last_saved_entry: z.object({ entry: agentTimeEntrySchema.nullable() }),
 } as const satisfies Record<ReadToolName, z.AnyZodObject>;
 
+/** One backlog item of a tracker write, and the tracker it was for. */
+const trackerWriteItemSchema = z.object({
+  workItemId: z.string(),
+  /** Such as "Azure DevOps". */
+  tracker: z.string(),
+});
+
+/**
+ * Where an agent's tracker write went (ADR 0034). It goes at once, with no
+ * Undo: written, held for Sync review because editing work items is off on
+ * its connection (the tracker is unchanged), or failed. A write to several
+ * items, such as a move that carries subitems, is `partial` when the tracker
+ * took some of them and not others. `message` says it as a sentence, such as
+ * "Written to Azure DevOps.". Absent when the write changed only Ajour.
+ */
+export const trackerWriteSchema = z.object({
+  outcome: z.enum(["written", "partial", "held", "failed"]),
+  message: z.string(),
+  /**
+   * For a write to several items: those the tracker took, those held for
+   * Sync review, and those it didn't take, each with its tracker.
+   */
+  written: z.array(trackerWriteItemSchema).optional(),
+  held: z.array(trackerWriteItemSchema).optional(),
+  notWritten: z.array(trackerWriteItemSchema).optional(),
+});
+export type TrackerWrite = z.infer<typeof trackerWriteSchema>;
+
 /**
  * What each write tool returns, by MCP tool name, before Ajour adds the
  * write's `undoToken`.
@@ -849,10 +877,12 @@ export const writeToolResultSchemas = {
   undo: z.object({ undone: z.string() }),
   create_work_item: agentWorkItemSchema,
   edit_work_item: agentWorkItemSchema.extend({
+    trackerWrite: trackerWriteSchema.optional(),
     /**
      * For a synced description written to its source: written, merged with
      * the source's change, already there, in conflict for the user to
-     * resolve, or failed. The text is saved in Ajour in every case.
+     * resolve, held for Sync review, or failed. The text is saved in Ajour
+     * in every case.
      */
     descriptionSave: z
       .object({
@@ -861,20 +891,25 @@ export const writeToolResultSchemas = {
           "merged",
           "unchanged",
           "conflict",
+          "held",
           "failed",
         ]),
         message: z.string().optional(),
       })
       .optional(),
   }),
-  move_work_item: agentWorkItemSchema,
-  settle_work_item: agentWorkItemSchema,
+  move_work_item: agentWorkItemSchema.extend({
+    trackerWrite: trackerWriteSchema.optional(),
+  }),
+  settle_work_item: agentWorkItemSchema.extend({
+    trackerWrite: trackerWriteSchema.optional(),
+  }),
+  /** The comment goes to the item's tracker at once. */
   post_work_item_comment: z.object({
     workItemId: z.string(),
     externalId: agentWorkItemSchema.shape.externalId,
     sourceUrl: agentWorkItemSchema.shape.sourceUrl,
-    /** The comment goes to the source when the Undo toast closes. */
-    queued: z.literal(true),
+    trackerWrite: trackerWriteSchema,
   }),
   unsettle_work_item: agentWorkItemSchema,
   snooze_work_item: agentWorkItemSchema,
@@ -890,7 +925,8 @@ export type WriteToolResult<Name extends WriteToolName> = z.infer<
 const undoTokenShape = {
   /**
    * Pass it to undo to take the write back while its Undo toast shows.
-   * Null when the write changed nothing Ajour can undo.
+   * Null when the write changed nothing Ajour can undo, and for a write to
+   * the item's tracker, which goes at once (ADR 0034).
    */
   undoToken: z.string().nullable(),
 };

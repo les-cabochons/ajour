@@ -726,6 +726,21 @@ function withAssignees(
   );
 }
 
+/**
+ * A plugin with `connector.labels` leaves `labels` out of an item without
+ * any, which Ajour records as an empty list. Any other plugin's items carry
+ * none, so a rule on labels never reads a source that can't say.
+ */
+function withLabels(
+  plugin: PluginManifest,
+  items: BacklogImportCandidateInput[],
+): BacklogImportCandidateInput[] {
+  const sendsLabels = plugin.capabilities.connector?.labels !== undefined;
+  return items.map(({ labels, ...item }) =>
+    sendsLabels ? { ...item, labels: labels ?? [] } : item,
+  );
+}
+
 /** Done items go back as `doneItems` so Ajour archives them, never to review. */
 function splitDoneItems(items: BacklogImportCandidateInput[]) {
   return {
@@ -738,6 +753,7 @@ function splitDoneItems(items: BacklogImportCandidateInput[]) {
         sourceId: item.sourceId,
         state: item.state,
         ...(item.assignee !== undefined ? { assignee: item.assignee } : {}),
+        ...(item.labels !== undefined ? { labels: item.labels } : {}),
         ...(item.description ? { description: item.description } : {}),
       })),
   };
@@ -5807,7 +5823,10 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           admit,
           payload.sourceId ? { sourceIds: [payload.sourceId] } : undefined,
         );
-        fetched.items = withAssignees(plugin, fetched.items);
+        fetched.items = withLabels(
+          plugin,
+          withAssignees(plugin, fetched.items),
+        );
         // Older plugins can ignore the optional scope. The host still applies
         // only the requested item and never treats an absent item as fresh.
         if (payload.sourceId) {

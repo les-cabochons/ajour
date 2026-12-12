@@ -9,6 +9,7 @@ import {
   completeSourceWrite,
   failSourceWrite,
   getPriorityRefusal,
+  hasSourceWriteInUndoWindow,
   isBacklogItemReturned,
   isBacklogItemSnoozed,
   markBacklogItemOpened,
@@ -16,6 +17,7 @@ import {
   moveBacklogItemToState,
   patchBacklogItem,
   pinBacklogItem,
+  readySourceWritesNow,
   restoreBacklogItem,
   selectSidebarBacklogItems,
   selectSidebarBacklogItemsAfterReorder,
@@ -2160,4 +2162,61 @@ describe("settled assignee baseline", () => {
       ).toBeUndefined();
     },
   );
+});
+
+describe("an agent's tracker write at once (ADR 0034)", () => {
+  const previous = { sourceStatusKey: "active", sourceStatusLabel: "Active" };
+  const waiting = (readyAt: number, heldAt?: number) => ({
+    pendingSourceWrite: {
+      state: "Closed",
+      readyAt,
+      previous,
+      ...(heldAt !== undefined ? { heldAt } : {}),
+    },
+  });
+
+  it("makes the named items' writes go now, leaving held writes and other items alone", () => {
+    const state = createState({
+      workItems: [
+        synced("a", waiting(9_000)),
+        synced("held", waiting(9_000, 500)),
+        synced("other", waiting(9_000)),
+      ],
+    });
+
+    const next = readySourceWritesNow(state, ["a", "held"], 1_000);
+
+    expect(find(next, "a")?.pendingSourceWrite?.readyAt).toBe(1_000);
+    expect(find(next, "held")?.pendingSourceWrite).toMatchObject({
+      readyAt: 9_000,
+      heldAt: 500,
+    });
+    expect(find(next, "other")?.pendingSourceWrite?.readyAt).toBe(9_000);
+  });
+
+  it("returns the same state when no write waits", () => {
+    const state = createState({
+      workItems: [synced("a", waiting(500)), synced("b")],
+    });
+
+    expect(readySourceWritesNow(state, ["a", "b"], 1_000)).toBe(state);
+  });
+
+  it("finds a write in its Undo window on the item or an open subitem it would carry", () => {
+    const state = createState({
+      workItems: [
+        synced("parent"),
+        synced("child", { parentWorkItemId: "parent", ...waiting(9_000) }),
+        synced("ready", waiting(500)),
+        synced("held", waiting(9_000, 500)),
+      ],
+    });
+
+    expect(hasSourceWriteInUndoWindow(state, "parent", 1_000)).toBe(true);
+    expect(hasSourceWriteInUndoWindow(state, "child", 1_000)).toBe(true);
+    // A write past its window, or one held for review, waits for nothing.
+    expect(hasSourceWriteInUndoWindow(state, "ready", 1_000)).toBe(false);
+    expect(hasSourceWriteInUndoWindow(state, "held", 1_000)).toBe(false);
+    expect(hasSourceWriteInUndoWindow(state, "missing", 1_000)).toBe(false);
+  });
 });

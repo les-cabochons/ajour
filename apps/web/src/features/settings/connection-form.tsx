@@ -28,10 +28,12 @@ import {
 } from "./plugin-form-state";
 import { ConnectionAccessGroup } from "./connection-access-ui";
 import { PluginFieldInput } from "./plugin-settings-ui";
+import { ProcessSection } from "./process-section";
 import { TeamCreateField } from "./team-connection-ui";
 import { TypeOverridesField } from "./type-overrides-field";
 
 const NO_ITEM_TYPES: readonly SourceItemTypeCount[] = [];
+const NO_SOURCE_PROJECTS: readonly string[] = [];
 
 /** Why a secret can't be saved on this computer, or undefined while it can. */
 export function vaultBlockedReason(status: VaultStatusSummary | undefined) {
@@ -60,6 +62,7 @@ export function PluginConnectionForm({
   onRemoveSecret,
   status,
   itemTypes = NO_ITEM_TYPES,
+  sourceProjects = NO_SOURCE_PROJECTS,
 }: {
   group: PluginOverviewGroup;
   form: PluginFormState;
@@ -80,6 +83,8 @@ export function PluginConnectionForm({
   status?: ReactNode;
   /** The item types of the edited connection's synced items, for a typeOverrides field. */
   itemTypes?: readonly SourceItemTypeCount[];
+  /** The edited connection's source projects, which can override its process. */
+  sourceProjects?: readonly string[];
 }) {
   const { plugin } = group;
   const editing = form.editingConnectionId !== null;
@@ -283,6 +288,20 @@ export function PluginConnectionForm({
                     }
                   : current,
               )
+            }
+          />
+        ) : null}
+        {editing && isCapabilityActive(group, "connector") ? (
+          <ProcessSection
+            profiles={plugin.capabilities.connector?.processProfiles ?? []}
+            value={form.process}
+            sourceProjects={sourceProjects}
+            disabled={isMutating}
+            onChange={(process) =>
+              update((current) => {
+                const { process: _previous, ...rest } = current;
+                return process ? { ...rest, process } : rest;
+              })
             }
           />
         ) : null}

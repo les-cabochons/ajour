@@ -37,6 +37,8 @@ import {
 
 /** Items whose write is on its way, so a second flush doesn't send it twice. */
 const sending = new Set<string>();
+/** The send on its way for each item, for a caller that waits for it. */
+const inFlight = new Map<string, Promise<SourceWriteResult>>();
 
 /**
  * Whether the item is synced and its active plugin can write to the source.
@@ -100,6 +102,58 @@ export async function sendPendingSourceWrites(workItemIds?: readonly string[]) {
 }
 
 /**
+ * What came of sending an item's write: it reached the source, was held for
+ * Sync review because editing work items is off, or failed and the item went
+ * back, as `recovered` says. A write whose Undo window is still open is
+ * `deferred`; one a newer change replaced while it was sent is `superseded`.
+ */
+export type SourceWriteResult =
+  | { kind: "sent" }
+  | { kind: "held" }
+  | { kind: "failed"; message: string; recovered: string }
+  | { kind: "deferred" }
+  | { kind: "superseded" }
+  | { kind: "none" };
+
+/**
+ * Sends the pending writes of `workItemIds` now and says what came of each,
+ * for an agent's tracker write that goes at once (ADR 0034). The caller has
+ * made them ready with `localStore.writeSourceAtOnce`.
+ */
+export async function sendSourceWritesNow(
+  workItemIds: readonly string[],
+): Promise<Map<string, SourceWriteResult>> {
+  const results = new Map<string, SourceWriteResult>();
+  await Promise.all(
+    workItemIds.map(async (id) => {
+      results.set(id, await sendSourceWriteNow(id));
+    }),
+  );
+  return results;
+}
+
+/**
+ * Sends the item's write now, after any send already on its way, and again
+ * when a newer change replaced it while it was sent, so the answer is about
+ * the write as it is now.
+ */
+async function sendSourceWriteNow(id: string): Promise<SourceWriteResult> {
+  let result: SourceWriteResult = { kind: "none" };
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const earlier = inFlight.get(id);
+    if (earlier) result = await earlier;
+    const snapshot = localStore.snapshot();
+    const workItem = snapshot.workItems.find((item) => item._id === id);
+    if (!workItem?.pendingSourceWrite) return result;
+    if (isSourceWriteHeld(workItem)) return { kind: "held" };
+    if (sending.has(id)) continue;
+    result = await sendSourceWrite(workItem, snapshot.workItems);
+    if (result.kind !== "superseded") return result;
+  }
+  return result;
+}
+
+/**
  * Sends one item's pending write, as one `backlog.write_source` job. It
  * starts its own trace and joins the settle that caused it by the settle ID.
  * A write whose Undo window is still open is `deferred`, and goes later as
@@ -108,13 +162,13 @@ export async function sendPendingSourceWrites(workItemIds?: readonly string[]) {
 function sendSourceWrite(
   workItem: LocalWorkItem,
   sentItems: readonly LocalWorkItem[],
-) {
+): Promise<SourceWriteResult> {
   const write = workItem.pendingSourceWrite;
-  if (!write) return;
-  return wideEvents.run(
+  if (!write) return Promise.resolve({ kind: "none" });
+  const sent = wideEvents.run(
     "backlog.write_source",
     { kind: "job", trigger: "system", detached: true },
-    async (job) => {
+    async (job): Promise<SourceWriteResult> => {
       job.set({
         backlog_item: { id: workItem._id, settle_id: workItem.settleId },
         plugin: { id: workItem.source },
@@ -132,7 +186,7 @@ function sendSourceWrite(
           delay,
         );
         job.set({ source_write: { result: "deferred" } }).end("noop");
-        return;
+        return { kind: "deferred" };
       }
       if (write.readyAt !== undefined) {
         job.set({ source_write: { delay_ms: -delay } });
@@ -170,11 +224,15 @@ function sendSourceWrite(
           localStore.completeSourceWrite(workItem._id, sentItems);
           void sendSettleComments(workItem._id);
         });
+        return { kind: "sent" };
       } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "Unknown error";
         if (!stillCurrent()) {
           job.set({ source_write: { result: "superseded" } });
           job.cancel("superseded");
-          return;
+          // A newer change replaced it; the newer write goes after this one.
+          return { kind: "superseded" };
         }
         // Editing work items is off on the connection: the write is held,
         // with the item as the user left it, until they approve it.
@@ -182,7 +240,7 @@ function sendSourceWrite(
           job.set({ source_write: { result: "held" } }).refuse("access_off");
           job.enter(() => localStore.holdSourceWrite(workItem._id));
           announceHeldEdit(workItem);
-          return;
+          return { kind: "held" };
         }
         job.set({ source_write: { result: "failed" } }).fail(error);
         // The comments of the settle whose write failed, taken before recovery:
@@ -205,14 +263,23 @@ function sendSourceWrite(
             : "The item returned to its previous state.";
         showErrorToast({
           title: `Couldn't update "${workItem.title}" in its source`,
-          description: `${error instanceof Error ? error.message : "Unknown error"} ${recovered}${kept ? " Your comment is kept as a draft on it." : ""}`,
+          description: `${message} ${recovered}${kept ? " Your comment is kept as a draft on it." : ""}`,
         });
+        return { kind: "failed", message, recovered };
       } finally {
         sending.delete(workItem._id);
         if (!stillCurrent()) void sendPendingSourceWrites([workItem._id]);
       }
     },
   );
+  // Only a send that started: a deferred write ends before it sends.
+  if (sending.has(workItem._id)) {
+    inFlight.set(workItem._id, sent);
+    void sent.finally(() => {
+      if (inFlight.get(workItem._id) === sent) inFlight.delete(workItem._id);
+    });
+  }
+  return sent;
 }
 
 /**

@@ -1191,6 +1191,41 @@ describe("MCP endpoint", () => {
     });
   });
 
+  it("gives the agent where a tracker write went, with no undoToken (ADR 0034)", async () => {
+    const { baseUrl } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl, "Claude Code");
+    const trackerWrite = {
+      outcome: "held",
+      message:
+        'Held for Sync review: editing work items is off on the "Work" connection, so Azure DevOps is unchanged.',
+    };
+    await openFakeRenderer(baseUrl, (call) => ({
+      requestId: call.requestId,
+      ok: true,
+      output: {
+        workItemId: "w1",
+        title: "Synced",
+        status: "active",
+        workflowState: "Review",
+        workflowStateId: "review",
+        priority: null,
+        source: "azure_devops",
+        trackerWrite,
+        undoToken: null,
+      },
+    }));
+    const agent = await connectAgent(baseUrl, token);
+
+    expect(
+      await agent.callTool({
+        name: "move_work_item",
+        arguments: { item: "w1", workflowStateId: "review" },
+      }),
+    ).toMatchObject({
+      structuredContent: { trackerWrite, undoToken: null },
+    });
+  });
+
   it("returns the renderer's refusal as a tool error", async () => {
     const { baseUrl, logged } = await startTestApi();
     const { token } = await enableMcpWithClient(baseUrl);

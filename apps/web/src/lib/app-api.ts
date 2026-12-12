@@ -1988,6 +1988,7 @@ export async function deletePluginConnection(
       localStore.removeConnectionTeamData(connectionId);
       localStore.removeConnectionProjectSource(connectionId);
       localStore.removeConnectionTimeSync(connectionId);
+      localStore.setProcessSettings(connectionId, undefined);
       describeConnectionDelete(
         before,
         localStore.snapshot(),

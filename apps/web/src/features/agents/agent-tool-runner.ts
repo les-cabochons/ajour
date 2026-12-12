@@ -60,10 +60,6 @@ import {
   type PropertyPlugins,
 } from "@/domain/projects/plugin-properties";
 import { listPropertyPlugins } from "@/lib/plugin-project-properties";
-import {
-  releaseSettleComment,
-  sendPendingSourceWrites,
-} from "@/features/backlog/backlog-source-writes";
 import { offerUndo } from "@/features/feedback/undo-toast";
 import { chatAgentName } from "@/domain/agents/chat-client";
 import { receiveAgentTurnEvent } from "@/lib/agent-turns";
@@ -268,7 +264,8 @@ function reportTurnWrite(
 
 /**
  * Shows the Undo toast with the client's name and builds the result, whose
- * output carries the toast's token for the undo tool. A timesheet chat's
+ * output carries the toast's token for the undo tool. A tracker write, which
+ * went at once with no token (ADR 0034), shows no toast. A timesheet chat's
  * write also shows in its chat, with the entries it changed since `before`.
  */
 function finishWrite(
@@ -277,25 +274,16 @@ function finishWrite(
   unit: AgentToolUnit | undefined,
   before?: LocalAppState,
 ): BridgeToolResult {
-  const sourceWriteIds = outcome.sourceWriteIds ?? [];
-  const settleComments = outcome.settleComments ?? [];
   unit?.set({ agent_tool: { undo_offered: outcome.undoToken !== null } });
   rememberAgentWrite(outcome, call.client.id);
-  offerUndo(outcome.undoToken, {
-    // A chat's write is named by its agent alone: "Claude Code: Edited 5 entries".
-    title: `${chatAgentName(call.client)}: ${outcome.action}`,
-    subject: outcome.undoSubject,
-    onWindowClosed:
-      sourceWriteIds.length > 0 || settleComments.length > 0
-        ? () => {
-            void sendPendingSourceWrites(sourceWriteIds);
-            // Each waits for its item's write above when there is one.
-            for (const { commentId, workItemId } of settleComments) {
-              void releaseSettleComment(commentId, workItemId);
-            }
-          }
-        : undefined,
-  });
+  // A tracker write went at once (ADR 0034): it has no Undo toast.
+  if (outcome.undoToken) {
+    offerUndo(outcome.undoToken, {
+      // A chat's write is named by its agent alone: "Claude Code: Edited 5 entries".
+      title: `${chatAgentName(call.client)}: ${outcome.action}`,
+      subject: outcome.undoSubject,
+    });
+  }
   reportTurnWrite(call, outcome, before);
   return {
     requestId: call.requestId,
@@ -481,7 +469,7 @@ export async function runAgentToolCall(
     }
     if (tool === "post_work_item_comment") {
       const result = await postCommentForAgent(call, unit);
-      // Its Undo is the toast's alone, so the chat's line has none.
+      // It went to the tracker at once (ADR 0034), so the chat's line has no Undo.
       if (result.ok && result.activity) {
         reportTurnWrite(
           call,

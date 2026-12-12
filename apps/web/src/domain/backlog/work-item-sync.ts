@@ -111,6 +111,7 @@ function createSyncedWorkItem(
     ),
     estimateSync: createImportedEstimateSyncState(workItem),
     ...(workItem.assignee !== undefined ? { assignee: workItem.assignee } : {}),
+    ...(workItem.labels !== undefined ? { labels: workItem.labels } : {}),
     keepWhenMissingFromSync: false,
     archivedByMissingSync: false,
     createdAt: workItem.pushedAt,
@@ -272,6 +273,8 @@ function mergeSyncedWorkItem(
     ...(nextImportedState.assignee === undefined
       ? { settledAssigneeId: undefined }
       : {}),
+    // Labels always follow the source: Ajour doesn't write them yet.
+    labels: nextImportedState.labels,
     keepWhenMissingFromSync: existingWorkItem.keepWhenMissingFromSync ?? false,
     status: existingWorkItem.archivedByMissingSync
       ? "active"
@@ -677,6 +680,7 @@ export function archiveDoneSyncedWorkItems(
           ? {
               ...workItem,
               sourceSyncedAt: syncedAt,
+              labels: doneItem.labels,
               ...(!pendingMoveItemIds.has(target._id)
                 ? {
                     assignee: doneItem.assignee,

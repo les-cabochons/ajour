@@ -1,11 +1,13 @@
 import { handoffCapabilitySchema } from "./handoffs.ts";
 import { z } from "zod";
+import { codeHostLabelSchema } from "./code-host.ts";
 import {
   allowedTaskSlots,
   listTemplateSlots,
   fillTemplate,
 } from "./agent-task-templates.ts";
 import { teamCapabilitySchema, teamCreateRequestSchema } from "./team-sync.ts";
+import { processProfilesCapabilitySchema } from "./process-profiles.ts";
 import {
   backlogCommentsCapabilitySchema,
   backlogItemCommentFactsSchema,
@@ -44,6 +46,25 @@ export const backlogDescriptionCapabilitySchema = z.object({
 });
 export type BacklogDescriptionCapability = z.infer<
   typeof backlogDescriptionCapabilitySchema
+>;
+/**
+ * A label on a synced item: a GitHub label or an Azure DevOps tag. The
+ * plugin sends a color, as six hex digits, when its source has one.
+ */
+export const backlogLabelSchema = codeHostLabelSchema.extend({
+  // An Azure DevOps tag can be up to 400 characters.
+  name: z.string().trim().min(1).max(400),
+});
+export type BacklogLabel = z.infer<typeof backlogLabelSchema>;
+export const backlogLabelsSchema = z.array(backlogLabelSchema).max(100);
+
+/**
+ * `connector.labels`: each synced item's labels. Later contract additions
+ * (label writes) add keys here.
+ */
+export const backlogLabelsCapabilitySchema = z.object({});
+export type BacklogLabelsCapability = z.infer<
+  typeof backlogLabelsCapabilitySchema
 >;
 export const PLUGIN_ARCHIVE_EXTENSION = ".ajour-connector";
 
@@ -391,6 +412,17 @@ export const pluginCapabilitiesObjectSchema = z.object({
        * connection form. A read: no access choice gates it.
        */
       itemTypes: z.boolean().optional(),
+      /**
+       * Labels: each synced item's labels (GitHub labels, Azure DevOps
+       * tags). An item without `labels` from such a plugin has none.
+       */
+      labels: backlogLabelsCapabilitySchema.optional(),
+      /**
+       * Process profiles: how to read a way of working out of synced
+       * items. Data, never code; the user turns them on per connection.
+       * See ADR 0035 and `process-profiles.ts`.
+       */
+      processProfiles: processProfilesCapabilitySchema.optional(),
     })
     .optional(),
   codeHost: z.object({}).optional(),
@@ -1390,6 +1422,12 @@ export const backlogImportCandidateInputSchema = z.object({
    * id is the plugin's own: the one its settle write takes.
    */
   assignee: backlogPersonSchema.nullable().optional(),
+  /**
+   * The item's labels, from a plugin with `connector.labels`. Ajour's API
+   * records an empty list when such a plugin leaves them out; an item from
+   * a plugin without `labels` has none.
+   */
+  labels: backlogLabelsSchema.optional(),
   priority: backlogPriorityLevelSchema.optional(),
   originalEstimateHours: z.number().finite().nonnegative().optional(),
   remainingEstimateHours: z.number().finite().nonnegative().optional(),
@@ -1582,6 +1620,8 @@ export const backlogDoneWorkItemSchema = z.object({
   sourceId: z.string().trim().min(1).max(400),
   state: z.string().trim().max(120).optional(),
   assignee: backlogPersonSchema.nullable().optional(),
+  /** The item's labels, as on an import candidate. */
+  labels: backlogLabelsSchema.optional(),
   /** The item's description, which syncs whether or not the item stays open. */
   description: backlogSyncedDescriptionSchema.optional(),
 });

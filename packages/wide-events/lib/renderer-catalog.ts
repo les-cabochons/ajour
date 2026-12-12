@@ -691,6 +691,13 @@ export const rendererEvents = {
   /** The queue sends an item's priority write, which may land from now on. */
   "backlog_item.send_source_write": command(backlogItem),
   /**
+   * An agent's tracker write goes at once, with no Undo (ADR 0034): its
+   * undo is dropped and the pending writes of `count` items go now.
+   */
+  "backlog_item.write_at_once": command({
+    backlog_item: { count: operational<number>() },
+  }),
+  /**
    * A change the connection refused because editing work items is off, held
    * on this computer for review (#395): a settle or move, or the estimates a
    * sync didn't upload, with how many items hold some.
@@ -767,6 +774,14 @@ export const rendererEvents = {
   "deck.review_bots_update": command({}),
   /** The user changed Deck's sections, or reset them (#1033). */
   "deck.sections_update": command({}),
+  /** The user changed the process profiles a connection turns on (#1074). */
+  "backlog.process_profiles_update": command({
+    connection: { id: operational() },
+    backlog: {
+      process_profile_count: operational<number>(),
+      process_override_count: operational<number>(),
+    },
+  }),
 
   // Deck's viewed marks (#785). Never a path or a hunk.
   "deck.viewed_marks_set": command({

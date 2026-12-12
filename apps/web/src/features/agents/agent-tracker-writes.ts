@@ -1,0 +1,330 @@
+import type { TrackerWrite } from "@ajour/shared/agent-tools";
+import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
+import { hasSourceWriteInUndoWindow } from "@/domain/backlog/backlog-item-lifecycle";
+import type { CommentSource } from "@/domain/backlog/comments";
+import type { LocalWorkItem } from "@/domain/local-state";
+import { announcePostedComment } from "@/features/backlog/comment-threads";
+import {
+  sendSourceWritesNow,
+  type SourceWriteResult,
+} from "@/features/backlog/backlog-source-writes";
+import { getCachedPluginsOverview, postItemComment } from "@/lib/app-api";
+import { holdCommentEdit, holdRefusedComment } from "@/lib/held-edits";
+import { localStore } from "@/lib/local-store";
+import { recordMcpWrite, type McpWriteChange } from "@/lib/mcp-writes";
+
+/**
+ * An agent's tracker writes go at once, with no Undo window and no undo
+ * token (ADR 0034): the next agent reading the tracker sees them. The user's
+ * own writes keep ADR 0001's window. Each write the tracker takes is kept in
+ * Ajour's small local record of MCP writes, for Activity. On a connection
+ * whose edits are held for Sync review, the write is held like the user's,
+ * and the result says the tracker is unchanged.
+ */
+
+type TrackerItem = Pick<
+  LocalWorkItem,
+  "source" | "sourceConnectionLabel" | "sourceConnectionId" | "sourceId"
+>;
+
+/** What the user calls the item's tracker, such as "Azure DevOps". */
+export function trackerNameOf(item: TrackerItem): string {
+  return (
+    getCachedPluginsOverview()?.connectionGroups.find(
+      (group) => group.plugin.id === item.source,
+    )?.plugin.displayName ??
+    item.sourceConnectionLabel ??
+    "its tracker"
+  );
+}
+
+/**
+ * Says that the write is held for Sync review, so the tracker is unchanged:
+ * for the items `titled`, when only some of a write's items are held.
+ */
+export function heldMessage(
+  item: TrackerItem | undefined,
+  {
+    withComment = false,
+    titled,
+  }: { withComment?: boolean; titled?: string } = {},
+) {
+  const connection = item?.sourceConnectionLabel
+    ? `the "${item.sourceConnectionLabel}" connection`
+    : "its connection";
+  return `Held for Sync review${withComment ? ", with the comment" : ""}: editing work items is off on ${connection}, so ${item ? trackerNameOf(item) : "its tracker"} is unchanged${titled ? ` for ${titled}` : ""}.`;
+}
+
+/** The items' titles in quotes, for a sentence: "A", "B". */
+const titlesOf = (items: readonly Pick<LocalWorkItem, "title">[]) =>
+  items.map((item) => `"${item.title}"`).join(", ");
+
+/** The items grouped by `keyOf`, in their order. */
+function groupBy<Item>(items: readonly Item[], keyOf: (item: Item) => string) {
+  const groups = new Map<string, Item[]>();
+  for (const item of items) {
+    const key = keyOf(item);
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+  return [...groups.values()];
+}
+
+/**
+ * Refuses an agent's tracker write while one of the items, or a subitem it
+ * would carry, holds a write still in its Undo window: going at once would
+ * send the user's change before their Undo window closes (ADR 0001). The
+ * first item names the tracker.
+ */
+export function refuseWhileUserWriteWaits(
+  workItemId: string,
+  ...carriedIds: readonly string[]
+) {
+  const state = localStore.snapshot();
+  const now = Date.now();
+  if (
+    ![workItemId, ...carriedIds].some((id) =>
+      hasSourceWriteInUndoWindow(state, id, now),
+    )
+  ) {
+    return;
+  }
+  const item = state.workItems.find(
+    (candidate) => candidate._id === workItemId,
+  );
+  throw new AgentToolRefusal(
+    `The user's last change to this item is still in its Undo window, so Ajour can't write to ${item ? trackerNameOf(item) : "its tracker"} yet. Try again in a few seconds.`,
+  );
+}
+
+/** What a pending write changes in the tracker, for the record. */
+function changesOf(item: LocalWorkItem): McpWriteChange[] {
+  const write = item.pendingSourceWrite;
+  if (!write) return [];
+  return [
+    ...(write.state !== undefined ? (["state"] as const) : []),
+    ...(write.priority !== undefined ? (["priority"] as const) : []),
+    ...(write.assignee !== undefined ? (["assignee"] as const) : []),
+  ];
+}
+
+/** Keeps a write the tracker took in the record of MCP writes. */
+export function recordTrackerWrite(
+  item: Pick<LocalWorkItem, "_id"> & TrackerItem,
+  changes: McpWriteChange[],
+  client: string,
+) {
+  if (!item.sourceConnectionId || !item.sourceId || changes.length === 0) {
+    return;
+  }
+  recordMcpWrite({
+    itemId: item._id,
+    pluginId: item.source,
+    connectionId: item.sourceConnectionId,
+    sourceId: item.sourceId,
+    changes,
+    client,
+    at: Date.now(),
+  });
+}
+
+const ANOTHER_CHANGE_CAME_FIRST =
+  "another change to the item came first. Read the item again with get_work_item.";
+
+/**
+ * Sends the source writes an agent's action left on `workItemIds` now, and
+ * drops the action's undo, so neither its token, a toast nor Cmd+Z takes it
+ * back. Says where they went: written when the tracker took every one, held
+ * or failed when it took none, and partial when it took some, naming the
+ * items written, held and not written. Nothing when no write was left.
+ */
+export async function writeToTrackerAtOnce(
+  undoToken: string | null,
+  workItemIds: readonly string[],
+  client: string,
+): Promise<TrackerWrite | undefined> {
+  localStore.writeSourceAtOnce(undoToken, workItemIds);
+  const before = localStore.snapshot().workItems;
+  const results = await sendSourceWritesNow(workItemIds);
+  const first = before.find((item) => item._id === workItemIds[0]);
+  const tracker = first ? trackerNameOf(first) : "its tracker";
+  const all = [...results].flatMap(([id, result]) => {
+    const item = before.find((candidate) => candidate._id === id);
+    return item && result.kind !== "none" ? [{ item, result }] : [];
+  });
+  for (const { item, result } of all) {
+    if (result.kind === "sent") {
+      recordTrackerWrite(item, changesOf(item), client);
+    }
+  }
+  if (all.length === 0) return undefined;
+  const written = all.filter(({ result }) => result.kind === "sent");
+  const held = all.filter(({ result }) => result.kind === "held");
+  const failed = all.flatMap(({ item, result }) =>
+    result.kind === "failed" ? [{ item, result }] : [],
+  );
+  const waiting = all.filter(
+    ({ result }) => result.kind === "deferred" || result.kind === "superseded",
+  );
+  const listed = (entries: readonly { item: LocalWorkItem }[]) =>
+    entries.map(({ item }) => ({
+      workItemId: item._id,
+      tracker: trackerNameOf(item),
+    }));
+  const lists =
+    all.length > 1
+      ? {
+          ...(written.length > 0 ? { written: listed(written) } : {}),
+          ...(held.length > 0 ? { held: listed(held) } : {}),
+          ...(failed.length + waiting.length > 0
+            ? { notWritten: listed([...failed, ...waiting]) }
+            : {}),
+        }
+      : {};
+  if (written.length === all.length) {
+    return { outcome: "written", message: `Written to ${tracker}.`, ...lists };
+  }
+  if (written.length === 0 && held.length === all.length) {
+    return { outcome: "held", message: heldMessage(first), ...lists };
+  }
+  if (written.length === 0 && failed.length === all.length) {
+    const { result } = failed[0]!;
+    return {
+      outcome: "failed",
+      message: `Not written to ${tracker}: ${result.message} ${result.recovered}`,
+      ...lists,
+    };
+  }
+  if (written.length === 0 && waiting.length === all.length) {
+    return {
+      outcome: "failed",
+      message: `Not written to ${tracker} yet: ${ANOTHER_CHANGE_CAME_FIRST}`,
+      ...lists,
+    };
+  }
+  // Some items went one way and some another: each part says which.
+  const trackerOf = ({ item }: { item: LocalWorkItem }) => trackerNameOf(item);
+  const items = (entries: readonly { item: LocalWorkItem }[]) =>
+    titlesOf(entries.map(({ item }) => item));
+  const message = [
+    ...groupBy(written, trackerOf).map(
+      (group) => `Written to ${trackerOf(group[0]!)}: ${items(group)}.`,
+    ),
+    ...groupBy(
+      held,
+      ({ item }) => `${item.source} ${item.sourceConnectionId ?? ""}`,
+    ).map((group) => heldMessage(group[0]!.item, { titled: items(group) })),
+    ...failed.map(
+      ({ item, result }) =>
+        `Not written to ${trackerNameOf(item)} for "${item.title}": ${result.message} ${result.recovered}`,
+    ),
+    ...groupBy(waiting, trackerOf).map(
+      (group) =>
+        `Not written to ${trackerOf(group[0]!)} yet for ${items(group)}: ${ANOTHER_CHANGE_CAME_FIRST}`,
+    ),
+  ].join(" ");
+  return {
+    outcome:
+      written.length > 0
+        ? "partial"
+        : failed.length > 0 || waiting.length > 0
+          ? "failed"
+          : "held",
+    message,
+    ...lists,
+  };
+}
+
+/**
+ * Posts an agent's comment on the item's tracker at once. A connection
+ * whose edits are held keeps it for Sync review, as it keeps the user's.
+ * Throws on any other failure, keeping nothing: the agent can post again.
+ */
+export async function postCommentAtOnce(
+  item: LocalWorkItem,
+  source: CommentSource,
+  body: string,
+  client: string,
+): Promise<TrackerWrite> {
+  try {
+    const { comment } = await postItemComment(
+      source.pluginId,
+      source.connectionId,
+      { sourceId: source.sourceId, body },
+      // The API checks the agent's access again at the post.
+      { agent: true },
+    );
+    announcePostedComment(source, comment);
+    recordTrackerWrite(item, ["comment"], client);
+    return { outcome: "written", message: `Posted to ${trackerNameOf(item)}.` };
+  } catch (error) {
+    if (
+      holdRefusedComment(error, {
+        kind: "comment",
+        itemId: item._id,
+        pluginId: source.pluginId,
+        connectionId: source.connectionId,
+        sourceId: source.sourceId,
+        body,
+        agentClient: client,
+      })
+    ) {
+      return { outcome: "held", message: heldMessage(item) };
+    }
+    throw error;
+  }
+}
+
+/**
+ * A settle's comment, after its write (`settleWrite`, none for a settle that
+ * stays in Ajour), and where both went. A held write holds the comment with
+ * it, and a failed one posts nothing, since the settle didn't stand.
+ */
+export async function postSettleCommentAtOnce(
+  item: LocalWorkItem,
+  source: CommentSource,
+  body: string,
+  client: string,
+  settleWrite: TrackerWrite | undefined,
+): Promise<TrackerWrite> {
+  const tracker = trackerNameOf(item);
+  if (settleWrite?.outcome === "failed") {
+    return {
+      outcome: "failed",
+      message: `${settleWrite.message} The comment wasn't posted.`,
+    };
+  }
+  if (settleWrite?.outcome === "held") {
+    holdCommentEdit({
+      kind: "comment",
+      itemId: item._id,
+      pluginId: source.pluginId,
+      connectionId: source.connectionId,
+      sourceId: source.sourceId,
+      body,
+      agentClient: client,
+    });
+    return {
+      outcome: "held",
+      message: heldMessage(item, { withComment: true }),
+    };
+  }
+  let posted: TrackerWrite;
+  try {
+    posted = await postCommentAtOnce(item, source, body, client);
+  } catch (error) {
+    return {
+      outcome: "failed",
+      message: `${settleWrite ? `Written to ${tracker}, but the comment wasn't posted` : `The comment wasn't posted to ${tracker}`}: ${error instanceof Error ? error.message : "Unknown error"}`,
+    };
+  }
+  if (!settleWrite) return posted;
+  return posted.outcome === "written"
+    ? {
+        outcome: "written",
+        message: `Written to ${tracker}, with the comment.`,
+      }
+    : {
+        outcome: "held",
+        message: `Written to ${tracker}. The comment: ${posted.message}`,
+      };
+}

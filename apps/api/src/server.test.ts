@@ -997,9 +997,9 @@ describe("backlog settle routes", () => {
     "export async function syncConnection(connection, workItems) {",
     "  return {",
     "    items: [",
-    "      { ...item('OPEN-1', 'In Progress', false), assignee: { id: 'ana@acme.test', displayName: 'Ana Silva' } },",
+    "      { ...item('OPEN-1', 'In Progress', false), assignee: { id: 'ana@acme.test', displayName: 'Ana Silva' }, labels: [{ name: 'bug', color: 'd73a4a' }] },",
     "      item('OPEN-2', 'To Do', false),",
-    "      { ...item('DONE-1', 'Done', true), assignee: { id: 'ana@acme.test', displayName: 'Ana Silva' } },",
+    "      { ...item('DONE-1', 'Done', true), assignee: { id: 'ana@acme.test', displayName: 'Ana Silva' }, labels: [{ name: 'ready-for-agent' }] },",
     "      item('DONE-2', 'Done', true),",
     "    ]",
     "      .map((candidate) => ({ ...candidate, connectionId: connection.id })),",
@@ -1039,6 +1039,7 @@ describe("backlog settle routes", () => {
   async function createServer(capabilities?: {
     settle: boolean;
     assign?: boolean;
+    labels?: Record<string, never>;
   }) {
     const root = await mkdtemp(path.join(os.tmpdir(), "ajour-settle-api-"));
     tempDirs.push(root);
@@ -1253,6 +1254,48 @@ describe("backlog settle routes", () => {
       ["OPEN-2", undefined],
     ]);
   });
+
+  it.each([true, false])(
+    "staged and done items carry labels, an empty list when the item has none, only with labels=%s",
+    async (labels) => {
+      const { server, connectionId } = await createServer({
+        settle: true,
+        ...(labels ? { labels: {} } : {}),
+      });
+      const synced = await dispatchJsonRequest(server, {
+        method: "POST",
+        path: `/api/plugins/jira/connections/${connectionId}/sync`,
+        body: JSON.stringify({ trigger: "manual", workItems: [] }),
+      });
+      expect(synced.status).toBe(200);
+      const staged = await dispatchJsonRequest(server, {
+        method: "GET",
+        path: "/api/backlog/imports",
+      });
+      const pairs = (items: { sourceId: string; labels?: unknown }[]) =>
+        items
+          .map((item) => [item.sourceId, item.labels] as const)
+          .sort(([left], [right]) => left.localeCompare(right));
+      const { items } = staged.body as {
+        items: { sourceId: string; labels?: unknown }[];
+      };
+      const { doneItems } = synced.body as {
+        doneItems: { sourceId: string; labels?: unknown }[];
+      };
+      expect(pairs(items)).toEqual([
+        ["OPEN-1", labels ? [{ name: "bug", color: "d73a4a" }] : undefined],
+        ["OPEN-2", labels ? [] : undefined],
+      ]);
+      expect(pairs(doneItems)).toEqual([
+        ["DONE-1", labels ? [{ name: "ready-for-agent" }] : undefined],
+        ["DONE-2", labels ? [] : undefined],
+      ]);
+      if (!labels) {
+        for (const item of [...items, ...doneItems])
+          expect(item).not.toHaveProperty("labels");
+      }
+    },
+  );
 
   it("removes a staged assignee when the plugin drops assign between syncs", async () => {
     const { server, connectionId, root } = await createServer({
