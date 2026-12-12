@@ -363,9 +363,19 @@ describe("a source state's bucket for the mappings", () => {
       sourceConnectionId: "ado-1",
       sourceProjectName: "Payroll",
     };
-    expect(process.stateBucketOf(billing, "active")).toBe("inProgress");
-    expect(process.stateBucketOf(payroll, "Active")).toBe("inReview");
-    expect(process.stateBucketOf(payroll, "Removed")).toBe("dropped");
+    // Billing follows the connection's list; Payroll has its own.
+    expect(process.stateBucketOf(billing, "active")).toEqual({
+      bucket: "inProgress",
+      projectOwn: false,
+    });
+    expect(process.stateBucketOf(payroll, "Active")).toEqual({
+      bucket: "inReview",
+      projectOwn: true,
+    });
+    expect(process.stateBucketOf(payroll, "Removed")).toEqual({
+      bucket: "dropped",
+      projectOwn: true,
+    });
     expect(process.stateBucketOf(billing, "Doing")).toBeUndefined();
     expect(
       process.stateBucketOf({ sourceConnectionId: "other" }, "Active"),

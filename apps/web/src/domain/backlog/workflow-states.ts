@@ -374,12 +374,14 @@ export interface ReportedSourceState {
 
 /**
  * A source state's bucket in the process profile turned on where it sits
- * (#1078): the process reading's `stateBucketOf`.
+ * (#1078): the process reading's `stateBucketOf`. `projectOwn` says the
+ * bucket comes from the source project's own profile list, not the
+ * connection's.
  */
 export type SourceStateBucketLookup = (
   ref: { sourceConnectionId?: string; sourceProjectName?: string },
   sourceState: string,
-) => ProcessStateBucket | undefined;
+) => { bucket: ProcessStateBucket; projectOwn: boolean } | undefined;
 
 /** The workflow state's name each open bucket looks for. */
 const BUCKET_STATE_NAMES: Partial<Record<ProcessStateBucket, string>> = {
@@ -412,8 +414,9 @@ function workflowStateForBucket(
  * Maps new source states the user hasn't mapped yet, for the whole
  * connection: one whose name matches a workflow state, ignoring case, maps to
  * it; then one the source project's process profile buckets
- * (`stateBucketOf`) maps as its bucket says, for that source project alone;
- * then one in the tool's done
+ * (`stateBucketOf`) maps as its bucket says, for that source project alone
+ * when the bucket comes from the project's own profile list, else for the
+ * connection; then one in the tool's done
  * category maps to the first done state. Anything else stays unmapped, and
  * a mapping that exists, the user's included, never changes.
  */
@@ -457,7 +460,7 @@ export function autoMapSourceStates(
         );
     const fromBucket =
       !sameName && bucket
-        ? workflowStateForBucket(state.workflowStates, bucket)?._id
+        ? workflowStateForBucket(state.workflowStates, bucket.bucket)?._id
         : undefined;
     const workflowStateId =
       sameName?._id ?? fromBucket ?? (entry.done ? firstDone?._id : undefined);
@@ -465,9 +468,9 @@ export function autoMapSourceStates(
       added.push({
         source: entry.source,
         connectionId: entry.connectionId,
-        // A bucket comes from the profile on this source project, so its
-        // mapping stays with the project.
-        ...(fromBucket && entry.sourceProjectName
+        // A bucket from the source project's own profile list stays with
+        // the project; one from the connection's list maps the connection.
+        ...(fromBucket && bucket?.projectOwn && entry.sourceProjectName
           ? { sourceProjectName: entry.sourceProjectName }
           : {}),
         sourceStatusKey,

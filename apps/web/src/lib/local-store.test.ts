@@ -1384,7 +1384,9 @@ describe("localStore workflow state sync", () => {
     localStore.importSyncedWorkItems([buildImportCandidate()], {
       stateBucketOf: (ref, sourceState) => {
         asked.push({ ...ref, sourceState });
-        return sourceState === "Active" ? "inProgress" : undefined;
+        return sourceState === "Active"
+          ? { bucket: "inProgress", projectOwn: false }
+          : undefined;
       },
     });
     const snapshot = localStore.snapshot();

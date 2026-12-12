@@ -951,7 +951,8 @@ describe("a process profile's state buckets filling unmapped source states (#107
   const asked: unknown[] = [];
   const stateBucketOf: SourceStateBucketLookup = (ref, sourceState) => {
     asked.push({ ...ref, sourceState });
-    return buckets[sourceState];
+    const bucket = buckets[sourceState];
+    return bucket ? { bucket, projectOwn: false } : undefined;
   };
   const reported = (label: string) => ({
     source: "azure_devops" as const,
@@ -995,10 +996,12 @@ describe("a process profile's state buckets filling unmapped source states (#107
   });
 
   it("scopes a bucket's mapping to the source project whose profile names it", () => {
-    // Billing's profile buckets Resolved; Payroll, on the same connection,
-    // has no profile that names it.
+    // Billing's own profile list buckets Resolved; Payroll, on the same
+    // connection, has no profile that names it.
     const perProject: SourceStateBucketLookup = (ref, sourceState) =>
-      ref.sourceProjectName === "Billing" ? buckets[sourceState] : undefined;
+      ref.sourceProjectName === "Billing" && buckets[sourceState]
+        ? { bucket: buckets[sourceState], projectOwn: true }
+        : undefined;
     const state = autoMapSourceStates(
       createState({ workflowStates: workflow }),
       [
@@ -1023,6 +1026,29 @@ describe("a process profile's state buckets filling unmapped source states (#107
         sourceStatusKey: "resolved",
       }),
     ]);
+  });
+
+  it("maps a bucket for the whole connection when it comes from the connection's profile list", () => {
+    // Twelve source projects, none with its own list: one mapping, which
+    // "All source projects" in Settings shows and changes.
+    const projects = Array.from({ length: 12 }, (_, i) => `Project ${i + 1}`);
+    const state = autoMapSourceStates(
+      createState({ workflowStates: workflow }),
+      projects.map((sourceProjectName) => ({
+        ...reported("Resolved"),
+        sourceProjectName,
+      })),
+      stateBucketOf,
+    );
+    expect(state.workflowStateMappings).toEqual([
+      expect.objectContaining({
+        sourceStatusKey: "resolved",
+        workflowStateId: idOf("In review"),
+      }),
+    ]);
+    expect(state.workflowStateMappings[0]).not.toHaveProperty(
+      "sourceProjectName",
+    );
   });
 
   it("keeps a same-named or done-category mapping for the whole connection", () => {

@@ -75,6 +75,12 @@ export interface ProcessItemRef {
   sourceProjectName?: string;
 }
 
+/** A source state's bucket, and whether a project's own list gave it. */
+export interface SourceStateBucket {
+  bucket: ProcessStateBucket;
+  projectOwn: boolean;
+}
+
 /** A spec and the profile that reads it. */
 export interface ProcessSpec {
   spec: LocalWorkItem;
@@ -137,13 +143,14 @@ export interface ProcessReading {
   specProgressOf(spec: LocalWorkItem): SpecProgress | undefined;
   /**
    * The bucket of a source state where an item sits: the first profile on
-   * its source project's list that names the state. Settings › Workflow
-   * fills only unmapped states with it.
+   * its source project's list that names the state. `projectOwn` says the
+   * list is the project's own override rather than the connection's.
+   * Settings › Workflow fills only unmapped states with it.
    */
   stateBucketOf(
     ref: ProcessItemRef,
     sourceState: string,
-  ): ProcessStateBucket | undefined;
+  ): SourceStateBucket | undefined;
 }
 
 const NONE: readonly ProcessProfile[] = [];
@@ -456,7 +463,15 @@ export function readProcess(input: {
     stateBucketOf(ref, sourceState) {
       for (const profile of profilesFor(ref)) {
         const bucket = namedStateBucket(profile, sourceState);
-        if (bucket) return bucket;
+        if (bucket) {
+          const settings = ref.sourceConnectionId
+            ? connections.get(ref.sourceConnectionId)?.settings
+            : undefined;
+          const projectOwn =
+            ref.sourceProjectName !== undefined &&
+            projectOverride(settings, ref.sourceProjectName) !== undefined;
+          return { bucket, projectOwn };
+        }
       }
       return undefined;
     },
