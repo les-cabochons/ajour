@@ -759,8 +759,10 @@ function sourceItemFields(item: BacklogContextItem): BacklogContextItem {
  * or archive as done, and the source items the web keeps: every candidate
  * and context item, one per identity, the candidate winning. A candidate
  * marked not selectable is how an older plugin sends a context parent, so
- * it is read as a context item (#362). Context items never reach done
- * handling, the source states or staging.
+ * it is read as a context item (#362), keeping its own source and
+ * connection. A candidate of another connection is never a source item of
+ * this one. Context items never reach done handling, the source states or
+ * staging.
  */
 function readSyncedItems(
   pluginId: string,
@@ -773,16 +775,19 @@ function readSyncedItems(
     const key = sourceIdentityKey(item);
     if (!sourceItems.has(key)) sourceItems.set(key, item);
   };
-  for (const item of candidates)
+  const ownCandidates = [
+    ...candidates,
+    ...fetched.items.filter((candidate) => !candidate.selectable),
+  ].filter(
+    (item) => item.source === pluginId && item.connectionId === connectionId,
+  );
+  for (const item of ownCandidates)
     add({
       source: item.source,
       connectionId: item.connectionId,
       ...sourceItemFields(item),
     });
-  for (const item of [
-    ...fetched.items.filter((candidate) => !candidate.selectable),
-    ...fetched.contextItems,
-  ])
+  for (const item of fetched.contextItems)
     add({ source: pluginId, connectionId, ...sourceItemFields(item) });
   return { candidates, sourceItems: [...sourceItems.values()] };
 }

@@ -3854,7 +3854,7 @@ describe("backlog sync context items", () => {
     "      candidate('TASK-1', { parentSourceId: 'STORY-1', depth: 1, sourceUrl: 'https://acme.test/TASK-1' }),",
     "      candidate('TASK-2', { parentSourceId: 'OLD-1', depth: 1 }),",
     "      candidate('OLD-1', { workItemType: 'Story', state: 'Legacy', selectable: false, childCount: 1 }),",
-    "    ].map((item) => ({ ...item, connectionId: connection.id })),",
+    "    ].map((item) => ({ connectionId: connection.id, ...item })),",
     "    contextItems: [",
     "      { sourceId: 'STORY-1', externalId: '#1', sourceUrl: 'https://acme.test/STORY-1',",
     "        title: 'Undo a cell edit', workItemType: 'Story', state: 'Ready', stateDone: false,",
@@ -3867,12 +3867,15 @@ describe("backlog sync context items", () => {
     "}",
   ].join("\n");
 
-  async function createServer({ autoSync = false } = {}) {
+  async function createServer({
+    autoSync = false,
+    pluginSource = contextPluginSource,
+  } = {}) {
     const root = await mkdtemp(path.join(os.tmpdir(), "ajour-context-api-"));
     tempDirs.push(root);
     const pluginDirectory = await createPlugin(
       path.join(root, "source"),
-      contextPluginSource,
+      pluginSource,
     );
     const server = createAppApiServer({
       pluginRuntime: new InProcessPluginRuntime(),
@@ -4033,6 +4036,24 @@ describe("backlog sync context items", () => {
         state: "Legacy",
       }),
     );
+  });
+
+  it("leaves out a not-selectable parent that belongs to another connection", async () => {
+    const { server, connectionId } = await createServer({
+      pluginSource: contextPluginSource.replace(
+        "selectable: false, childCount: 1 }",
+        "selectable: false, childCount: 1, connectionId: 'other-connection' }",
+      ),
+    });
+
+    const refreshed = await sync(server, connectionId, {
+      refresh: true,
+      sourceId: "TASK-2",
+    });
+    const full = await sync(server, connectionId, { trigger: "manual" });
+
+    expect(sourceIds(refreshed.sourceItems)).toEqual(["TASK-2"]);
+    expect(sourceIds(full.sourceItems)).not.toContain("OLD-1");
   });
 
   it("passes source items with a source write sync, which commits nothing", async () => {

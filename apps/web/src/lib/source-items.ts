@@ -19,6 +19,16 @@ export const SOURCE_ITEMS_STORAGE_KEY = "ajour.source-items";
 
 const EMPTY: readonly SourceItem[] = [];
 let items: readonly SourceItem[] | undefined;
+/**
+ * The items of each connection whose last write failed, such as when
+ * storage is full, by `source` and `connectionId`. They stay over what
+ * storage holds until a write succeeds, so a later change, here or in
+ * another window, never drops them.
+ */
+const unsaved = new Map<
+  string,
+  { source: string; connectionId: string; items: readonly SourceItem[] }
+>();
 const listeners = new Set<() => void>();
 let otherWindowsHeard = false;
 
@@ -38,6 +48,18 @@ function readStored(): readonly SourceItem[] | undefined {
   }
 }
 
+/** `list` with each unsaved connection's items in place of its own. */
+function withUnsaved(list: readonly SourceItem[]): readonly SourceItem[] {
+  let next = list;
+  for (const { source, connectionId, items: kept } of unsaved.values())
+    next = applySyncedSourceItems(
+      next,
+      { source, connectionId, scoped: false },
+      kept,
+    );
+  return next;
+}
+
 /**
  * Another window's write, or its clearing of storage, replaces this
  * window's copy and wakes its subscribers.
@@ -47,7 +69,7 @@ function hearOtherWindows() {
   otherWindowsHeard = true;
   window.addEventListener("storage", (event: StorageEvent) => {
     if (event.key !== SOURCE_ITEMS_STORAGE_KEY && event.key !== null) return;
-    const stored = readStored() ?? EMPTY;
+    const stored = withUnsaved(readStored() ?? EMPTY);
     if (items && sameSourceItems(stored, items)) return;
     items = stored;
     notify();
@@ -64,25 +86,38 @@ export function getSourceItems(): readonly SourceItem[] {
 }
 
 /**
- * Applies `change` to what storage holds now, not to this window's copy,
- * which may not have heard another window's write yet: that write stays.
- * A change that changes nothing writes nothing and wakes no one.
+ * Applies `change` to one connection's items in what storage holds now, not
+ * in this window's copy, which may not have heard another window's write
+ * yet: that write stays. A change that changes nothing writes nothing and
+ * wakes no one.
  */
 function update(
+  source: string,
+  connectionId: string,
   change: (current: readonly SourceItem[]) => readonly SourceItem[],
 ) {
   const cached = getSourceItems();
   const stored = readStored();
-  const current = stored ?? cached;
+  const current = stored ? withUnsaved(stored) : cached;
   const next = change(current);
-  if (!sameSourceItems(next, current)) {
+  if (!sameSourceItems(next, stored ?? cached)) {
     try {
       window.localStorage.setItem(
         SOURCE_ITEMS_STORAGE_KEY,
         JSON.stringify(next),
       );
+      unsaved.clear();
     } catch {
-      // They then last until the app reloads, and the next sync brings them back.
+      // The connection's items then live here until a write succeeds or the
+      // app reloads, when its next sync brings them back.
+      unsaved.set(JSON.stringify([source, connectionId]), {
+        source,
+        connectionId,
+        items: next.filter(
+          (item) =>
+            item.source === source && item.connectionId === connectionId,
+        ),
+      });
     }
   }
   if (sameSourceItems(next, cached)) return;
@@ -95,7 +130,9 @@ export function recordSyncedSourceItems(
   sync: SourceItemsSync,
   synced: readonly SourceItem[],
 ) {
-  update((current) => applySyncedSourceItems(current, sync, synced));
+  update(sync.source, sync.connectionId, (current) =>
+    applySyncedSourceItems(current, sync, synced),
+  );
 }
 
 /** Forgets a removed connection's source items. */
@@ -103,7 +140,7 @@ export function removeConnectionSourceItems(
   source: string,
   connectionId: string,
 ) {
-  update((current) =>
+  update(source, connectionId, (current) =>
     withoutConnectionSourceItems(current, source, connectionId),
   );
 }

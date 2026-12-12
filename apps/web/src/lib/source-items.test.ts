@@ -136,3 +136,44 @@ describe("source items across windows", () => {
     expect(listener).not.toHaveBeenCalled();
   });
 });
+
+describe("source items when storage is full", () => {
+  it("keeps a connection whose write failed when another connection's sync writes", async () => {
+    const store = await import("@/lib/source-items");
+    setItem.mockImplementationOnce(() => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    });
+
+    store.recordSyncedSourceItems(
+      { source: "tracker", connectionId: "C1", scoped: false },
+      C1,
+    );
+    expect(storage.has(KEY)).toBe(false);
+    store.recordSyncedSourceItems(
+      { source: "tracker", connectionId: "C2", scoped: false },
+      C2,
+    );
+
+    const all = ["C1/STORY-1", "C1/TASK-1", "C2/STORY-2", "C2/TASK-2"];
+    expect(ids(store.getSourceItems())).toEqual(all);
+    expect(ids(JSON.parse(storage.get(KEY)!))).toEqual(all);
+  });
+
+  it("keeps a removal whose write failed when another window writes", async () => {
+    storage.set(KEY, JSON.stringify([...C1, ...C2]));
+    const store = await import("@/lib/source-items");
+    store.getSourceItems();
+    setItem.mockImplementationOnce(() => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    });
+
+    store.removeConnectionSourceItems("tracker", "C1");
+    writeFromAnotherWindow([...C1, ...C2, item("C2", "SUB-2")]);
+
+    expect(ids(store.getSourceItems())).toEqual([
+      "C2/STORY-2",
+      "C2/TASK-2",
+      "C2/SUB-2",
+    ]);
+  });
+});
