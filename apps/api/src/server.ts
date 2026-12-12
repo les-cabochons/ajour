@@ -5876,19 +5876,25 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           plugin,
           withAssignees(plugin, fetched.items),
         );
+        // Source items are read before the scope below, so a not-selectable
+        // parent an older plugin sends among the candidates stays one.
+        const received = fetched.items;
+        const synced = readSyncedItems(pluginId, connectionId, fetched);
+        let { sourceItems } = synced;
+        fetched.items = synced.candidates;
         // Older plugins can ignore the optional scope. The host still applies
         // only the requested item and never treats an absent item as fresh.
         if (payload.sourceId) {
-          fetched.items = fetched.items.filter(
-            (item) =>
-              item.sourceId === payload.sourceId &&
-              item.source === pluginId &&
-              item.connectionId === connectionId,
-          );
-          if (!fetched.items.length)
+          const isRequested = (item: BacklogImportCandidateInput) =>
+            item.sourceId === payload.sourceId &&
+            item.source === pluginId &&
+            item.connectionId === connectionId;
+          const requested = received.find(isRequested);
+          if (!requested)
             throw new Error(
               "The source did not return this item. It may be unavailable or require a plugin update.",
             );
+          fetched.items = fetched.items.filter(isRequested);
           const localIds = new Set(
             workItems.map((item) => item.localWorkItemId),
           );
@@ -5898,20 +5904,16 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           fetched.commentFacts = fetched.commentFacts.filter((item) =>
             localIds.has(item.localWorkItemId),
           );
-          // Only the item's own parent and children come along.
-          const scoped = fetched.items[0]!;
-          fetched.contextItems = fetched.contextItems.filter(
+          // Only the item, its own parent and its children come along.
+          sourceItems = sourceItems.filter(
             (item) =>
-              item.parentSourceId === scoped.sourceId ||
-              item.sourceId === scoped.parentSourceId,
+              item.source === pluginId &&
+              item.connectionId === connectionId &&
+              (item.sourceId === requested.sourceId ||
+                item.sourceId === requested.parentSourceId ||
+                item.parentSourceId === requested.sourceId),
           );
         }
-        const { candidates, sourceItems } = readSyncedItems(
-          pluginId,
-          connectionId,
-          fetched,
-        );
-        fetched.items = candidates;
         const { openItems, doneItems } = splitDoneItems(fetched.items);
         unit.set({
           backlog_sync: {

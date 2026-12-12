@@ -4015,6 +4015,26 @@ describe("backlog sync context items", () => {
     expect(sourceIds(body.sourceItems)).toEqual(["STORY-1", "SUB-1", "TASK-1"]);
   });
 
+  it("keeps a not-selectable parent with a one-item refresh of its child", async () => {
+    const { server, connectionId } = await createServer();
+
+    const body = await sync(server, connectionId, {
+      refresh: true,
+      sourceId: "TASK-2",
+    });
+
+    expect(sourceIds(body.items)).toEqual(["TASK-2"]);
+    expect(sourceIds(body.sourceItems)).toEqual(["OLD-1", "TASK-2"]);
+    expect(body.sourceItems.find((item) => item.sourceId === "OLD-1")).toEqual(
+      expect.objectContaining({
+        source: "jira",
+        connectionId,
+        workItemType: "Story",
+        state: "Legacy",
+      }),
+    );
+  });
+
   it("passes source items with a source write sync, which commits nothing", async () => {
     const { server, connectionId } = await createServer();
 

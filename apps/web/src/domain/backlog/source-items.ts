@@ -23,7 +23,9 @@ export interface SourceItemsSync {
 /**
  * The source items after a sync: a full sync's items replace all of its
  * connection's, a scoped one's replace those it names. One item per
- * identity, the first winning.
+ * identity, the first winning. An item the sync reports again keeps its
+ * place, and new ones come last, so a sync that changed nothing gives the
+ * same list.
  */
 export function applySyncedSourceItems(
   current: readonly SourceItem[],
@@ -37,12 +39,45 @@ export function applySyncedSourceItems(
     const key = sourceIdentityKey(item);
     if (!incoming.has(key)) incoming.set(key, item);
   }
-  const kept = current.filter((item) =>
-    sync.scoped
-      ? !incoming.has(sourceIdentityKey(item))
-      : item.source !== sync.source || item.connectionId !== sync.connectionId,
+  const next: SourceItem[] = [];
+  for (const item of current) {
+    const key = sourceIdentityKey(item);
+    const replacement = incoming.get(key);
+    if (replacement) {
+      next.push(replacement);
+      incoming.delete(key);
+    } else if (
+      sync.scoped ||
+      item.source !== sync.source ||
+      item.connectionId !== sync.connectionId
+    ) {
+      next.push(item);
+    }
+  }
+  return [...next, ...incoming.values()];
+}
+
+/** Whether two lists hold the same source items in the same order. */
+export function sameSourceItems(
+  left: readonly SourceItem[],
+  right: readonly SourceItem[],
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every((item, index) => sameFields(item, right[index]!))
   );
-  return [...kept, ...incoming.values()];
+}
+
+function sameFields(left: SourceItem, right: SourceItem) {
+  const fields = (item: SourceItem) =>
+    Object.entries(item).filter(([, value]) => value !== undefined);
+  const leftFields = fields(left);
+  return (
+    leftFields.length === fields(right).length &&
+    leftFields.every(
+      ([field, value]) => right[field as keyof SourceItem] === value,
+    )
+  );
 }
 
 /** The source items without those of a removed connection. */
