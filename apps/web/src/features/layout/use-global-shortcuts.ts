@@ -1,12 +1,8 @@
+import { readBacklogItemActionOptions } from "@/features/backlog/backlog-item-action-options";
 import { useNavigate } from "@tanstack/react-router";
 import { useOpenSettings } from "@/features/settings/settings-link";
 import { getBacklogItemActions } from "@/domain/actions/object-actions";
-import {
-  getDirectChildWorkItems,
-  isSubitem,
-} from "@/domain/backlog/work-item-hierarchy";
 import { findPinnedTask } from "@/domain/projects/project-transitions";
-import { findWorkItemTimer } from "@/domain/time/running-entry";
 import { selectMostRecentTimesheetEntry } from "@/domain/time/timesheet-entry";
 import { runBacklogItemAction } from "@/features/backlog/backlog-item-actions";
 import { resolveFocusedObject } from "@/lib/focused-object";
@@ -46,12 +42,10 @@ export function useGlobalShortcuts(selectedTimeDate: string) {
           ? state.workItems.find((item) => item._id === focused.workItemId)
           : undefined;
       if (workItem) {
-        const action = getBacklogItemActions(workItem, {
-          subitemCount: getDirectChildWorkItems(workItem, state.workItems)
-            .length,
-          isSubitem: isSubitem(workItem),
-          isRunning: Boolean(findWorkItemTimer(state.timers, workItem._id)),
-        }).find(
+        const action = getBacklogItemActions(
+          workItem,
+          readBacklogItemActionOptions(workItem, state, Date.now()),
+        ).find(
           (candidate) =>
             candidate.id === "start-entry" || candidate.id === "stop-entry",
         );

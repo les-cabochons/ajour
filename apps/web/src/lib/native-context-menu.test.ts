@@ -98,7 +98,12 @@ describe("native context menu items", () => {
           source: "jira",
           sourceUrl: "https://example.atlassian.net/browse/ENG-42",
         },
-        { subitemCount: 0, isSubitem: false, isRunning: false },
+        {
+          subitemCount: 0,
+          isSubitem: false,
+          isRunning: false,
+          sourceName: "Jira",
+        },
       ),
       BACKLOG_ITEM_ROW_KEYS,
     );

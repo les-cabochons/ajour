@@ -605,29 +605,3 @@ export function groupBacklogItems(
         !(group.kind === "state" && !group.workflowStateId)),
   );
 }
-
-/** The subitem progress a parent shows, as "2/5": closed over all subitems. */
-export function getSubitemProgress(subitems: readonly LocalWorkItem[]) {
-  if (subitems.length === 0) return null;
-  return {
-    closed: subitems.filter((subitem) => subitem.status === "archived").length,
-    total: subitems.length,
-  };
-}
-
-/**
- * The remaining estimate left on a parent's open subitems, in hours. Closed
- * subitems count for nothing; undefined when no open subitem has an estimate.
- */
-export function getSubitemHoursLeft(subitems: readonly LocalWorkItem[]) {
-  let hoursLeft: number | undefined;
-  for (const subitem of subitems) {
-    if (
-      subitem.status !== "archived" &&
-      subitem.remainingEstimateHours !== undefined
-    ) {
-      hoursLeft = (hoursLeft ?? 0) + subitem.remainingEstimateHours;
-    }
-  }
-  return hoursLeft;
-}

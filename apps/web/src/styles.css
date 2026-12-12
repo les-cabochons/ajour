@@ -461,6 +461,21 @@
     object-fit: cover;
   }
 
+  /* A person's initials without a picture (`components/initials-badge.tsx`):
+     a comment's author and a person in the mention picker. */
+  .initials-badge {
+    display: grid;
+    width: 1.75rem;
+    height: 1.75rem;
+    flex: none;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--surface-highest);
+    color: var(--text-secondary);
+    font-size: var(--text-2xs);
+    font-weight: 600;
+  }
+
   /* ----------------------------------------------------------------
      Top nav — glassmorphism
      ---------------------------------------------------------------- */

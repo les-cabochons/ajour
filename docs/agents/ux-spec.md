@@ -69,11 +69,11 @@ Start entry · New entry… · Edit · Assign shortcut… · Add to favorites (R
 
 ### Backlog item
 
-Start entry (Stop while its entry runs) · New entry… · Edit · Add subitem · Snooze… (Unsnooze when snoozed) · Pin (Unpin when pinned) · Settle… (Unsettle when settled, Restore when archived) · Hand off to <tool>, one per tool that is on, else Choose your tools · Open in source · Archive · Delete
+Start entry (Stop while its entry runs) · New entry… · Edit · Add subitem · Snooze… (Unsnooze when snoozed) · Pin (Unpin when pinned) · Settle… (Unsettle when settled, Restore when archived) · Hand off to <tool>, one per tool that is on, else Choose your tools · Open in <tool> · Archive · Delete
 
 Changed in [#69](https://github.com/les-cabochons/ajour/issues/69). See the Backlog sidebar section for what Snooze and Settle do.
 
-- Open in source is listed only for items synced from a backlog plugin.
+- Open in <tool> is listed only for items synced from a backlog plugin. It names the tool by the plugin's display name, such as "Open in GitHub" or "Open in Azure DevOps", else "Open in source" while the plugins are unknown ([#359](https://github.com/les-cabochons/ajour/issues/359)). The peek's source link and the editor's ticket line name it the same way.
 - Archive is listed only for synced items. It archives the item in Ajour and leaves the source tool as it is. On a manual item, Settle already archives. An archived item disables Archive: "The item is archived".
 - Settle shows as "Settle…" when it opens the settle dialog, and as "Settle" when a settle rule applies a fixed change.
 - New entry… replaces the inline "Log time" field as the action for logging time.
@@ -90,7 +90,7 @@ Decided in [Native right-click menus with groups and Cut, Copy, Paste](https://g
 
 - A menu draws a line between groups of related actions. Each action set names its groups (`group` in `domain/actions/object-actions.ts`), and the destructive actions at the end share the last one:
   - time entry: Edit · Continue/Stop | Cut · Copy · Paste | Duplicate · Duplicate to… · Move to… · Mark as not committed | Delete/Discard
-  - backlog item: Start entry/Stop · New entry… | Edit · Add subitem | Snooze… · Pin · Settle | Hand off to <tool>, per tool that is on, else Choose your tools | Change source state… · Open in source | Archive · Delete
+  - backlog item: Start entry/Stop · New entry… | Edit · Add subitem | Snooze… · Pin · Settle | Hand off to <tool>, per tool that is on, else Choose your tools | Change source state… · Open in <tool> | Archive · Delete
   - task: Start entry · New entry… | Edit · Assign shortcut… · Add to favorites | Archive/Restore
   - project: Edit · New task | Archive/Restore
   - calendar suggestion: Add · Choose project… | Dismiss · Hide this meeting · Forget this meeting
@@ -808,7 +808,7 @@ The layout, grouping, swimlanes, done window, toggles and properties are saved p
 
 - A click selects a row or card, as in a file explorer (forms council round 8): Cmd or Ctrl+click adds or removes it, Shift+click selects a range in reading order, and Escape clears the selection. A double click, or Enter, opens the item page. Space toggles the peek on the focused row; it follows the focused item until Escape or × closes it. In the narrow view a tap opens the item page.
 - A right-click on a row of a selection of several shows the actions every selected item offers (Settle, Unsettle, Unsnooze, Pin, Unpin, Restore, Archive, Delete), named with the count ("Settle 3 items"), and runs the chosen one on each. Dragging a selected row into another group moves the whole selection there, as one drag moves one item.
-- The peek is a smaller item page. It shows the id with Open page and ×, the title with its type, project and source link, the item page's snoozed, settled, archived or returned notice, Start entry and Edit, the estimate figures, then the properties (state, priority, lifecycle, project, task, and a synced item's source section), the description and the subitems.
+- The peek is a smaller item page. It shows the id with Open page and ×, the title with its type, project and "Open in <tool>" link, the item page's snoozed, settled, archived or returned notice, Start entry and Edit, the estimate figures, then the properties (state, priority, lifecycle, project, task, and a synced item's source section), the description and the subitems. A subitem row is the Subitems card's: a done subitem dims and shows "–" for its estimate.
 - The peek has no "…" menu. The row's context menu and the item page carry the other actions.
 - Dragging the peek's left edge resizes it, like every side panel: 300px to 720px, at most half the page. Arrow keys on the edge move it by 16px and a double-click resets 340px. Each page keeps its own panel width, per device: Backlog (peek and editor), the backlog item page, Time, Projects and Agents.
 - State, priority, project and task change in place and save at once with Undo, like the pickers on a card.
