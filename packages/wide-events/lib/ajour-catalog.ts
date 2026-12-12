@@ -1414,6 +1414,10 @@ export const catalog = defineCatalog({
           mode: operational<"review" | "backlog">(),
           /** The synced items Ajour sent, for their updates. */
           items_sent: operational<number>(),
+          /** A changed-since check rather than a full sync (#1073). */
+          changed_since: operational<boolean>(),
+          /** The service answered one of the sync's requests with a rate limit. */
+          rate_limited: operational<boolean>(),
           items_received: operational<number>(),
           staged_count: operational<number>(),
           updated_count: operational<number>(),

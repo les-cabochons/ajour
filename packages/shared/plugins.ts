@@ -66,6 +66,16 @@ export const backlogLabelsCapabilitySchema = z.object({});
 export type BacklogLabelsCapability = z.infer<
   typeof backlogLabelsCapabilitySchema
 >;
+
+/**
+ * `connector.changedSince`: `syncConnection` can list only the items that
+ * changed after a time (`syncOptions.changedSince`), for Ajour's quick
+ * checks between full syncs. Later options add keys here.
+ */
+export const backlogChangedSinceCapabilitySchema = z.object({});
+export type BacklogChangedSinceCapability = z.infer<
+  typeof backlogChangedSinceCapabilitySchema
+>;
 export const PLUGIN_ARCHIVE_EXTENSION = ".ajour-connector";
 
 export const backlogSourceSchema = z.string().trim().min(1).max(120);
@@ -417,6 +427,12 @@ export const pluginCapabilitiesObjectSchema = z.object({
        * tags). An item without `labels` from such a plugin has none.
        */
       labels: backlogLabelsCapabilitySchema.optional(),
+      /**
+       * Changed since: `syncConnection` lists only the items changed after
+       * `syncOptions.changedSince`, so Ajour can check often between full
+       * syncs. Without it, Ajour runs full syncs only.
+       */
+      changedSince: backlogChangedSinceCapabilitySchema.optional(),
       /**
        * Process profiles: how to read a way of working out of synced
        * items. Data, never code; the user turns them on per connection.
@@ -841,8 +857,30 @@ export const pluginConnectionSummarySchema = z.object({
   access: z.array(z.string().min(1).max(40)).max(20).optional(),
   connectedAt: z.number().int().positive(),
   lastSyncAt: z.number().int().positive().optional(),
-  /** Backlog-only freshness. Other capabilities cannot advance it. */
+  /**
+   * Backlog-only freshness: the last backlog sync or changed-since check
+   * that succeeded. Other capabilities cannot advance it.
+   */
   backlogLastSyncAt: z.number().int().positive().optional(),
+  /**
+   * The last full backlog sync that succeeded. Changed-since checks leave
+   * it, so the connection's interval still brings a full sync.
+   */
+  backlogLastFullSyncAt: z.number().int().positive().optional(),
+  /**
+   * The tracker's time at the start of the last full backlog sync, read from
+   * the `Date` of its answers (#1073). A changed-since check asks from it,
+   * less an overlap. Absent when the tracker's answers carried no time, or
+   * its clock differed from this one by more than the overlap: the
+   * connection then gets full syncs only.
+   */
+  backlogTrackerWatermark: z.number().int().positive().optional(),
+  /**
+   * When the connection's requests last met a rate-limit answer (see the
+   * API's `isRateLimitAnswer`). The connection keeps to its interval until a
+   * full sync succeeds without one, which clears it.
+   */
+  backlogRateLimitedAt: z.number().int().positive().optional(),
   backlogLastErrorAt: z.number().int().positive().optional(),
   backlogLastErrorTrigger: z.enum(["manual", "auto"]).optional(),
   backlogLastError: z.string().max(1000).optional(),
@@ -1275,6 +1313,12 @@ export const backlogSyncRequestSchema = z.object({
    * could only guess.
    */
   externalId: z.string().trim().min(1).max(400).optional(),
+  /**
+   * A changed-since check: the plugin lists only the items changed since
+   * the last full sync, and the answer archives nothing. Needs a plugin with
+   * `connector.changedSince` and a full sync before it.
+   */
+  changedSince: z.boolean().optional(),
   trigger: z.enum(["manual", "auto", "source_write"]).default("manual"),
   workItems: z.array(backlogSyncRequestWorkItemSchema).max(1000).default([]),
 });

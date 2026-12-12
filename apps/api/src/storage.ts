@@ -257,7 +257,20 @@ interface StoredConnection {
   configSummary: PluginSummaryValues;
   connectedAt: number;
   lastSyncAt?: number;
+  /** The last backlog sync or changed-since check that succeeded. */
   backlogLastSyncAt?: number;
+  /** The last full backlog sync that succeeded (#1073). */
+  backlogLastFullSyncAt?: number;
+  /**
+   * The tracker's time at the start of the last full backlog sync, from
+   * which a changed-since check asks (#1073). See the summary's field.
+   */
+  backlogTrackerWatermark?: number;
+  /**
+   * When a backlog sync last met a rate-limit answer, until a full sync
+   * succeeds without one (#1073).
+   */
+  backlogRateLimitedAt?: number;
   backlogLastErrorAt?: number;
   backlogLastErrorTrigger?: "manual" | "auto";
   backlogLastError?: string;
@@ -1402,6 +1415,9 @@ function buildConnectionSummary(
     connectedAt: connection.connectedAt,
     lastSyncAt: connection.lastSyncAt,
     backlogLastSyncAt: connection.backlogLastSyncAt,
+    backlogLastFullSyncAt: connection.backlogLastFullSyncAt,
+    backlogTrackerWatermark: connection.backlogTrackerWatermark,
+    backlogRateLimitedAt: connection.backlogRateLimitedAt,
     backlogLastErrorAt: connection.backlogLastErrorAt,
     backlogLastErrorTrigger: connection.backlogLastErrorTrigger,
     backlogLastError: connection.backlogLastError
@@ -1808,6 +1824,26 @@ async function readStateFile(
   } catch {
     return undefined;
   }
+}
+
+/**
+ * A full backlog sync's times (#1073): it covers what changed from its
+ * start, in this clock and in the tracker's when known, and clears a rate
+ * limit unless the service answered one since.
+ */
+function fullBacklogSync(
+  connection: StoredConnection,
+  startedAt: number,
+  trackerWatermark: number | undefined,
+) {
+  return {
+    backlogLastFullSyncAt: startedAt,
+    backlogTrackerWatermark: trackerWatermark,
+    backlogRateLimitedAt:
+      (connection.backlogRateLimitedAt ?? 0) >= startedAt
+        ? connection.backlogRateLimitedAt
+        : undefined,
+  };
 }
 
 export class AppApiStorage {
@@ -4308,6 +4344,9 @@ export class AppApiStorage {
         connectedAt: existing?.connectedAt ?? Date.now(),
         lastSyncAt: existing?.lastSyncAt,
         backlogLastSyncAt: existing?.backlogLastSyncAt,
+        backlogLastFullSyncAt: existing?.backlogLastFullSyncAt,
+        backlogTrackerWatermark: existing?.backlogTrackerWatermark,
+        backlogRateLimitedAt: existing?.backlogRateLimitedAt,
         backlogLastErrorAt: existing?.backlogLastErrorAt,
         backlogLastErrorTrigger: existing?.backlogLastErrorTrigger,
         backlogLastError: existing?.backlogLastError,
@@ -4498,11 +4537,27 @@ export class AppApiStorage {
     });
   }
 
+  /**
+   * Records a sync that succeeded. A backlog one also says whether it was a
+   * full sync or a changed-since check, and when it met a rate limit: a
+   * full sync without one clears the connection's rate limit (#1073).
+   */
   async recordConnectionSyncSuccess(
     pluginId: string,
     connectionId: string,
     timestamp: number,
     backlog = false,
+    /**
+     * A backlog sync is full or a changed-since check (#1073). A check moves
+     * only the backlog's own time: pull requests and teams keep their clock.
+     * A full sync counts from `startedAt`, and keeps a rate limit met since.
+     * Its `trackerWatermark` replaces the last one, absent included.
+     */
+    backlogSync: {
+      full: boolean;
+      startedAt?: number;
+      trackerWatermark?: number;
+    } = { full: true },
   ): Promise<StoredConnection> {
     return this.mutate(async (state) => {
       const connection = state.connections.find(
@@ -4515,10 +4570,18 @@ export class AppApiStorage {
 
       const nextConnection = {
         ...connection,
-        lastSyncAt: timestamp,
+        lastSyncAt:
+          backlog && !backlogSync.full ? connection.lastSyncAt : timestamp,
         ...(backlog
           ? {
               backlogLastSyncAt: timestamp,
+              ...(backlogSync.full
+                ? fullBacklogSync(
+                    connection,
+                    backlogSync.startedAt ?? timestamp,
+                    backlogSync.trackerWatermark,
+                  )
+                : {}),
               backlogLastErrorAt: undefined,
               backlogLastErrorTrigger: undefined,
               backlogLastError: undefined,
@@ -4572,6 +4635,34 @@ export class AppApiStorage {
       return {
         nextState: this.replaceConnection(state, nextConnection),
         result: nextConnection,
+      };
+    });
+  }
+
+  /**
+   * Records that a backlog sync met a rate limit at `at`, so the connection
+   * keeps to its interval until a full sync succeeds without one (#1073).
+   */
+  async recordBacklogRateLimit(
+    pluginId: string,
+    connectionId: string,
+    at: number,
+  ): Promise<void> {
+    await this.mutate(async (state) => {
+      const connection = state.connections.find(
+        (candidate) =>
+          candidate.pluginId === pluginId && candidate.id === connectionId,
+      );
+      if (!connection) return { nextState: state, result: undefined };
+      return {
+        nextState: this.replaceConnection(state, {
+          ...connection,
+          backlogRateLimitedAt: Math.max(
+            connection.backlogRateLimitedAt ?? 0,
+            at,
+          ),
+        }),
+        result: undefined,
       };
     });
   }

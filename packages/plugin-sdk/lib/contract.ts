@@ -106,6 +106,7 @@ export type PluginManifest = {
           itemTypes?: boolean | undefined;
           settle?: boolean | undefined;
           assign?: boolean | undefined;
+          changedSince?: {} | undefined;
           processProfiles?:
             | {
                 id: string;

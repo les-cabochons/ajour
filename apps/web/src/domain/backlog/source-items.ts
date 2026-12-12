@@ -14,8 +14,9 @@ export interface SourceItemsSync {
   source: string;
   connectionId: string;
   /**
-   * A one-item refresh reports that item and the items around it: they
-   * replace the ones with the same identity, and the rest stay.
+   * A one-item refresh reports that item and the items around it, and a
+   * check (#1073) the items that changed: they replace the ones with the
+   * same identity, and the rest stay.
    */
   scoped: boolean;
 }

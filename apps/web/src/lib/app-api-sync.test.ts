@@ -509,6 +509,44 @@ describe("backlog refresh status", () => {
       reloaded.workItems.find((i) => i.sourceId === "s1")?.sourceSyncedAt,
     ).toBe(Date.now());
   });
+  it("never archives the items a changed-since check leaves out of its answer (#1073)", async () => {
+    const { localStore, syncBacklogConnection } = await setup();
+    localStore.importSyncedWorkItems([
+      { ...candidate, id: "candidate-2", sourceId: "s2", title: "Unchanged" },
+    ]);
+    const fetch = vi.fn(async (_url: string, _init?: RequestInit) =>
+      Response.json(
+        answer(
+          { author: "Ana", at: "2026-10-18T10:30:00Z" },
+          {
+            mode: "backlog",
+            items: [
+              { ...candidate, title: "Changed in Azure", pushedAt: Date.now() },
+            ],
+            commentFacts: [],
+          },
+        ),
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    await syncBacklogConnection("azure_devops", "c1", {
+      trigger: "auto",
+      changedSince: true,
+    });
+
+    expect(JSON.parse(fetch.mock.calls[0]![1]!.body as string)).toMatchObject({
+      trigger: "auto",
+      changedSince: true,
+    });
+    expect(
+      localStore.snapshot().workItems.find((i) => i.sourceId === "s1")?.title,
+    ).toBe("Changed in Azure");
+    expect(
+      localStore.snapshot().workItems.find((i) => i.sourceId === "s2"),
+    ).toMatchObject({ title: "Unchanged", status: "active" });
+  });
+
   it.each([
     { trigger: "auto" as const, refresh: true },
     { trigger: "manual" as const, refresh: true, sourceId: "s1" },

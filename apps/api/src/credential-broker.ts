@@ -148,6 +148,38 @@ function bodyBytes(body: BrokerHttpRequest["body"]): Uint8Array | undefined {
   return undefined;
 }
 
+/**
+ * Whether an answer is a rate limit (#1073): a 429, `Retry-After` on any
+ * answer, Azure DevOps's `X-RateLimit-Delay` on a request it slowed down,
+ * or GitHub's refusal once `X-RateLimit-Remaining` reaches 0.
+ */
+export function isRateLimitAnswer(response: {
+  status: number;
+  headers: Readonly<Record<string, string>>;
+}) {
+  const header = (name: string) =>
+    Object.entries(response.headers).find(
+      ([key]) => key.toLowerCase() === name,
+    )?.[1];
+  return (
+    response.status === 429 ||
+    header("retry-after") !== undefined ||
+    header("x-ratelimit-delay") !== undefined ||
+    (response.status === 403 && header("x-ratelimit-remaining") === "0")
+  );
+}
+
+/** The service's own time, from an answer's `Date` header (#1073). */
+export function serviceTimeOf(response: {
+  headers: Readonly<Record<string, string>>;
+}): number | undefined {
+  const date = Object.entries(response.headers).find(
+    ([key]) => key.toLowerCase() === "date",
+  )?.[1];
+  const time = date === undefined ? NaN : Date.parse(date);
+  return Number.isFinite(time) ? time : undefined;
+}
+
 /** The response headers a plugin may read: no cookie, challenge or echoed secret. */
 function responseHeaders(
   headers: Record<string, string>,
@@ -192,6 +224,8 @@ interface Exchange {
   pathTemplate?: string;
   redirects: number;
   status?: number;
+  /** The answer was a rate limit. See `isRateLimitAnswer`. */
+  rateLimited?: boolean;
   requestBytes: number;
   responseBytes: number;
   onPremises: boolean;
@@ -308,6 +342,15 @@ export class CredentialBroker implements CredentialBrokerPort {
       if (refusal) throw refused(refusal.reason, refusal.message);
       const response = await send(signal, exchange);
       exchange.status = response.status;
+      exchange.rateLimited = isRateLimitAnswer(response);
+      const serviceTime = serviceTimeOf(response);
+      if (serviceTime !== undefined && exchange.connectionId)
+        this.options.activity?.recordServiceTime?.(
+          exchange.pluginId,
+          exchange.connectionId,
+          this.now(),
+          serviceTime,
+        );
       exchange.responseBytes = response.body.byteLength;
       return response;
     } catch (error) {
@@ -361,6 +404,12 @@ export class CredentialBroker implements CredentialBrokerPort {
     const activity = this.options.activity;
     if (!activity) return;
     try {
+      if (exchange.rateLimited && exchange.connectionId)
+        await activity.recordRateLimited?.(
+          exchange.pluginId,
+          exchange.connectionId,
+          at,
+        );
       await (blocked
         ? activity.recordBlocked(exchange.pluginId, exchange.connectionId, at)
         : activity.recordRequest(exchange.pluginId, exchange.connectionId, at));

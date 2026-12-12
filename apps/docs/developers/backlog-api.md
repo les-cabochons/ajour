@@ -32,6 +32,8 @@ export async function validateConnection(
 export async function syncConnection(
   connection: PluginConnection,
   workItems: BacklogSyncWorkItem[],
+  // `sourceIds`: refresh only these items. `changedSince`: see Changed since.
+  syncOptions?: { sourceIds?: string[]; changedSince?: string },
 ): Promise<BacklogPluginSyncResult>;
 
 export async function listSettleStates(
@@ -214,6 +216,19 @@ Declare `capabilities.connector.labels` (`{}`) when your tool puts labels or tag
 - `color`: six hex digits, without `#`, when your tool gives the label a color.
 
 Send at most 100 per item. Leave `labels` out, or send `[]`, for an item without any: Ajour records an empty list. Ajour keeps the labels of the last sync, so one you removed in your tool leaves Ajour's item at the next sync. Without the flag, Ajour drops any `labels` you send.
+
+## Changed since
+
+Declare `capabilities.connector.changedSince` (`{}`) when your tool can list the items changed after a time. Between full syncs, Ajour then calls `syncConnection` with `syncOptions.changedSince`, an ISO time: about every minute while the user has the backlog on screen, and every 5 minutes while an agent handoff works. Full syncs still run at the connection's interval.
+
+- Return only the items in your sync's scope that changed at or after that time, done items included, so Ajour archives the ones that closed. Return nothing else: Ajour archives no item a check leaves out.
+- Return every changed item or fail. When your tool caps a list, or a read fails, throw: a check that returns part of the list would count as fresh. After a failed check, Ajour runs a full sync next.
+- The time is in your tool's clock: a few minutes before the last full sync, as the `Date` header of its answers told Ajour. It stays the same until the next full sync, so a cached answer can serve a repeat, such as GitHub's 304 to an `If-None-Match` with the first page's ETag. When your tool's answers carry no `Date`, or its clock is more than 5 minutes from the user's, Ajour runs full syncs instead of checks.
+- Read only the changed items' comments and estimates. The others wait for the next full sync.
+
+Ajour watches the answers your requests get. A 429, a `Retry-After` header, an `X-RateLimit-Delay` header, or a 403 with `X-RateLimit-Remaining: 0`, on any request of the connection drops it back to its interval until a full sync succeeds without one, so you don't have to report rate limits.
+
+Without the flag, Ajour runs a full sync every 5 minutes while an agent handoff works, and nothing faster while the user has the backlog on screen.
 
 ## describeItemTypes
 

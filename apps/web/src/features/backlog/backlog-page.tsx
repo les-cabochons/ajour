@@ -72,6 +72,7 @@ import {
 } from "@/features/backlog/backlog-task-editor";
 import { useWorkItemIconData } from "@/features/backlog/work-item-icons";
 import { useHandoffMarks } from "@/lib/handoffs";
+import { useWatchBacklog } from "@/lib/backlog-watch";
 import { moveBacklogItemWithUndo } from "@/features/backlog/backlog-item-moves";
 import { runBacklogItemAction } from "@/features/backlog/backlog-item-actions";
 import {
@@ -149,6 +150,8 @@ type EditorRequest =
     };
 export function BacklogPage() {
   useBacklogRefreshOnOpen();
+  // While it's on screen, synced items check for changes every minute.
+  useWatchBacklog();
   const state = useLocalState();
   const view = useBacklogView();
   const now = useNow();
