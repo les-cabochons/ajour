@@ -621,7 +621,7 @@ const allowLossyField: PluginField = {
 /**
  * Whether the time sync sends each entry's note as the other system's
  * description, and takes descriptions written there as notes (#1101, ADR
- * 0038): only for a plugin whose `timeSync` declares `notes`. Off by
+ * 0040): only for a plugin whose `timeSync` declares `notes`. Off by
  * default, so a note leaves Ajour only when the user decides. Ajour owns
  * the setting, as it does Allow lossy conversion.
  */
