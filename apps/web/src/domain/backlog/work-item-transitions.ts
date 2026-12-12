@@ -574,9 +574,13 @@ export function updateWorkItem(
   let workItems = state.workItems.map((workItem) =>
     workItem._id === workItemId ? nextTarget : workItem,
   );
-  if (mappingProvided) {
+  if (
+    nextTarget.projectId !== target.projectId ||
+    nextTarget.taskId !== target.taskId
+  ) {
     // Down through the subitems that inherit their parent's mapping and so
-    // change with it. One that already has the new mapping ends the walk.
+    // change with it, whatever changed it: a new mapping or a new parent.
+    // One that already has the new mapping ends the walk.
     const inheriting = hierarchy.descendantsOf(
       target,
       (subitem, parent) =>

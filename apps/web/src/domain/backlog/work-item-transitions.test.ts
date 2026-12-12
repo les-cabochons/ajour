@@ -404,6 +404,51 @@ describe("work item transitions", () => {
     expect(mapping("Own")).toEqual(["project-2", "task-2"]);
   });
 
+  it("gives a subtree nested under a mapped item that item's mapping at every inheriting level", () => {
+    const factories = createFactories();
+    const mapped = addWorkItem(
+      createState(),
+      { title: "Mapped", projectId: "project-1", taskId: "task-1" },
+      factories,
+    );
+    const top = addWorkItem(mapped.state, { title: "Top" }, factories);
+    const child = addWorkItem(
+      top.state,
+      { title: "Child", parentWorkItemId: top.result },
+      factories,
+    );
+    const grandchild = addWorkItem(
+      child.state,
+      { title: "Grandchild", parentWorkItemId: child.result },
+      factories,
+    );
+    const own = addWorkItem(
+      grandchild.state,
+      {
+        title: "Own",
+        parentWorkItemId: child.result,
+        projectId: "project-2",
+        taskId: "task-2",
+      },
+      factories,
+    );
+
+    const nested = updateWorkItem(own.state, top.result, {
+      parentWorkItemId: mapped.result,
+    });
+
+    const mapping = (title: string) => {
+      const item = nested.workItems.find(
+        (candidate) => candidate.title === title,
+      )!;
+      return [item.projectId, item.taskId];
+    };
+    expect(mapping("Top")).toEqual(["project-1", "task-1"]);
+    expect(mapping("Child")).toEqual(["project-1", "task-1"]);
+    expect(mapping("Grandchild")).toEqual(["project-1", "task-1"]);
+    expect(mapping("Own")).toEqual(["project-2", "task-2"]);
+  });
+
   it("archives deterministically and deletes a task with its subitems at every depth", () => {
     const factories = createFactories();
     const parent = addWorkItem(createState(), { title: "Parent" }, factories);

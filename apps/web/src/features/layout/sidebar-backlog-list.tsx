@@ -57,8 +57,8 @@ import {
   type PriorityLevel,
 } from "@/domain/backlog/priority";
 import {
-  getDescendantWorkItems,
   getParentWorkItem,
+  getWorkItemHierarchy,
 } from "@/domain/backlog/work-item-hierarchy";
 import type { SidebarMatcher } from "@/domain/backlog/sidebar-filter";
 import {
@@ -1402,7 +1402,10 @@ export function SidebarBacklogList({
   const rowProps = (workItem: LocalWorkItem): ItemRowProps => ({
     workItem,
     parent: parentOf(workItem),
-    subitemCount: getDescendantWorkItems(workItem, state.workItems).length,
+    // One pass counts every row's subitems per work item list.
+    subitemCount: getWorkItemHierarchy(state.workItems).descendantCountOf(
+      workItem,
+    ),
     sourceToolName: getSourceToolName(workItem, plugins),
     project: workItem.projectId
       ? projectById.get(workItem.projectId)

@@ -1768,13 +1768,51 @@ export function selectUpNextBacklogItem(
   return listed.find((workItem) => workItem.pinnedAt === undefined);
 }
 
+/**
+ * Each item's place in one depth-first walk from the top-level items, in list
+ * order, every item's subitems in list order below it. An item in a parent
+ * cycle, which no top-level item reaches, starts a walk of its own in its list
+ * place, and the walk never visits an item twice.
+ */
+function rankWorkItemsDownTheHierarchy(
+  workItems: readonly LocalWorkItem[],
+): Map<LocalWorkItem, number> {
+  const hierarchy = getWorkItemHierarchy(workItems);
+  const childrenOf = new Map<LocalWorkItem, LocalWorkItem[]>();
+  const tops: LocalWorkItem[] = [];
+  for (const workItem of workItems) {
+    const parent = hierarchy.parentOf(workItem);
+    if (!parent) {
+      tops.push(workItem);
+      continue;
+    }
+    const siblings = childrenOf.get(parent);
+    if (siblings) siblings.push(workItem);
+    else childrenOf.set(parent, [workItem]);
+  }
+
+  const rank = new Map<LocalWorkItem, number>();
+  const walkFrom = (start: LocalWorkItem) => {
+    if (rank.has(start)) return;
+    const stack = [start];
+    for (let next = stack.pop(); next; next = stack.pop()) {
+      if (rank.has(next)) continue;
+      rank.set(next, rank.size);
+      const children = childrenOf.get(next) ?? [];
+      for (let index = children.length - 1; index >= 0; index--) {
+        if (!rank.has(children[index]!)) stack.push(children[index]!);
+      }
+    }
+  };
+  tops.forEach(walkFrom);
+  workItems.forEach(walkFrom);
+  return rank;
+}
+
 function orderSidebarBacklogItems(
   state: LocalAppState,
   now: number,
 ): LocalWorkItem[] {
-  const indexById = new Map(
-    state.workItems.map((workItem, index) => [workItem._id, index]),
-  );
   // An archived project's items leave the sidebar with it, as its tasks
   // leave the task menu.
   const archivedProjectIds = new Set(
@@ -1789,25 +1827,13 @@ function orderSidebarBacklogItems(
       (!isSubitem(workItem) || workItem.priority !== undefined) &&
       !(workItem.projectId && archivedProjectIds.has(workItem.projectId)),
   );
-  const ownIndex = (workItem: LocalWorkItem) => indexById.get(workItem._id)!;
-
   if (state.backlogSortMode === "custom") {
-    // An item sorts by the places of its ancestors, top-level first, then
-    // its own: a subitem sits right after its parent, at any depth, and in
-    // the place of a parent that is not listed.
-    const hierarchy = getWorkItemHierarchy(state.workItems);
-    const pathOf = (workItem: LocalWorkItem) =>
-      [workItem, ...hierarchy.ancestorsOf(workItem)].map(ownIndex).reverse();
-    const paths = new Map(listed.map((item) => [item._id, pathOf(item)]));
-    const comparePaths = (left: number[], right: number[]) => {
-      for (let step = 0; step < Math.min(left.length, right.length); step++) {
-        if (left[step] !== right[step]) return left[step]! - right[step]!;
-      }
-      return left.length - right.length;
-    };
-
-    return [...listed].sort((left, right) =>
-      comparePaths(paths.get(left._id)!, paths.get(right._id)!),
+    // A subitem sits right after its parent, at any depth, and in the place
+    // of a parent that is not listed: the order of one walk down the
+    // hierarchy, each item's subitems in their own places.
+    const rank = rankWorkItemsDownTheHierarchy(state.workItems);
+    return [...listed].sort(
+      (left, right) => rank.get(left)! - rank.get(right)!,
     );
   }
 

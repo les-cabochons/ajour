@@ -282,6 +282,69 @@ describe("work item hierarchy", () => {
     ]);
   });
 
+  it("counts subitems at every depth as the descendant walk does, cycles included", () => {
+    const top = workItem({ _id: "top" });
+    const middle = workItem({ _id: "middle", parentWorkItemId: "top" });
+    const bottom = workItem({ _id: "bottom", parentWorkItemId: "middle" });
+    const sibling = workItem({ _id: "sibling", parentWorkItemId: "top" });
+    const syncedParent = workItem({
+      _id: "synced-parent",
+      source: "github",
+      sourceId: "1",
+      parentWorkItemId: "bottom",
+    });
+    const syncedChild = workItem({
+      _id: "synced-child",
+      source: "github",
+      parentSourceId: "1",
+    });
+    const loopA = workItem({ _id: "loop-a", parentWorkItemId: "loop-b" });
+    const loopB = workItem({ _id: "loop-b", parentWorkItemId: "loop-a" });
+    const belowLoop = workItem({
+      _id: "below-loop",
+      parentWorkItemId: "loop-b",
+    });
+    const list = [
+      bottom,
+      syncedChild,
+      top,
+      sibling,
+      middle,
+      syncedParent,
+      loopA,
+      loopB,
+      belowLoop,
+    ];
+    const hierarchy = getWorkItemHierarchy(list);
+
+    for (const item of list) {
+      expect(hierarchy.descendantCountOf(item), item._id).toBe(
+        hierarchy.descendantsOf(item).length,
+      );
+    }
+    expect(hierarchy.descendantCountOf(top)).toBe(5);
+  });
+
+  it("counts the subitems of every item in a 3,000-item chain in one pass", () => {
+    const chain = Array.from({ length: 3_000 }, (_, index) =>
+      workItem({
+        _id: `item-${index}`,
+        parentWorkItemId: index ? `item-${index - 1}` : undefined,
+      }),
+    );
+    const hierarchy = getWorkItemHierarchy(chain);
+
+    const started = performance.now();
+    const counts = chain.map((item) => hierarchy.descendantCountOf(item));
+    const elapsed = performance.now() - started;
+
+    expect(counts[0]).toBe(2_999);
+    expect(counts[1_500]).toBe(1_499);
+    expect(counts[2_999]).toBe(0);
+    // A walk per item takes seconds here; one pass takes a few milliseconds.
+    expect(elapsed).toBeLessThan(250);
+  });
+
   it("counts an item with a parent link as a subitem, whatever its stored level", () => {
     expect(isSubitem(workItem({ _id: "a", parentWorkItemId: "p" }))).toBe(true);
     expect(isSubitem(workItem({ _id: "b", parentSourceId: "7" }))).toBe(true);

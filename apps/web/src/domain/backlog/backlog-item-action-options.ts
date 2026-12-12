@@ -32,8 +32,7 @@ export function getBacklogItemActionOptions(
 ): BacklogItemActionOptions {
   return {
     ...context,
-    subitemCount: getWorkItemHierarchy(facts.workItems).descendantsOf(item)
-      .length,
+    subitemCount: getWorkItemHierarchy(facts.workItems).descendantCountOf(item),
     isRunning: Boolean(findWorkItemTimer(facts.timers, item._id)),
     isSnoozed: isBacklogItemSnoozed(item, facts.now),
     sourceName: getSourceToolName(item, facts.plugins),

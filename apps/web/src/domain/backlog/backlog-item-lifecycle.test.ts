@@ -1032,6 +1032,47 @@ describe("the sidebar's backlog items", () => {
     ]);
   });
 
+  it("orders a 3,000-item chain in custom order in one pass", () => {
+    const chain = Array.from({ length: 3_000 }, (_, index) =>
+      item(`item-${index}`, {
+        parentWorkItemId: index ? `item-${index - 1}` : undefined,
+        priority: index ? 2 : undefined,
+      }),
+    );
+    // Listed newest first, so the order comes from the hierarchy, not the list.
+    const state = createState({
+      backlogSortMode: "custom",
+      workItems: [...chain].reverse(),
+    });
+
+    const started = performance.now();
+    const listed = selectSidebarBacklogItems(state, 1_000);
+    const elapsed = performance.now() - started;
+
+    expect(ids(listed)).toEqual(chain.map((workItem) => workItem._id));
+    // An ancestor path per item takes seconds here; one pass, milliseconds.
+    expect(elapsed).toBeLessThan(250);
+  });
+
+  it("lists items in a parent cycle once each in custom order", () => {
+    const state = createState({
+      backlogSortMode: "custom",
+      workItems: [
+        item("top"),
+        item("loop-a", { parentWorkItemId: "loop-b", priority: 2 }),
+        item("loop-b", { parentWorkItemId: "loop-a", priority: 2 }),
+        item("below", { parentWorkItemId: "loop-b", priority: 2 }),
+      ],
+    });
+
+    expect(ids(selectSidebarBacklogItems(state, 1_000))).toEqual([
+      "top",
+      "loop-a",
+      "loop-b",
+      "below",
+    ]);
+  });
+
   it("mixes subitems with their own priority among top-level items in priority order", () => {
     const state = createState({
       backlogSortMode: "priority_asc",

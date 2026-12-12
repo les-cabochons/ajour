@@ -72,6 +72,12 @@ export interface WorkItemHierarchy {
     workItem: LocalWorkItem,
     through?: (subitem: LocalWorkItem, parent: LocalWorkItem) => boolean,
   ): LocalWorkItem[];
+  /**
+   * How many subitems the item has at every depth, as `descendantsOf` would
+   * list them. The first call counts every item in one pass, so a list that
+   * shows a count per row costs one walk, not one per row.
+   */
+  descendantCountOf(workItem: LocalWorkItem): number;
 }
 
 function buildHierarchy(
@@ -130,8 +136,63 @@ function buildHierarchy(
     return parentSourceKey ? bySourceKey.get(parentSourceKey) : undefined;
   };
 
+  const descendantsOf: WorkItemHierarchy["descendantsOf"] = (
+    workItem,
+    through = () => true,
+  ) => {
+    const seen = new Set([workItem._id]);
+    const descendants: LocalWorkItem[] = [];
+    const queue = [workItem];
+    for (let parent = queue.shift(); parent; parent = queue.shift()) {
+      for (const subitem of subitemsOf(parent)) {
+        if (seen.has(subitem._id) || !through(subitem, parent)) continue;
+        seen.add(subitem._id);
+        descendants.push(subitem);
+        queue.push(subitem);
+      }
+    }
+    return descendants;
+  };
+
+  let descendantCounts: Map<LocalWorkItem, number> | undefined;
+  const countDescendants = () => {
+    // Children before parents, from the top-level items down: each count is
+    // its subitems' counts plus the subitems. An item a parent cycle holds is
+    // never reached from the top and keeps the walk of its own, which a
+    // cycle cannot loop.
+    const counts = new Map<LocalWorkItem, number>();
+    const stack = workItems
+      .filter((workItem) => !parentOf(workItem))
+      .map((workItem) => ({ workItem, entered: false }));
+    for (let next = stack.pop(); next; next = stack.pop()) {
+      const subitems = subitemsOf(next.workItem);
+      if (!next.entered) {
+        stack.push({ workItem: next.workItem, entered: true });
+        for (const subitem of subitems) {
+          if (!counts.has(subitem)) {
+            stack.push({ workItem: subitem, entered: false });
+          }
+        }
+        continue;
+      }
+      counts.set(
+        next.workItem,
+        subitems.reduce(
+          (total, subitem) => total + 1 + (counts.get(subitem) ?? 0),
+          0,
+        ),
+      );
+    }
+    return counts;
+  };
+
   return {
     parentOf,
+    descendantsOf,
+    descendantCountOf(workItem) {
+      descendantCounts ??= countDescendants();
+      return descendantCounts.get(workItem) ?? descendantsOf(workItem).length;
+    },
     ancestorsOf(workItem) {
       const seen = new Set([workItem._id]);
       const ancestors: LocalWorkItem[] = [];
@@ -146,20 +207,6 @@ function buildHierarchy(
       return ancestors;
     },
     subitemsOf,
-    descendantsOf(workItem, through = () => true) {
-      const seen = new Set([workItem._id]);
-      const descendants: LocalWorkItem[] = [];
-      const queue = [workItem];
-      for (let parent = queue.shift(); parent; parent = queue.shift()) {
-        for (const subitem of subitemsOf(parent)) {
-          if (seen.has(subitem._id) || !through(subitem, parent)) continue;
-          seen.add(subitem._id);
-          descendants.push(subitem);
-          queue.push(subitem);
-        }
-      }
-      return descendants;
-    },
   };
 }
 

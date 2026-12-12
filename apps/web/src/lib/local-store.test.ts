@@ -2321,6 +2321,52 @@ describe("localStore workflow state sync", () => {
     });
   });
 
+  it("maps a three-level subtree nested under a mapped item, and Undo unmaps every level", async () => {
+    const { localStore } = await import("./local-store");
+
+    const projectId = localStore.addProject({
+      name: "Project Mercury",
+      color: "#123456",
+      tasks: [{ name: "Feature Work" }],
+    });
+    const taskId = localStore
+      .snapshot()
+      .projects.find((candidate) => candidate._id === projectId)?.tasks[0]?._id;
+    const mappedId = localStore.addWorkItem({
+      title: "Mapped",
+      projectId,
+      taskId,
+    });
+    const topId = localStore.addWorkItem({ title: "Top" });
+    const childId = localStore.addSubtask(topId, { title: "Child" });
+    const grandchildId = localStore.addSubtask(childId, {
+      title: "Grandchild",
+    });
+    const mappingOf = (id: string) => {
+      const item = localStore
+        .snapshot()
+        .workItems.find((candidate) => candidate._id === id)!;
+      return [item.projectId, item.taskId];
+    };
+
+    const undoToken = localStore.updateWorkItemWithUndo(topId, {
+      parentWorkItemId: mappedId,
+    });
+
+    for (const id of [topId, childId, grandchildId]) {
+      expect(mappingOf(id)).toEqual([projectId, taskId]);
+    }
+
+    expect(localStore.undo(undoToken!)).toBe("restored");
+    for (const id of [topId, childId, grandchildId]) {
+      expect(mappingOf(id)).toEqual([undefined, undefined]);
+    }
+    expect(
+      localStore.snapshot().workItems.find((item) => item._id === topId)
+        ?.parentWorkItemId,
+    ).toBeUndefined();
+  });
+
   it("preserves a subtask mapping when it has its own mapping", async () => {
     const { localStore } = await import("./local-store");
 
