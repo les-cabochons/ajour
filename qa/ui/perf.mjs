@@ -1,7 +1,7 @@
 // Measures the renderer on the large seeded workspace (600 backlog items in
 // 10 specs, 1,800 entries): cold load, a Start click, a store write on the
-// Backlog page, the same grouped by spec, and the work per second while a
-// timer runs. Run it on the base branch and on
+// Backlog page, the same grouped by spec, the same on a spec's page with its
+// Items tab open, and the work per second while a timer runs. Run it on the base branch and on
 // the change, with `just ui-perf`, and compare the two: the dev server serves
 // unbundled modules and React's development build, so the absolute numbers sit
 // well above the production figures in docs/agents/code-standards.md. Medians of `RUNS`
@@ -95,12 +95,13 @@ async function measureColdLoad(route) {
   return median(values);
 }
 
-async function measureAction(route, action, seed = {}) {
+async function measureAction(route, action, seed = {}, prepare) {
   const values = [];
   for (let run = 0; run < RUNS; run += 1) {
     const context = await newContext(seed);
     const page = await context.newPage();
     await page.goto(BASE_URL + route, { waitUntil: "networkidle" });
+    if (prepare) await prepare(page);
     await page.waitForTimeout(500);
     values.push(await page.evaluate(action));
     await context.close();
@@ -189,6 +190,24 @@ const storeWriteBySpec = await measureAction(
 })()`,
   { backlogGrouping: "spec" },
 );
+// The same write on the first spec's page with its Items tab open (#1080):
+// its 59 items in blocking order, with their subitems.
+const storeWriteSpecPage = await measureAction(
+  "/backlog/big-0",
+  `(async () => {
+  const { localStore } = await import("/src/lib/local-store.ts");
+  await new Promise(requestAnimationFrame);
+  const started = performance.now();
+  localStore.snoozeWorkItem("big-1", Date.now() + 3600000);
+  const done = await ${settle};
+  return done - started;
+})()`,
+  {},
+  async (page) => {
+    await page.getByRole("tab", { name: /^Items/ }).click();
+    await page.locator(".backlog-spec-items-row").first().waitFor();
+  },
+);
 const timer = await measureTimerRenderer();
 
 await browser.close();
@@ -212,6 +231,9 @@ console.log(`  Start click until painted:                ${fmt(startClick)}`);
 console.log(`  store write on the Backlog page:          ${fmt(storeWrite)}`);
 console.log(
   `  store write, Backlog grouped by spec:     ${fmt(storeWriteBySpec)}`,
+);
+console.log(
+  `  store write, spec page with Items open:   ${fmt(storeWriteSpecPage)}`,
 );
 console.log(
   `  renderer work per second, timer running:  ${fmt(timer.task)}  (script ${fmt(timer.script)}, style ${fmt(timer.style)}, layout ${fmt(timer.layout)})`,

@@ -115,6 +115,9 @@ function createSyncedWorkItem(
     estimateSync: createImportedEstimateSyncState(workItem),
     ...(workItem.assignee !== undefined ? { assignee: workItem.assignee } : {}),
     ...(workItem.labels !== undefined ? { labels: workItem.labels } : {}),
+    ...(workItem.blockedBy !== undefined
+      ? { blockedBy: workItem.blockedBy }
+      : {}),
     keepWhenMissingFromSync: false,
     archivedByMissingSync: false,
     createdAt: workItem.pushedAt,
@@ -279,6 +282,9 @@ function mergeSyncedWorkItem(
       : {}),
     // Labels always follow the source: Ajour doesn't write them yet.
     labels: nextImportedState.labels,
+    // Blocking links follow the source too, but a sync that didn't read
+    // them (a check) leaves them out, and the item keeps the ones it has.
+    blockedBy: nextImportedState.blockedBy ?? existingWorkItem.blockedBy,
     keepWhenMissingFromSync: existingWorkItem.keepWhenMissingFromSync ?? false,
     status: existingWorkItem.archivedByMissingSync
       ? "active"

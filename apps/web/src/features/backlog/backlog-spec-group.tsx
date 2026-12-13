@@ -57,7 +57,7 @@ export function GroupFoldButton({
   );
 }
 
-const SPEC_PROGRESS_WORDS: Record<SpecProgressState, string> = {
+export const SPEC_PROGRESS_WORDS: Record<SpecProgressState, string> = {
   notStarted: "Not started",
   inProgress: "In progress",
   inReview: "In review",

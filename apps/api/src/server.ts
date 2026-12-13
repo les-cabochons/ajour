@@ -764,6 +764,19 @@ function withLabels(
 }
 
 /**
+ * Blocking links come only from a plugin with `connector.blockers`, as sent:
+ * an item without `blockedBy` is one whose links the plugin didn't read, so
+ * the web keeps what it has. Any other plugin's links are dropped.
+ */
+function withBlockers(
+  plugin: PluginManifest,
+  items: BacklogImportCandidateInput[],
+): BacklogImportCandidateInput[] {
+  if (plugin.capabilities.connector?.blockers !== undefined) return items;
+  return items.map(({ blockedBy: _dropped, ...item }) => item);
+}
+
+/**
  * The fields a source item keeps of a candidate or a context item: the
  * context item schema's, so a field added there comes along.
  */
@@ -6046,9 +6059,9 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           admit,
           syncOptionsOf(plugin, payload, changedSince),
         );
-        fetched.items = withLabels(
+        fetched.items = withBlockers(
           plugin,
-          withAssignees(plugin, fetched.items),
+          withLabels(plugin, withAssignees(plugin, fetched.items)),
         );
         // Source items are read before the scope below, so a not-selectable
         // parent an older plugin sends among the candidates stays one.

@@ -3,6 +3,7 @@ import {
   normalizeSourceStatusKey,
   processProfileSchema,
   type BacklogPerson,
+  type BacklogSourceItem,
   type BacklogSpecTrees,
   type PluginsOverview,
   type ProcessProfile,
@@ -11,6 +12,7 @@ import {
   type ProcessWith,
   type ProcessWithChange,
 } from "@ajour/shared";
+import { sourceIdentityKey } from "@ajour/shared/source-identity";
 import type {
   ProcessProfileCopy,
   ProcessSettings,
@@ -35,9 +37,10 @@ export type { ProcessProfileCopy, ProcessSettings };
  * plugin's profiles included (#1089), and, from the stored items, which
  * items are specs, backlog items and subitems and each item's spec at any
  * depth (#1075), who has each item and how many items under a parent
- * wait on the user (#1079), and each spec's Spec progress (#1078). The
- * later parts of the spec (Needs you's reasons, blocking order, With
- * changes and create-as) extend the reading `readProcess` returns.
+ * wait on the user (#1079), each spec's Spec progress (#1078) and its
+ * blocking order, Start / Then / Last (#1080). The later parts of the spec
+ * (Needs you's reasons, With changes and create-as) extend the reading
+ * `readProcess` returns.
  */
 
 /** Starts every copy's id; a plugin's profile ids can't hold a colon. */
@@ -81,14 +84,17 @@ function assigneeFactOf(
  * Done or dropped: by the profile's bucket for the item's source state,
  * else archived, as a sync archives an item its source calls done.
  */
+/** Whether a bucket holds nothing more to do: done, or dropped. */
+function isFinished(bucket: ProcessStateBucket | undefined) {
+  return bucket === "done" || bucket === "dropped";
+}
+
 function isDoneUnder(profile: ProcessProfile, item: LocalWorkItem) {
   const bucket =
     item.sourceStatusLabel !== undefined
       ? profile.stateBuckets?.[item.sourceStatusLabel]
       : undefined;
-  return bucket !== undefined
-    ? bucket === "done" || bucket === "dropped"
-    : item.status === "archived";
+  return bucket !== undefined ? isFinished(bucket) : item.status === "archived";
 }
 
 /** A source project's own list, or undefined when it follows the connection's. */
@@ -179,6 +185,59 @@ export interface SpecProgress {
   moveTo?: string;
 }
 
+/**
+ * Where an item stands in its spec's blocking order (#1080): Start can start
+ * now, Last ends the longest wait, Then is every other item that waits.
+ * Done and dropped items block nothing and stand apart.
+ */
+export type BlockingTier = "start" | "then" | "last" | "done";
+
+/** One of the items that block an item, as Ajour can read it. */
+export interface BlockerReading {
+  /** The blocker's source id, in the blocked item's connection. */
+  sourceId: string;
+  /** The blocker among the backlog items. */
+  item?: LocalWorkItem;
+  /** The blocker as the last sync saw it, when it isn't a backlog item. */
+  sourceItem?: BacklogSourceItem;
+  /**
+   * Whether it is done or dropped, so it holds nothing. Undefined when no
+   * sync returned it: it might be open, so the item waits on it.
+   */
+  done: boolean | undefined;
+}
+
+/** An item's place in its spec's blocking order, among its siblings. */
+export interface BlockingReading {
+  tier: BlockingTier;
+  /**
+   * The steps of waiting before it can start: 0 for Start, one more than
+   * its slowest open blocker among its siblings, at least 1 while any other
+   * blocker is open or unknown. Undefined for a done item.
+   */
+  level?: number;
+  /** Every blocker, done ones included, in the tracker's order. */
+  blockers: BlockerReading[];
+  /**
+   * Whether it is in a cycle of open items that block each other, which
+   * the tracker's links allow. Such items wait, after their other blockers.
+   */
+  cycle: boolean;
+  /**
+   * In a cycle, one of the items in it that this one waits on directly.
+   * Undefined outside a cycle, and for an item that blocks only itself.
+   */
+  cycleWith?: LocalWorkItem;
+}
+
+/** A spec's backlog items by tier, each in blocking order. */
+export interface BlockingOrder {
+  start: LocalWorkItem[];
+  then: LocalWorkItem[];
+  last: LocalWorkItem[];
+  done: LocalWorkItem[];
+}
+
 export interface ProcessReading {
   /** Whether the connection turns any profile on, for any source project. */
   isOn(connectionId: string): boolean;
@@ -224,6 +283,26 @@ export interface ProcessReading {
     ref: ProcessItemRef,
     sourceState: string,
   ): SourceStateBucket | undefined;
+  /**
+   * An item's place in blocking order among its siblings, the items with
+   * the same parent in its spec: a spec's items among themselves, each
+   * item's subitems among themselves. Undefined for a spec, and outside
+   * every spec.
+   */
+  blockingOf(item: LocalWorkItem): BlockingReading | undefined;
+  /**
+   * A spec's backlog items (its children) as Start / Then / Last and done,
+   * each tier by level, then in the order of the stored items. Undefined
+   * for an item that isn't a spec. Items gone from the sync are left out.
+   */
+  blockingOrderOf(spec: LocalWorkItem): BlockingOrder | undefined;
+  /**
+   * An item's subitems in its spec in blocking order: Start, Then by level,
+   * Last, then the done ones, ties in the order of the stored items. Empty
+   * for a spec (see blockingOrderOf) and outside every spec. A spec inside
+   * the spec heads its own order and is not among them.
+   */
+  subitemsInOrderOf(item: LocalWorkItem): readonly LocalWorkItem[];
 }
 
 const NONE: readonly ProcessProfile[] = [];
@@ -352,6 +431,11 @@ export function readProcess(input: {
    * open state than the first is in progress, and any other not started.
    */
   workflowStates?: readonly LocalWorkflowState[];
+  /**
+   * The source items, as the last syncs saw them: a blocker that isn't a
+   * backlog item is read from them, else Ajour can't tell it is done.
+   */
+  sourceItems?: readonly BacklogSourceItem[];
 }): ProcessReading {
   const connections = new Map(
     input.connections.map((connection) => [
@@ -611,7 +695,272 @@ export function readProcess(input: {
     return result ?? undefined;
   }
 
+  let byIdentity: Map<string, LocalWorkItem> | undefined;
+  let sourceByIdentity: Map<string, BacklogSourceItem> | undefined;
+  /** A blocker of the item, by source id in the item's connection. */
+  function readBlocker(
+    item: LocalWorkItem,
+    spec: ProcessSpec,
+    sourceId: string,
+  ): BlockerReading {
+    if (!byIdentity) {
+      byIdentity = new Map();
+      for (const entry of items) {
+        if (entry.sourceId === undefined || entry.source === "manual") continue;
+        const key = sourceIdentityKey({
+          source: entry.source,
+          connectionId: entry.sourceConnectionId,
+          sourceId: entry.sourceId,
+        });
+        if (!byIdentity.has(key)) byIdentity.set(key, entry);
+      }
+      sourceByIdentity = new Map();
+      for (const entry of input.sourceItems ?? []) {
+        const key = sourceIdentityKey(entry);
+        if (!sourceByIdentity.has(key)) sourceByIdentity.set(key, entry);
+      }
+    }
+    const key = sourceIdentityKey({
+      source: item.source,
+      connectionId: item.sourceConnectionId,
+      sourceId,
+    });
+    const sourceItem = sourceByIdentity!.get(key);
+    const stored = byIdentity.get(key);
+    // An item gone from the sync keeps the state it was archived with; the
+    // plugin's fresh copy of it, when it sends one, is newer.
+    const blocker =
+      stored?.archivedByMissingSync && sourceItem ? undefined : stored;
+    if (blocker) {
+      const place = placeOf(blocker);
+      const bucket = bucketOf((place?.spec ?? spec).profile, blocker);
+      return {
+        sourceId,
+        item: blocker,
+        done: isFinished(bucket),
+      };
+    }
+    return {
+      sourceId,
+      ...(sourceItem ? { sourceItem } : {}),
+      done: sourceItem?.stateDone,
+    };
+  }
+
+  /** Whether an item stands among the done ones: done or dropped. */
+  function isDoneInSpec(spec: ProcessSpec, item: LocalWorkItem) {
+    return isFinished(bucketOf(spec.profile, item));
+  }
+
+  /** Each item's children in its spec, gone ones left out, in stored order. */
+  let childrenInSpec: Map<LocalWorkItem, LocalWorkItem[]> | undefined;
+  function siblingsUnder(parent: LocalWorkItem) {
+    if (!childrenInSpec) {
+      childrenInSpec = new Map();
+      for (const item of items) {
+        if (item.archivedByMissingSync) continue;
+        const place = placeOf(item);
+        if (!place || place.depth === 0) continue;
+        const above = hierarchyOf().parentOf(item);
+        if (!above) continue;
+        const list = childrenInSpec.get(above);
+        if (list) list.push(item);
+        else childrenInSpec.set(above, [item]);
+      }
+    }
+    return childrenInSpec.get(parent) ?? NO_ITEMS;
+  }
+
+  const blockings = new Map<LocalWorkItem, BlockingReading>();
+  /**
+   * Reads blocking order for one parent's children: open blockers among
+   * them are edges, any other open or unknown blocker a wait of one step.
+   * Items that block each other form one component (Tarjan's), which waits
+   * at least a step; components are leveled blockers first, so a cycle in
+   * the tracker's links can't loop.
+   */
+  function readSiblings(spec: ProcessSpec, siblings: readonly LocalWorkItem[]) {
+    const open: LocalWorkItem[] = [];
+    const blockersOf = new Map<LocalWorkItem, BlockerReading[]>();
+    for (const item of siblings) {
+      const blockers = (item.source === "manual" ? [] : (item.blockedBy ?? []))
+        .filter((id, index, list) => list.indexOf(id) === index)
+        .map((id) => readBlocker(item, spec, id));
+      blockersOf.set(item, blockers);
+      if (isDoneInSpec(spec, item)) {
+        blockings.set(item, { tier: "done", blockers, cycle: false });
+      } else {
+        open.push(item);
+      }
+    }
+    const isOpenSibling = new Set(open);
+    const edges = new Map<LocalWorkItem, LocalWorkItem[]>();
+    const waitsOutside = new Set<LocalWorkItem>();
+    for (const item of open) {
+      const inside: LocalWorkItem[] = [];
+      for (const blocker of blockersOf.get(item)!) {
+        if (blocker.done === true) continue;
+        if (blocker.item && isOpenSibling.has(blocker.item)) {
+          inside.push(blocker.item);
+        } else {
+          waitsOutside.add(item);
+        }
+      }
+      edges.set(item, inside);
+    }
+    // Tarjan's strongly connected components, iterative.
+    const index = new Map<LocalWorkItem, number>();
+    const low = new Map<LocalWorkItem, number>();
+    const onStack = new Set<LocalWorkItem>();
+    const stack: LocalWorkItem[] = [];
+    const componentOf = new Map<LocalWorkItem, LocalWorkItem[]>();
+    const components: LocalWorkItem[][] = [];
+    let counter = 0;
+    for (const root of open) {
+      if (index.has(root)) continue;
+      const frames: { item: LocalWorkItem; next: number }[] = [
+        { item: root, next: 0 },
+      ];
+      index.set(root, counter);
+      low.set(root, counter);
+      counter += 1;
+      stack.push(root);
+      onStack.add(root);
+      while (frames.length > 0) {
+        const frame = frames[frames.length - 1]!;
+        const targets = edges.get(frame.item)!;
+        if (frame.next < targets.length) {
+          const target = targets[frame.next]!;
+          frame.next += 1;
+          if (!index.has(target)) {
+            index.set(target, counter);
+            low.set(target, counter);
+            counter += 1;
+            stack.push(target);
+            onStack.add(target);
+            frames.push({ item: target, next: 0 });
+          } else if (onStack.has(target)) {
+            low.set(
+              frame.item,
+              Math.min(low.get(frame.item)!, index.get(target)!),
+            );
+          }
+          continue;
+        }
+        frames.pop();
+        const parent = frames[frames.length - 1];
+        if (parent) {
+          low.set(
+            parent.item,
+            Math.min(low.get(parent.item)!, low.get(frame.item)!),
+          );
+        }
+        if (low.get(frame.item) === index.get(frame.item)) {
+          const component: LocalWorkItem[] = [];
+          let member: LocalWorkItem;
+          do {
+            member = stack.pop()!;
+            onStack.delete(member);
+            component.push(member);
+            componentOf.set(member, component);
+          } while (member !== frame.item);
+          components.push(component);
+        }
+      }
+    }
+    // Tarjan emits a component after every component it reaches: blockers first.
+    const levels = new Map<LocalWorkItem[], number>();
+    const cycles = new Set<LocalWorkItem[]>();
+    let deepest = 0;
+    for (const component of components) {
+      const cycle =
+        component.length > 1 ||
+        edges.get(component[0]!)!.includes(component[0]!);
+      if (cycle) cycles.add(component);
+      let level =
+        cycle || component.some((item) => waitsOutside.has(item)) ? 1 : 0;
+      for (const item of component) {
+        for (const target of edges.get(item)!) {
+          const other = componentOf.get(target)!;
+          if (other !== component) {
+            level = Math.max(level, levels.get(other)! + 1);
+          }
+        }
+      }
+      levels.set(component, level);
+      deepest = Math.max(deepest, level);
+    }
+    for (const item of open) {
+      const component = componentOf.get(item)!;
+      const level = levels.get(component)!;
+      const blockers = blockersOf.get(item)!;
+      const cycleWith = cycles.has(component)
+        ? edges
+            .get(item)!
+            .find(
+              (target) =>
+                target !== item && componentOf.get(target) === component,
+            )
+        : undefined;
+      blockings.set(item, {
+        tier: level === 0 ? "start" : level === deepest ? "last" : "then",
+        level,
+        blockers,
+        cycle: cycles.has(component),
+        ...(cycleWith ? { cycleWith } : {}),
+      });
+    }
+  }
+
+  function blockingOf(item: LocalWorkItem): BlockingReading | undefined {
+    const cached = blockings.get(item);
+    if (cached) return cached;
+    const place = placeOf(item);
+    if (!place || place.depth === 0 || item.archivedByMissingSync) {
+      return undefined;
+    }
+    const parent = hierarchyOf().parentOf(item);
+    if (!parent) return undefined;
+    readSiblings(place.spec, siblingsUnder(parent));
+    return blockings.get(item);
+  }
+
+  /** One parent's children by tier, Then by level, ties in stored order. */
+  function orderUnder(parent: LocalWorkItem): BlockingOrder {
+    const children = siblingsUnder(parent);
+    const position = new Map(children.map((item, at) => [item, at]));
+    const byLevel = (left: LocalWorkItem, right: LocalWorkItem) =>
+      (blockingOf(left)?.level ?? 0) - (blockingOf(right)?.level ?? 0) ||
+      position.get(left)! - position.get(right)!;
+    const order: BlockingOrder = { start: [], then: [], last: [], done: [] };
+    for (const item of children) {
+      const reading = blockingOf(item);
+      if (reading) order[reading.tier].push(item);
+    }
+    order.then.sort(byLevel);
+    return order;
+  }
+
+  const orders = new Map<LocalWorkItem, BlockingOrder | null>();
+  function blockingOrderOf(spec: LocalWorkItem): BlockingOrder | undefined {
+    const cached = orders.get(spec);
+    if (cached !== undefined) return cached ?? undefined;
+    const order = placeOf(spec)?.depth === 0 ? orderUnder(spec) : null;
+    orders.set(spec, order);
+    return order ?? undefined;
+  }
+
+  function subitemsInOrderOf(item: LocalWorkItem): readonly LocalWorkItem[] {
+    const place = placeOf(item);
+    if (!place || place.depth === 0) return NO_ITEMS;
+    const { start, then, last, done } = orderUnder(item);
+    return [...start, ...then, ...last, ...done];
+  }
+
   return {
+    blockingOf,
+    blockingOrderOf,
+    subitemsInOrderOf,
     withOf,
     needYouCount(item) {
       return placeOf(item) ? (needYouCounts().get(item) ?? 0) : 0;
@@ -1481,7 +1830,7 @@ function applyWithChange(
   const bucket = profile.stateBuckets?.[change.state];
   const done =
     bucket !== undefined
-      ? bucket === "done" || bucket === "dropped"
+      ? isFinished(bucket)
       : (stateDone?.(change.state) ?? item.done);
   return { ...item, labels, assignee, state: change.state, done };
 }

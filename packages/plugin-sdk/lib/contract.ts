@@ -109,6 +109,7 @@ export type PluginManifest = {
           itemTypes?: boolean | undefined;
           settle?: boolean | undefined;
           assign?: boolean | undefined;
+          blockers?: {} | undefined;
           changedSince?: {} | undefined;
           specTrees?: {} | undefined;
           processProfiles?:
@@ -779,6 +780,7 @@ export type BacklogSyncResult = {
     stateCategory?: string | undefined;
     stateDone?: boolean | undefined;
     assignedTo?: string | undefined;
+    blockedBy?: string[] | undefined;
     priority?: "urgent" | "high" | "medium" | "low" | undefined;
     parentSourceId?: string | undefined;
     selected?: boolean | undefined;

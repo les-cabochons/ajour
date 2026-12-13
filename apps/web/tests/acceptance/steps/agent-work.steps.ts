@@ -486,3 +486,89 @@ Then(
     ).toBeVisible();
   },
 );
+
+/** Blocking order and the spec page's Items tab (#1080). */
+
+Given(
+  "the spec {string} also holds {string}, which {string} blocks",
+  async ({ page }, spec: string, item: string, blocker: string) => {
+    await page.addInitScript(
+      ({ spec, item, blocker }) => {
+        if (sessionStorage.getItem("agent-work-blocked-item")) return;
+        sessionStorage.setItem("agent-work-blocked-item", "true");
+        const state = JSON.parse(localStorage.getItem("ajour.local-state.v2")!);
+        const find = (title: string) =>
+          state.workItems.find(
+            (workItem: { title: string }) => workItem.title === title,
+          );
+        const parent = find(spec);
+        state.workItems.push({
+          ...parent,
+          _id: "issue-6",
+          title: item,
+          sourceId: "6",
+          sourceExternalId: "6",
+          parentSourceId: parent.sourceId,
+          labels: undefined,
+          blockedBy: [find(blocker).sourceId],
+        });
+        localStorage.setItem("ajour.local-state.v2", JSON.stringify(state));
+      },
+      { spec, item, blocker },
+    );
+  },
+);
+
+When("I open the page of the spec {string}", async ({ page }, spec: string) => {
+  await group(page, spec)
+    .locator(".backlog-group-header")
+    .getByRole("link", { name: spec })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: spec, level: 1 }),
+  ).toBeVisible();
+});
+
+Then(
+  "the page leads with {string} over {string}",
+  async ({ page }, label: string, value: string) => {
+    const figure = page.getByText(label, { exact: true });
+    await expect(figure).toBeVisible();
+    await expect(page.getByText(value, { exact: true })).toBeVisible();
+    // The enlarged figure opens the row: nothing sits before it.
+    const [labelBox, remainingBox] = await Promise.all([
+      figure.boundingBox(),
+      page.getByText("Remaining", { exact: true }).boundingBox(),
+    ]);
+    expect(labelBox!.y < remainingBox!.y || labelBox!.x < remainingBox!.x).toBe(
+      true,
+    );
+  },
+);
+
+When("I open the spec's Items tab", async ({ page }) => {
+  await page.getByRole("tab", { name: /^Items/ }).click();
+});
+
+const tier = (page: Page, name: string) =>
+  page.getByRole("tabpanel").getByRole("region", { name, exact: true });
+
+Then(
+  "the Items tab lists {string} under {string}",
+  async ({ page }, titles: string, name: string) => {
+    await expect(
+      tier(page, name).locator(".backlog-item-row-title"),
+    ).toHaveText(titles.split(", "));
+  },
+);
+
+Then(
+  "the Items tab lists {string} under {string}, waiting on {string}",
+  async ({ page }, title: string, name: string, blocker: string) => {
+    const section = tier(page, name);
+    await expect(section.locator(".backlog-item-row-title")).toHaveText([
+      title,
+    ]);
+    await expect(section.getByText(`Waits on ${blocker}`)).toBeVisible();
+  },
+);

@@ -651,6 +651,35 @@ describe("backlog and project undo", () => {
     },
   );
 
+  it("undoes an edit after a sync changed the item's blocking links, and keeps the synced links (#1080)", () => {
+    const blocked = workItem({
+      _id: "blocked",
+      source: "github",
+      sourceId: "1",
+      blockedBy: ["2"],
+    });
+    const backlog = createBacklogState();
+    const before = { ...backlog, workItems: [...backlog.workItems, blocked] };
+    const { after, undo } = undoAction(before, (state) =>
+      updateWorkItem(state, "blocked", { priority: 1 }),
+    );
+    const synced = {
+      ...after,
+      workItems: after.workItems.map((item) =>
+        item._id === "blocked" ? { ...item, blockedBy: ["2", "3"] } : item,
+      ),
+    };
+
+    const restored = restoreUndo(synced, undo);
+
+    expect(restored.result).toBe("restored");
+    const item = restored.state.workItems.find(
+      (candidate) => candidate._id === "blocked",
+    );
+    expect(item?.priority).toBe(blocked.priority);
+    expect(item?.blockedBy).toEqual(["2", "3"]);
+  });
+
   it("restores an archived backlog item to active", () => {
     const before = createBacklogState();
     const { after, undo } = undoAction(before, (state) =>

@@ -98,6 +98,10 @@ _Avoid_: Feature, epic, PRD (as Ajour's term)
 The state Ajour works out for a spec from the states of the backlog items under it: not started, in progress, in review or done. It sits beside the spec's own source state and never replaces it.
 _Avoid_: Rolled-up state, computed status
 
+**Blocking order**:
+The order of the items under one parent in a spec, read from the blocking links the source syncs: Start (nothing open blocks it), Then, and Last (waits the longest). Done and dropped items sit apart and block nothing.
+_Avoid_: Dependency graph, critical path, sequence
+
 **With**:
 Who a backlog item in a spec is waiting on now: you, an agent, someone else, or no one. A handoff that is working or waiting on the user decides it first, then the process profile's rules.
 _Avoid_: Who has it, owner, holder, assignee (the assignee can be the user while an agent works on the item)

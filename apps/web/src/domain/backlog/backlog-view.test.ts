@@ -654,6 +654,42 @@ describe("grouping by spec", () => {
     ).toEqual([0, 0]);
   });
 
+  it("orders a spec's items by blocking order, subitems among their siblings, the list's order breaking ties (#1080)", () => {
+    const blocked = [
+      synced("1"),
+      synced("11", { parentSourceId: "1", blockedBy: ["12"] }),
+      synced("12", { parentSourceId: "1" }),
+      synced("13", { parentSourceId: "1", blockedBy: ["11"] }),
+      synced("14", { parentSourceId: "1" }),
+      synced("121", { parentSourceId: "12", blockedBy: ["122"] }),
+      synced("122", { parentSourceId: "12" }),
+    ];
+    const blocking = readProcess({
+      connections: [
+        {
+          connectionId: "github-1",
+          available: [skills],
+          settings: { profileIds: ["matt-pocock-skills"] },
+        },
+      ],
+      items: blocked,
+    });
+    const [tree] = groupBacklogItems(
+      { workflowStates, projects },
+      blocked,
+      "spec",
+      { keepEmpty: false, specs: { process: blocking, workItems: blocked } },
+    );
+    expect(tree!.items.map((workItem) => workItem._id)).toEqual([
+      "gh-12",
+      "gh-122",
+      "gh-121",
+      "gh-14",
+      "gh-11",
+      "gh-13",
+    ]);
+  });
+
   it("shows a spec's header while the spec is shown, even with no item shown", () => {
     const groups = group([workItems[1]!]);
     expect(groups.map((entry) => [entry.label, entry.items.length])).toEqual([
