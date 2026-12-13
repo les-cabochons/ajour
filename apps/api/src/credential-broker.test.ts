@@ -936,6 +936,44 @@ describe("the credential broker", () => {
       });
     });
 
+    it("hands back a same-origin redirect it would follow when the request asks for manual redirects", async () => {
+      const { operation, sent } = setup({
+        respond: () => ({
+          status: 303,
+          headers: { location: "/rest/api/3/issue/ENG-2" },
+        }),
+      });
+
+      const response = await operation().http({
+        connectionId: "jira_1",
+        method: "GET",
+        path: "/rest/api/3/issue/ENG-1",
+        redirect: "manual",
+      });
+
+      expect(sent).toHaveLength(1);
+      expect(response).toMatchObject({
+        status: 303,
+        headers: { location: "/rest/api/3/issue/ENG-2" },
+      });
+    });
+
+    it("refuses a redirect choice other than follow or manual, before sending", async () => {
+      const { operation, sent } = setup({ respond: () => ({ status: 200 }) });
+
+      const error = await refusal(
+        operation().http({
+          connectionId: "jira_1",
+          method: "GET",
+          path: "/rest/api/3/myself",
+          redirect: "error" as "manual",
+        }),
+      );
+
+      expect(error.reason).toBe("invalid_request");
+      expect(sent).toEqual([]);
+    });
+
     it("hands a cross-origin redirect back with its Location, without following or sending the credential", async () => {
       const { operation, sent } = setup({
         respond: () => ({
@@ -1286,6 +1324,30 @@ describe("the credential broker", () => {
       expect(always.sent).toHaveLength(4);
       expect(insecure.reason).toBe("redirect_refused");
       expect(`${tooMany.message} ${insecure.message}`).not.toContain("example");
+    });
+
+    it("refuses a redirect from a secret address when the request asks for manual redirects, rather than hand the 3xx back", async () => {
+      const { operation, sent } = setup({
+        manifest: ics,
+        connections: { "ajc-jira": [feed()] },
+        respond: () => ({
+          status: 302,
+          headers: { location: "https://cdn.example.net/feed.ics" },
+        }),
+      });
+
+      const error = await refusal(
+        operation().http({
+          connectionId: "jira_1",
+          method: "GET",
+          path: "",
+          redirect: "manual",
+        }),
+      );
+
+      expect(error.reason).toBe("redirect_refused");
+      expect(error.message).not.toContain("example");
+      expect(sent).toHaveLength(1);
     });
 
     it("refuses a saved address that holds a user name or password, whatever its scheme, before any request, without naming it", async () => {

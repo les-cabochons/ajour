@@ -69,6 +69,14 @@ export interface AjourHttpRequest {
   /** Only headers the manifest lists. The broker sets the auth header. */
   headers?: Readonly<Record<string, string>>;
   body?: string | Uint8Array | ArrayBuffer;
+  /**
+   * `follow`, by default, follows the redirects the broker's rules allow.
+   * `manual` follows none: a redirect comes back as the 3xx, or, from a
+   * secret address, as a `refused` error. Ask for it on a write whose
+   * outcome you read, such as a create: what a followed redirect answers
+   * isn't the write's answer.
+   */
+  redirect?: "follow" | "manual";
   /** Cancels the request when it fires, as with `fetch`. */
   signal?: AbortSignal;
 }
@@ -297,12 +305,14 @@ export type PluginModule = {
    * (#1091). Ajour calls it only when the connection's access choice that
    * lists `createItem` is on. Once the item exists, answer it and name the
    * later steps that failed in `missing`. Throw a plain error only when
-   * nothing was created: the tracker itself refused the create, or the
-   * plugin refused before sending it. Any other failure may follow a create
-   * that happened, such as an error from `ajour.http` whatever its code, a
-   * redirect, a 5xx or an answer that doesn't name the item: throw an error
-   * with `mayHaveStarted: true`, and Ajour tells the agent to look before
-   * creating it again.
+   * nothing was created: the tracker itself refused the create, in its own
+   * error shape and not a proxy's, or the plugin refused before sending it.
+   * Any other failure may follow a create that happened, such as an error
+   * from `ajour.http` whatever its code, a redirect, a 5xx or an answer that
+   * doesn't name the item: throw an error with `mayHaveStarted: true`, and
+   * Ajour tells the agent to look before creating it again. Send the create
+   * with `redirect: "manual"`, so a redirect is never followed and read as
+   * its answer.
    */
   createItem?: (
     connection: PluginConnection,

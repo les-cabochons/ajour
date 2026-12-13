@@ -32,6 +32,14 @@ export interface BrokerHttpRequest {
   >;
   headers?: Readonly<Record<string, string>>;
   body?: string | Uint8Array | ArrayBuffer;
+  /**
+   * `follow`, by default, follows the redirects the rules let the broker
+   * follow. `manual` follows none: a redirect comes back as it is, or, from a
+   * secret address, as a `redirect_refused` refusal. A write whose outcome
+   * the plugin reads asks for it, since what a followed redirect answers
+   * isn't the write's answer.
+   */
+  redirect?: "follow" | "manual";
   signal?: AbortSignal;
 }
 

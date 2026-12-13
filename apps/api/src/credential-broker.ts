@@ -19,7 +19,8 @@
  *   tell;
  * - follows same-origin redirects with the credential, up to 3, and hands a
  *   cross-origin one back; a secret address follows https redirects to any
- *   host and never gives its final address away;
+ *   host and never gives its final address away; a request that asks for
+ *   `redirect: "manual"` follows none;
  * - removes every secret, in its common changed forms, from the answer;
  * - caps request and response size, rate, concurrency and time;
  * - emits a `plugin.request` event per request, with no header, body or
@@ -536,6 +537,16 @@ export class CredentialBroker implements CredentialBrokerPort {
         if (request.body !== undefined && body === undefined) {
           throw refused("invalid_request", "A body is a string or bytes.");
         }
+        if (
+          request.redirect !== undefined &&
+          request.redirect !== "follow" &&
+          request.redirect !== "manual"
+        ) {
+          throw refused(
+            "invalid_request",
+            'A request\'s redirect is "follow" or "manual".',
+          );
+        }
         const connection = await this.connectionOf(
           caller,
           request.connectionId,
@@ -559,6 +570,7 @@ export class CredentialBroker implements CredentialBrokerPort {
             body,
             onPremises: connection.onPremises,
             secrets: connection.secrets,
+            followsRedirects: request.redirect !== "manual",
           },
           signal,
           exchange,
@@ -718,6 +730,8 @@ export class CredentialBroker implements CredentialBrokerPort {
       onPremises: boolean;
       /** The connection's secret values, scrubbed from the answer. */
       secrets: readonly string[];
+      /** False when the request asked for `redirect: "manual"`. */
+      followsRedirects: boolean;
     },
     signal: AbortSignal,
     exchange: Exchange,
@@ -778,14 +792,16 @@ export class CredentialBroker implements CredentialBrokerPort {
         // Every redirect is held to the rule of the saved address too: no
         // user name or password, which would ride along.
         const hasUserinfo = Boolean(next?.username || next?.password);
-        const follow = target.secretAddress
-          ? next?.protocol === "https:" &&
-            !hasUserinfo &&
-            next.href.length <= MAX_REDIRECT_ADDRESS
-          : next !== undefined &&
-            !hasUserinfo &&
-            next.origin === origin &&
-            target.allows(nextMethod, next);
+        const follow =
+          plan.followsRedirects &&
+          (target.secretAddress
+            ? next?.protocol === "https:" &&
+              !hasUserinfo &&
+              next.href.length <= MAX_REDIRECT_ADDRESS
+            : next !== undefined &&
+              !hasUserinfo &&
+              next.origin === origin &&
+              target.allows(nextMethod, next));
         if (follow && exchange.redirects < this.limits.redirects) {
           exchange.redirects += 1;
           if (response.status === 303 || nextMethod !== method) {
@@ -801,13 +817,15 @@ export class CredentialBroker implements CredentialBrokerPort {
           // Handing the 3xx back would give the address away.
           throw refused(
             "redirect_refused",
-            follow
-              ? "The connection's secret address redirected more than 3 times."
-              : next !== undefined && next.href.length > MAX_REDIRECT_ADDRESS
-                ? "The connection's secret address redirected to an address too long to check."
-                : hasUserinfo
-                  ? "The connection's secret address redirected to an address that holds a user name or password."
-                  : "The connection's secret address redirected to an address that isn't https.",
+            !plan.followsRedirects
+              ? "The connection's secret address redirected, and the request asked to follow no redirect."
+              : follow
+                ? "The connection's secret address redirected more than 3 times."
+                : next !== undefined && next.href.length > MAX_REDIRECT_ADDRESS
+                  ? "The connection's secret address redirected to an address too long to check."
+                  : hasUserinfo
+                    ? "The connection's secret address redirected to an address that holds a user name or password."
+                    : "The connection's secret address redirected to an address that isn't https.",
           );
         }
       }
@@ -916,6 +934,7 @@ export class CredentialBroker implements CredentialBrokerPort {
             body: undefined,
             onPremises: false,
             secrets: [],
+            followsRedirects: true,
           },
           signal,
           exchange,
