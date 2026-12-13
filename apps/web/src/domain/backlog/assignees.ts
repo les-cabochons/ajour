@@ -1,4 +1,8 @@
-import { isCapabilityActive, type PluginsOverview } from "@ajour/shared";
+import {
+  isCapabilityActive,
+  type BacklogPerson,
+  type PluginsOverview,
+} from "@ajour/shared";
 import { connectionAccessAllows } from "@ajour/shared/connection-access";
 import type { LocalWorkItem } from "@/domain/local-state";
 
@@ -7,6 +11,33 @@ import type { LocalWorkItem } from "@/domain/local-state";
  * `connector.assign` sends each item's assignee, searches the people it can
  * be assigned to, and takes one with a settle.
  */
+
+/**
+ * Who has the item once a write assigns `assignee` (#1082). The person
+ * replaces the assignee Ajour shows, and the item's other assignees stay,
+ * each listed once. An unassign on an item with other assignees shows the
+ * first of them, which the next sync sends.
+ */
+export function assignedAfterWrite(
+  item: Pick<LocalWorkItem, "assignee" | "otherAssignees">,
+  assignee: BacklogPerson | null,
+): Pick<LocalWorkItem, "assignee" | "otherAssignees"> {
+  if (item.otherAssignees === undefined) return { assignee };
+  const others = item.otherAssignees.filter(
+    (person) => person.id !== assignee?.id,
+  );
+  if (assignee === null && others.length > 0) {
+    const [first, ...rest] = others;
+    return {
+      assignee: first,
+      otherAssignees: rest.length > 0 ? rest : undefined,
+    };
+  }
+  return {
+    assignee,
+    otherAssignees: others.length > 0 ? others : undefined,
+  };
+}
 
 /** The connection that assigns a synced item. */
 export interface AssigneeSource {

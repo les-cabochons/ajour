@@ -105,7 +105,7 @@ export type PluginManifest = {
                 mentions?: boolean | undefined;
               }
             | undefined;
-          labels?: {} | undefined;
+          labels?: { write?: boolean | undefined } | undefined;
           itemTypes?: boolean | undefined;
           settle?: boolean | undefined;
           assign?: boolean | undefined;
@@ -782,6 +782,9 @@ export type BacklogSyncResult = {
     stateCategory?: string | undefined;
     stateDone?: boolean | undefined;
     assignedTo?: string | undefined;
+    otherAssignees?:
+      | { id: string; displayName: string; email?: string | undefined }[]
+      | undefined;
     blockedBy?: string[] | undefined;
     priority?: "urgent" | "high" | "medium" | "low" | undefined;
     parentSourceId?: string | undefined;
@@ -886,6 +889,8 @@ export type SettleWriteRequest = {
   title?: string | undefined;
   state?: string | undefined;
   assignee?: string | null | undefined;
+  addLabels?: string[] | undefined;
+  removeLabels?: string[] | undefined;
   priority?: "urgent" | "high" | "medium" | "low" | undefined;
 };
 

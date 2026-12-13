@@ -22,6 +22,8 @@ If you pick a done state, the button reads **Archive**, and the item is archived
 
 If the item's plugin can assign items, the dialog also has an **Assignee** field, which starts on whoever has the item. Pick someone else to hand it over, or **Unassigned** to put it back in the team's pool. Type a name to search everyone the item can be assigned to. Subitems you settle with it keep their assignees.
 
+If a process profile is on for the item and says it is with you, settling can also hand it back to the agent. The dialog shows **Hand back to the agent**, on by default. Hover it to see what Ajour writes, such as "Adds ready-for-agent and removes ready-for-human". The state and assignee you pick win over the profile's. When Ajour can't hand the item back, such as a plugin that can't write labels, the dialog says **Not handed back** with the reason. The item is still settled, and the Undo toast says why too. The hand-back is written with the settle, after the Undo toast. If GitHub or Azure DevOps refuses it then, such as a label the repository doesn't have, the whole settle fails and the item reopens with the reason: settle again with **Hand back to the agent** off.
+
 If the item has [comments](/backlog/comments), the dialog also has a **Comment** field, such as "Waiting on the client's answer". Write it in Markdown, and type **@** to mention someone. <kbd>⌘</kbd> <kbd>Enter</kbd> settles. Ajour posts the comment after the change, and it joins the item's comments.
 
 ::: info Writes wait for the Undo toast

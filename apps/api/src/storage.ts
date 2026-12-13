@@ -5079,6 +5079,9 @@ export class AppApiStorage {
             { id: existing.id, selected: existing.selected, pushedAt },
           );
           if (!Object.hasOwn(item, "assignee")) delete merged.assignee;
+          if (!Object.hasOwn(item, "otherAssignees")) {
+            delete merged.otherAssignees;
+          }
           if (!Object.hasOwn(item, "labels")) delete merged.labels;
           stagedByKey.set(key, merged);
           updatedCount += 1;

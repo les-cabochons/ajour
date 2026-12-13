@@ -897,6 +897,50 @@ describe("backlog sync of settled items", () => {
     );
   });
 
+  it("keeps labels a settle's hand-back still has to write, until the source has them (#1082)", () => {
+    const human = { name: "ready-for-human" };
+    const imported = importSyncedWorkItems(
+      createState(),
+      [createCandidate({ labels: [human] })],
+      undefined,
+      factories,
+    ).state;
+    const settled = settleBacklogItem(imported, "work-item-1", factories, {
+      addLabels: ["ready-for-agent"],
+      removeLabels: ["ready-for-human"],
+    });
+
+    const waiting = importSyncedWorkItems(
+      settled,
+      [createCandidate({ labels: [human] })],
+      undefined,
+      factories,
+    ).state;
+    expect(waiting.workItems[0]).toMatchObject({
+      labels: [{ name: "ready-for-agent" }],
+      pendingSourceWrite: { addLabels: ["ready-for-agent"] },
+    });
+
+    const written = importSyncedWorkItems(
+      {
+        ...waiting,
+        workItems: [
+          { ...waiting.workItems[0]!, pendingSourceWrite: undefined },
+        ],
+      },
+      [
+        createCandidate({
+          labels: [{ name: "ready-for-agent", color: "a2eeef" }],
+        }),
+      ],
+      undefined,
+      factories,
+    ).state;
+    expect(written.workItems[0]?.labels).toEqual([
+      { name: "ready-for-agent", color: "a2eeef" },
+    ]);
+  });
+
   describe("an answer older than a write the source took", () => {
     /** The imported item, renamed, re-levelled and moved in its source, and the write landed as the source's first. */
     function landedFirst() {
@@ -1291,6 +1335,50 @@ describe("backlog sync of assignees", () => {
     expect(
       sync(createState(), createCandidate()).workItems[0]?.assignee,
     ).toBeUndefined();
+  });
+
+  it("keeps the other assignees the source sends, and a settled item stays settled while its assignee is still one of them", () => {
+    const synced = sync(
+      createState(),
+      createCandidate({ assignee: alex, otherAssignees: [ana] }),
+    );
+    expect(synced.workItems[0]?.otherAssignees).toEqual([ana]);
+    const settled = settleBacklogItem(synced, "work-item-1", factories);
+    // GitHub's order can put Ana first once Alex isn't the user's account.
+    const resynced = sync(
+      settled,
+      createCandidate({ assignee: ana, otherAssignees: [alex] }),
+    ).workItems[0];
+    expect(resynced).toMatchObject({
+      status: "settled",
+      assignee: ana,
+      otherAssignees: [alex],
+    });
+    const dropped = sync(settled, createCandidate({ assignee: ana }))
+      .workItems[0];
+    expect(dropped?.otherAssignees).toBeUndefined();
+    expect(dropped?.status).toBe("active");
+  });
+
+  it("keeps an item settled with Unassigned while another assignee stays, before and after the write lands (#1082)", () => {
+    const synced = sync(
+      createState(),
+      createCandidate({ assignee: alex, otherAssignees: [ana] }),
+    );
+    const settled = settleBacklogItem(synced, "work-item-1", factories, {
+      assignee: null,
+    });
+    expect(settled.workItems[0]).toMatchObject({
+      assignee: ana,
+      settledAssigneeId: ana.id,
+    });
+    // The source unassigns Alex and keeps Ana.
+    const fromSource = createCandidate({ assignee: ana });
+    expect(sync(settled, fromSource).workItems[0]?.status).toBe("settled");
+    const landed = completeSourceWrite(settled, "work-item-1");
+    const resynced = sync(landed, fromSource).workItems[0];
+    expect(resynced).toMatchObject({ status: "settled", assignee: ana });
+    expect(resynced?.returnedAt).toBeUndefined();
   });
 
   it("clears the old assignee and settle baseline when the plugin drops assign", () => {

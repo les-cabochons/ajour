@@ -71,6 +71,13 @@ import gitHubBlockersManifest from "./fixtures/ajour-plugins-github-blockers-plu
 import azureDevOpsBlockersEntry from "./fixtures/ajour-plugins-azure-devops-blockers-entry.json";
 import azureDevOpsBlockersManifest from "./fixtures/ajour-plugins-azure-devops-blockers-plugin.json";
 
+// The GitHub and Azure DevOps entries built from ajour-plugins commit 6218065
+// (GitHub 0.28.0, Azure DevOps 2.29.0: label writes and GitHub assignees,
+// ajour#1082) by its own `buildSource`, and that commit's plugin.json files.
+import gitHubLabelWritesEntry from "./fixtures/ajour-plugins-github-label-writes-entry.json";
+import gitHubLabelWritesManifest from "./fixtures/ajour-plugins-github-label-writes-plugin.json";
+import azureDevOpsLabelWritesEntry from "./fixtures/ajour-plugins-azure-devops-label-writes-entry.json";
+import azureDevOpsLabelWritesManifest from "./fixtures/ajour-plugins-azure-devops-label-writes-plugin.json";
 const require = createRequire(import.meta.url);
 const sources = require("./electron/plugin-sources.cjs") as {
   BLOCKED_TRUST_STATES: Set<string>;
@@ -765,6 +772,66 @@ describe("ajour.json", () => {
       expect(installed.manifest.capabilities.connector).toMatchObject({
         blockers: {},
         specTrees: {},
+      });
+    },
+  );
+
+  it("keeps the entries whose settle writes labels, and GitHub's that assigns (#1082)", () => {
+    // `labels.write` and `assign` are connector flags in plugin.json: the
+    // entries list the capabilities and features the catalog already knows.
+    for (const skipInvalidPlugins of [false, true]) {
+      const parsed = sources.parseSourceManifest(
+        bytesOf({
+          schemaVersion: 1,
+          name: "Ajour official plugins",
+          plugins: [gitHubLabelWritesEntry, azureDevOpsLabelWritesEntry],
+        }),
+        { skipInvalidPlugins },
+      );
+      expect(parsed.skippedPluginIds).toEqual([]);
+      expect(parsed.plugins).toEqual([
+        expect.objectContaining({
+          id: "github",
+          version: "0.28.0",
+          capabilities: ["connector", "codeHost"],
+          features: ["work-item-sync", "pull-requests", "process-profiles"],
+        }),
+        expect.objectContaining({
+          id: "azure_devops",
+          version: "2.29.0",
+          capabilities: ["connector", "codeHost"],
+          features: ["work-item-sync", "estimate-update", "pull-requests"],
+        }),
+      ]);
+    }
+  });
+
+  it.each([
+    ["GitHub", gitHubLabelWritesEntry, gitHubLabelWritesManifest],
+    [
+      "Azure DevOps",
+      azureDevOpsLabelWritesEntry,
+      azureDevOpsLabelWritesManifest,
+    ],
+  ])(
+    "installs the %s plugin with its label writes and assign flags (#1082)",
+    async (_name, entry, manifest) => {
+      expect(manifest).toMatchObject({ id: entry.id, version: entry.version });
+      const root = await mkdtemp(path.join(os.tmpdir(), "ajour-label-writes-"));
+      temporaryDirectories.push(root);
+      const installed = await installPluginArchive({
+        archiveBytes: sources.createPluginArchive([
+          { path: "plugin.json", bytes: bytesOf(manifest) },
+          // A stand-in: the installer only checks that the entrypoint is there.
+          { path: manifest.entrypoint, bytes: Buffer.from("export {};\n") },
+        ]),
+        archiveFilename: `${entry.id}-${entry.version}.ajour-connector`,
+        installRoot: path.join(root, "plugins"),
+      });
+      expect(installed.manifest.capabilities.connector).toMatchObject({
+        settle: true,
+        assign: true,
+        labels: { write: true },
       });
     },
   );

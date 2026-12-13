@@ -114,6 +114,9 @@ function createSyncedWorkItem(
     ),
     estimateSync: createImportedEstimateSyncState(workItem),
     ...(workItem.assignee !== undefined ? { assignee: workItem.assignee } : {}),
+    ...(workItem.otherAssignees?.length
+      ? { otherAssignees: workItem.otherAssignees }
+      : {}),
     ...(workItem.labels !== undefined ? { labels: workItem.labels } : {}),
     ...(workItem.blockedBy !== undefined
       ? { blockedBy: workItem.blockedBy }
@@ -277,11 +280,19 @@ function mergeSyncedWorkItem(
       : existingWorkItem.completedEstimateHours,
     estimateSync,
     assignee: nextImportedState.assignee,
+    otherAssignees: nextImportedState.otherAssignees,
     ...(nextImportedState.assignee === undefined
       ? { settledAssigneeId: undefined }
       : {}),
-    // Labels always follow the source: Ajour doesn't write them yet.
-    labels: nextImportedState.labels,
+    // Labels follow the source, except those a write still has to change
+    // (a settle's hand-back, #1082) or one the source took after this sync
+    // started.
+    labels:
+      existingWorkItem.pendingSourceWrite?.addLabels?.length ||
+      existingWorkItem.pendingSourceWrite?.removeLabels?.length ||
+      landedSince(existingWorkItem, sinceGeneration)
+        ? existingWorkItem.labels
+        : nextImportedState.labels,
     // Blocking links follow the source too, but a sync that didn't read
     // them (a check) leaves them out, and the item keeps the ones it has.
     blockedBy: nextImportedState.blockedBy ?? existingWorkItem.blockedBy,
@@ -303,6 +314,7 @@ function mergeSyncedWorkItem(
           workflowStateId: existingWorkItem.workflowStateId,
           importedWorkflowStateId: existingWorkItem.importedWorkflowStateId,
           assignee: existingWorkItem.assignee,
+          otherAssignees: existingWorkItem.otherAssignees,
           settledAssigneeId: existingWorkItem.settledAssigneeId,
         }
       : {}),
@@ -456,6 +468,25 @@ function reopenedInSource(
 }
 
 /**
+ * Whether the source took the item from the person it had when it was
+ * settled: none of its assignees is that person any more. A tracker that
+ * assigns several people may show another of them first, which is no
+ * reassignment (#1082).
+ */
+function reassignedSince(
+  settledAssigneeId: string | null | undefined,
+  source: Pick<LocalWorkItem, "assignee" | "otherAssignees">,
+) {
+  if (settledAssigneeId === undefined || source.assignee === undefined) {
+    return false;
+  }
+  if (settledAssigneeId === null) return source.assignee !== null;
+  return ![source.assignee, ...(source.otherAssignees ?? [])].some(
+    (person) => person?.id === settledAssigneeId,
+  );
+}
+
+/**
  * A settled item comes back when the source shows a state, priority or
  * assignee other than the ones it had when the user settled it. A settle
  * that didn't know the assignee, or a plugin that doesn't send one, never
@@ -465,10 +496,10 @@ function changedSinceSettled(
   existingWorkItem: LocalWorkItem,
   importedState: LocalWorkItem,
 ) {
-  const reassigned =
-    existingWorkItem.settledAssigneeId !== undefined &&
-    importedState.assignee !== undefined &&
-    (importedState.assignee?.id ?? null) !== existingWorkItem.settledAssigneeId;
+  const reassigned = reassignedSince(
+    existingWorkItem.settledAssigneeId,
+    importedState,
+  );
   return (
     existingWorkItem.status === "settled" &&
     (importedState.sourceStatusKey !==
@@ -779,10 +810,15 @@ export function archiveDoneSyncedWorkItems(
           ? {
               ...workItem,
               sourceSyncedAt: syncedAt,
-              labels: doneItem.labels,
+              labels: pendingMoveItemIds.has(target._id)
+                ? workItem.labels
+                : doneItem.labels,
               ...(!pendingMoveItemIds.has(target._id)
                 ? {
                     assignee: doneItem.assignee,
+                    otherAssignees: doneItem.otherAssignees?.length
+                      ? doneItem.otherAssignees
+                      : undefined,
                     ...(doneItem.assignee === undefined
                       ? { settledAssigneeId: undefined }
                       : {}),
@@ -855,9 +891,7 @@ export function archiveDoneSyncedWorkItems(
       nextState =
         target.status === "settled" &&
         (sourceStatusKey !== target.settledSourceStatusKey ||
-          (target.settledAssigneeId !== undefined &&
-            doneItem.assignee !== undefined &&
-            (doneItem.assignee?.id ?? null) !== target.settledAssigneeId))
+          reassignedSince(target.settledAssigneeId, doneItem))
           ? unsettleBacklogItem(withSourceState, target._id)
           : withSourceState;
       if (reopens || nextState !== withSourceState) {

@@ -1025,7 +1025,10 @@ describe("backlog settle routes", () => {
     "    : request.assignee === null ? 'Unassigned' : 'Assigned to ' + request.assignee;",
     "  // And a title, so a test sees the plugin received it.",
     "  const renamed = request.title === undefined ? undefined : 'Renamed ' + request.title;",
-    "  return { state: request.state ?? assigned ?? renamed, priority: request.priority };",
+    "  // And labels, so a test sees the names the plugin received.",
+    "  const labelled = request.addLabels === undefined && request.removeLabels === undefined ? undefined",
+    "    : 'Labels +' + (request.addLabels ?? []).join(',') + ' -' + (request.removeLabels ?? []).join(',');",
+    "  return { state: request.state ?? assigned ?? renamed ?? labelled, priority: request.priority };",
     "}",
     "const people = [",
     "  { id: 'ana@acme.test', displayName: 'Ana Silva', email: 'ana@acme.test' },",
@@ -1041,7 +1044,7 @@ describe("backlog settle routes", () => {
   async function createServer(capabilities?: {
     settle: boolean;
     assign?: boolean;
-    labels?: Record<string, never>;
+    labels?: { write?: boolean };
     blockers?: Record<string, never>;
     title?: { write?: boolean };
   }) {
@@ -1233,6 +1236,36 @@ describe("backlog settle routes", () => {
     });
   });
 
+  it("writes labels with a settle only through a plugin that writes labels (#1082)", async () => {
+    const settle = (connectionId: string, server: Server) =>
+      dispatchJsonRequest(server, {
+        method: "POST",
+        path: `/api/plugins/jira/connections/${connectionId}/settle`,
+        body: JSON.stringify({
+          sourceId: "OPEN-1",
+          addLabels: ["ready-for-agent"],
+          removeLabels: ["ready-for-human"],
+        }),
+      });
+
+    const writes = await createServer({
+      settle: true,
+      labels: { write: true },
+    });
+    await expect(settle(writes.connectionId, writes.server)).resolves.toEqual({
+      status: 200,
+      body: { state: "Labels +ready-for-agent -ready-for-human" },
+    });
+
+    const readsOnly = await createServer({ settle: true, labels: {} });
+    await expect(
+      settle(readsOnly.connectionId, readsOnly.server),
+    ).resolves.toEqual({
+      status: 409,
+      body: { error: "This plugin does not write labels." },
+    });
+  });
+
   it("refuses to settle through a plugin without the capability", async () => {
     const { server, connectionId } = await createServer();
 
@@ -1248,7 +1281,7 @@ describe("backlog settle routes", () => {
     });
   });
 
-  it("records an unassigned item as null from a plugin that assigns, and drops assignees from one that doesn't", async () => {
+  it("records an unassigned item as null, and no other assignees as an empty list, from a plugin that assigns, and drops assignees from one that doesn't", async () => {
     const assignees = async (capabilities: {
       settle: boolean;
       assign?: boolean;
@@ -1266,19 +1299,28 @@ describe("backlog settle routes", () => {
       expect(synced.status).toBe(200);
       // Staged items come back in no set order.
       return (
-        staged.body as { items: { sourceId: string; assignee?: unknown }[] }
+        staged.body as {
+          items: {
+            sourceId: string;
+            assignee?: unknown;
+            otherAssignees?: unknown;
+          }[];
+        }
       ).items
-        .map((item) => [item.sourceId, item.assignee] as const)
+        .map(
+          (item) =>
+            [item.sourceId, item.assignee, item.otherAssignees] as const,
+        )
         .sort(([left], [right]) => left.localeCompare(right));
     };
 
     await expect(assignees({ settle: true, assign: true })).resolves.toEqual([
-      ["OPEN-1", { id: "ana@acme.test", displayName: "Ana Silva" }],
-      ["OPEN-2", null],
+      ["OPEN-1", { id: "ana@acme.test", displayName: "Ana Silva" }, []],
+      ["OPEN-2", null, []],
     ]);
     await expect(assignees({ settle: true })).resolves.toEqual([
-      ["OPEN-1", undefined],
-      ["OPEN-2", undefined],
+      ["OPEN-1", undefined, undefined],
+      ["OPEN-2", undefined, undefined],
     ]);
   });
 

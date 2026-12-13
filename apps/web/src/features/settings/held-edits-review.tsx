@@ -81,6 +81,12 @@ function HeldEditDetail({
           ? `Assignee → ${write.assignee?.displayName ?? "Unassigned"}`
           : undefined,
         write?.title !== undefined ? `Title "${write.title}"` : undefined,
+        write?.addLabels?.length
+          ? `Adds ${write.addLabels.join(", ")}`
+          : undefined,
+        write?.removeLabels?.length
+          ? `Removes ${write.removeLabels.join(", ")}`
+          : undefined,
       ].filter(Boolean);
       return (
         <p className="text-xs text-muted-foreground">
