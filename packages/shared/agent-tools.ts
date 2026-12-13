@@ -412,6 +412,14 @@ const createTypeSchema = z
   );
 
 /** Input schemas of the write tools, by MCP tool name. */
+/**
+ * Why `create_work_item` refuses an `area` or `iteration`, creating nothing:
+ * an item under a parent takes its parent's placement, one at the top the
+ * project's root, and one only in Ajour has none (#1092).
+ */
+export const CREATE_WORK_ITEM_PLACEMENT_REFUSAL =
+  "create_work_item doesn't take area or iteration: an item under a parent takes its parent's, and one at the top goes in the project's root. Leave out area and iteration, or give them to create_spec.";
+
 export const writeToolInputSchemas = {
   /** Without a workItemId or projectId, an empty entry, as S starts one. */
   start_timer: z.object({
@@ -528,7 +536,9 @@ export const writeToolInputSchemas = {
    * tracker at once, with no Undo (#1091): `true` puts it in its parent's
    * tracker, one level below its parent, and a source project reference
    * puts it at the top there. With `source`, only the title, description,
-   * parent, `with` and `type` apply.
+   * parent, `with` and `type` apply. `area` and `iteration` are listed only
+   * so that they reach Ajour, which refuses them, rather than being dropped
+   * on the way and the item landing somewhere the agent didn't ask (#1092).
    */
   create_work_item: z.object({
     title: z.string().trim().min(1).max(500),
@@ -556,6 +566,18 @@ export const writeToolInputSchemas = {
     connection: connectionReferenceSchema.optional(),
     with: createWithSchema.optional(),
     type: createTypeSchema.optional(),
+    area: z
+      .unknown()
+      .optional()
+      .describe(
+        "Refused: create_work_item doesn't take an area. Give it to create_spec.",
+      ),
+    iteration: z
+      .unknown()
+      .optional()
+      .describe(
+        "Refused: create_work_item doesn't take an iteration. Give it to create_spec.",
+      ),
   }),
   /**
    * Creates a spec in a tracker at once, with no Undo (#1091), as its

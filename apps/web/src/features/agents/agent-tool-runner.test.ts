@@ -7192,7 +7192,7 @@ describe("an agent's creates in a tracker (#1091)", () => {
   });
 
   it("refuses area and iteration on create_work_item rather than dropping them, creating nothing (#1092)", async () => {
-    const { call } = await setupGitHub();
+    const { call, localStore } = await setupGitHub();
     const refusal = {
       ok: false,
       error:
@@ -7216,6 +7216,11 @@ describe("an agent's creates in a tracker (#1091)", () => {
       }),
     ).resolves.toMatchObject(refusal);
     expect(createBacklogItemInSource).not.toHaveBeenCalled();
+    const before = localStore.snapshot().workItems.length;
+    await expect(
+      call("create_work_item", { title: "Only here", area: "Payments" }),
+    ).resolves.toMatchObject(refusal);
+    expect(localStore.snapshot().workItems).toHaveLength(before);
   });
 
   it("creates a spec on Azure DevOps in the area and iteration asked for (#1092)", async () => {
