@@ -527,11 +527,6 @@ export const writeToolInputSchemas = {
   /**
    * Puts the item with an agent, the user or nobody, by writing what its
    * spec's process profile says to (#1085). Needs a profile on and Read
-   * and write on the item's connection. `reason` goes with `you` only.
-   */
-  /**
-   * Puts the item with an agent, the user or nobody, by writing what its
-   * spec's process profile says to (#1085). Needs a profile on and Read
    * and write on the item's connection. `with: "you"` needs a `reason`,
    * and only it takes one.
    */
@@ -1080,6 +1075,18 @@ export const trackerWriteSchema = z.object({
 export type TrackerWrite = z.infer<typeof trackerWriteSchema>;
 
 /**
+ * What the tools that change who has an item return (#1085): the item after
+ * the write, with who has it now (`with`), and where the write and the
+ * reason's comment went (`trackerWrite`). No `trackerWrite` when the tracker
+ * already had every value and no reason went.
+ */
+const agentWithWriteResultSchema = agentWorkItemSchema.extend({
+  ...agentTrackerFieldsShape,
+  with: agentWithSchema.optional(),
+  trackerWrite: trackerWriteSchema.optional(),
+});
+
+/**
  * What each write tool returns, by MCP tool name, before Ajour adds the
  * write's `undoToken`.
  */
@@ -1154,26 +1161,9 @@ export const writeToolResultSchemas = {
     sourceUrl: agentWorkItemSchema.shape.sourceUrl,
     trackerWrite: trackerWriteSchema,
   }),
-  /**
-   * The item after the write, with who has it now (`with`), and where the
-   * write and the reason's comment went (`trackerWrite`). No `trackerWrite`
-   * when the item already had what the profile writes and no reason went.
-   */
-  set_work_item_with: agentWorkItemSchema.extend({
-    ...agentTrackerFieldsShape,
-    with: agentWithSchema.optional(),
-    trackerWrite: trackerWriteSchema.optional(),
-  }),
-  assign_work_item: agentWorkItemSchema.extend({
-    ...agentTrackerFieldsShape,
-    with: agentWithSchema.optional(),
-    trackerWrite: trackerWriteSchema.optional(),
-  }),
-  set_work_item_labels: agentWorkItemSchema.extend({
-    ...agentTrackerFieldsShape,
-    with: agentWithSchema.optional(),
-    trackerWrite: trackerWriteSchema.optional(),
-  }),
+  set_work_item_with: agentWithWriteResultSchema,
+  assign_work_item: agentWithWriteResultSchema,
+  set_work_item_labels: agentWithWriteResultSchema,
   unsettle_work_item: agentWorkItemSchema,
   snooze_work_item: agentWorkItemSchema,
   unsnooze_work_item: agentWorkItemSchema,

@@ -66,7 +66,7 @@ With a process on, an agent can hand an item to you, take it, or leave it with n
 
 They go to the tracker at once, with no Undo, like the agent's other changes to synced items, and need **Read and write** on the item's connection. When the connection's **Edit work items** is off, the change and the reason wait for you in [Sync review](/plugins/sync-review), and the agent hears that the tracker is unchanged.
 
-Ajour refuses, with the reason, rather than leave the item half done: when the item isn't in a spec, when no process is on, when the plugin can't write labels or assignees or post comments, or when the process's own rules would leave the item with someone else, such as a research item that stays an agent's whoever claims it.
+Ajour refuses, with the reason, rather than leave the item half done: when the item is done in Ajour or isn't in a spec, when no process is on, when the plugin can't write labels or assignees or post comments, or when the process's own rules would leave the item with someone else, such as a research item that stays an agent's whoever claims it.
 
 ### Comments
 

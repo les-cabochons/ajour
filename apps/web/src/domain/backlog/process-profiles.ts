@@ -23,7 +23,11 @@ import {
   type WorkItemHierarchy,
 } from "@/domain/backlog/work-item-hierarchy";
 import { assignedAfterWrite } from "@/domain/backlog/assignees";
-import type { LocalWorkflowState, LocalWorkItem } from "@/domain/local-state";
+import type {
+  LocalAppState,
+  LocalWorkflowState,
+  LocalWorkItem,
+} from "@/domain/local-state";
 
 export type { ProcessProfileCopy, ProcessSettings };
 
@@ -187,6 +191,10 @@ export interface ProcessHandBackChange {
 export type ProcessHandBack =
   | { kind: "handBack"; change: ProcessHandBackChange }
   | { kind: "refused"; reason: string };
+
+/** Why an item in no spec can't be put with anyone. */
+export const NO_SPEC_WITH_REFUSAL =
+  "This item is in no spec, so no process profile says who has it.";
 
 /**
  * What putting an item with agent, you or nobody writes (#1085), only what
@@ -818,8 +826,7 @@ export function readProcess(input: {
     if (!place) {
       return {
         kind: "refused",
-        reason:
-          "This item is in no spec, so no process profile says who has it.",
+        reason: NO_SPEC_WITH_REFUSAL,
       };
     }
     const { profile } = place.spec;
@@ -1447,6 +1454,15 @@ function compact(settings: ProcessSettings): ProcessSettings | undefined {
     ...(copies.length > 0 ? { copies } : {}),
     ...(agentAccounts.length > 0 ? { agentAccounts } : {}),
   };
+}
+
+/** The agents' accounts the user named on a connection, or none. */
+export function agentAccountsOf(
+  state: Pick<LocalAppState, "processProfiles">,
+  connectionId: string | undefined,
+): readonly BacklogPerson[] {
+  if (!connectionId) return [];
+  return state.processProfiles?.[connectionId]?.agentAccounts ?? [];
 }
 
 /**
@@ -2091,7 +2107,8 @@ export type ProcessWithPlan =
     }
   | { kind: "refused"; reason: string };
 
-const WITH_WORDS: Record<ProcessWith, string> = {
+/** How a sentence names who has an item: "put it with an agent". */
+export const WITH_WORDS: Record<ProcessWith, string> = {
   you: "you",
   agent: "an agent",
   someoneElse: "someone else",

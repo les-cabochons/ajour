@@ -1,8 +1,4 @@
-import {
-  isCapabilityActive,
-  type BacklogPerson,
-  type PluginsOverview,
-} from "@ajour/shared";
+import type { BacklogPerson, PluginsOverview } from "@ajour/shared";
 import {
   writeToolInputSchemas,
   type AgentClientRef,
@@ -19,13 +15,27 @@ import {
   processRefusalFor,
 } from "@/domain/agents/agent-spec-reads";
 import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
+import {
+  markedReason,
+  peopleNamed,
+  trackerFieldsKey,
+  writesAnything,
+} from "@/domain/agents/agent-with-writes";
 import { chatAgentName } from "@/domain/agents/chat-client";
 import { assigneeSourceOf } from "@/domain/backlog/assignees";
 import type { CommentSource } from "@/domain/backlog/comments";
-import type { ProcessHandBackChange } from "@/domain/backlog/process-profiles";
+import { connectorSourceOf } from "@/domain/backlog/connector-source";
+import {
+  agentAccountsOf,
+  WITH_WORDS,
+  type ProcessHandBackChange,
+} from "@/domain/backlog/process-profiles";
 import type { LocalWorkItem } from "@/domain/local-state";
 import { readAgentProcess } from "@/features/agents/agent-process";
-import { assertCommentFits } from "@/features/agents/agent-comment-tools";
+import {
+  assertCommentFits,
+  errorMessage,
+} from "@/features/agents/agent-comment-tools";
 import {
   postSettleCommentAtOnce,
   refuseWhileUserWriteWaits,
@@ -58,53 +68,32 @@ export const WITH_WRITE_TOOLS = [
 ] as const satisfies readonly WriteToolName[];
 export type WithWriteTool = (typeof WITH_WRITE_TOOLS)[number];
 
-const WITH_WORDS = {
-  agent: "an agent",
-  you: "you",
-  nobody: "nobody",
-} as const;
-
-const errorMessage = (error: unknown) =>
-  error instanceof Error ? error.message : "unknown error";
-
-/** Refuses an item that has no tracker to write `what` to. */
+/**
+ * Refuses an item that has no tracker to write `what` to, and a done one,
+ * whose tracker Ajour no longer changes.
+ */
 function requireSynced(item: LocalWorkItem, what: string) {
   if (item.source === "manual" || !item.sourceId || !item.sourceConnectionId) {
     throw new AgentToolRefusal(
       `This item is only in Ajour, so it has no tracker to ${what}.`,
     );
   }
+  if (item.status === "archived") {
+    throw new AgentToolRefusal(
+      `This item is done in Ajour, so Ajour doesn't change it in ${trackerNameOf(item)}.`,
+    );
+  }
 }
 
-/** The plugins overview from the local API now, or a refusal. */
-async function readOverview(): Promise<PluginsOverview> {
+/** What Ajour reads of its plugin settings now, or a refusal. */
+async function readPluginSettings<T>(read: () => Promise<T>): Promise<T> {
   try {
-    return await fetchPluginsOverview();
+    return await read();
   } catch (error) {
     throw new AgentToolRefusal(
       `Ajour couldn't read its plugin settings: ${errorMessage(error)}`,
     );
   }
-}
-
-/** The item's plugin's backlog flags, while its backlog capability is on. */
-function connectorOf(item: LocalWorkItem, overview: PluginsOverview) {
-  const group = overview.connectionGroups.find(
-    (candidate) => candidate.plugin.id === item.source,
-  );
-  return group && isCapabilityActive(group, "connector")
-    ? group.plugin.capabilities.connector
-    : undefined;
-}
-
-/** Whether the change writes anything to the tracker. */
-function writesAnything(change: ProcessHandBackChange) {
-  return (
-    change.addLabels !== undefined ||
-    change.removeLabels !== undefined ||
-    change.state !== undefined ||
-    change.assignee !== undefined
-  );
 }
 
 /**
@@ -115,16 +104,6 @@ interface WithToolCall {
   clientName: string;
   asAgent: ReturnType<typeof reentry>;
 }
-
-/** What the writes read of an item, which a sync may change meanwhile. */
-const trackerFieldsKey = (item: LocalWorkItem) =>
-  JSON.stringify([
-    item.labels,
-    item.assignee,
-    item.otherAssignees,
-    item.sourceStatusLabel,
-    item.status,
-  ]);
 
 /**
  * Writes the change to the item's tracker at once, after the checks that
@@ -168,12 +147,6 @@ async function outcome(
   };
 }
 
-/** The reason's comment: it starts with the profile's marker once. */
-function markedReason(marker: string | undefined, reason: string) {
-  if (!marker || reason.trimStart().startsWith(marker)) return reason;
-  return `${marker} ${reason}`;
-}
-
 async function setWorkItemWith(
   rawInput: unknown,
   call: WithToolCall,
@@ -202,14 +175,7 @@ async function setWorkItemWith(
   // refusal leaves the item as it was.
   let comment: { source: CommentSource; body: string } | undefined;
   if (input.reason !== undefined) {
-    let access;
-    try {
-      access = await readAgentCommentAccess(item);
-    } catch (error) {
-      throw new AgentToolRefusal(
-        `Ajour couldn't read its plugin settings: ${errorMessage(error)}`,
-      );
-    }
+    const access = await readPluginSettings(() => readAgentCommentAccess(item));
     if (!access.source) {
       throw new AgentToolRefusal(
         `${trackerNameOf(item)} doesn't take comments from Ajour, so Ajour can't post your reason. Ask the user in your reply instead.`,
@@ -252,14 +218,6 @@ async function setWorkItemWith(
   return outcome(item._id, action, trackerWrite);
 }
 
-/** Whether a person is named `wanted`: their id, email or name, any case. */
-function isNamed(person: BacklogPerson, wanted: string) {
-  const key = wanted.toLowerCase();
-  return [person.id, person.email, person.displayName].some(
-    (value) => value !== undefined && value.toLowerCase() === key,
-  );
-}
-
 /**
  * The person `wanted` names: "me" is the user's own account, else exactly
  * one person by id, email or name among those Ajour knows (the user, the
@@ -272,10 +230,8 @@ async function findPerson(
   overview: PluginsOverview,
 ): Promise<BacklogPerson> {
   const tracker = trackerNameOf(item);
-  const connection = overview.connectionGroups
-    .find((group) => group.plugin.id === item.source)
-    ?.connections.find((candidate) => candidate.id === item.sourceConnectionId);
-  const viewer = connection?.backlogViewerAssignee;
+  const viewer = connectorSourceOf(item, overview)?.connection
+    .backlogViewerAssignee;
   if (wanted.toLowerCase() === "me") {
     if (viewer) return viewer;
     throw new AgentToolRefusal(
@@ -284,13 +240,12 @@ async function findPerson(
   }
   const known = [
     ...(viewer ? [viewer] : []),
-    ...(localStore.snapshot().processProfiles?.[item.sourceConnectionId ?? ""]
-      ?.agentAccounts ?? []),
+    ...agentAccountsOf(localStore.snapshot(), item.sourceConnectionId),
     ...(item.assignee ? [item.assignee] : []),
     ...(item.otherAssignees ?? []),
   ];
-  const knownMatch = known.find((person) => isNamed(person, wanted));
-  if (knownMatch) return knownMatch;
+  const knownMatches = peopleNamed(known, wanted);
+  if (knownMatches.length === 1) return knownMatches[0]!;
   const source = assigneeSourceOf(item, overview);
   if (!source) throw new AgentToolRefusal(`${tracker} can't write assignees.`);
   let found: BacklogPerson[];
@@ -301,11 +256,8 @@ async function findPerson(
       `Ajour couldn't search the people ${tracker} can assign: ${errorMessage(error)}`,
     );
   }
-  const exact = found.filter((person) => isNamed(person, wanted));
-  const unique = exact.filter(
-    (person, index) =>
-      exact.findIndex((other) => other.id === person.id) === index,
-  );
+  // Two people Ajour knows by one name count with those the tracker finds.
+  const unique = peopleNamed([...knownMatches, ...found], wanted);
   if (unique.length === 1) return unique[0]!;
   const offered = (unique.length > 1 ? unique : found)
     .map((person) => `${person.displayName} (${person.id})`)
@@ -329,8 +281,9 @@ async function assignWorkItem(
   const input = writeToolInputSchemas.assign_work_item.parse(rawInput);
   const seen = findWorkItemOrRefuse(localStore.snapshot(), input.item);
   requireSynced(seen, "assign it in");
-  const overview = await readOverview();
-  const connector = connectorOf(seen, overview);
+  const overview = await readPluginSettings(fetchPluginsOverview);
+  const connector = connectorSourceOf(seen, overview)?.group.plugin.capabilities
+    .connector;
   if (!connector?.settle || !connector.assign) {
     throw new AgentToolRefusal(`${trackerNameOf(seen)} can't write assignees.`);
   }
@@ -364,8 +317,9 @@ async function setWorkItemLabels(
   }
   const seen = findWorkItemOrRefuse(localStore.snapshot(), input.item);
   requireSynced(seen, "write labels to");
-  const overview = await readOverview();
-  const connector = connectorOf(seen, overview);
+  const overview = await readPluginSettings(fetchPluginsOverview);
+  const connector = connectorSourceOf(seen, overview)?.group.plugin.capabilities
+    .connector;
   if (!connector?.settle || !connector.labels?.write) {
     throw new AgentToolRefusal(`${trackerNameOf(seen)} can't write labels.`);
   }

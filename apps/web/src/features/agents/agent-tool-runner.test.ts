@@ -6057,6 +6057,29 @@ describe("agents change who has an item (#1085)", () => {
       expect(writeBacklogSettle).not.toHaveBeenCalled();
     });
 
+    it("refuses a name two people Ajour knows share, offering their ids", async () => {
+      const { call, idOf, localStore } = await setupItems();
+      localStore.setProcessSettings("ado-1", {
+        profileIds: ["feature-pbi-task"],
+        agentAccounts: [
+          { id: "bot1", displayName: "Builder" },
+          { id: "bot2", displayName: "Builder" },
+        ],
+      });
+
+      expect(
+        await call("assign_work_item", {
+          item: idOf("Spike"),
+          person: "Builder",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          'More than one person Azure DevOps can assign is "Builder". Call again with one of their ids: Builder (bot1), Builder (bot2).',
+      });
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+    });
+
     it("unassigns with null, and says who has the item now", async () => {
       const { call, idOf, find } = await setupItems();
 
@@ -6188,6 +6211,25 @@ describe("agents change who has an item (#1085)", () => {
           ...input,
         }),
       ).toMatchObject({ ok: false, error });
+    });
+
+    it("refuses on a done item, each tool, changing nothing", async () => {
+      const { call, idOf, find, localStore } = await setupItems();
+      localStore.archiveWorkItem(idOf("Export CSV"));
+      const item = idOf("Export CSV");
+      const error =
+        "This item is done in Ajour, so Ajour doesn't change it in Azure DevOps.";
+
+      for (const [tool, input] of [
+        ["set_work_item_with", { item, with: "nobody" }],
+        ["assign_work_item", { item, person: "me" }],
+        ["set_work_item_labels", { item, add: ["bug"] }],
+      ] as const) {
+        expect(await call(tool, input)).toMatchObject({ ok: false, error });
+      }
+      expect(find("Export CSV").pendingSourceWrite).toBeUndefined();
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+      expect(postItemComment).not.toHaveBeenCalled();
     });
 
     it("refuses on a plugin that doesn't write labels, and on a manual item", async () => {
