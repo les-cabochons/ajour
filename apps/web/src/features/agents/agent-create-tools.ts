@@ -244,6 +244,18 @@ function requireCreateAccess({ group, connection }: CreatePlace) {
   }
 }
 
+/**
+ * Refuses `area` and `iteration` on a tracker whose plugin doesn't place
+ * items by them, such as GitHub's (#1092).
+ */
+function requirePlacement({ group }: CreatePlace, ask: CreateAsk) {
+  if (ask.area === undefined && ask.iteration === undefined) return;
+  if (group.plugin.capabilities.connector?.createItem?.areaAndIteration) return;
+  throw new AgentToolRefusal(
+    `${group.plugin.displayName} doesn't place items by area or iteration. Leave out area and iteration.`,
+  );
+}
+
 /** The plugin settings, read now from the local API (ADR 0004). */
 async function readOverview() {
   try {
@@ -266,6 +278,9 @@ interface CreateAsk {
   with?: ProcessCreateRequest["with"];
   process?: string;
   type?: string;
+  /** Where the tracker files it, for a plugin that declares `areaAndIteration`. */
+  area?: string;
+  iteration?: string;
 }
 
 function readAsk(tool: CreateTool, rawInput: unknown): CreateAsk {
@@ -280,6 +295,8 @@ function readAsk(tool: CreateTool, rawInput: unknown): CreateAsk {
       with: input.with,
       process: input.process,
       type: input.type,
+      area: input.area,
+      iteration: input.iteration,
     };
   }
   const input = writeToolInputSchemas.create_work_item.parse(rawInput);
@@ -447,6 +464,7 @@ export async function runCreateInTracker(
     ? placeOfParent(overview, parent)
     : placeForProject(overview, ask.project!, ask.connection);
   requireCreateAccess(place);
+  requirePlacement(place, ask);
   const { group, connection } = place;
   const tracker = group.plugin.displayName;
   const sourceProject =
@@ -475,6 +493,8 @@ export async function runCreateInTracker(
     ...(plan.labels.length > 0 ? { labels: plan.labels } : {}),
     ...(plan.assignee ? { assignee: plan.assignee.id } : {}),
     ...(plan.state ? { state: plan.state } : {}),
+    ...(ask.area ? { area: ask.area } : {}),
+    ...(ask.iteration ? { iteration: ask.iteration } : {}),
   };
   let created: BacklogCreateItemResult;
   try {

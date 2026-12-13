@@ -5884,8 +5884,24 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           assignee_sent: createRequest.assignee !== undefined,
           state_sent: createRequest.state !== undefined,
           description_length: createRequest.description?.length ?? 0,
+          area_sent: createRequest.area !== undefined,
+          iteration_sent: createRequest.iteration !== undefined,
         },
       });
+      // Only a plugin that places items by area and iteration gets them
+      // (#1092): another would create the item somewhere it wasn't asked.
+      if (
+        (createRequest.area !== undefined ||
+          createRequest.iteration !== undefined) &&
+        !target.plugin.capabilities.connector?.createItem?.areaAndIteration
+      ) {
+        unit.refuse("not_supported");
+        writeJson(response, 409, {
+          error:
+            "This plugin doesn't place items by area or iteration. Leave out area and iteration.",
+        });
+        return;
+      }
       // Read as stored now, never as the overview had it (ADR 0004).
       const agentRefusal = `The user hasn't allowed agents to create items on the "${target.connection.label}" connection.`;
       const readStored = async () => {

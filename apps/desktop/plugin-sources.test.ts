@@ -88,6 +88,12 @@ import azureDevOpsProfilesManifest from "./fixtures/ajour-plugins-azure-devops-p
 // `buildSource`, and that commit's plugin.json.
 import gitHubCreateItemsEntry from "./fixtures/ajour-plugins-github-create-items-entry.json";
 import gitHubCreateItemsManifest from "./fixtures/ajour-plugins-github-create-items-plugin.json";
+// The Azure DevOps entry built from ajour-plugins commit 3192315 (Azure
+// DevOps 2.31.0: agents create work items behind Create work items, with an
+// area and an iteration, ajour#1092) by its own `buildSource`, and that
+// commit's plugin.json.
+import azureDevOpsCreateItemsEntry from "./fixtures/ajour-plugins-azure-devops-create-items-entry.json";
+import azureDevOpsCreateItemsManifest from "./fixtures/ajour-plugins-azure-devops-create-items-plugin.json";
 const require = createRequire(import.meta.url);
 const sources = require("./electron/plugin-sources.cjs") as {
   BLOCKED_TRUST_STATES: Set<string>;
@@ -596,6 +602,61 @@ describe("ajour.json", () => {
       installRoot: path.join(root, "plugins"),
     });
     expect(installed.manifest.capabilities.connector?.createItem).toEqual({});
+    expect(installed.manifest.connectionAccess).toContainEqual(
+      expect.objectContaining({
+        id: "createWorkItems",
+        always: false,
+        operations: ["createItem"],
+      }),
+    );
+  });
+
+  it("keeps the Azure DevOps entry whose agents create work items (#1092)", () => {
+    for (const skipInvalidPlugins of [false, true]) {
+      const parsed = sources.parseSourceManifest(
+        bytesOf({
+          schemaVersion: 1,
+          name: "Ajour official plugins",
+          plugins: [azureDevOpsCreateItemsEntry],
+        }),
+        { skipInvalidPlugins },
+      );
+      expect(parsed.skippedPluginIds).toEqual([]);
+      expect(parsed.plugins).toEqual([
+        expect.objectContaining({
+          id: "azure_devops",
+          version: "2.31.0",
+          capabilities: ["connector", "codeHost"],
+        }),
+      ]);
+    }
+  });
+
+  it("installs the Azure DevOps plugin with its create flag, area and iteration, and Create work items choice (#1092)", async () => {
+    expect(azureDevOpsCreateItemsManifest).toMatchObject({
+      id: azureDevOpsCreateItemsEntry.id,
+      version: azureDevOpsCreateItemsEntry.version,
+    });
+    const root = await mkdtemp(path.join(os.tmpdir(), "ajour-ado-create-"));
+    temporaryDirectories.push(root);
+    const installed = await installPluginArchive({
+      archiveBytes: sources.createPluginArchive([
+        {
+          path: "plugin.json",
+          bytes: bytesOf(azureDevOpsCreateItemsManifest),
+        },
+        // A stand-in: the installer only checks that the entrypoint is there.
+        {
+          path: azureDevOpsCreateItemsManifest.entrypoint,
+          bytes: Buffer.from("export {};\n"),
+        },
+      ]),
+      archiveFilename: `azure_devops-${azureDevOpsCreateItemsEntry.version}.ajour-connector`,
+      installRoot: path.join(root, "plugins"),
+    });
+    expect(installed.manifest.capabilities.connector?.createItem).toEqual({
+      areaAndIteration: true,
+    });
     expect(installed.manifest.connectionAccess).toContainEqual(
       expect.objectContaining({
         id: "createWorkItems",

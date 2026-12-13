@@ -13,8 +13,13 @@ import { z } from "zod";
  * Declared as `capabilities.connector.createItem`. Having the key means the
  * plugin exports `createItem`, gated by one of its `connectionAccess`
  * choices that lists the operation, such as GitHub's Create work items.
+ * `areaAndIteration` says the plugin places an item by the request's `area`
+ * and `iteration`, as Azure DevOps does (#1092); Ajour refuses both for a
+ * plugin without it.
  */
-export const backlogCreateItemCapabilitySchema = z.object({});
+export const backlogCreateItemCapabilitySchema = z.object({
+  areaAndIteration: z.boolean().optional(),
+});
 export type BacklogCreateItemCapability = z.infer<
   typeof backlogCreateItemCapabilitySchema
 >;
@@ -24,6 +29,13 @@ export const CREATE_ITEM_OPERATION = "createItem";
 
 /** The longest description a create sends, as `edit_work_item` keeps it. */
 export const BACKLOG_CREATE_DESCRIPTION_MAX = 10_000;
+
+/**
+ * An area or iteration path, such as Azure DevOps' `Mercury\Payments`:
+ * whole, or under the source project. Azure DevOps keeps paths under 4,000
+ * characters.
+ */
+const classificationPathSchema = z.string().trim().min(1).max(4_000);
 
 /** A label or tag name, as its tracker shows it. */
 const labelNameSchema = z.string().trim().min(1).max(400);
@@ -51,6 +63,16 @@ export const backlogCreateItemRequestSchema = z.object({
   assignee: z.string().trim().min(1).max(400).optional(),
   /** A source state to create it in. Absent: the tracker's first state. */
   state: z.string().trim().min(1).max(120).optional(),
+  /**
+   * The area path, for a plugin that declares `areaAndIteration`. Absent: a
+   * child takes its parent's, and an item at the top the project's root.
+   */
+  area: classificationPathSchema.optional(),
+  /**
+   * The iteration path, for a plugin that declares `areaAndIteration`.
+   * Absent: a child takes its parent's, and an item at the top has none.
+   */
+  iteration: classificationPathSchema.optional(),
 });
 export type BacklogCreateItemRequest = z.infer<
   typeof backlogCreateItemRequestSchema

@@ -3,7 +3,10 @@ import {
   backlogCommentBodySchema,
   backlogReactionSchema,
 } from "./backlog-comments.ts";
-import { BACKLOG_CREATE_DESCRIPTION_MAX } from "./backlog-create.ts";
+import {
+  BACKLOG_CREATE_DESCRIPTION_MAX,
+  backlogCreateItemRequestSchema,
+} from "./backlog-create.ts";
 import {
   processStateBucketSchema,
   processWithSchema,
@@ -577,6 +580,12 @@ export const writeToolInputSchemas = {
         "The process profile to follow, by its name or id, such as Wayfinder, when not the first one on for the project.",
       ),
     type: createTypeSchema.optional(),
+    area: backlogCreateItemRequestSchema.shape.area.describe(
+      "Azure DevOps only: the area path, such as Payments or Mercury\\Payments. Absent: the project's root area.",
+    ),
+    iteration: backlogCreateItemRequestSchema.shape.iteration.describe(
+      "Azure DevOps only: the iteration path, such as Sprint 13. Absent: no iteration.",
+    ),
   }),
   edit_work_item: z.object({
     ...workItemReferenceShape,

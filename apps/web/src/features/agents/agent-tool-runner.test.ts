@@ -11,6 +11,7 @@ import { processProfileSchema } from "@ajour/shared";
 import { dataToolOutputSchemas } from "@ajour/shared/agent-tools";
 import { deckDraftCommentResultSchema } from "@ajour/shared/deck";
 import gitHubLabelWritesPlugin from "../../../../desktop/fixtures/ajour-plugins-github-label-writes-plugin.json";
+import azureDevOpsCreateItemsPlugin from "../../../../desktop/fixtures/ajour-plugins-azure-devops-create-items-plugin.json";
 import type { AjourEvent } from "@ajour/wide-events/catalog.ts";
 import { createRecordingSink } from "@ajour/wide-events/sinks.ts";
 
@@ -7169,6 +7170,87 @@ describe("an agent's creates in a tracker (#1091)", () => {
     ).resolves.toMatchObject({
       ok: false,
       error: 'No backlog connection is named "Home". Name one of: Work.',
+    });
+  });
+
+  it("refuses area and iteration on a tracker that doesn't place items by them, creating nothing (#1092)", async () => {
+    const { call } = await setupGitHub();
+
+    await expect(
+      call("create_spec", {
+        in: "acme/api",
+        title: "PDF export",
+        description: "",
+        area: "Payments",
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error:
+        "GitHub doesn't place items by area or iteration. Leave out area and iteration.",
+    });
+    expect(createBacklogItemInSource).not.toHaveBeenCalled();
+  });
+
+  it("creates a spec on Azure DevOps in the area and iteration asked for (#1092)", async () => {
+    const plugin = azureDevOpsCreateItemsPlugin as unknown as ReturnType<
+      typeof gitHubOverview
+    >["plugins"][number];
+    const built = {
+      ...gitHubOverview(),
+      plugins: [plugin],
+      connectionGroups: [
+        {
+          plugin,
+          enabled: true,
+          connectionAccess: azureDevOpsCreateItemsPlugin.connectionAccess,
+          connections: [
+            {
+              ...gitHubOverview().connectionGroups[0]!.connections[0]!,
+              id: "ado-1",
+              pluginId: "azure_devops",
+              label: "Contoso",
+              access: ["createWorkItems"],
+            },
+          ],
+        },
+      ],
+    } as unknown as ReturnType<typeof gitHubOverview>;
+    getCachedPluginsOverview.mockReturnValue(built);
+    fetchPluginsOverview.mockResolvedValue(built);
+    const { call, localStore } = await setup();
+    localStore.setProcessSettings("ado-1", {
+      profileIds: ["feature-pbi-task"],
+    });
+    createBacklogItemInSource.mockResolvedValue({
+      sourceId: "https://dev.azure.com/contoso/Mercury/_workitems/edit/42",
+      externalId: "42",
+      url: "https://dev.azure.com/contoso/Mercury/_workitems/edit/42",
+    });
+    syncBacklogConnection.mockResolvedValue({});
+
+    const result = await call("create_spec", {
+      in: "Mercury",
+      title: "Checkout v2",
+      description: "Pay in one step.",
+      area: "Payments",
+      iteration: "Release 3\\Sprint 13",
+    });
+
+    expect(createBacklogItemInSource).toHaveBeenCalledExactlyOnceWith(
+      "azure_devops",
+      "ado-1",
+      {
+        sourceProject: "Mercury",
+        itemType: "Feature",
+        title: "Checkout v2",
+        description: "Pay in one step.",
+        area: "Payments",
+        iteration: "Release 3\\Sprint 13",
+      },
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      output: { externalId: "42", trackerWrite: { outcome: "written" } },
     });
   });
 });
