@@ -1195,6 +1195,7 @@ channel to read the event each emits.
 | `backlog_item.open`                  | command                                 | store command                                    |
 | `backlog_item.pin`                   | command                                 | store command                                    |
 | `backlog_item.reorder`               | command                                 | store command                                    |
+| `backlog_item.requeue_source_write`  | command                                 | store command                                    |
 | `backlog_item.resolve_description`   | command                                 | store command                                    |
 | `backlog_item.resolve_estimate`      | command                                 | store command                                    |
 | `backlog_item.restore`               | command                                 | store command                                    |

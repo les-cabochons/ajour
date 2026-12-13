@@ -88,7 +88,7 @@ import azureDevOpsProfilesManifest from "./fixtures/ajour-plugins-azure-devops-p
 // `buildSource`, and that commit's plugin.json.
 import gitHubCreateItemsEntry from "./fixtures/ajour-plugins-github-create-items-entry.json";
 import gitHubCreateItemsManifest from "./fixtures/ajour-plugins-github-create-items-plugin.json";
-// The GitHub and Azure DevOps entries built from ajour-plugins commit 0c652a8
+// The GitHub and Azure DevOps entries built from ajour-plugins commit 75b2169
 // (GitHub 0.30.0, Azure DevOps 2.32.0: blocker writes, ajour#1093) by its own
 // `buildSource`, and that commit's plugin.json files.
 import gitHubBlockerWritesEntry from "./fixtures/ajour-plugins-github-blocker-writes-entry.json";

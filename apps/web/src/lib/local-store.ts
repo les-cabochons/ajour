@@ -157,6 +157,7 @@ import {
   failSourceWrite as applyFailSourceWrite,
   markBacklogItemOpened as applyMarkBacklogItemOpened,
   markSourceWriteSent as applyMarkSourceWriteSent,
+  keepSupersededSourceWrite as applyKeepSupersededSourceWrite,
   readySourceWritesNow,
   restoreBacklogItem as applyRestoreBacklogItem,
   settleBacklogItem as applySettleBacklogItem,
@@ -398,6 +399,7 @@ import type {
   LocalWorkItemEstimateFieldConflict,
   LocalWorkItemEstimateFieldKey,
   PersistedLocalWorkItem,
+  LocalPendingSourceWrite,
   PinnedTaskSlot,
   ThemeMode,
   TimelineMutationResult,
@@ -3788,6 +3790,15 @@ const store = {
   markSourceWriteSent(workItemId: string) {
     updateState((state) => applyMarkSourceWriteSent(state, workItemId));
   },
+  /**
+   * A write failed on its way after a newer change replaced it: the labels
+   * and links it had to send go back in the newer write (#1093).
+   */
+  keepSupersededSourceWrite(workItemId: string, sent: LocalPendingSourceWrite) {
+    updateState((state) =>
+      applyKeepSupersededSourceWrite(state, workItemId, sent),
+    );
+  },
   /** Restores failed-write values and applies deferred workflow mappings. */
   failSourceWrite(workItemId: string) {
     updateState((state) =>
@@ -4343,6 +4354,7 @@ function backlogItemCommand<
     | "backlog_item.complete_source_write"
     | "backlog_item.fail_source_write"
     | "backlog_item.send_source_write"
+    | "backlog_item.requeue_source_write"
     | "backlog_item.unsettle"
     | "backlog_item.snooze"
     | "backlog_item.unsnooze"
@@ -4921,6 +4933,10 @@ export const STORE_COMMANDS = {
   },
   markSourceWriteSent: {
     ...backlogItemCommand("backlog_item.send_source_write"),
+    trigger: "system",
+  },
+  keepSupersededSourceWrite: {
+    ...backlogItemCommand("backlog_item.requeue_source_write"),
     trigger: "system",
   },
   writeSourceAtOnce: {

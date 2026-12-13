@@ -79,6 +79,9 @@ export const backlogLabelSchema = codeHostLabelSchema.extend({
 export type BacklogLabel = z.infer<typeof backlogLabelSchema>;
 export const backlogLabelsSchema = z.array(backlogLabelSchema).max(100);
 
+/** The most labels, or blockers, one write adds, or removes. */
+export const BACKLOG_WRITE_LIST_MAX = 100;
+
 /**
  * `connector.labels`: each synced item's labels. With `write`, the settle
  * write also takes `addLabels` and `removeLabels`, by name (#1082).
@@ -91,7 +94,7 @@ export const backlogLabelsCapabilitySchema = z.object({
 const backlogLabelNamesSchema = z
   .array(backlogLabelSchema.shape.name)
   .min(1)
-  .max(100);
+  .max(BACKLOG_WRITE_LIST_MAX);
 export type BacklogLabelsCapability = z.infer<
   typeof backlogLabelsCapabilitySchema
 >;
@@ -112,7 +115,7 @@ export type BacklogBlockersCapability = z.infer<
 /** The items that block an item, by source id. */
 export const backlogBlockedBySchema = z
   .array(z.string().trim().min(1).max(400))
-  .max(100);
+  .max(BACKLOG_WRITE_LIST_MAX);
 
 /** Blockers a write adds or removes, by source id: 1 to 100 of them. */
 export const backlogBlockerWriteSchema = backlogBlockedBySchema.min(1);

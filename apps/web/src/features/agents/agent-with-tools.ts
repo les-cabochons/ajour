@@ -1,4 +1,8 @@
-import type { BacklogPerson, PluginsOverview } from "@ajour/shared";
+import {
+  BACKLOG_WRITE_LIST_MAX,
+  type BacklogPerson,
+  type PluginsOverview,
+} from "@ajour/shared";
 import {
   writeToolInputSchemas,
   type AgentClientRef,
@@ -25,6 +29,7 @@ import {
 import { chatAgentName } from "@/domain/agents/chat-client";
 import { assigneeSourceOf } from "@/domain/backlog/assignees";
 import type { CommentSource } from "@/domain/backlog/comments";
+import { sourceWriteListOverLimit } from "@/domain/backlog/backlog-item-lifecycle";
 import { connectorSourceOf } from "@/domain/backlog/connector-source";
 import { agentAccountsOf, WITH_WORDS } from "@/domain/backlog/process-profiles";
 import type { LocalWorkItem } from "@/domain/local-state";
@@ -120,11 +125,29 @@ async function writeAtOnce(
   { clientName, asAgent }: WithToolCall,
 ): Promise<TrackerWrite | undefined> {
   refuseWhileUserWriteWaits(item._id);
+  refusePastListLimit(item._id, change);
   const writes = asAgent(() =>
     localStore.writeWorkItemToSource(item._id, change),
   );
   if (!writes) return undefined;
   return asAgent(() => writeToTrackerAtOnce(null, [item._id], clientName));
+}
+
+/**
+ * Refuses a change that would take the item's waiting write, such as one
+ * held for Sync review, past the labels or links one write sends: the
+ * plugin would refuse it whole. Nothing changes, and a held write stays.
+ */
+function refusePastListLimit(
+  workItemId: string,
+  change: Parameters<typeof localStore.writeWorkItemToSource>[1],
+) {
+  const item = findWorkItemOrRefuse(localStore.snapshot(), workItemId);
+  const over = sourceWriteListOverLimit(item, change);
+  if (!over) return;
+  throw new AgentToolRefusal(
+    `One write to ${trackerNameOf(item)} sends at most ${BACKLOG_WRITE_LIST_MAX} ${over === "blockers" ? "blocking links" : "labels"} each way, and this change would take the item's waiting write past that. Nothing changed: the user can send or discard the waiting change in Sync review first.`,
+  );
 }
 
 /** The item after the write: its fields, who has it now, and the write. */

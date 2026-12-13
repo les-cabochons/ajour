@@ -2267,7 +2267,8 @@ describe("an agent's tracker writes (ADR 0034)", () => {
         trackerWrite: {
           outcome: "partial",
           message:
-            'Written to Azure DevOps: "Synced". Held for Sync review: editing work items is off on the "Main connection" connection, so Azure DevOps is unchanged for "Child".',
+            // Editing is on: the subitem waits behind the user's held change.
+            'Written to Azure DevOps: "Synced". Held for Sync review: an earlier change to the item waits there for the user\'s approval, so Azure DevOps is unchanged for "Child".',
           written: [{ workItemId, tracker: "Azure DevOps" }],
           held: [{ workItemId: childId, tracker: "Azure DevOps" }],
         },
@@ -6635,6 +6636,198 @@ describe("agents change who has an item (#1085)", () => {
         ),
       });
       expect(find("Export CSV")).toEqual(before);
+    });
+
+    it("sends an unlink made while the link is on its way after it, so the link doesn't come back", async () => {
+      const { call, idOf, find } = await setupBlockers();
+      let land: (value: unknown) => void = () => {};
+      writeBacklogSettle.mockImplementationOnce(
+        () => new Promise((resolve) => (land = resolve)),
+      );
+
+      const linking = call("set_blockers", {
+        item: idOf("Export CSV"),
+        add: [idOf("Spike")],
+      });
+      await vi.waitFor(() => expect(writeBacklogSettle).toHaveBeenCalled());
+      const unlinking = call("set_blockers", {
+        item: idOf("Export CSV"),
+        remove: [idOf("Spike")],
+      });
+      // The unlink waits as the next write while the link is on its way.
+      await vi.waitFor(() =>
+        expect(find("Export CSV").pendingSourceWrite).toMatchObject({
+          removeBlockedBy: ["102"],
+        }),
+      );
+      expect(
+        find("Export CSV").pendingSourceWrite?.addBlockedBy,
+      ).toBeUndefined();
+      land({ revision: "9" });
+      await Promise.all([linking, unlinking]);
+
+      expect(writeBacklogSettle).toHaveBeenCalledTimes(2);
+      expect(writeBacklogSettle).toHaveBeenLastCalledWith(
+        "azure_devops",
+        "ado-1",
+        { sourceId: "101", removeBlockedBy: ["102"] },
+      );
+      expect(find("Export CSV")).toMatchObject({
+        blockedBy: ["103", "999"],
+        pendingSourceWrite: undefined,
+      });
+    });
+
+    it("sends again a link that failed on its way while a later change waited", async () => {
+      const { call, idOf, find } = await setupBlockers();
+      let fail: (error: Error) => void = () => {};
+      writeBacklogSettle.mockImplementationOnce(
+        () => new Promise((_, reject) => (fail = reject)),
+      );
+
+      const linking = call("set_blockers", {
+        item: idOf("Export CSV"),
+        add: [idOf("Spike")],
+      });
+      await vi.waitFor(() => expect(writeBacklogSettle).toHaveBeenCalled());
+      const later = call("set_blockers", {
+        item: idOf("Export CSV"),
+        add: [idOf("Invoice export")],
+      });
+      await vi.waitFor(() =>
+        expect(find("Export CSV").pendingSourceWrite).toMatchObject({
+          addBlockedBy: ["100"],
+        }),
+      );
+      fail(new Error("The connection dropped."));
+      await Promise.all([linking, later]);
+
+      expect(writeBacklogSettle).toHaveBeenLastCalledWith(
+        "azure_devops",
+        "ado-1",
+        { sourceId: "101", addBlockedBy: ["100", "102"] },
+      );
+    });
+
+    it("says an earlier change waits in Sync review when editing is on but the item's write is held", async () => {
+      const { call, idOf, find } = await setupBlockers();
+      const { AppApiError } = await import("@/lib/app-api");
+      writeBacklogSettle.mockRejectedValueOnce(
+        new AppApiError("Editing work items is off.", 403, "editWorkItems"),
+      );
+      await call("set_blockers", {
+        item: idOf("Export CSV"),
+        add: [idOf("Spike")],
+      });
+
+      // The user turned editing on, but hasn't sent the held link.
+      expect(
+        await call("set_blockers", {
+          item: idOf("Export CSV"),
+          add: [idOf("Invoice export")],
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          trackerWrite: {
+            outcome: "held",
+            message:
+              "Held for Sync review: an earlier change to the item waits there for the user's approval, so Azure DevOps is unchanged.",
+          },
+        },
+      });
+      expect(writeBacklogSettle).toHaveBeenCalledTimes(1);
+      expect(find("Export CSV").pendingSourceWrite).toMatchObject({
+        heldAt: expect.any(Number),
+        addBlockedBy: ["102", "100"],
+      });
+    });
+
+    it("refuses a change that would take the held write past 100 links, keeping the hold", async () => {
+      const { call, idOf, find, localStore } = await setupBlockers();
+      const many = Array.from({ length: 100 }, (_, index) => `x${index}`);
+      localStore.importSyncedWorkItems([
+        adoItem("101", "Export CSV", "Product Backlog Item", {
+          parentSourceId: "100",
+          blockedBy: [...many, "103"],
+        }),
+      ]);
+      const { AppApiError } = await import("@/lib/app-api");
+      writeBacklogSettle.mockRejectedValueOnce(
+        new AppApiError("Editing work items is off.", 403, "editWorkItems"),
+      );
+      await call("set_blockers", { item: idOf("Export CSV"), remove: many });
+      const held = find("Export CSV").pendingSourceWrite;
+      expect(held).toMatchObject({ heldAt: expect.any(Number) });
+
+      expect(
+        await call("set_blockers", {
+          item: idOf("Export CSV"),
+          remove: [idOf("Loose")],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "One write to Azure DevOps sends at most 100 blocking links each way, and this change would take the item's waiting write past that. Nothing changed: the user can send or discard the waiting change in Sync review first.",
+      });
+      expect(find("Export CSV").pendingSourceWrite).toEqual(held);
+      expect(writeBacklogSettle).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses AB# on a GitHub issue, even where an issue has that number", async () => {
+      const built = overview("readWrite", { blockers: { write: true } });
+      const adoGroup = built.connectionGroups[0]!;
+      const gitHubPlugin = {
+        ...adoGroup.plugin,
+        id: "github",
+        displayName: "GitHub",
+      };
+      built.connectionGroups.push({
+        ...adoGroup,
+        plugin: gitHubPlugin,
+        connections: [
+          {
+            ...adoGroup.connections[0]!,
+            id: "gh-1",
+            pluginId: "github",
+            label: "Acme",
+          },
+        ],
+      });
+      built.plugins.push(gitHubPlugin);
+      const { call, localStore, idOf } = await setupItems({ built });
+      const issue = (number: number, title: string) => ({
+        id: `connector-gh-${number}`,
+        source: "github",
+        connectionId: "gh-1",
+        connectionLabel: "Acme",
+        tenantLabel: "acme",
+        workItemType: "Issue",
+        sourceId: `acme/api#${number}`,
+        externalId: `acme/api#${number}`,
+        sourceUrl: `https://github.com/acme/api/issues/${number}`,
+        title,
+        selected: true,
+        pushedAt: 1,
+        labels: [],
+        blockedBy: [],
+      });
+      localStore.importSyncedWorkItems([
+        issue(5, "Issue five"),
+        issue(103, "Issue 103"),
+      ]);
+
+      expect(
+        await call("set_blockers", {
+          item: idOf("Issue five"),
+          add: ["AB#103"],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          'Blocking links stay within one connection: "Loose" is on "Main connection", and the item is on "Acme".',
+      });
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
     });
 
     it("refuses on a plugin that doesn't write blocking links, and on a manual item", async () => {

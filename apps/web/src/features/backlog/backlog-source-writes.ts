@@ -7,6 +7,7 @@ import type { LocalWorkItem } from "@/domain/local-state";
 import {
   hasSameSourceWriteRequest,
   writesBlockers,
+  writesLabels,
 } from "@/domain/backlog/backlog-item-lifecycle";
 import { isCommentSourceOf } from "@/domain/backlog/comments";
 import {
@@ -213,9 +214,14 @@ function sendSourceWrite(
         );
 
       sending.add(workItem._id);
-      // From here its level and title may land, even if a newer change
-      // replaces it.
-      if (write.priority !== undefined || write.title !== undefined) {
+      // From here its level, title, labels and links may land, even if a
+      // newer change replaces it.
+      if (
+        write.priority !== undefined ||
+        write.title !== undefined ||
+        writesLabels(write) ||
+        writesBlockers(write)
+      ) {
         job.enter(() => localStore.markSourceWriteSent(workItem._id));
       }
       try {
@@ -261,7 +267,11 @@ function sendSourceWrite(
         if (!stillCurrent()) {
           job.set({ source_write: { result: "superseded" } });
           job.cancel("superseded");
-          // A newer change replaced it; the newer write goes after this one.
+          // A newer change replaced it; the newer write goes after this one,
+          // with the labels and links this one didn't get to write.
+          job.enter(() =>
+            localStore.keepSupersededSourceWrite(workItem._id, write),
+          );
           return { kind: "superseded" };
         }
         // Editing work items is off on the connection: the write is held,

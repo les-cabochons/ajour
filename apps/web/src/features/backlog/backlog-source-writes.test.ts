@@ -25,6 +25,8 @@ vi.mock("@/lib/local-store", () => ({
     snapshot: mocks.snapshot,
     completeSourceWrite: mocks.complete,
     failSourceWrite: mocks.fail,
+    markSourceWriteSent: () => {},
+    keepSupersededSourceWrite: () => {},
     holdSourceWrite: (id: string) => {
       if (item._id === id && item.pendingSourceWrite) {
         item = {

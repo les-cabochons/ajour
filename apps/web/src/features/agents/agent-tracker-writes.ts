@@ -56,19 +56,25 @@ export function trackerNameOf(item: TrackerItem): string {
 
 /**
  * Says that the write is held for Sync review, so the tracker is unchanged:
- * for the items `titled`, when only some of a write's items are held.
+ * for the items `titled`, when only some of a write's items are held. A
+ * write that joined an earlier held change (`behindHeld`) waits with it
+ * for the user's approval, whether or not editing is still off.
  */
 export function heldMessage(
   item: TrackerItem | undefined,
   {
     withComment = false,
     titled,
-  }: { withComment?: boolean; titled?: string } = {},
+    behindHeld = false,
+  }: { withComment?: boolean; titled?: string; behindHeld?: boolean } = {},
 ) {
   const connection = item?.sourceConnectionLabel
     ? `the "${item.sourceConnectionLabel}" connection`
     : "its connection";
-  return `Held for Sync review${withComment ? ", with the comment" : ""}: editing work items is off on ${connection}, so ${item ? trackerNameOf(item) : "its tracker"} is unchanged${titled ? ` for ${titled}` : ""}.`;
+  const why = behindHeld
+    ? "an earlier change to the item waits there for the user's approval"
+    : `editing work items is off on ${connection}`;
+  return `Held for Sync review${withComment ? ", with the comment" : ""}: ${why}, so ${item ? trackerNameOf(item) : "its tracker"} is unchanged${titled ? ` for ${titled}` : ""}.`;
 }
 
 /** The items' titles in quotes, for a sentence: "A", "B". */
@@ -252,6 +258,12 @@ export async function writeToTrackerAtOnce(
 ): Promise<TrackerWrite | undefined> {
   localStore.writeSourceAtOnce(undoToken, workItemIds);
   const before = localStore.snapshot().workItems;
+  // A write that joined a change already held stays held with it.
+  const behindHeld = new Set(
+    before
+      .filter((item) => item.pendingSourceWrite?.heldAt !== undefined)
+      .map((item) => item._id),
+  );
   const results = await sendSourceWritesNow(workItemIds);
   const first = before.find((item) => item._id === workItemIds[0]);
   const tracker = first ? trackerNameOf(first) : "its tracker";
@@ -300,7 +312,13 @@ export async function writeToTrackerAtOnce(
     return { outcome: "written", message: `Written to ${tracker}.`, ...lists };
   }
   if (written.length === 0 && held.length === all.length) {
-    return { outcome: "held", message: heldMessage(first), ...lists };
+    return {
+      outcome: "held",
+      message: heldMessage(first, {
+        behindHeld: held.every(({ item }) => behindHeld.has(item._id)),
+      }),
+      ...lists,
+    };
   }
   if (written.length === 0 && failed.length === all.length) {
     const { result } = failed[0]!;
@@ -327,8 +345,14 @@ export async function writeToTrackerAtOnce(
     ),
     ...groupBy(
       held,
-      ({ item }) => `${item.source} ${item.sourceConnectionId ?? ""}`,
-    ).map((group) => heldMessage(group[0]!.item, { titled: items(group) })),
+      ({ item }) =>
+        `${item.source} ${item.sourceConnectionId ?? ""} ${behindHeld.has(item._id)}`,
+    ).map((group) =>
+      heldMessage(group[0]!.item, {
+        titled: items(group),
+        behindHeld: behindHeld.has(group[0]!.item._id),
+      }),
+    ),
     ...failed.map(
       ({ item, result }) =>
         `Not written to ${trackerNameOf(item)} for "${item.title}": ${result.message} ${result.recovered}`,
