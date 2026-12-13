@@ -6,8 +6,11 @@ describe("the reason's comment (#1085)", () => {
     expect(markedReason("Needs you:", "Which format?")).toBe(
       "Needs you: Which format?",
     );
+  });
+
+  it("drops the spaces before a marker the reason already starts with", () => {
     expect(markedReason("Needs you:", "  Needs you: Which format?")).toBe(
-      "  Needs you: Which format?",
+      "Needs you: Which format?",
     );
   });
 

@@ -10,11 +10,13 @@ import type { LocalWorkItem } from "@/domain/local-state";
 
 /**
  * The reason's comment: it starts with the profile's marker once, so Needs
- * you reads it back. A profile with no marker posts the reason as written.
+ * you reads it back, with no spaces before a marker the reason already
+ * starts with. A profile with no marker posts the reason as written.
  */
 export function markedReason(marker: string | undefined, reason: string) {
-  if (!marker || reason.trimStart().startsWith(marker)) return reason;
-  return `${marker} ${reason}`;
+  if (!marker) return reason;
+  const trimmed = reason.trimStart();
+  return trimmed.startsWith(marker) ? trimmed : `${marker} ${reason}`;
 }
 
 /** Whether the change writes anything to the tracker. */

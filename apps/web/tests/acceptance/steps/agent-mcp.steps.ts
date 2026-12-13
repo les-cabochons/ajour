@@ -2,6 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import { viewLink } from "../../fixtures/sidebar";
 import { commentsOverview } from "../../fixtures/backlog-comments";
 import { createBdd } from "playwright-bdd";
+import azureDevOpsPlugin from "../../../../desktop/fixtures/ajour-plugins-azure-devops-process-profiles-plugin.json";
 
 const { Given, When, Then } = createBdd();
 const apiUrl = "http://127.0.0.1:8787";
@@ -812,28 +813,13 @@ Then(
   },
 );
 
-/** Who has an item (#1085): a spec tree under the Matt Pocock skills profile. */
-const skillsProfile = {
-  id: "matt-pocock-skills",
-  name: "Matt Pocock skills",
-  spec: { treeTop: true },
-  with: [
-    { when: { labels: ["ready-for-human"] }, with: "you" },
-    { when: { labels: ["ready-for-agent"] }, with: "agent" },
-  ],
-  withChanges: {
-    you: {
-      addLabels: ["ready-for-human"],
-      removeLabels: ["ready-for-agent"],
-    },
-    agent: {
-      addLabels: ["ready-for-agent"],
-      removeLabels: ["ready-for-human"],
-    },
-    nobody: { removeLabels: ["ready-for-agent", "ready-for-human"] },
-  },
-  reasonMarker: "Needs you:",
-};
+/**
+ * Who has an item (#1085): the agent-work spec tree under the Azure DevOps
+ * plugin's "Feature → PBI → Task" profile, as it ships, whose `you` change
+ * tags the item and assigns it to the user.
+ */
+const shippedProfiles = azureDevOpsPlugin.capabilities.connector
+  .processProfiles as unknown[];
 
 let withSettleWrites: Record<string, unknown>[] = [];
 let withComments: string[] = [];
@@ -841,49 +827,12 @@ let withComments: string[] = [];
 Given(
   "MCP is on and {string} puts the spec's item {string} with you, asking {string}",
   async ({ page }, clientName: string, title: string, reason: string) => {
-    await page.addInitScript((title) => {
-      if (sessionStorage.getItem("agent-with-fixture")) return;
-      localStorage.clear();
-      sessionStorage.setItem("agent-with-fixture", "true");
-      const issue = (
-        sourceId: string,
-        itemTitle: string,
-        extra: Record<string, unknown> = {},
-      ) => ({
-        _id: `issue-${sourceId}`,
-        title: itemTitle,
-        status: "active",
-        source: "example",
-        sourceConnectionId: "fixture",
-        sourceConnectionLabel: "Work",
-        sourceId,
-        sourceExternalId: sourceId,
-        sourceProjectName: "acme/site",
-        sourceStatusKey: "open",
-        sourceStatusLabel: "Open",
-        workflowStateId: "todo",
-        labels: [],
-        createdAt: 1,
-        ...extra,
-      });
-      localStorage.setItem(
-        "ajour.local-state.v2",
-        JSON.stringify({
-          workflowStates: [
-            { _id: "todo", name: "To do", color: "#64748b", createdAt: 1 },
-          ],
-          projects: [],
-          workItems: [
-            issue("1", "Invoice export to PDF"),
-            issue("2", title, {
-              parentSourceId: "1",
-              labels: [{ name: "ready-for-agent" }],
-            }),
-          ],
-          processProfiles: { fixture: { profileIds: ["matt-pocock-skills"] } },
-        }),
-      );
-    }, title);
+    // The agent-work spec tree names each item issue-<its source id>.
+    const ids: Record<string, string | undefined> = {
+      "Export one invoice": "issue-2",
+    };
+    const itemId = ids[title];
+    if (!itemId) throw new Error(`No item "${title}" in the spec tree.`);
     mcp = await mockMcp(page, {
       bridgeEvents: [
         {
@@ -891,7 +840,7 @@ Given(
           data: {
             requestId: "call-1",
             tool: "set_work_item_with",
-            input: { item: "issue-2", with: "you", reason },
+            input: { item: itemId, with: "you", reason },
             client: { id: "client-1", name: clientName },
           },
         },
@@ -911,14 +860,17 @@ Given(
                 connector: {
                   ...group.plugin.capabilities.connector,
                   settle: true,
+                  assign: true,
                   labels: { write: true },
-                  processProfiles: [skillsProfile],
+                  activity: {},
+                  processProfiles: shippedProfiles,
                 },
               },
             },
             connections: group.connections.map((connection) => ({
               ...connection,
               agentAccess: "readWrite",
+              backlogViewerAssignee: { id: "me", displayName: "Alex" },
             })),
           })),
         },
@@ -956,7 +908,7 @@ Given(
 );
 
 Then(
-  "the source was asked to add the label {string} to the item",
+  "the source was asked to tag the item {string} and assign it to me",
   async ({}, label: string) => {
     await expect
       .poll(() => withSettleWrites)
@@ -965,6 +917,7 @@ Then(
           sourceId: "2",
           addLabels: [label],
           removeLabels: ["ready-for-agent"],
+          assignee: "me",
         },
       ]);
   },
@@ -986,6 +939,7 @@ Then(
           workItemId: "issue-2",
           undoToken: null,
           labels: ["ready-for-human"],
+          assignees: [{ id: "me", name: "Alex" }],
           with: { with: "you", by: "rules" },
           trackerWrite: {
             outcome: "written",

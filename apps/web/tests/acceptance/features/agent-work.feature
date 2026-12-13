@@ -64,3 +64,16 @@ Feature: Agent work in Backlog
     When I open the spec's Items tab
     Then the Items tab lists "Export one invoice, Pick the paper size" under "Start"
     And the Items tab lists "Email the invoice" under "Last", waiting on "Export one invoice"
+
+  Scenario: An agent puts an item with you at once, and the peek's Activity marks the assignment "via Ajour MCP"
+    Given the connection turns on the Azure DevOps "Feature → PBI → Task" profile, with "Invoice export to PDF" a Feature and "Export one invoice" tagged "ready-for-agent"
+    And its plugin's activity shows my assignment to "Alex" when it happens
+    And MCP is on and "Claude Code" puts the spec's item "Export one invoice" with you, asking "Which paper sizes?"
+    When I open the Backlog grouped by spec
+    Then the source was asked to tag the item "ready-for-human" and assign it to me
+    And the tracker received the comment "Needs you: Which paper sizes?"
+    And the bridge received the item with you, written to the tracker with the comment
+    And "Export one invoice" is with "You"
+    And no Undo toast showed
+    When I peek at "Export one invoice"
+    Then the peek's Activity shows the assignment to "Alex" by "Claude Code via Ajour MCP"

@@ -101,3 +101,41 @@ Then(
     await expect(rows.nth(1)).not.toContainText(mark);
   },
 );
+
+Given(
+  "its plugin's activity shows my assignment to {string} when it happens",
+  async ({ page }, to: string) => {
+    // The change is read when the peek opens, after the write it records.
+    await page.route(
+      `${apiUrl}/api/plugins/example/connections/fixture/activity`,
+      (route) =>
+        route.fulfill({
+          headers: cors,
+          json: {
+            viewer: { id: "me", displayName: "Alex" },
+            changes: [
+              {
+                id: "1",
+                kind: "assignee",
+                at: new Date().toISOString(),
+                actor: { id: "me", displayName: "Alex" },
+                to,
+              },
+            ],
+          },
+        }),
+    );
+  },
+);
+
+Then(
+  "the peek's Activity shows the assignment to {string} by {string}",
+  async ({ page }, to: string, by: string) => {
+    const rows = page
+      .getByRole("list", { name: "Activity" })
+      .getByRole("listitem");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText(`Assigned to ${to}`);
+    await expect(rows.first()).toContainText(by);
+  },
+);

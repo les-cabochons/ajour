@@ -5863,6 +5863,66 @@ describe("agents change who has an item (#1085)", () => {
       });
     });
 
+    it("posts no comment when the tracker refuses the write, and says so", async () => {
+      const { call, idOf } = await setupItems();
+      writeBacklogSettle.mockRejectedValue(new Error("The server is down."));
+
+      const result = await call("set_work_item_with", {
+        item: idOf("Export CSV"),
+        with: "you",
+        reason: "Which format?",
+      });
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: {
+          trackerWrite: {
+            outcome: "failed",
+            message: expect.stringMatching(
+              /^Not written to Azure DevOps: .*The server is down\..* The comment wasn't posted\.$/,
+            ),
+          },
+        },
+      });
+      expect(writeBacklogSettle).toHaveBeenCalledOnce();
+      expect(postItemComment).not.toHaveBeenCalled();
+    });
+
+    it("refuses when a sync changes the item's labels between its plan and its write", async () => {
+      const { call, idOf, find, localStore } = await setupItems();
+      const built = overview();
+      // The access check is the first await after the plan: a sync lands
+      // while it reads the plugin settings.
+      fetchPluginsOverview.mockImplementation(async () => {
+        localStore.importSyncedWorkItems([
+          adoItem("101", "Export CSV", "Product Backlog Item", {
+            parentSourceId: "100",
+            labels: [{ name: "ready-for-human" }, { name: "billing" }],
+            assignee: ana,
+          }),
+        ]);
+        return built;
+      });
+
+      expect(
+        await call("set_work_item_with", {
+          item: idOf("Export CSV"),
+          with: "nobody",
+        }),
+      ).toEqual({
+        requestId: expect.any(String),
+        ok: false,
+        error:
+          "The item changed while Ajour prepared the write. Read it again with get_work_item.",
+      });
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+      expect(find("Export CSV")).toMatchObject({
+        labels: [{ name: "ready-for-human" }, { name: "billing" }],
+        assignee: ana,
+      });
+      expect(find("Export CSV").pendingSourceWrite).toBeUndefined();
+    });
+
     it.each([
       [
         "with you and no reason",
@@ -6112,6 +6172,23 @@ describe("agents change who has an item (#1085)", () => {
       });
     });
 
+    it("refuses without Read and write agent access, changing nothing", async () => {
+      const { call, idOf, find } = await setupItems();
+      fetchPluginsOverview.mockResolvedValue(overview("read"));
+      const before = find("Spike");
+
+      expect(
+        await call("assign_work_item", { item: idOf("Spike"), person: "me" }),
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(
+          "The user hasn't allowed agents to write to Azure DevOps",
+        ),
+      });
+      expect(find("Spike")).toEqual(before);
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+    });
+
     it("holds the assignee when editing work items is off, and says the tracker is unchanged", async () => {
       const { call, idOf } = await setupItems();
       const { AppApiError } = await import("@/lib/app-api");
@@ -6211,6 +6288,79 @@ describe("agents change who has an item (#1085)", () => {
           ...input,
         }),
       ).toMatchObject({ ok: false, error });
+    });
+
+    it("refuses without Read and write agent access, changing nothing", async () => {
+      const { call, idOf, find } = await setupItems();
+      fetchPluginsOverview.mockResolvedValue(overview("read"));
+      const before = find("Export CSV");
+
+      expect(
+        await call("set_work_item_labels", {
+          item: idOf("Export CSV"),
+          add: ["bug"],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(
+          "The user hasn't allowed agents to write to Azure DevOps",
+        ),
+      });
+      expect(find("Export CSV")).toEqual(before);
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+    });
+
+    it("sends nothing when it changes nothing on an item that holds the user's write", async () => {
+      const { call, idOf, find, localStore } = await setupItems();
+      // The user's level change, held for Sync review: past its Undo window.
+      localStore.updateWorkItemWithUndo(
+        idOf("Export CSV"),
+        { priority: 3 },
+        undefined,
+        { writesToSource: true },
+      );
+      localStore.holdSourceWrite(idOf("Export CSV"));
+      const held = find("Export CSV").pendingSourceWrite;
+
+      const result = await call("set_work_item_labels", {
+        item: idOf("Export CSV"),
+        add: ["billing"],
+      });
+
+      expect(result).toMatchObject({ ok: true });
+      expect(
+        (result as { output: Record<string, unknown> }).output.trackerWrite,
+      ).toBeUndefined();
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+      expect(find("Export CSV").pendingSourceWrite).toEqual(held);
+    });
+
+    it("refuses while the user's own change waits in its Undo window, each tool, sending nothing", async () => {
+      const { call, idOf, find, localStore } = await setupItems();
+      const item = idOf("Export CSV");
+      // The user's level change, whose write waits for its Undo toast.
+      localStore.updateWorkItemWithUndo(item, { priority: 3 }, undefined, {
+        writesToSource: true,
+      });
+      const waiting = find("Export CSV").pendingSourceWrite;
+
+      for (const [tool, input] of [
+        ["set_work_item_with", { item, with: "nobody" }],
+        ["assign_work_item", { item, person: "me" }],
+        ["set_work_item_labels", { item, add: ["bug"] }],
+      ] as const) {
+        expect(await call(tool, input)).toMatchObject({
+          ok: false,
+          error:
+            "The user's last change to this item is still in its Undo window, so Ajour can't write to Azure DevOps yet. Try again in a few seconds.",
+        });
+      }
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+      expect(find("Export CSV")).toMatchObject({
+        labels: [{ name: "ready-for-agent" }, { name: "billing" }],
+        assignee: ana,
+        pendingSourceWrite: waiting,
+      });
     });
 
     it("refuses on a done item, each tool, changing nothing", async () => {
