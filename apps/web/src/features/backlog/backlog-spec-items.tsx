@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { Fragment } from "react";
+import { Fragment, memo } from "react";
 import { SectionHeading } from "@/components/section-heading";
 import { Value } from "@/components/ui/value";
 import type {
@@ -85,28 +85,38 @@ function stateName(
   );
 }
 
-function SpecItemRow({
-  item,
+/**
+ * One row, from plain values only, so a store write that leaves it alone
+ * skips it, even when every item comes back a new object.
+ */
+const SpecItemRow = memo(function SpecItemRow({
+  itemId,
+  title,
   depth,
-  process,
-  workflowStates,
+  done,
+  needYou,
+  state,
+  withText,
+  waitsText,
+  waitsAll,
   from,
 }: {
-  item: LocalWorkItem;
+  itemId: string;
+  title: string;
   depth: number;
-  process: ProcessReading;
-  workflowStates: readonly LocalWorkflowState[];
+  done: boolean;
+  needYou: number;
+  state?: string;
+  withText?: string;
+  waitsText?: string;
+  waitsAll?: string;
   from?: string;
 }) {
-  const withReading = process.withOf(item);
-  const waits = waitsOnText(process.blockingOf(item));
-  const state = stateName(item, workflowStates);
-  const done = process.blockingOf(item)?.tier === "done";
   return (
     <li>
       <Link
         to="/backlog/$itemId"
-        params={{ itemId: item._id }}
+        params={{ itemId }}
         search={{ from }}
         className="backlog-spec-items-row"
         style={{
@@ -120,25 +130,23 @@ function SpecItemRow({
               done && "text-muted-foreground",
             )}
           >
-            {item.title}
+            {title}
           </span>
-          <NeedYouCount count={process.needYouCount(item)} />
+          <NeedYouCount count={needYou} />
         </span>
         <span className="backlog-spec-items-meta">
           {state ? <span>{state}</span> : null}
-          {withReading && withReading.with !== "nobody" ? (
-            <span>{withSentence(withReading)}</span>
-          ) : null}
-          {waits ? (
-            <span className="backlog-spec-items-waits" title={waits.all}>
-              {waits.text}
+          {withText ? <span>{withText}</span> : null}
+          {waitsText ? (
+            <span className="backlog-spec-items-waits" title={waitsAll}>
+              {waitsText}
             </span>
           ) : null}
         </span>
       </Link>
     </li>
   );
-}
+});
 
 export function BacklogSpecItems({
   spec,
@@ -166,13 +174,25 @@ export function BacklogSpecItems({
   ) => {
     if (seen.has(item)) return null;
     seen.add(item);
+    const reading = process.blockingOf(item);
+    const withReading = process.withOf(item);
+    const waits = waitsOnText(reading);
     return (
       <Fragment key={item._id}>
         <SpecItemRow
-          item={item}
+          itemId={item._id}
+          title={item.title}
           depth={depth}
-          process={process}
-          workflowStates={workflowStates}
+          done={reading?.tier === "done"}
+          needYou={process.needYouCount(item)}
+          state={stateName(item, workflowStates)}
+          withText={
+            withReading && withReading.with !== "nobody"
+              ? withSentence(withReading)
+              : undefined
+          }
+          waitsText={waits?.text}
+          waitsAll={waits?.all}
           from={from}
         />
         {process

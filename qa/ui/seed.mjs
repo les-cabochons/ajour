@@ -5,7 +5,8 @@
 // some Tasks below them, the last spec one chain 59 deep, and a turned-on
 // Feature → PBI → Task profile (#1075, with state buckets for the spec
 // headers' Spec progress, #1078), with blocking links between the PBIs of a
-// spec and between the Tasks of a PBI for its blocking order (#1080);
+// spec and between the Tasks of a PBI for its blocking order (#1080), so
+// the first spec's page (big-0) lists 59 items on its Items tab;
 // `empty` leaves storage clear, as on a fresh install. `now`, in Unix
 // milliseconds, places the workspace around that time instead of the clock's.
 export function seedScript(options = {}) {
