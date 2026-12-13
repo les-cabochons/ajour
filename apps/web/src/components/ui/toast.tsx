@@ -41,11 +41,14 @@ export function setUndoShortcutFallback(fallback: () => boolean) {
  */
 export function showUndoToast({
   title,
+  description,
   onUndo,
   onClose,
   action,
 }: {
   title: string;
+  /** A line under the title, such as what the action couldn't do. */
+  description?: string;
   onUndo: () => void;
   onClose?: () => void;
   /** A second button after Undo, such as Change. It closes the toast. */
@@ -56,6 +59,7 @@ export function showUndoToast({
   let undone = false;
   const id = toastManager.add({
     title,
+    ...(description ? { description } : {}),
     timeout: UNDO_TOAST_TIMEOUT_MS,
     data: {
       onUndo: () => {

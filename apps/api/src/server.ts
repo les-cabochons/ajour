@@ -629,6 +629,7 @@ const MAX_JSON_BODY_BYTES = 16 * 1024 * 1024;
 /** The refusal of an assignee search or write by a plugin without `assign`. */
 const ASSIGNEES_UNSUPPORTED = "This plugin does not support assignees.";
 const TITLES_UNSUPPORTED = "This plugin does not write titles.";
+const LABELS_UNSUPPORTED = "This plugin does not write labels.";
 
 /**
  * How far before the last full sync's watermark, in the tracker's time, a
@@ -743,8 +744,14 @@ function withAssignees(
   items: BacklogImportCandidateInput[],
 ): BacklogImportCandidateInput[] {
   const assigns = Boolean(plugin.capabilities.connector?.assign);
-  return items.map(({ assignee, ...item }) =>
-    assigns ? { ...item, assignee: assignee ?? null } : item,
+  return items.map(({ assignee, otherAssignees, ...item }) =>
+    assigns
+      ? {
+          ...item,
+          assignee: assignee ?? null,
+          otherAssignees: assignee ? (otherAssignees ?? []) : [],
+        }
+      : item,
   );
 }
 
@@ -872,6 +879,9 @@ function splitDoneItems(items: BacklogImportCandidateInput[]) {
         sourceId: item.sourceId,
         state: item.state,
         ...(item.assignee !== undefined ? { assignee: item.assignee } : {}),
+        ...(item.otherAssignees !== undefined
+          ? { otherAssignees: item.otherAssignees }
+          : {}),
         ...(item.labels !== undefined ? { labels: item.labels } : {}),
         ...(item.description ? { description: item.description } : {}),
       })),
@@ -5659,6 +5669,9 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           priority_sent: writeRequest.priority !== undefined,
           assignee_sent: writeRequest.assignee !== undefined,
           title_sent: writeRequest.title !== undefined,
+          labels_sent:
+            writeRequest.addLabels !== undefined ||
+            writeRequest.removeLabels !== undefined,
         },
       });
       // The id came from the plugin's own sync or search, so a plugin that
@@ -5677,6 +5690,15 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       ) {
         unit.refuse("not_supported");
         writeJson(response, 409, { error: TITLES_UNSUPPORTED });
+        return;
+      }
+      if (
+        (writeRequest.addLabels !== undefined ||
+          writeRequest.removeLabels !== undefined) &&
+        !target.plugin.capabilities.connector?.labels?.write
+      ) {
+        unit.refuse("not_supported");
+        writeJson(response, 409, { error: LABELS_UNSUPPORTED });
         return;
       }
       if (

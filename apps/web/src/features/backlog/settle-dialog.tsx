@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { BacklogPerson, BacklogSettleState } from "@ajour/shared";
 import { MarkdownEditor } from "@/components/markdown-editor";
 import { PersonCombobox } from "@/components/person-combobox";
 import { Button } from "@/components/ui/button";
 import { ToggleChip } from "@/components/ui/toggle-chip";
-import { RiNodeTree as SubitemsIcon } from "@remixicon/react";
+import {
+  RiArrowGoBackLine as HandBackIcon,
+  RiNodeTree as SubitemsIcon,
+} from "@remixicon/react";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Tooltip,
@@ -47,8 +50,12 @@ import {
 import { commentMentionSearch } from "@/features/backlog/comment-threads";
 import { resolveIncludeSubitems } from "@/features/backlog/backlog-item-moves";
 import { formatPriorityInput } from "@/features/backlog/backlog-task-editor";
+import type { ProcessHandBack } from "@/domain/backlog/process-profiles";
+import { readSettleHandBack } from "@/features/backlog/settle-hand-back";
 import {
   buildSettleChange,
+  describeAssigneeChange,
+  describeHandBack,
   groupSettleStates,
   isSettleStateDraftValid,
   settleToastTitle,
@@ -57,7 +64,9 @@ import { offerUndo } from "@/features/feedback/undo-toast";
 import {
   getCachedPluginsOverview,
   listBacklogSettleStates,
+  subscribePluginsOverview,
 } from "@/lib/app-api";
+import { useHandoffMarks } from "@/lib/handoffs";
 import { localStore, runStoreCommandWith } from "@/lib/local-store";
 import { queueSettleComment } from "@/lib/settle-comments";
 import { useLocalState } from "@/lib/local-hooks";
@@ -163,6 +172,13 @@ export function settleBacklogItem(
  * comment follows the change, or goes when the toast closes if nothing else
  * is written (ADR 0008). `behavior` says what chose the change, for the
  * settle's wide event: a local settle, the rule, or the dialog.
+ *
+ * An item with the user under a process profile is handed back to the
+ * agent (#1082): the profile's agent change joins the settle's own, which
+ * keeps its state and assignee, and goes with it after the Undo window. A
+ * hand-back the plugin can't write is left out, and the toast says why;
+ * the settle itself stands. `handBack: false`, from the dialog's chip,
+ * settles without it.
  */
 export async function settleBacklogItemWithUndo(
   workItem: LocalWorkItem,
@@ -171,25 +187,44 @@ export async function settleBacklogItemWithUndo(
   behavior: "local" | "rule" | "ask" = change ? "rule" : "local",
   /** The settle dialog's own answer, so no second dialog asks. */
   includeSubitemsChoice?: boolean,
+  handBack = true,
+  /** The plugin's states the dialog loaded, so a hand-back knows which are done. */
+  settleStates?: readonly BacklogSettleState[],
 ): Promise<SettleResult> {
   const includeSubitems =
     includeSubitemsChoice ?? (await resolveIncludeSubitems(workItem, "settle"));
   if (includeSubitems === null) return { settled: false };
   let commentQueued = false;
+  const plan = handBack
+    ? planHandBack(workItem, change, behavior, settleStates)
+    : undefined;
+  const settleChange =
+    plan?.kind === "handBack" ? { ...change, ...plan.change } : change;
 
   // The settle's event takes what only this workflow knows: what chose the
   // change, and the comment's length, never its text.
   const token = runStoreCommandWith(
     "settleWorkItem",
-    [workItem._id, change, { includeSubitems }],
+    [workItem._id, settleChange, { includeSubitems }],
     (unit, token) => {
-      unit.set({ backlog_item: { behavior } });
+      unit.set({
+        backlog_item: {
+          behavior,
+          hand_back:
+            plan?.kind === "handBack"
+              ? "written"
+              : plan?.kind === "refused"
+                ? "refused"
+                : "none",
+        },
+      });
       if (!token) return;
       commentQueued = afterSettle(
         workItem,
         token,
         comment,
-        change?.assignee,
+        settleChange?.assignee,
+        plan,
       ).commentQueued;
       unit.set({
         comment: {
@@ -202,12 +237,33 @@ export async function settleBacklogItemWithUndo(
   return token === null ? { settled: false } : { settled: true, commentQueued };
 }
 
+/**
+ * The settle's hand-back, read with the settle's own state and assignee. A
+ * settle that stays local can't carry one.
+ */
+function planHandBack(
+  workItem: LocalWorkItem,
+  change: BacklogSettleChange | undefined,
+  behavior: "local" | "rule" | "ask",
+  states: readonly BacklogSettleState[] | undefined,
+): ProcessHandBack | undefined {
+  const plan = readSettleHandBack(workItem, {
+    state: change?.state,
+    assignee: change?.assignee,
+    ...(states ? { states } : {}),
+  });
+  return plan?.kind === "handBack" && behavior === "local"
+    ? { kind: "refused", reason: "Its plugin can't write to the source now." }
+    : plan;
+}
+
 /** Queues the settle's comment, and offers its Undo. */
 function afterSettle(
   workItem: LocalWorkItem,
   token: string,
   comment?: string,
   assignee?: BacklogPerson | null,
+  handBack?: ProcessHandBack,
 ) {
   const settled = localStore
     .snapshot()
@@ -235,7 +291,11 @@ function afterSettle(
       archived: settled?.status === "archived",
       commented,
       assignee,
+      handedBack: handBack?.kind === "handBack",
     }),
+    ...(handBack?.kind === "refused"
+      ? { description: `Not handed back: ${handBack.reason}` }
+      : {}),
     subject: "backlog item",
     onWindowClosed:
       settled?.pendingSourceWrite || commentSource
@@ -280,6 +340,8 @@ export function SettleDialogHost() {
   const [pending, setPending] = useState(false);
   // Whether the settle takes the open subitems along, asked in this form.
   const [includeSubitems, setIncludeSubitems] = useState(true);
+  // Whether the settle hands the item back to the agent (#1082).
+  const [handBack, setHandBack] = useState(true);
 
   useEffect(() => {
     const listener = (
@@ -301,6 +363,7 @@ export function SettleDialogHost() {
       setAssignee(item.assignee);
       setComment(request?.comment ?? "");
       setIncludeSubitems(true);
+      setHandBack(true);
       setOnSettled(() => request?.onSettled);
       setLoad({ status: "loading" });
     };
@@ -391,6 +454,49 @@ export function SettleDialogHost() {
         assigneeSource ? assignee : undefined,
       )
     : null;
+  // What the settle hands back with the dialog's own state and assignee.
+  // Read again when the items, the plugins or the handoffs change, or the
+  // choice does, but not on each keystroke in the comment: it reads the
+  // process over every item. While the dialog is closed it reads nothing.
+  const overview = useSyncExternalStore(
+    subscribePluginsOverview,
+    getCachedPluginsOverview,
+    getCachedPluginsOverview,
+  );
+  const handoffs = useHandoffMarks();
+  const handBackState = change?.state;
+  const handBackAssignee = change?.assignee;
+  const handBackStateKey = handBackState
+    ? `${handBackState.name}\u0000${handBackState.done}`
+    : undefined;
+  const handBackAssigneeKey =
+    handBackAssignee === undefined ? undefined : (handBackAssignee?.id ?? null);
+  const handBackPlan = useMemo(
+    () =>
+      currentItem && change
+        ? readSettleHandBack(currentItem, {
+            state: handBackState,
+            assignee: handBackAssignee,
+            ...(load.status === "ready" ? { states: load.states } : {}),
+          })
+        : undefined,
+    // The keys stand for the state and assignee, whose objects change each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      state,
+      overview,
+      handoffs,
+      currentItem,
+      change !== null,
+      handBackStateKey,
+      handBackAssigneeKey,
+      load,
+    ],
+  );
+  const assigneeChange =
+    currentItem && searchAssignees
+      ? describeAssigneeChange(currentItem, assignee)
+      : undefined;
   const archives = Boolean(
     currentItem &&
     settleArchivesWorkItem(state, currentItem, change ?? undefined),
@@ -424,6 +530,8 @@ export function SettleDialogHost() {
         commentSource ? comment : undefined,
         "ask",
         asksSubitems ? includeSubitems : undefined,
+        handBack,
+        load.status === "ready" ? load.states : undefined,
       );
       if (result.settled) {
         onSettled?.(result);
@@ -556,7 +664,35 @@ export function SettleDialogHost() {
                   </TooltipContent>
                 </Tooltip>
               ) : null}
+              {handBackPlan?.kind === "handBack" ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <ToggleChip
+                        id="settle-hand-back"
+                        checked={handBack}
+                        disabled={pending}
+                        onCheckedChange={setHandBack}
+                        icon={<HandBackIcon aria-hidden className="size-3.5" />}
+                      />
+                    }
+                  >
+                    Hand back to the agent
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    {describeHandBack(handBackPlan.change, currentItem ?? {})}
+                  </TooltipContent>
+                </Tooltip>
+              ) : null}
             </div>
+            {assigneeChange ? (
+              <FieldDescription>{assigneeChange}</FieldDescription>
+            ) : null}
+            {handBackPlan?.kind === "refused" ? (
+              <FieldDescription>
+                Not handed back: {handBackPlan.reason}
+              </FieldDescription>
+            ) : null}
             {load.status === "failed" ? (
               <FieldError>Couldn't load states: {load.message}</FieldError>
             ) : load.status === "ready" && !stateDraftValid ? (

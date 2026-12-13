@@ -79,10 +79,18 @@ export type BacklogLabel = z.infer<typeof backlogLabelSchema>;
 export const backlogLabelsSchema = z.array(backlogLabelSchema).max(100);
 
 /**
- * `connector.labels`: each synced item's labels. Later contract additions
- * (label writes) add keys here.
+ * `connector.labels`: each synced item's labels. With `write`, the settle
+ * write also takes `addLabels` and `removeLabels`, by name (#1082).
  */
-export const backlogLabelsCapabilitySchema = z.object({});
+export const backlogLabelsCapabilitySchema = z.object({
+  write: z.boolean().optional(),
+});
+
+/** Label names a settle write adds or removes: 1 to 100 of them. */
+const backlogLabelNamesSchema = z
+  .array(backlogLabelSchema.shape.name)
+  .min(1)
+  .max(100);
 export type BacklogLabelsCapability = z.infer<
   typeof backlogLabelsCapabilitySchema
 >;
@@ -1614,6 +1622,13 @@ export const backlogImportCandidateInputSchema = z.object({
    */
   assignee: backlogPersonSchema.nullable().optional(),
   /**
+   * The item's other assignees, from a plugin whose tracker assigns several
+   * people, such as GitHub (#1082). `assignee` is the one Ajour shows and a
+   * settle write replaces: these stay. Ajour's API records an empty list
+   * when a plugin with `connector.assign` leaves them out.
+   */
+  otherAssignees: z.array(backlogPersonSchema).max(20).optional(),
+  /**
    * The item's labels, from a plugin with `connector.labels`. Ajour's API
    * records an empty list when such a plugin leaves them out; an item from
    * a plugin without `labels` has none.
@@ -1793,6 +1808,9 @@ export type BacklogItemTypesResult = z.infer<
  * `assignee`, only sent to a plugin with `connector.assign`, is an id from
  * its sync or `searchAssignees`; `null` unassigns the item. `title`, only
  * sent to a plugin with `connector.title.write`, is the item's new title.
+ * `addLabels` and `removeLabels`, only sent to a plugin with
+ * `connector.labels.write`, name the labels to add and remove; the item's
+ * other labels stay as the source has them.
  */
 export const backlogSettleWriteRequestSchema = z
   .object({
@@ -1801,14 +1819,23 @@ export const backlogSettleWriteRequestSchema = z
     priority: backlogPriorityLevelSchema.optional(),
     assignee: backlogPersonSchema.shape.id.nullable().optional(),
     title: z.string().trim().min(1).max(BACKLOG_TITLE_MAX_LENGTH).optional(),
+    addLabels: backlogLabelNamesSchema.optional(),
+    removeLabels: backlogLabelNamesSchema.optional(),
   })
   .refine(
     (request) =>
       request.state !== undefined ||
       request.priority !== undefined ||
       request.assignee !== undefined ||
-      request.title !== undefined,
-    "A settle write needs a state, a priority, an assignee or a title.",
+      request.title !== undefined ||
+      request.addLabels !== undefined ||
+      request.removeLabels !== undefined,
+    "A settle write needs a state, a priority, an assignee, a title or labels.",
+  )
+  .refine(
+    (request) =>
+      !request.addLabels?.some((name) => request.removeLabels?.includes(name)),
+    "A settle write can't add and remove the same label.",
   );
 export type BacklogSettleWriteRequest = z.infer<
   typeof backlogSettleWriteRequestSchema
@@ -1860,6 +1887,8 @@ export const backlogDoneWorkItemSchema = z.object({
   sourceId: z.string().trim().min(1).max(400),
   state: z.string().trim().max(120).optional(),
   assignee: backlogPersonSchema.nullable().optional(),
+  /** The item's other assignees, as on an import candidate. */
+  otherAssignees: z.array(backlogPersonSchema).max(20).optional(),
   /** The item's labels, as on an import candidate. */
   labels: backlogLabelsSchema.optional(),
   /** The item's description, which syncs whether or not the item stays open. */

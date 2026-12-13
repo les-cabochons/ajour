@@ -1,4 +1,8 @@
-import { normalizeSourceStatusKey, type BacklogPerson } from "@ajour/shared";
+import {
+  normalizeSourceStatusKey,
+  type BacklogLabel,
+  type BacklogPerson,
+} from "@ajour/shared";
 import type {
   LocalAppState,
   LocalPendingSourceWrite,
@@ -29,6 +33,7 @@ import {
   type PriorityLevel,
 } from "@/domain/backlog/priority";
 import { orderBacklogItems } from "@/domain/backlog/backlog-view";
+import { assignedAfterWrite } from "@/domain/backlog/assignees";
 import { saveTimer } from "@/domain/time/timer-transitions";
 
 /**
@@ -92,6 +97,7 @@ function keptMarks(
     priority?: boolean;
     assignee?: boolean;
     title?: boolean;
+    labels?: boolean;
   },
 ): Pick<
   LocalPendingSourceWrite,
@@ -102,7 +108,8 @@ function keptMarks(
     (pending.state !== undefined && !sets.state) ||
     (pending.priority !== undefined && !sets.priority) ||
     (pending.assignee !== undefined && !sets.assignee) ||
-    (pending.title !== undefined && !sets.title);
+    (pending.title !== undefined && !sets.title) ||
+    (writesLabels(pending) && !sets.labels);
   return {
     ...(pending.heldAt !== undefined && carriesHeldValue
       ? { heldAt: pending.heldAt }
@@ -156,6 +163,7 @@ function withMoveSourceWrite(
       priority: workItem.pendingSourceWrite?.priority,
       ...withWrittenAssignee(workItem.pendingSourceWrite?.assignee),
       ...withWrittenTitle(workItem.pendingSourceWrite?.title),
+      ...withWrittenLabels(workItem.pendingSourceWrite),
       ...keptMarks(workItem.pendingSourceWrite, { state: true }),
       previous: workItem.pendingSourceWrite?.previous ?? {
         sourceStatusKey: workItem.sourceStatusKey,
@@ -312,6 +320,7 @@ export function renameBacklogItemInSource(
         priority: pending?.priority,
         ...withWrittenAssignee(pending?.assignee),
         title,
+        ...withWrittenLabels(pending),
         // A held write stays held while it carries another held value.
         ...keptMarks(pending, { title: true }),
         previous: {
@@ -399,6 +408,7 @@ function withPriorityWrite(
       priority: writtenPriority,
       assignee: pending?.assignee,
       title: pending?.title,
+      ...withWrittenLabels(pending),
     })
   ) {
     return { ...shown, pendingSourceWrite: undefined };
@@ -415,6 +425,7 @@ function withPriorityWrite(
       priority: writtenPriority,
       ...withWrittenAssignee(pending?.assignee),
       ...withWrittenTitle(pending?.title),
+      ...withWrittenLabels(pending),
       // A held state stays held: the user approves it in Sync review.
       ...keptMarks(pending, { priority: true }),
       previous: pending?.previous ?? {
@@ -880,6 +891,9 @@ export interface BacklogSettleChange {
   priority?: PriorityLevel;
   /** The person to assign the item to, or null to unassign it. */
   assignee?: BacklogPerson | null;
+  /** Labels to add and remove by name, as a hand-back does (#1082). */
+  addLabels?: readonly string[];
+  removeLabels?: readonly string[];
 }
 
 /** A write's assignee, when it has one: null unassigns. */
@@ -893,15 +907,98 @@ function withWrittenAssignee(
 function writesAnything(
   write: Pick<
     LocalPendingSourceWrite,
-    "state" | "priority" | "assignee" | "title"
+    "state" | "priority" | "assignee" | "title" | "addLabels" | "removeLabels"
   >,
 ) {
   return (
     write.state !== undefined ||
     write.priority !== undefined ||
     write.assignee !== undefined ||
-    write.title !== undefined
+    write.title !== undefined ||
+    writesLabels(write)
   );
+}
+
+/** Whether a write adds or removes any label. */
+function writesLabels(
+  write: Pick<LocalPendingSourceWrite, "addLabels" | "removeLabels">,
+) {
+  return Boolean(write.addLabels?.length || write.removeLabels?.length);
+}
+
+/** A write's label changes, when it has any. */
+function withWrittenLabels(
+  write:
+    Pick<LocalPendingSourceWrite, "addLabels" | "removeLabels"> | undefined,
+): Pick<LocalPendingSourceWrite, "addLabels" | "removeLabels"> {
+  return {
+    ...(write?.addLabels?.length ? { addLabels: write.addLabels } : {}),
+    ...(write?.removeLabels?.length
+      ? { removeLabels: write.removeLabels }
+      : {}),
+  };
+}
+
+/**
+ * The labels a change adds and removes that differ from the item's, and
+ * the labels the item shows once they are written. An item whose labels
+ * aren't known writes every name given and shows none.
+ */
+function labelChangeOf(
+  workItem: LocalWorkItem,
+  change: Pick<BacklogSettleChange, "addLabels" | "removeLabels">,
+) {
+  const known = workItem.labels?.map((label) => label.name);
+  const add = [...new Set(change.addLabels ?? [])].filter(
+    (name) => !known?.includes(name),
+  );
+  const remove = [...new Set(change.removeLabels ?? [])].filter(
+    (name) =>
+      (known === undefined || known.includes(name)) && !add.includes(name),
+  );
+  if (add.length === 0 && remove.length === 0) return undefined;
+  const shown: BacklogLabel[] | undefined = workItem.labels && [
+    ...workItem.labels.filter((label) => !remove.includes(label.name)),
+    ...add.map((name) => ({ name })),
+  ];
+  return { add, remove, shown };
+}
+
+/**
+ * Joins a change's labels to those a waiting write still has to send: a
+ * label the change takes back drops from the write instead of being
+ * written both ways.
+ */
+function joinLabelWrites(
+  pending:
+    Pick<LocalPendingSourceWrite, "addLabels" | "removeLabels"> | undefined,
+  add: readonly string[],
+  remove: readonly string[],
+): Pick<LocalPendingSourceWrite, "addLabels" | "removeLabels"> {
+  const pendingAdd = pending?.addLabels ?? [];
+  const pendingRemove = pending?.removeLabels ?? [];
+  return withWrittenLabels({
+    addLabels: [
+      ...pendingAdd.filter((name) => !remove.includes(name)),
+      ...add.filter(
+        (name) => !pendingRemove.includes(name) && !pendingAdd.includes(name),
+      ),
+    ],
+    removeLabels: [
+      ...pendingRemove.filter((name) => !add.includes(name)),
+      ...remove.filter(
+        (name) => !pendingAdd.includes(name) && !pendingRemove.includes(name),
+      ),
+    ],
+  });
+}
+
+/** Two label lists name the same labels in the same order. */
+function sameNames(
+  left: readonly string[] | undefined,
+  right: readonly string[] | undefined,
+) {
+  return (left ?? []).join("\n") === (right ?? []).join("\n");
 }
 
 /** A write's title, when it renames the item. */
@@ -946,8 +1043,20 @@ interface SettleSourceChange {
   state?: string;
   priority?: PriorityLevel;
   assignee?: BacklogPerson | null;
+  /** The labels the item shows once its label changes are written. */
+  labels?: BacklogLabel[];
   /** Undefined when the source already has every value. */
   write?: Omit<LocalPendingSourceWrite, "readyAt">;
+}
+
+/** The item's assignees, which a failed write that assigns puts back. */
+function assigneesOf(workItem: LocalWorkItem) {
+  return {
+    assignee: workItem.assignee,
+    ...(workItem.otherAssignees
+      ? { otherAssignees: workItem.otherAssignees }
+      : {}),
+  };
 }
 
 /**
@@ -981,10 +1090,20 @@ function getSourceWrite(
       (workItem.assignee?.id ?? null) !== (change.assignee?.id ?? null))
       ? change.assignee
       : undefined;
-  if (state === undefined && priority === undefined && assignee === undefined)
+  const labelChange = labelChangeOf(workItem, change);
+  if (
+    state === undefined &&
+    priority === undefined &&
+    assignee === undefined &&
+    labelChange === undefined
+  )
     return undefined;
+  const labels = labelChange?.shown;
 
   const pending = workItem.pendingSourceWrite;
+  const writtenLabels = labelChange
+    ? joinLabelWrites(pending, labelChange.add, labelChange.remove)
+    : withWrittenLabels(pending);
   const writtenState = state ?? pending?.state;
   const writtenPriority =
     priority === undefined
@@ -997,30 +1116,38 @@ function getSourceWrite(
       priority: writtenPriority,
       assignee: writtenAssignee,
       title: pending?.title,
+      ...writtenLabels,
     })
   ) {
-    return { state, priority };
+    return { state, priority, labels };
   }
 
   if (pending) {
-    // A failed write puts back the assignee the item had before it.
-    const firstAssignee =
-      assignee !== undefined && pending.assignee === undefined
-        ? { assignee: workItem.assignee }
-        : {};
+    // A failed write puts back the assignee and labels the item had before.
+    const firstAssignee = {
+      ...(assignee !== undefined && pending.assignee === undefined
+        ? assigneesOf(workItem)
+        : {}),
+      ...(labelChange && !writesLabels(pending)
+        ? { labels: workItem.labels }
+        : {}),
+    };
     return {
       state,
       priority,
       assignee,
+      labels,
       write: {
         state: writtenState,
         priority: writtenPriority,
         ...withWrittenAssignee(writtenAssignee),
         ...withWrittenTitle(pending.title),
+        ...writtenLabels,
         ...keptMarks(pending, {
           state: state !== undefined,
           priority: priority !== undefined,
           assignee: assignee !== undefined,
+          labels: labelChange !== undefined,
         }),
         // A failed state write puts the item back in the state it left.
         previous:
@@ -1040,16 +1167,19 @@ function getSourceWrite(
     state,
     priority,
     assignee,
+    labels,
     write: {
       state,
       priority: writtenPriority,
       ...withWrittenAssignee(assignee),
+      ...writtenLabels,
       previous: {
         sourceStatusKey: workItem.sourceStatusKey,
         sourceStatusLabel: workItem.sourceStatusLabel,
         importedPriority: workItem.importedPriority,
         priority: workItem.priority,
-        ...(assignee !== undefined ? { assignee: workItem.assignee } : {}),
+        ...(assignee !== undefined ? assigneesOf(workItem) : {}),
+        ...(labelChange ? { labels: workItem.labels } : {}),
         ...(state !== undefined
           ? {
               workflowStateId: workItem.workflowStateId,
@@ -1206,7 +1336,7 @@ export function settleBacklogItem(
  */
 function withSourceWrite(
   workItem: LocalWorkItem,
-  { state, priority, assignee }: SettleSourceChange,
+  { state, priority, assignee, labels }: SettleSourceChange,
   sourceWrite: LocalPendingSourceWrite | undefined,
 ): LocalWorkItem {
   const followsImportedPriority =
@@ -1226,7 +1356,8 @@ function withSourceWrite(
           priority: followsImportedPriority ? priority : workItem.priority,
         }
       : {}),
-    ...(assignee !== undefined ? { assignee } : {}),
+    ...(assignee !== undefined ? assignedAfterWrite(workItem, assignee) : {}),
+    ...(labels !== undefined ? { labels } : {}),
   };
 }
 
@@ -1244,6 +1375,8 @@ export function hasSameSourceWriteRequest(
     left?.priority === right?.priority &&
     writtenAssigneeId(left) === writtenAssigneeId(right) &&
     left?.title === right?.title &&
+    sameNames(left?.addLabels, right?.addLabels) &&
+    sameNames(left?.removeLabels, right?.removeLabels) &&
     left?.readyAt === right?.readyAt
   );
 }
@@ -1436,6 +1569,7 @@ export function completeSourceWrite(
           priority: sent.priority,
           assignee: sent.assignee,
           title: sent.title,
+          labels: sent.labels,
           workflowStateId,
           importedWorkflowStateId: sent.importedWorkflowStateId,
           lifecycle,
@@ -1541,11 +1675,17 @@ export function failSourceWrite(
     importedPriority: sourceWrite.previous.importedPriority,
     priority: sourceWrite.previous.priority,
     ...(sourceWrite.assignee !== undefined
-      ? { assignee: sourceWrite.previous.assignee }
+      ? {
+          assignee: sourceWrite.previous.assignee,
+          otherAssignees: sourceWrite.previous.otherAssignees,
+        }
       : {}),
     ...(sourceWrite.title !== undefined &&
     sourceWrite.previous.title !== undefined
       ? { title: sourceWrite.previous.title }
+      : {}),
+    ...(writesLabels(sourceWrite)
+      ? { labels: sourceWrite.previous.labels }
       : {}),
   }));
   const returned =

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PluginsOverview } from "@ajour/shared";
 import {
+  assignedAfterWrite,
   assigneeSourceOf,
   connectionPeopleSource,
 } from "@/domain/backlog/assignees";
@@ -140,5 +141,47 @@ describe("a connection's people, for its agent accounts", () => {
         overview(assigns, { enabled: false }),
       ),
     ).toEqual({ assigns: false });
+  });
+});
+
+describe("who has an item once a write assigns it (#1082)", () => {
+  const alex = { id: "alex", displayName: "Alex" };
+  const sam = { id: "sam", displayName: "Sam" };
+  const kim = { id: "kim", displayName: "Kim" };
+  const shared = { assignee: alex, otherAssignees: [sam, kim] };
+
+  it("replaces the assignee Ajour shows, and the other assignees stay", () => {
+    expect(assignedAfterWrite(shared, { id: "bo", displayName: "Bo" })).toEqual(
+      {
+        assignee: { id: "bo", displayName: "Bo" },
+        otherAssignees: [sam, kim],
+      },
+    );
+  });
+
+  it("shows the first other assignee after an unassign, as the next sync sends it", () => {
+    expect(assignedAfterWrite(shared, null)).toEqual({
+      assignee: sam,
+      otherAssignees: [kim],
+    });
+    expect(
+      assignedAfterWrite({ assignee: alex, otherAssignees: [sam] }, null),
+    ).toEqual({ assignee: sam, otherAssignees: undefined });
+  });
+
+  it("lists a chosen other assignee once", () => {
+    expect(assignedAfterWrite(shared, sam)).toEqual({
+      assignee: sam,
+      otherAssignees: [kim],
+    });
+  });
+
+  it("leaves an item with one assignee as before", () => {
+    expect(assignedAfterWrite({ assignee: alex }, null)).toEqual({
+      assignee: null,
+    });
+    expect(assignedAfterWrite({ assignee: alex }, sam)).toEqual({
+      assignee: sam,
+    });
   });
 });

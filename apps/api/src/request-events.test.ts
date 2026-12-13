@@ -599,6 +599,7 @@ describe("route events", () => {
           priority_sent: false,
           assignee_sent: false,
           title_sent: false,
+          labels_sent: false,
         },
       }),
       expect.objectContaining({
@@ -735,6 +736,7 @@ describe("route events", () => {
           priority_sent: false,
           assignee_sent: true,
           title_sent: false,
+          labels_sent: false,
         },
       });
       expect(JSON.stringify(events)).not.toContain("private-person-1");
