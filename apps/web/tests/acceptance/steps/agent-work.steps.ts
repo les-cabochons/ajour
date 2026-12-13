@@ -757,6 +757,50 @@ Then(
   },
 );
 
+Then(
+  "the sidebar's Needs you chevron says {string} on hover",
+  async ({ page }, label: string) => {
+    const chevron = needsYouSection(page).getByRole("button", {
+      name: label,
+      exact: true,
+    });
+    await chevron.hover();
+    await expect(
+      page.locator('[data-slot="tooltip-content"][data-open]'),
+    ).toHaveText(label);
+    // Leave the pointer off the sidebar, so the tooltip closes.
+    await page.mouse.move(0, 0);
+  },
+);
+
+When("the window is {int}px wide", async ({ page }, width: number) => {
+  await page.setViewportSize({ width, height: 844 });
+});
+
+Then(
+  "the row {string} shows its title over {string}",
+  async ({ page }, title: string, reason: string) => {
+    const item = row(page, title);
+    const titleBox = item.locator(".backlog-item-title");
+    const reasonLine = item.locator(".backlog-item-reason");
+    await expect(titleBox).toBeVisible();
+    await expect(reasonLine).toHaveText(reason);
+    const rowBox = (await item.boundingBox())!;
+    const titleRect = (await titleBox.boundingBox())!;
+    const reasonRect = (await reasonLine.boundingBox())!;
+    expect(rowBox.height).toBe(52);
+    expect(titleRect.y + titleRect.height).toBeLessThanOrEqual(
+      reasonRect.y + 1,
+    );
+    expect(titleRect.x).toBeCloseTo(reasonRect.x, 0);
+    expect(
+      await item.evaluate(
+        (element) => element.scrollWidth <= element.clientWidth,
+      ),
+    ).toBe(true);
+  },
+);
+
 When(
   "{string} goes back to the agent in another window",
   async ({ page }, title: string) => {

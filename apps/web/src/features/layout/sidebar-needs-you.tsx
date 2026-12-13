@@ -1,6 +1,7 @@
 import { memo, useCallback, useMemo, useState } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { RiArrowDownSLine as ChevronDown } from "@remixicon/react";
+import { TooltipButton } from "@/components/tooltip-button";
 import { WITH_YOU_FILTER } from "@/domain/backlog/backlog-view";
 import { orderByWait, waitLabel } from "@/domain/backlog/needs-you";
 import type { SidebarMatcher } from "@/domain/backlog/sidebar-filter";
@@ -131,10 +132,10 @@ export const SidebarNeedsYou = memo(function SidebarNeedsYou({
       className="flex shrink-0 flex-col"
     >
       <div className="flex w-full shrink-0 items-center gap-0.5 px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground">
-        <button
-          type="button"
+        <TooltipButton
           aria-expanded={expanded}
-          aria-label={expanded ? "Collapse Needs you" : "Expand Needs you"}
+          label={expanded ? "Collapse Needs you" : "Expand Needs you"}
+          side="right"
           className="-ml-1 flex size-4 items-center justify-center rounded-sm outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
           onClick={() => updateSidebarLayout({ needsYouOpen: !expanded })}
         >
@@ -144,7 +145,7 @@ export const SidebarNeedsYou = memo(function SidebarNeedsYou({
               (expanded ? "" : " -rotate-90")
             }
           />
-        </button>
+        </TooltipButton>
         <button
           type="button"
           className="flex min-w-0 items-center gap-1 rounded-sm outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"

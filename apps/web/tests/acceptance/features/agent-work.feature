@@ -79,9 +79,12 @@ Feature: Agent work in Backlog
     And the Backlog lists "Export one invoice, Pick the paper size"
     And the row "Pick the paper size" says "A4 or Letter? · 1d" on its second line
     And the row "Export one invoice" says "Review · 2d" on its second line
+    And the sidebar's Needs you chevron says "Collapse Needs you" on hover
     When "Pick the paper size" goes back to the agent in another window
     Then the sidebar's Needs you lists only "Export one invoice"
     And the Backlog lists "Export one invoice"
+    When the window is 375px wide
+    Then the row "Export one invoice" shows its title over "Review · 2d"
 
   Scenario: A spec's page shows what in it needs me
     Given the connection turns on the Wayfinder and Matt Pocock skills profiles

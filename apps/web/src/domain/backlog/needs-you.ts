@@ -59,7 +59,7 @@ function pullRequestReference(url: string) {
 /**
  * The second line of a row with the user: the agent's reason as written,
  * or "Review · PR !211" for an item in a review state, with the pull
- * request its handoff opened when there is one. Undefined while the reason
+ * request its handoff opened when it has a reference. Undefined while the reason
  * isn't known.
  */
 export function needYouReasonLine(
@@ -68,9 +68,11 @@ export function needYouReasonLine(
 ): string | undefined {
   if (!reason) return undefined;
   if (reason.kind === "asked") return reason.text;
-  if (pullRequestUrl === undefined) return "Review";
-  const reference = pullRequestReference(pullRequestUrl);
-  return reference ? `Review · PR ${reference}` : "Review · PR";
+  const reference =
+    pullRequestUrl === undefined
+      ? undefined
+      : pullRequestReference(pullRequestUrl);
+  return reference ? `Review · PR ${reference}` : "Review";
 }
 
 /** How long an item has waited, "2d", or nothing for a wait never seen. */

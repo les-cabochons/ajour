@@ -8,6 +8,7 @@ async function load(stored?: string) {
   const values = new Map<string, string>();
   if (stored !== undefined) values.set(KEY, stored);
   const storageListeners: ((event: { key: string | null }) => void)[] = [];
+  let readsFail = false;
   const setItem = vi.fn(
     (key: string, value: string) => void values.set(key, value),
   );
@@ -20,7 +21,10 @@ async function load(stored?: string) {
     },
     removeEventListener: vi.fn(),
     localStorage: {
-      getItem: (key: string) => values.get(key) ?? null,
+      getItem: (key: string) => {
+        if (readsFail) throw new Error("SecurityError");
+        return values.get(key) ?? null;
+      },
       setItem,
     },
   });
@@ -29,6 +33,10 @@ async function load(stored?: string) {
     ...since,
     setItem,
     stored: () => JSON.parse(values.get(KEY) ?? "null") as unknown,
+    /** Storage stops answering reads, as under strict privacy settings. */
+    failReads() {
+      readsFail = true;
+    },
     /** Another window writes the waits and announces it. */
     otherWindowWrites(value: string) {
       values.set(KEY, value);
@@ -79,5 +87,15 @@ describe("when each item with the user started waiting", () => {
 
     expect(reader).toHaveBeenCalled();
     expect(since.getWaitingSince()).toEqual({ a: 1000, b: 3000 });
+  });
+
+  it("keeps the waits it knows when storage can't be read", async () => {
+    const since = await load(JSON.stringify({ a: 1000 }));
+    since.getWaitingSince();
+    since.failReads();
+
+    since.recordNeedsYou(["a", "b"], 5000);
+
+    expect(since.getWaitingSince()).toEqual({ a: 1000, b: 5000 });
   });
 });

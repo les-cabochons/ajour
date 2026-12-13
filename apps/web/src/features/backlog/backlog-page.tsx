@@ -251,10 +251,12 @@ export function BacklogPage() {
   );
   const inArchive = showsArchiveFilter(view.filters);
   // Each row with the user says why on a second line. Comments are fetched
-  // only for those rows, and not for a review, which needs none (ADR 0008).
+  // only for those rows, and not for a review, which needs none, nor on the
+  // board, whose cards show no reason (ADR 0008).
+  const showsReasons = withYou && !board;
   const needingYou = useMemo(
-    () => (withYou ? new Set(process.needsYou()) : undefined),
-    [withYou, process],
+    () => (showsReasons ? new Set(process.needsYou()) : undefined),
+    [showsReasons, process],
   );
   const needingRows = useMemo(
     () =>
@@ -263,7 +265,11 @@ export function BacklogPage() {
         : NO_ITEMS,
     [needingYou, shelf.grouped],
   );
-  const reasonLineOf = useNeedYouReasonLines(process, needingRows, withYou);
+  const reasonLineOf = useNeedYouReasonLines(
+    process,
+    needingRows,
+    showsReasons,
+  );
   // The Done shelf stays while anything is archived, even with nothing done
   // in the window, so View archive stays in reach. The state board's done
   // columns carry View archive instead, and None hides the shelf.

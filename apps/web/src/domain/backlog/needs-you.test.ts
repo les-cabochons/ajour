@@ -59,7 +59,7 @@ describe("the line that says why", () => {
     ).toBe("Which paper size?");
   });
 
-  it("is Review, with the item's pull request as its tracker writes it", () => {
+  it("is Review, with the item's pull request as its tracker writes it, when it has a reference", () => {
     expect(needYouReasonLine({ kind: "review" })).toBe("Review");
     expect(
       needYouReasonLine(
@@ -75,7 +75,7 @@ describe("the line that says why", () => {
     ).toBe("Review · PR #42");
     expect(
       needYouReasonLine({ kind: "review" }, "https://example.com/changes/7"),
-    ).toBe("Review · PR");
+    ).toBe("Review");
   });
 
   it("is nothing while the reason isn't known", () => {

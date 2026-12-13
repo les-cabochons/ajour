@@ -1967,6 +1967,40 @@
     white-space: nowrap;
   }
 
+  /* Under With: You (#1081), line 1 keeps the title with its parent and
+     markers, and line 2 says why the row needs the user, in place of the
+     project, With and source state, which the reason replaces here. */
+  .backlog-list-row[data-reason] > .backlog-item-content > .backlog-item-line {
+    grid-row: 1;
+    grid-column: 2 / 12;
+    margin-right: 0;
+    font-size: inherit;
+  }
+
+  .backlog-list-row[data-reason] .backlog-item-line > * {
+    order: 0;
+  }
+
+  .backlog-list-row[data-reason]
+    > .backlog-item-content
+    > .backlog-item-reason {
+    grid-column: 2 / 14;
+    min-width: 0;
+    margin-right: 0;
+  }
+
+  .backlog-list-row[data-reason] .backlog-item-project,
+  .backlog-list-row[data-reason] .backlog-item-with,
+  .backlog-list-row[data-reason] > .backlog-item-source-state,
+  .backlog-list-row[data-reason]
+    .backlog-item-leading
+    > [data-leading="priority"],
+  .backlog-list-row[data-reason]
+    .backlog-item-leading
+    > .backlog-task-source-icon {
+    display: none;
+  }
+
   .backlog-list-row .backlog-item-project,
   .backlog-list-row .backlog-item-project > .truncate,
   .backlog-list-row > .backlog-item-source-state,

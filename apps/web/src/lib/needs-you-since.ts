@@ -17,7 +17,8 @@ let since: WaitingSince | undefined;
 const listeners = new Set<() => void>();
 let otherWindowsHeard = false;
 
-function readStored(): WaitingSince {
+/** The stored waits, or `unreadable` when storage can't be read. */
+function readStored(unreadable: WaitingSince = EMPTY): WaitingSince {
   try {
     const parsed: unknown = JSON.parse(
       window.localStorage.getItem(NEEDS_YOU_SINCE_STORAGE_KEY) ?? "{}",
@@ -30,9 +31,9 @@ function readStored(): WaitingSince {
     }
     return kept;
   } catch {
-    // Unreadable, or storage is unavailable under restrictive privacy
-    // settings: the waits start again.
-    return EMPTY;
+    // Storage is unavailable under restrictive privacy settings: at launch
+    // the waits start again; a later change keeps the ones this window has.
+    return unreadable;
   }
 }
 
@@ -81,7 +82,7 @@ export function recordNeedsYou(ids: readonly string[], now = Date.now()) {
     ids.every((id) => Object.hasOwn(current, id))
   )
     return;
-  const next = nextWaitingSince(readStored(), ids, now);
+  const next = nextWaitingSince(readStored(current), ids, now);
   since = next;
   try {
     window.localStorage.setItem(

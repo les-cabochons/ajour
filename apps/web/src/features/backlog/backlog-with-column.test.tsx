@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
-import { cleanup, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   BacklogImportCandidate,
   PluginsOverview,
   ProcessProfile,
 } from "@ajour/shared";
 import { BacklogPage } from "./backlog-page";
+import { WITH_YOU_FILTER } from "@/domain/backlog/backlog-view";
 import { cachePluginsOverview } from "@/lib/app-api";
 import { updateBacklogView } from "@/lib/backlog-view-settings";
 import { localStore } from "@/lib/local-store";
@@ -121,6 +122,7 @@ afterEach(() => {
   localStore.setProcessSettings("github-1", undefined);
   updateBacklogView({
     grouping: "state",
+    filters: [],
     properties: {
       id: true,
       priority: true,
@@ -133,13 +135,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function renderBacklog() {
+async function renderBacklog(waitFor = "Fix the login typo") {
   await renderRoutes({
     shell: ({ children }) => <ShortcutProvider>{children}</ShortcutProvider>,
     routes: { "/backlog": BacklogPage },
     path: "/backlog",
   });
-  await screen.findByText("Fix the login typo");
+  await screen.findByText(waitFor);
 }
 
 function row(title: string) {
@@ -222,4 +224,48 @@ it("leaves the With out of board cards", async () => {
   await renderBacklog();
   expect(screen.getByText("Pick the paper size")).toBeTruthy();
   expect(document.querySelector(".backlog-item-with")).toBeNull();
+});
+
+describe("With: You's reasons", () => {
+  /** The same plugin, with comments to read reasons from. */
+  function cacheOverviewWithComments() {
+    const commenting = {
+      ...plugin,
+      capabilities: {
+        connector: { ...plugin.capabilities.connector, comments: {} },
+      },
+    };
+    cachePluginsOverview({
+      ...overview,
+      plugins: [commenting],
+      connectionGroups: [
+        { ...overview.connectionGroups[0], plugin: commenting },
+      ],
+    } as unknown as PluginsOverview);
+  }
+  const commentReads = () =>
+    vi
+      .mocked(fetch)
+      .mock.calls.filter(([url]) => String(url).includes("listItemComments"));
+
+  beforeEach(() => {
+    localStore.setProcessSettings("github-1", {
+      profileIds: ["matt-pocock-skills"],
+    });
+    cacheOverviewWithComments();
+  });
+
+  // First: a failed read waits minutes before the next try.
+  it("reads no comments on the board, whose cards show no reason", async () => {
+    updateBacklogView({ filters: [WITH_YOU_FILTER], layout: "board" });
+    await renderBacklog("Pick the paper size");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(commentReads()).toEqual([]);
+  });
+
+  it("reads the newest comments of the rows with the user", async () => {
+    updateBacklogView({ filters: [WITH_YOU_FILTER] });
+    await renderBacklog("Pick the paper size");
+    await waitFor(() => expect(commentReads().length).toBeGreaterThan(0));
+  });
 });

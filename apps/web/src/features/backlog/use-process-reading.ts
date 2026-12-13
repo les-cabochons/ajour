@@ -14,7 +14,7 @@ import {
   getCachedPluginsOverview,
   subscribePluginsOverview,
 } from "@/lib/app-api";
-import { useHandoffMarks } from "@/lib/handoffs";
+import { useHandoffListKnown, useHandoffMarks } from "@/lib/handoffs";
 import { useLocalStateField } from "@/lib/local-hooks";
 import { recordNeedsYou, useWaitingSince } from "@/lib/needs-you-since";
 import { useSourceItems } from "@/lib/source-items";
@@ -148,14 +148,18 @@ export function useNeedsYou(): {
  */
 export function useRecordNeedsYou(process: ProcessReading, enabled = true) {
   // Until the plugins say which profiles they ship, nothing reads as with
-  // the user; recording then would forget every wait at each start.
+  // the user, and until the bridge's first handoff snapshot, no spec a
+  // handoff waits on does: recording then would forget those waits at each
+  // start.
   const overviewKnown =
     useSyncExternalStore(
       subscribePluginsOverview,
       getCachedPluginsOverview,
       getCachedPluginsOverview,
     ) != null;
-  const items = enabled && overviewKnown ? process.needsYou() : undefined;
+  const handoffsKnown = useHandoffListKnown();
+  const items =
+    enabled && overviewKnown && handoffsKnown ? process.needsYou() : undefined;
   useEffect(() => {
     if (items) recordNeedsYou(items.map((item) => item._id));
   }, [items]);
