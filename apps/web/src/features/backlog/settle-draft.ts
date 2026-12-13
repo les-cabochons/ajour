@@ -80,7 +80,10 @@ export function describeHandBack(
   ].filter((part): part is string => part !== undefined);
   if (parts.length === 0) return "Nothing to change in the source";
   const text = listed(parts);
-  const stays = change.assignee !== undefined ? staysAssigned(item) : undefined;
+  const stays =
+    change.assignee !== undefined
+      ? staysAssigned(item, change.assignee)
+      : undefined;
   return (
     text.charAt(0).toUpperCase() + text.slice(1) + (stays ? `. ${stays}` : "")
   );
@@ -92,9 +95,14 @@ export interface AssignedItem {
   otherAssignees?: readonly BacklogPerson[];
 }
 
-/** "Sam stays assigned", for an item's other assignees, which a settle keeps. */
-function staysAssigned(item: AssignedItem) {
-  const others = item.otherAssignees ?? [];
+/**
+ * "Sam stays assigned", for an item's other assignees, which a settle keeps,
+ * leaving out the one it assigns.
+ */
+function staysAssigned(item: AssignedItem, chosen: BacklogPerson | null) {
+  const others = (item.otherAssignees ?? []).filter(
+    (person) => person.id !== chosen?.id,
+  );
   if (others.length === 0) return undefined;
   return `${listed(others.map((person) => person.displayName))} ${
     others.length === 1 ? "stays" : "stay"
@@ -111,13 +119,17 @@ export function describeAssigneeChange(
   item: AssignedItem,
   chosen: BacklogPerson | null | undefined,
 ) {
-  const stays = staysAssigned(item);
-  if (!stays || chosen === undefined || !item.assignee) return undefined;
+  if (!item.otherAssignees?.length || chosen === undefined || !item.assignee) {
+    return undefined;
+  }
   if (chosen?.id === item.assignee.id) return undefined;
   const replaced = item.assignee.displayName;
-  return chosen === null
-    ? `Unassigns ${replaced}. ${stays}.`
-    : `Assigns ${chosen.displayName} in place of ${replaced}. ${stays}.`;
+  const stays = staysAssigned(item, chosen);
+  const change =
+    chosen === null
+      ? `Unassigns ${replaced}.`
+      : `Assigns ${chosen.displayName} in place of ${replaced}.`;
+  return stays ? `${change} ${stays}.` : change;
 }
 
 /** Groups states by category, in the order the plugin listed them. */

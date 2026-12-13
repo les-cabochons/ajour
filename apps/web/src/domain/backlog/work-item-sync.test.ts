@@ -1360,6 +1360,27 @@ describe("backlog sync of assignees", () => {
     expect(dropped?.status).toBe("active");
   });
 
+  it("keeps an item settled with Unassigned while another assignee stays, before and after the write lands (#1082)", () => {
+    const synced = sync(
+      createState(),
+      createCandidate({ assignee: alex, otherAssignees: [ana] }),
+    );
+    const settled = settleBacklogItem(synced, "work-item-1", factories, {
+      assignee: null,
+    });
+    expect(settled.workItems[0]).toMatchObject({
+      assignee: ana,
+      settledAssigneeId: ana.id,
+    });
+    // The source unassigns Alex and keeps Ana.
+    const fromSource = createCandidate({ assignee: ana });
+    expect(sync(settled, fromSource).workItems[0]?.status).toBe("settled");
+    const landed = completeSourceWrite(settled, "work-item-1");
+    const resynced = sync(landed, fromSource).workItems[0];
+    expect(resynced).toMatchObject({ status: "settled", assignee: ana });
+    expect(resynced?.returnedAt).toBeUndefined();
+  });
+
   it("clears the old assignee and settle baseline when the plugin drops assign", () => {
     const settled = settleBacklogItem(
       sync(createState(), createCandidate({ assignee: alex })),

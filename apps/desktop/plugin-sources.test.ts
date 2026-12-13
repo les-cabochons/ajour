@@ -71,7 +71,7 @@ import gitHubBlockersManifest from "./fixtures/ajour-plugins-github-blockers-plu
 import azureDevOpsBlockersEntry from "./fixtures/ajour-plugins-azure-devops-blockers-entry.json";
 import azureDevOpsBlockersManifest from "./fixtures/ajour-plugins-azure-devops-blockers-plugin.json";
 
-// The GitHub and Azure DevOps entries built from ajour-plugins commit 969bd07
+// The GitHub and Azure DevOps entries built from ajour-plugins commit 6218065
 // (GitHub 0.28.0, Azure DevOps 2.29.0: label writes and GitHub assignees,
 // ajour#1082) by its own `buildSource`, and that commit's plugin.json files.
 import gitHubLabelWritesEntry from "./fixtures/ajour-plugins-github-label-writes-entry.json";

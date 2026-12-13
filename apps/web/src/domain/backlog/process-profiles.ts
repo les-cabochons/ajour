@@ -22,6 +22,7 @@ import {
   isSubitem,
   type WorkItemHierarchy,
 } from "@/domain/backlog/work-item-hierarchy";
+import { assignedAfterWrite } from "@/domain/backlog/assignees";
 import type { LocalWorkflowState, LocalWorkItem } from "@/domain/local-state";
 
 export type { ProcessProfileCopy, ProcessSettings };
@@ -824,7 +825,9 @@ export function readProcess(input: {
             status: chosenState.done ? "archived" : "active",
           }
         : {}),
-      ...(settle.assignee !== undefined ? { assignee: settle.assignee } : {}),
+      ...(settle.assignee !== undefined
+        ? assignedAfterWrite(item, settle.assignee)
+        : {}),
     };
     const facts = withFactsOf(profile, settled, connection);
     const {
@@ -832,12 +835,36 @@ export function readProcess(input: {
       assignee: changeAssignee,
       ...labelChange
     } = change;
+    const wanted = settle.assignee === undefined ? changeAssignee : "unchanged";
+
+    // The person the hand-back assigns, or why it can't name one.
+    const before = facts.assignee;
+    let assignee: BacklogPerson | null | undefined;
+    let assigneeRefusal: string | undefined;
+    if (wanted === "me" && before !== "me") {
+      if (connection?.viewer) assignee = connection.viewer;
+      else {
+        assigneeRefusal = `Ajour doesn't know your ${connection?.toolName ?? "tracker"} account yet. It learns it on the next full sync.`;
+      }
+    } else if (wanted === "agent" && before !== "agent") {
+      const account = connection?.settings?.agentAccounts?.[0];
+      if (account) assignee = account;
+      else {
+        assigneeRefusal =
+          "Choose an agent account for this connection in Settings, so Ajour knows whom to assign.";
+      }
+    } else if (wanted === "unassigned" && settled.assignee !== null) {
+      assignee = null;
+    }
+
+    // The rules read the item with the assignee it will then have: an
+    // unassign that leaves other assignees leaves the first of them.
     const profileChange: ProcessWithChange = {
       ...labelChange,
       ...(chosenState === undefined && changeState !== undefined
         ? { state: changeState }
         : {}),
-      assignee: settle.assignee === undefined ? changeAssignee : "unchanged",
+      assignee: "unchanged",
     };
     const stateDone: ProcessStateDone | undefined = settle.states
       ? (name) => settle.states!.find((state) => state.name === name)?.done
@@ -847,7 +874,16 @@ export function readProcess(input: {
         ...profile,
         withChanges: { ...profile.withChanges!, agent: profileChange },
       },
-      facts,
+      {
+        ...facts,
+        assignee:
+          assignee === undefined
+            ? before
+            : assigneeFactOf(
+                { ...settled, ...assignedAfterWrite(settled, assignee) },
+                connection,
+              ),
+      },
       "agent",
       stateDone,
     );
@@ -864,29 +900,7 @@ export function readProcess(input: {
       };
     }
 
-    const before = facts.assignee;
-    let assignee: BacklogPerson | null | undefined;
-    if (profileChange.assignee === "me" && before !== "me") {
-      if (!connection?.viewer) {
-        return refused(
-          `Ajour doesn't know your ${connection?.toolName ?? "tracker"} account yet. It learns it on the next full sync.`,
-        );
-      }
-      assignee = connection.viewer;
-    } else if (profileChange.assignee === "agent" && before !== "agent") {
-      const account = connection?.settings?.agentAccounts?.[0];
-      if (!account) {
-        return refused(
-          "Choose an agent account for this connection in Settings, so Ajour knows whom to assign.",
-        );
-      }
-      assignee = account;
-    } else if (
-      profileChange.assignee === "unassigned" &&
-      item.assignee !== null
-    ) {
-      assignee = null;
-    }
+    if (assigneeRefusal) return refused(assigneeRefusal);
     if (assignee !== undefined) {
       if (!writes?.assignee) return refused(`${tool} can't write assignees.`);
       written.assignee = assignee;

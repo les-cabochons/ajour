@@ -1062,6 +1062,8 @@ export interface LocalPendingSourceWrite {
     priority?: PriorityLevel;
     /** The item's assignee, put back when a write that assigns fails. */
     assignee?: BacklogPerson | null;
+    /** The item's other assignees (#1082), put back with it. */
+    otherAssignees?: BacklogPerson[];
     /** The item's title, put back when a write that renames it fails. */
     title?: string;
     /** The item's labels, put back when a write that changes them fails. */

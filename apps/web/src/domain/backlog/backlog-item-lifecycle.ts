@@ -33,6 +33,7 @@ import {
   type PriorityLevel,
 } from "@/domain/backlog/priority";
 import { orderBacklogItems } from "@/domain/backlog/backlog-view";
+import { assignedAfterWrite } from "@/domain/backlog/assignees";
 import { saveTimer } from "@/domain/time/timer-transitions";
 
 /**
@@ -1048,6 +1049,16 @@ interface SettleSourceChange {
   write?: Omit<LocalPendingSourceWrite, "readyAt">;
 }
 
+/** The item's assignees, which a failed write that assigns puts back. */
+function assigneesOf(workItem: LocalWorkItem) {
+  return {
+    assignee: workItem.assignee,
+    ...(workItem.otherAssignees
+      ? { otherAssignees: workItem.otherAssignees }
+      : {}),
+  };
+}
+
 /**
  * Keeps only the fields that differ from the item's values, or returns
  * undefined when none do. A level is written only when it differs from the
@@ -1115,7 +1126,7 @@ function getSourceWrite(
     // A failed write puts back the assignee and labels the item had before.
     const firstAssignee = {
       ...(assignee !== undefined && pending.assignee === undefined
-        ? { assignee: workItem.assignee }
+        ? assigneesOf(workItem)
         : {}),
       ...(labelChange && !writesLabels(pending)
         ? { labels: workItem.labels }
@@ -1167,7 +1178,7 @@ function getSourceWrite(
         sourceStatusLabel: workItem.sourceStatusLabel,
         importedPriority: workItem.importedPriority,
         priority: workItem.priority,
-        ...(assignee !== undefined ? { assignee: workItem.assignee } : {}),
+        ...(assignee !== undefined ? assigneesOf(workItem) : {}),
         ...(labelChange ? { labels: workItem.labels } : {}),
         ...(state !== undefined
           ? {
@@ -1345,7 +1356,7 @@ function withSourceWrite(
           priority: followsImportedPriority ? priority : workItem.priority,
         }
       : {}),
-    ...(assignee !== undefined ? { assignee } : {}),
+    ...(assignee !== undefined ? assignedAfterWrite(workItem, assignee) : {}),
     ...(labels !== undefined ? { labels } : {}),
   };
 }
@@ -1664,7 +1675,10 @@ export function failSourceWrite(
     importedPriority: sourceWrite.previous.importedPriority,
     priority: sourceWrite.previous.priority,
     ...(sourceWrite.assignee !== undefined
-      ? { assignee: sourceWrite.previous.assignee }
+      ? {
+          assignee: sourceWrite.previous.assignee,
+          otherAssignees: sourceWrite.previous.otherAssignees,
+        }
       : {}),
     ...(sourceWrite.title !== undefined &&
     sourceWrite.previous.title !== undefined

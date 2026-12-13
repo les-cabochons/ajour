@@ -188,6 +188,19 @@ describe("a settle that hands the item back (#1082)", () => {
     expect(describeAssigneeChange(shared, bot)).toBe(
       "Assigns Build bot in place of Alex. Sam stays assigned.",
     );
+    // Choosing one of the others moves them, and lists them once.
+    expect(describeAssigneeChange(shared, sam)).toBe(
+      "Assigns Sam in place of Alex.",
+    );
+    expect(
+      describeAssigneeChange(
+        { assignee: alex, otherAssignees: [sam, kim] },
+        sam,
+      ),
+    ).toBe("Assigns Sam in place of Alex. Kim stays assigned.");
+    expect(describeHandBack({ assignee: sam }, shared)).toBe(
+      "Assigns Sam in place of Alex",
+    );
     // Nothing to say with no other assignee, or no change.
     expect(describeAssigneeChange({ assignee: alex }, bot)).toBeUndefined();
     expect(describeAssigneeChange(shared, alex)).toBeUndefined();

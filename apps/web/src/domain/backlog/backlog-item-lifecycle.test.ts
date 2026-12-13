@@ -605,6 +605,52 @@ describe("settling with a new assignee", () => {
     });
   });
 
+  it("keeps the other assignees: an unassign shows and records the first of them, and a chosen one is listed once (#1082)", () => {
+    const sam = { id: "sam@contoso.com", displayName: "Sam Lee" };
+    const shared = () =>
+      createState({
+        workItems: [synced("a", { assignee: alex, otherAssignees: [sam, bo] })],
+      });
+
+    const unassigned = settleBacklogItem(shared(), "a", factories, {
+      assignee: null,
+    });
+    expect(find(unassigned, "a")).toMatchObject({
+      assignee: sam,
+      otherAssignees: [bo],
+      settledAssigneeId: sam.id,
+      pendingSourceWrite: { assignee: null },
+    });
+
+    const chosen = settleBacklogItem(shared(), "a", factories, {
+      assignee: sam,
+    });
+    expect(find(chosen, "a")).toMatchObject({
+      assignee: sam,
+      otherAssignees: [bo],
+      settledAssigneeId: sam.id,
+      pendingSourceWrite: { assignee: sam },
+    });
+
+    const replaced = settleBacklogItem(shared(), "a", factories, {
+      assignee: ana,
+    });
+    expect(find(replaced, "a")).toMatchObject({
+      assignee: ana,
+      otherAssignees: [sam, bo],
+      settledAssigneeId: ana.id,
+    });
+
+    // A failed write puts every assignee back.
+    for (const settled of [unassigned, chosen]) {
+      expect(find(failSourceWrite(settled, "a"), "a")).toMatchObject({
+        status: "active",
+        assignee: alex,
+        otherAssignees: [sam, bo],
+      });
+    }
+  });
+
   it("puts the previous assignee back when the write fails, after a restart too", () => {
     const settled = settleBacklogItem(state(), "a", factories, {
       state: { name: "Waiting", done: false },

@@ -193,6 +193,67 @@ describe("what Settle hands back", () => {
     });
   });
 
+  it("reads an unassign on an item with other assignees as the first of them, as the source keeps them (#1082)", () => {
+    // Handed back only to nobody: an unassign that leaves Sam can't.
+    const unassigning = github({
+      available: [
+        {
+          ...skills,
+          with: [
+            skills.with[0]!,
+            {
+              when: { labels: ["ready-for-agent"], assignee: "nobody" },
+              with: "agent",
+            },
+          ],
+          withChanges: {
+            ...skills.withChanges!,
+            agent: { ...skills.withChanges!.agent, assignee: "unassigned" },
+          },
+        },
+      ],
+    });
+    const labels = labelled("ready-for-human");
+    expect(handBackOf(unassigning, { labels, assignee: me })).toMatchObject({
+      kind: "handBack",
+      change: { assignee: null },
+    });
+    const refused = {
+      kind: "refused",
+      reason:
+        "Matt Pocock skills can't put this item with an agent: its rules would leave it with nobody.",
+    };
+    expect(
+      handBackOf(unassigning, { labels, assignee: me, otherAssignees: [sam] }),
+    ).toEqual(refused);
+
+    // The settle's own Unassigned reads the same.
+    const keeping = github({
+      available: [
+        {
+          ...skills,
+          with: [
+            skills.with[0]!,
+            {
+              when: { labels: ["ready-for-agent"], assignee: "nobody" },
+              with: "agent",
+            },
+          ],
+        },
+      ],
+    });
+    expect(
+      handBackOf(keeping, { labels, assignee: me }, { assignee: null }),
+    ).toMatchObject({ kind: "handBack" });
+    expect(
+      handBackOf(
+        keeping,
+        { labels, assignee: me, otherAssignees: [sam] },
+        { assignee: null },
+      ),
+    ).toEqual(refused);
+  });
+
   it("refuses an assignee it can't name or write, with a reason", () => {
     const assigning = (
       assignee: "me" | "agent",
