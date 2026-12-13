@@ -187,12 +187,16 @@ export async function settleBacklogItemWithUndo(
   /** The settle dialog's own answer, so no second dialog asks. */
   includeSubitemsChoice?: boolean,
   handBack = true,
+  /** The plugin's states the dialog loaded, so a hand-back knows which are done. */
+  settleStates?: readonly BacklogSettleState[],
 ): Promise<SettleResult> {
   const includeSubitems =
     includeSubitemsChoice ?? (await resolveIncludeSubitems(workItem, "settle"));
   if (includeSubitems === null) return { settled: false };
   let commentQueued = false;
-  const plan = handBack ? planHandBack(workItem, change, behavior) : undefined;
+  const plan = handBack
+    ? planHandBack(workItem, change, behavior, settleStates)
+    : undefined;
   const settleChange =
     plan?.kind === "handBack" ? { ...change, ...plan.change } : change;
 
@@ -240,10 +244,12 @@ function planHandBack(
   workItem: LocalWorkItem,
   change: BacklogSettleChange | undefined,
   behavior: "local" | "rule" | "ask",
+  states: readonly BacklogSettleState[] | undefined,
 ): ProcessHandBack | undefined {
   const plan = readSettleHandBack(workItem, {
     state: change?.state,
     assignee: change?.assignee,
+    ...(states ? { states } : {}),
   });
   return plan?.kind === "handBack" && behavior === "local"
     ? { kind: "refused", reason: "Its plugin can't write to the source now." }
@@ -470,6 +476,7 @@ export function SettleDialogHost() {
         ? readSettleHandBack(currentItem, {
             state: handBackState,
             assignee: handBackAssignee,
+            ...(load.status === "ready" ? { states: load.states } : {}),
           })
         : undefined,
     // The keys stand for the state and assignee, whose objects change each render.
@@ -482,6 +489,7 @@ export function SettleDialogHost() {
       change !== null,
       handBackStateKey,
       handBackAssigneeKey,
+      load,
     ],
   );
   const archives = Boolean(
@@ -518,6 +526,7 @@ export function SettleDialogHost() {
         "ask",
         asksSubitems ? includeSubitems : undefined,
         handBack,
+        load.status === "ready" ? load.states : undefined,
       );
       if (result.settled) {
         onSettled?.(result);

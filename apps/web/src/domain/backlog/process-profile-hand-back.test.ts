@@ -310,6 +310,56 @@ describe("what Settle hands back", () => {
     });
   });
 
+  it("reads a state the profile doesn't bucket as the plugin's settle states say", () => {
+    // Resolved isn't in the profile's buckets: only the plugin knows it is done.
+    const resolving = (agentRule: ProcessProfile["with"][number]) =>
+      github({
+        available: [
+          {
+            ...skills,
+            with: [skills.with[0]!, agentRule],
+            withChanges: {
+              ...skills.withChanges!,
+              agent: { ...skills.withChanges!.agent, state: "Resolved" },
+            },
+          },
+        ],
+      });
+    const states = [
+      { name: "Open", category: "Open", done: false },
+      { name: "Resolved", category: "Closed", done: true },
+    ];
+    expect(
+      handBackOf(
+        resolving({ when: { labels: ["ready-for-agent"] }, with: "agent" }),
+        { labels: labelled("ready-for-human") },
+        { states },
+      ),
+    ).toEqual({
+      kind: "handBack",
+      change: {
+        addLabels: ["ready-for-agent"],
+        removeLabels: ["ready-for-human"],
+        state: { name: "Resolved", done: true },
+      },
+    });
+    // A rule for open items only: done by the plugin, the item leaves it.
+    expect(
+      handBackOf(
+        resolving({
+          when: { labels: ["ready-for-agent"], done: false },
+          with: "agent",
+        }),
+        { labels: labelled("ready-for-human") },
+        { states },
+      ),
+    ).toEqual({
+      kind: "refused",
+      reason:
+        "Matt Pocock skills can't put this item with an agent: its rules would leave it with nobody.",
+    });
+  });
+
   it("refuses when the profile's rules wouldn't put the item with an agent afterwards", () => {
     // Wayfinder: a claimed grilling item is the user's whoever has it.
     const wayfinder: ProcessProfile = {

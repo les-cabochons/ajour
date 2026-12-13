@@ -240,6 +240,24 @@ describe("Settle on an item with the user", () => {
     );
   });
 
+  it("cancels the hand-back with the settle when the user undoes it", async () => {
+    const api = fakeApi({ writesLabels: true });
+    const { settleBacklogItemWithUndo, item } = await load();
+
+    await settleBacklogItemWithUndo(item(), {}, undefined, "ask", false);
+    toasts.undo.at(-1)!.onUndo();
+    closeUndoToast();
+
+    expect(item()).toMatchObject({
+      status: "active",
+      labels: [{ name: "ready-for-human" }, { name: "bug" }],
+    });
+    expect(item().pendingSourceWrite).toBeUndefined();
+    // Give a write that shouldn't go the time it would take.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(api.sent).toEqual([]);
+  });
+
   it("still settles through a plugin that can't write labels, and says why it didn't hand back", async () => {
     const api = fakeApi({ writesLabels: false });
     const { settleBacklogItemWithUndo, item, fieldsOf } = await load();
