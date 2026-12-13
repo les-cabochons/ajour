@@ -10,6 +10,7 @@ import {
 import { processProfileSchema } from "@ajour/shared";
 import { dataToolOutputSchemas } from "@ajour/shared/agent-tools";
 import { deckDraftCommentResultSchema } from "@ajour/shared/deck";
+import gitHubLabelWritesPlugin from "../../../../desktop/fixtures/ajour-plugins-github-label-writes-plugin.json";
 import type { AjourEvent } from "@ajour/wide-events/catalog.ts";
 import { createRecordingSink } from "@ajour/wide-events/sinks.ts";
 
@@ -33,6 +34,7 @@ const {
   getPluginsOverview,
   syncBacklogConnection,
   searchBacklogAssignees,
+  createBacklogItemInSource,
 } = vi.hoisted(() => ({
   offerUndo: vi.fn(),
   canWriteToSource: vi.fn((_item: { title: string }) => false),
@@ -51,6 +53,7 @@ const {
   getPluginsOverview: vi.fn(),
   syncBacklogConnection: vi.fn(),
   searchBacklogAssignees: vi.fn(),
+  createBacklogItemInSource: vi.fn(),
 }));
 vi.mock("@/features/feedback/undo-toast", () => ({ offerUndo }));
 /**
@@ -82,6 +85,7 @@ vi.mock("@/lib/app-api", async (importOriginal) => ({
   getPluginsOverview,
   syncBacklogConnection,
   searchBacklogAssignees,
+  createBacklogItemInSource,
 }));
 vi.mock("@/components/ui/toast", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -6404,6 +6408,488 @@ describe("agents change who has an item (#1085)", () => {
         error:
           "This item is only in Ajour, so it has no tracker to write labels to.",
       });
+    });
+  });
+});
+
+describe("an agent's creates in a tracker (#1091)", () => {
+  /** The GitHub plugin's profiles, as it ships them. */
+  const [mattPocock, wayfinder] = gitHubLabelWritesPlugin.capabilities.connector
+    .processProfiles as unknown[];
+  const createWorkItems = {
+    id: "createWorkItems",
+    label: "Create work items",
+    tokenScope: "Issues (Read and write)",
+    always: false,
+    operations: ["createItem"],
+  };
+
+  /**
+   * A GitHub connection "Work" whose plugin creates items and ships its two
+   * profiles, with `agentAccess` and Create work items as given.
+   */
+  function gitHubOverview({
+    agentAccess = "readWrite",
+    create = true,
+    capability = true,
+  }: {
+    agentAccess?: "none" | "read" | "readWrite";
+    create?: boolean;
+    capability?: boolean;
+  } = {}) {
+    const plugin = {
+      id: "github",
+      version: "0.29.0",
+      apiVersion: 4,
+      displayName: "GitHub",
+      iconSvg: "<svg />",
+      entrypoint: "src/plugin.ts",
+      capabilities: {
+        connector: {
+          settle: true,
+          assign: true,
+          labels: { write: true },
+          description: { write: true, maxLength: 65536 },
+          processProfiles: [mattPocock, wayfinder],
+          ...(capability ? { createItem: {} } : {}),
+        },
+      },
+      connectionFields: [],
+    };
+    return {
+      pluginsEnabled: true,
+      plugins: [plugin],
+      connectionGroups: [
+        {
+          plugin,
+          enabled: true,
+          connectionAccess: [createWorkItems],
+          connections: [
+            {
+              id: "gh-1",
+              pluginId: "github",
+              label: "Work",
+              tenantLabel: "acme",
+              autoSync: false,
+              autoSyncIntervalMinutes: 15,
+              connectedAt: 1,
+              pendingImportCount: 0,
+              selectedImportCount: 0,
+              configSummary: {},
+              editableValues: {},
+              agentAccess,
+              access: create ? ["createWorkItems"] : [],
+              backlogViewerAssignee: me,
+            },
+          ],
+        },
+      ],
+      totalPendingImportCount: 0,
+      totalSelectedImportCount: 0,
+    };
+  }
+
+  const issueUrl = (number: number) =>
+    `https://github.com/acme/api/issues/${number}`;
+  const issue = (
+    number: number,
+    title: string,
+    extra: Record<string, unknown> = {},
+  ) => ({
+    id: `connector-gh-${number}`,
+    source: "github",
+    connectionId: "gh-1",
+    connectionLabel: "Work",
+    tenantLabel: "acme",
+    sourceId: issueUrl(number),
+    externalId: `acme/api#${number}`,
+    sourceUrl: issueUrl(number),
+    title,
+    projectName: "acme/api",
+    workItemType: "Issue",
+    state: "Open",
+    selected: true,
+    pushedAt: 1,
+    labels: [],
+    assignee: null,
+    ...extra,
+  });
+
+  /**
+   * GitHub with its profiles on, and an issue "Invoice export" (#1) with an
+   * item under it (#2). Each create answers the next issue number, and the
+   * refresh after it brings the issue in as the tracker would have it.
+   */
+  async function setupGitHub({
+    built = gitHubOverview(),
+    turnOn = true,
+    created = {},
+    refresh = true,
+  }: {
+    built?: ReturnType<typeof gitHubOverview>;
+    turnOn?: boolean;
+    created?: Record<string, unknown>;
+    refresh?: boolean;
+  } = {}) {
+    getCachedPluginsOverview.mockReturnValue(built);
+    fetchPluginsOverview.mockResolvedValue(built);
+    const context = await setup();
+    context.localStore.importSyncedWorkItems([
+      issue(1, "Invoice export"),
+      issue(2, "Export CSV", {
+        parentSourceId: issueUrl(1),
+        labels: [{ name: "ready-for-agent" }],
+      }),
+    ]);
+    if (turnOn) {
+      context.localStore.setProcessSettings("gh-1", {
+        profileIds: ["matt-pocock-skills", "wayfinder"],
+      });
+    }
+    let next = 11;
+    const requests: Record<string, unknown>[] = [];
+    createBacklogItemInSource.mockImplementation(
+      async (_plugin: string, _connection: string, request) => {
+        requests.push(request);
+        next += 1;
+        return {
+          sourceId: issueUrl(next),
+          externalId: `acme/api#${next}`,
+          url: issueUrl(next),
+          ...created,
+        };
+      },
+    );
+    syncBacklogConnection.mockImplementation(
+      async (
+        _plugin: string,
+        _connection: string,
+        input: { sourceId: string },
+      ) => {
+        if (!refresh) throw new Error("GitHub is down.");
+        const request = requests.at(-1)!;
+        const number = Number(input.sourceId.split("/").at(-1));
+        context.localStore.importSyncedWorkItems([
+          issue(number, request.title as string, {
+            labels: ((request.labels as string[]) ?? []).map((name) => ({
+              name,
+            })),
+            ...(request.parentSourceId
+              ? { parentSourceId: request.parentSourceId }
+              : {}),
+            ...(request.assignee ? { assignee: me } : {}),
+            createdAt: new Date().toISOString(),
+          }),
+        ]);
+        return {};
+      },
+    );
+    const find = (title: string) =>
+      context.localStore
+        .snapshot()
+        .workItems.find((item) => item.title === title);
+    return { ...context, requests, find };
+  }
+
+  beforeEach(() => {
+    createBacklogItemInSource.mockReset();
+    showUndoToast.mockClear();
+  });
+
+  it("creates a spec in the source project as the profile's spec, at once, and brings it into the backlog", async () => {
+    const { call, find } = await setupGitHub();
+
+    const result = await call("create_spec", {
+      in: "acme/api",
+      title: "PDF export",
+      description: "## Why\n\nClients print invoices.",
+    });
+
+    expect(createBacklogItemInSource).toHaveBeenCalledExactlyOnceWith(
+      "github",
+      "gh-1",
+      {
+        sourceProject: "acme/api",
+        title: "PDF export",
+        description: "## Why\n\nClients print invoices.",
+        labels: ["ready-for-agent"],
+      },
+    );
+    expect(syncBacklogConnection).toHaveBeenCalledExactlyOnceWith(
+      "github",
+      "gh-1",
+      {
+        refresh: true,
+        sourceId: issueUrl(12),
+        externalId: "acme/api#12",
+      },
+      { byAgent: true },
+    );
+    const spec = find("PDF export")!;
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        workItemId: spec._id,
+        externalId: "acme/api#12",
+        sourceUrl: issueUrl(12),
+        undoToken: null,
+        trackerWrite: {
+          outcome: "written",
+          message: "Created in GitHub as acme/api#12.",
+        },
+      },
+      activity: { action: "Created a spec in GitHub", objectId: spec._id },
+    });
+    expect(offerUndo).not.toHaveBeenCalled();
+    expect(showUndoToast).not.toHaveBeenCalled();
+    const { mcpWritesOf } = await import("@/lib/mcp-writes");
+    expect(mcpWritesOf(spec._id)).toEqual([
+      expect.objectContaining({
+        changes: ["created"],
+        client: "Claude Code",
+        sourceId: issueUrl(12),
+      }),
+    ]);
+  });
+
+  it("creates an item in its parent's tracker one level down, with the With change", async () => {
+    const { call, find } = await setupGitHub();
+
+    const asItem = await call("create_work_item", {
+      title: "Render the PDF",
+      parentWorkItemId: "acme/api#1",
+      source: true,
+    });
+    const asSubitem = await call("create_work_item", {
+      title: "Pick a font",
+      description: "Serif.",
+      parentWorkItemId: find("Export CSV")!._id,
+      source: true,
+      with: "you",
+    });
+
+    expect(createBacklogItemInSource.mock.calls.map((args) => args[2])).toEqual(
+      [
+        {
+          sourceProject: "acme/api",
+          title: "Render the PDF",
+          parentSourceId: issueUrl(1),
+          labels: ["ready-for-agent"],
+        },
+        {
+          sourceProject: "acme/api",
+          title: "Pick a font",
+          description: "Serif.",
+          parentSourceId: issueUrl(2),
+          labels: ["ready-for-human"],
+          assignee: "me",
+        },
+      ],
+    );
+    expect(asItem).toMatchObject({
+      ok: true,
+      output: { workItemId: find("Render the PDF")!._id },
+      activity: { action: "Created a backlog item in GitHub" },
+    });
+    expect(asSubitem).toMatchObject({
+      ok: true,
+      output: {
+        workItemId: find("Pick a font")!._id,
+        with: { with: "you", by: "rules" },
+      },
+      activity: { action: "Created a subitem in GitHub" },
+    });
+  });
+
+  it("refuses while Create work items is off, or agents can't write, creating nothing", async () => {
+    const off = await setupGitHub({ built: gitHubOverview({ create: false }) });
+
+    await expect(
+      off.call("create_spec", { in: "acme/api", title: "X", description: "" }),
+    ).resolves.toEqual({
+      requestId: expect.any(String),
+      ok: false,
+      error:
+        'Creating work items is off on the "Work" connection, so Ajour created nothing in GitHub. The user can turn on "Create work items" on it in Ajour\'s Settings, under Plugins.',
+    });
+
+    fetchPluginsOverview.mockResolvedValue(
+      gitHubOverview({ agentAccess: "read" }),
+    );
+    await expect(
+      off.call("create_work_item", {
+        title: "X",
+        parentWorkItemId: "acme/api#1",
+        source: true,
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error:
+        'The user hasn\'t allowed agents to write to GitHub on the "Work" connection. They can set "Agent access" to "Read and write" on it in Ajour\'s Settings, under Plugins.',
+    });
+    expect(createBacklogItemInSource).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the plugin can't create, and keeps local fields out of a create in a tracker", async () => {
+    const { call } = await setupGitHub({
+      built: gitHubOverview({ capability: false }),
+    });
+
+    await expect(
+      call("create_spec", { in: "acme/api", title: "X", description: "" }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: "GitHub can't create items from Ajour.",
+    });
+    await expect(
+      call("create_work_item", {
+        title: "X",
+        parentWorkItemId: "acme/api#1",
+        source: true,
+        priority: 2,
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error:
+        "With source, Ajour creates the item in its tracker from its title, description, parent, with and type. Set priority with edit_work_item once it's created.",
+    });
+    expect(createBacklogItemInSource).not.toHaveBeenCalled();
+  });
+
+  it("returns the new item and what's missing when a step after the create failed", async () => {
+    const { call, find } = await setupGitHub({
+      created: {
+        missing: [
+          "The sub-issue link to acme/api#1: GitHub refused it: too many sub-issues.",
+        ],
+      },
+    });
+
+    const result = await call("create_work_item", {
+      title: "Render the PDF",
+      parentWorkItemId: "acme/api#1",
+      source: true,
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        workItemId: find("Render the PDF")!._id,
+        externalId: "acme/api#12",
+        trackerWrite: {
+          outcome: "partial",
+          message:
+            "Created in GitHub as acme/api#12, but a step after it failed. Don't create it again: fix what's missing.",
+        },
+        missing: [
+          "The sub-issue link to acme/api#1: GitHub refused it: too many sub-issues.",
+        ],
+      },
+    });
+  });
+
+  it("returns the tracker's reference when the refresh can't bring the item in", async () => {
+    const { call } = await setupGitHub({ refresh: false });
+
+    const result = await call("create_spec", {
+      in: "acme/api",
+      title: "PDF export",
+      description: "",
+    });
+
+    expect(result).toEqual({
+      requestId: expect.any(String),
+      ok: true,
+      output: {
+        title: "PDF export",
+        source: "github",
+        sourceProjectName: "acme/api",
+        externalId: "acme/api#12",
+        sourceUrl: issueUrl(12),
+        undoToken: null,
+        trackerWrite: {
+          outcome: "written",
+          message:
+            "Created in GitHub as acme/api#12. It isn't in Ajour's backlog yet: refreshing it failed: GitHub is down. Name it by acme/api#12 later.",
+        },
+      },
+      activity: {
+        action: "Created a spec in GitHub",
+        objectId: issueUrl(12),
+        objectTitle: "PDF export",
+      },
+    });
+  });
+
+  it("with no process on, refuses a spec, and creates an item only with a type", async () => {
+    const { call, requests } = await setupGitHub({ turnOn: false });
+
+    await expect(
+      call("create_spec", { in: "acme/api", title: "X", description: "" }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: expect.stringContaining("Turn on a process for this connection."),
+    });
+    await expect(
+      call("create_work_item", { title: "Triage me", source: "acme/api" }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error:
+        "No process is on for acme/api, so Ajour can't tell what to create it as. Give a type, such as Issue on GitHub or Task on Azure DevOps.",
+    });
+    expect(
+      await call("create_work_item", {
+        title: "Triage me",
+        source: "acme/api",
+        type: "Issue",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(requests).toEqual([
+      { sourceProject: "acme/api", itemType: "Issue", title: "Triage me" },
+    ]);
+  });
+
+  it("without source, creates the item only in Ajour, under a parent named by its tracker's reference", async () => {
+    const { call, find } = await setupGitHub();
+
+    expect(
+      await call("create_work_item", {
+        title: "Ask design",
+        parentWorkItemId: "acme/api#2",
+      }),
+    ).toMatchObject({ ok: true, activity: { action: "Added a backlog item" } });
+    expect(find("Ask design")).toMatchObject({
+      source: "manual",
+      parentWorkItemId: find("Export CSV")!._id,
+    });
+    expect(createBacklogItemInSource).not.toHaveBeenCalled();
+  });
+
+  it("asks for the connection when no connection that creates holds the source project", async () => {
+    const { call } = await setupGitHub();
+
+    expect(
+      await call("create_spec", {
+        in: "acme/web",
+        title: "Dark mode",
+        description: "",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(createBacklogItemInSource).toHaveBeenLastCalledWith(
+      "github",
+      "gh-1",
+      expect.objectContaining({ sourceProject: "acme/web" }),
+    );
+    await expect(
+      call("create_spec", {
+        in: "acme/web",
+        connection: "Home",
+        title: "Dark mode",
+        description: "",
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: 'No backlog connection is named "Home". Name one of: Work.',
     });
   });
 });

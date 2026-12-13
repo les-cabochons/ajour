@@ -12,6 +12,7 @@ import {
   processProfilesCapabilitySchema,
 } from "./process-profiles.ts";
 import { backlogActivityCapabilitySchema } from "./backlog-activity.ts";
+import { backlogCreateItemCapabilitySchema } from "./backlog-create.ts";
 import {
   backlogCommentsCapabilitySchema,
   backlogItemCommentFactsSchema,
@@ -514,6 +515,13 @@ export const pluginCapabilitiesObjectSchema = z.object({
        * never stored (ADR 0008). A read: no access choice gates it.
        */
       activity: backlogActivityCapabilitySchema.optional(),
+      /**
+       * `createItem`: creates an item in the tracker for an agent, through
+       * Ajour's MCP server (#1091). Ajour runs it only on a connection whose
+       * Create work items access choice is on, which the plugin declares
+       * (`CREATE_WORK_ITEMS_ACCESS`), and with Read and write agent access.
+       */
+      createItem: backlogCreateItemCapabilitySchema.optional(),
     })
     .optional(),
   codeHost: z.object({}).optional(),
@@ -727,7 +735,8 @@ const agentAccessField: PluginField = {
 /**
  * Whether the plugin's connections get Agent access: a plugin with comments,
  * or one that writes to its tracker (descriptions, settle writes of state
- * and priority, or titles), which agents can do only with Read and write.
+ * and priority, titles, or creates), which agents can do only with Read and
+ * write.
  */
 export function pluginOffersAgentAccess(
   plugin: Pick<PluginManifest, "capabilities">,
@@ -737,7 +746,8 @@ export function pluginOffersAgentAccess(
     connector?.comments ||
     connector?.description?.write ||
     connector?.settle ||
-    connector?.title?.write,
+    connector?.title?.write ||
+    connector?.createItem,
   );
 }
 

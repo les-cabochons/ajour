@@ -22,6 +22,8 @@ import type {
   DescribeItemTypesResult,
   ItemActivityRequest,
   ItemActivityResult,
+  CreateItemRequest,
+  CreateItemResult,
   PluginConnection,
   PluginHttpMethod,
   ProjectSourceSyncRequest,
@@ -286,6 +288,16 @@ export type PluginModule = {
     connection: PluginConnection,
     request: ItemActivityRequest,
   ) => Awaitable<ItemActivityResult>;
+  /**
+   * Creates an item in the tracker for an agent, for `connector.createItem`
+   * (#1091). Ajour calls it only when the connection's access choice that
+   * lists `createItem` is on. Throw when nothing was created; once the item
+   * exists, answer it and name the later steps that failed in `missing`.
+   */
+  createItem?: (
+    connection: PluginConnection,
+    request: CreateItemRequest,
+  ) => Awaitable<CreateItemResult>;
   syncProjects?: (
     connection: PluginConnection,
     request: ProjectSourceSyncRequest,

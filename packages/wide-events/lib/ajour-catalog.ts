@@ -1492,6 +1492,30 @@ export const catalog = defineCatalog({
         activity: { change_count: operational<number>() },
       },
     },
+    /**
+     * An item an agent created in its tracker through Ajour's MCP server
+     * (#1091): what the create carried and how many steps after it failed,
+     * never its title, labels or people. The renderer's hop adds Ajour's
+     * item ID once the item is in the backlog.
+     */
+    "backlog.create_in_source": {
+      kinds: ["command", "request", "plugin_operation"],
+      reasons: pluginRequestReasons,
+      fields: {
+        ...requestFields,
+        ...pluginOperationFields,
+        backlog_item: { id: operational() },
+        create_in_source: {
+          type_sent: operational<boolean>(),
+          parent_sent: operational<boolean>(),
+          label_count: operational<number>(),
+          assignee_sent: operational<boolean>(),
+          state_sent: operational<boolean>(),
+          description_length: operational<number>(),
+          missing_count: operational<number>(),
+        },
+      },
+    },
     /** A synced item's description written to its source. Its length, never its text. */
     "description.write": {
       kinds: ["command", "request", "plugin_operation"],

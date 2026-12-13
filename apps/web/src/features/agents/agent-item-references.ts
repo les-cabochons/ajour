@@ -94,3 +94,19 @@ export async function withResolvedItem(rawInput: unknown): Promise<unknown> {
   const item = await resolveAgentItem(parsed.data);
   return { ...(rawInput as object), item: item._id };
 }
+
+/**
+ * A local `create_work_item`'s input with its `parentWorkItemId`, which may
+ * be its tracker's reference, replaced by Ajour's id of the item it names.
+ */
+export async function withResolvedParent(rawInput: unknown): Promise<unknown> {
+  const parent = (rawInput as { parentWorkItemId?: unknown } | null)
+    ?.parentWorkItemId;
+  if (typeof parent !== "string" || parent.trim() === "") return rawInput;
+  const stored = localStore
+    .snapshot()
+    .workItems.some((item) => item._id === parent);
+  if (stored) return rawInput;
+  const item = await resolveAgentItem({ item: parent });
+  return { ...(rawInput as object), parentWorkItemId: item._id };
+}

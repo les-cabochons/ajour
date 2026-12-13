@@ -573,6 +573,10 @@ const NO_PROCESS: ProcessReading = {
   blockingOf: () => undefined,
   blockingOrderOf: () => undefined,
   subitemsInOrderOf: () => [],
+  createPlanOf: () => ({
+    kind: "refused",
+    reason: "No process is on, so Ajour can't tell what to create.",
+  }),
 };
 
 const NO_DEPTHS: ReadonlyMap<string, number> = new Map();

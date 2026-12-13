@@ -16,10 +16,17 @@ export const MCP_WRITES_STORAGE_KEY = "ajour.mcp-writes";
 
 /**
  * What a write changed in the tracker. The peek's Activity marks the kinds it
- * shares with the activity read ("state", "assignee").
+ * shares with the activity read ("state", "assignee"), and the item's
+ * creation ("created", #1091).
  */
 export type McpWriteChange =
-  McpMarkableKind | "priority" | "comment" | "description" | "title" | "labels";
+  | McpMarkableKind
+  | "created"
+  | "priority"
+  | "comment"
+  | "description"
+  | "title"
+  | "labels";
 
 const CHANGES: readonly McpWriteChange[] = [
   "state",
@@ -29,6 +36,7 @@ const CHANGES: readonly McpWriteChange[] = [
   "description",
   "title",
   "labels",
+  "created",
 ];
 
 export interface McpWrite {

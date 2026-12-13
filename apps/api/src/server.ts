@@ -265,6 +265,11 @@ import {
   backlogItemActivityResultSchema,
 } from "../../../packages/shared/backlog-activity.ts";
 import {
+  CREATE_ITEM_OPERATION,
+  backlogCreateItemRequestSchema,
+  backlogCreateItemResultSchema,
+} from "../../../packages/shared/backlog-create.ts";
+import {
   catalog,
   type AjourCatalog,
   type FieldsOf,
@@ -380,6 +385,7 @@ import {
   connectionAccessRefusal,
 } from "./connection-access-gate.ts";
 import {
+  accessChoiceOfOperation,
   accessToStore,
   accessTurnedOff,
   connectionAccessChoicesOf,
@@ -5820,6 +5826,101 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       }
     },
 
+    /**
+     * Creates an item in the tracker for an agent (#1091). Only agents
+     * create, so the connection's Agent access must be Read and write, and
+     * its Create work items choice on: a create is refused, never held,
+     * since a held change belongs to an item that exists. A plugin that
+     * declares no choice gating `createItem` can't create at all, so the
+     * user always decides.
+     */
+    itemCreate: async (context) => {
+      const target = await backlogTarget(
+        context,
+        "creating items",
+        (plugin) => Boolean(plugin.capabilities.connector?.createItem),
+        "This plugin does not create items.",
+      );
+      if (!target) return;
+      const { request, response, unit } = context;
+      // A malformed body fails here, outside the try, as a 400.
+      const createRequest = await readRequest(
+        request,
+        backlogCreateItemRequestSchema,
+      );
+      unit.set({
+        create_in_source: {
+          type_sent: createRequest.itemType !== undefined,
+          parent_sent: createRequest.parentSourceId !== undefined,
+          label_count: createRequest.labels?.length ?? 0,
+          assignee_sent: createRequest.assignee !== undefined,
+          state_sent: createRequest.state !== undefined,
+          description_length: createRequest.description?.length ?? 0,
+        },
+      });
+      // Read as stored now, never as the overview had it (ADR 0004).
+      const stored = await storage.getConnection(
+        target.pluginId,
+        target.connection.id,
+      );
+      if (
+        !stored ||
+        !agentAccessAllows(connectionAgentAccess(stored), "readWrite")
+      ) {
+        unit.refuse("agent_access");
+        writeJson(response, 403, {
+          error: `The user hasn't allowed agents to create items on the "${target.connection.label}" connection.`,
+        });
+        return;
+      }
+      if (
+        !accessChoiceOfOperation(
+          connectionAccessChoicesOf(target.plugin),
+          CREATE_ITEM_OPERATION,
+        )
+      ) {
+        unit.refuse("not_supported");
+        writeJson(response, 409, {
+          error:
+            "This plugin has no Create work items access choice, so Ajour doesn't let agents create items with it.",
+        });
+        return;
+      }
+      if (
+        refuseAccessOff(
+          response,
+          unit,
+          target.plugin,
+          stored,
+          CREATE_ITEM_OPERATION,
+        )
+      ) {
+        return;
+      }
+      try {
+        const result = backlogCreateItemResultSchema.parse(
+          await pluginManager.createItem(
+            target.pluginId,
+            pluginConnection(target.connection),
+            createRequest,
+            target.call.admit,
+          ),
+        );
+        unit.set({
+          create_in_source: { missing_count: result.missing?.length ?? 0 },
+        });
+        writeJson(response, 200, result);
+      } catch (error) {
+        await failPluginCall(
+          response,
+          unit,
+          error,
+          target.call,
+          target.connection,
+        );
+      }
+    },
+
     activityList: async (context) => {
       const target = await backlogTarget(
         context,
@@ -7588,6 +7689,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       | "descriptionRead"
       | "descriptionWrite"
       | "activityList"
+      | "itemCreate"
     >,
     action: string,
     supported: (plugin: PluginManifest) => boolean,

@@ -58,7 +58,10 @@ export interface ActivityMcpWriteValue {
 
 /** A write in Ajour's record of its MCP writes (`lib/mcp-writes.ts`). */
 export interface ActivityMcpWrite {
-  /** The fields it changed, such as "state" or "assignee", among others. */
+  /**
+   * The fields it changed, such as "state" or "assignee", among others, or
+   * "created" for the create that made the item (#1091).
+   */
   changes: readonly string[];
   /**
    * What it set the fields Activity shows to. A field without one marks
@@ -191,6 +194,23 @@ export function readItemActivity(
   for (const [otherIndex, clients] of companions) {
     if (clients.length === 1 && !marked.has(otherIndex)) {
       marked.set(otherIndex, clients[0]!);
+    }
+  }
+  // An item is created once: its creation is the agent's when one MCP
+  // write created it, the tracker names the user, and the times agree.
+  const creations = writes.filter((write) => write.changes.includes("created"));
+  const createdAt = changes.flatMap((change, index) =>
+    change.kind === "created" ? [index] : [],
+  );
+  if (creations.length === 1 && createdAt.length === 1) {
+    const change = changes[createdAt[0]!]!;
+    const changedAt = Date.parse(change.at);
+    if (
+      isTheUsers(change) &&
+      !Number.isNaN(changedAt) &&
+      Math.abs(changedAt - creations[0]!.at) <= MCP_WRITE_MATCH_MS
+    ) {
+      marked.set(createdAt[0]!, creations[0]!.client);
     }
   }
   return changes.map((change, index) => {

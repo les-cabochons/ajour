@@ -1,0 +1,469 @@
+import {
+  agentAccessAllows,
+  connectionAgentAccess,
+  CREATE_ITEM_OPERATION,
+  isCapabilityActive,
+  pluginHasBacklog,
+  type BacklogCreateItemRequest,
+  type BacklogCreateItemResult,
+  type PluginsOverview,
+} from "@ajour/shared";
+import {
+  accessChoiceOfOperation,
+  connectionAccessAllows,
+} from "@ajour/shared/connection-access";
+import {
+  writeToolInputSchemas,
+  type AgentClientRef,
+  type TrackerWrite,
+} from "@ajour/shared/agent-tools";
+import {
+  toAgentWorkItem,
+  trackerFieldsOf,
+} from "@/domain/agents/agent-read-model";
+import { agentWithOf } from "@/domain/agents/agent-spec-reads";
+import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
+import { chatAgentName } from "@/domain/agents/chat-client";
+import type { ProcessCreateRequest } from "@/domain/backlog/process-profiles";
+import type { LocalWorkItem } from "@/domain/local-state";
+import { errorMessage } from "@/features/agents/agent-comment-tools";
+import { resolveAgentItem } from "@/features/agents/agent-item-references";
+import { readAgentProcess } from "@/features/agents/agent-process";
+import { recordTrackerWrite } from "@/features/agents/agent-tracker-writes";
+import type { AgentWriteOutcome } from "@/features/agents/agent-write-tools";
+import {
+  createBacklogItemInSource,
+  fetchPluginsOverview,
+  syncBacklogConnection,
+} from "@/lib/app-api";
+import { localStore } from "@/lib/local-store";
+import { reentry } from "@/lib/wide-events";
+
+/**
+ * An agent's creates in a tracker (#1091): `create_spec`, and
+ * `create_work_item` with `source`. Each goes to the tracker at once, with
+ * no Undo (ADR 0034), as the connection's process profile says a spec, an
+ * item or a subitem is created there. Every check runs before the create,
+ * so a refusal creates nothing: the plugin creates items, the connection
+ * gives agents "Read and write", and its Create work items choice is on.
+ * The new item then refreshes into the backlog at once. A step after the
+ * create that failed comes back as `missing`, with the item's reference,
+ * so the agent fixes it rather than creating the item again. There is no
+ * delete.
+ */
+
+type ConnectionGroup = PluginsOverview["connectionGroups"][number];
+type Connection = ConnectionGroup["connections"][number];
+
+/** A connection that may hold the new item, with its plugin. */
+interface CreatePlace {
+  group: ConnectionGroup;
+  connection: Connection;
+}
+
+/** The fields a create in a tracker leaves for the tools that edit items. */
+const LOCAL_ONLY_FIELDS = [
+  ["projectId", "edit_work_item"],
+  ["taskId", "edit_work_item"],
+  ["priority", "edit_work_item"],
+  ["workflowStateId", "move_work_item"],
+  ["remainingEstimateHours", "edit_work_item"],
+] as const;
+
+/** Whether `create_work_item`'s input creates the item in a tracker. */
+export function createsInTracker(rawInput: unknown) {
+  const source = (rawInput as { source?: unknown } | null)?.source;
+  return source !== undefined && source !== null;
+}
+
+/** The backlog connections the overview lists, with their plugins. */
+function backlogPlaces(overview: PluginsOverview): CreatePlace[] {
+  return overview.connectionGroups.flatMap((group) =>
+    group.enabled && pluginHasBacklog(group.plugin)
+      ? group.connections.map((connection) => ({ group, connection }))
+      : [],
+  );
+}
+
+const sameName = (a: string | undefined, b: string) =>
+  a?.trim().toLowerCase() === b.trim().toLowerCase();
+
+const labelsOf = (places: readonly CreatePlace[]) =>
+  places.map(({ connection }) => connection.label).join(", ");
+
+/**
+ * The connection a top-level create goes on: the one named, else the one
+ * whose items are in the source project, else the one connection whose
+ * plugin creates items.
+ */
+function placeForProject(
+  overview: PluginsOverview,
+  project: string,
+  named: string | undefined,
+): CreatePlace {
+  const places = backlogPlaces(overview);
+  if (named !== undefined) {
+    const place = places.find(
+      ({ connection }) =>
+        connection.id === named.trim() || sameName(connection.label, named),
+    );
+    if (place) return place;
+    throw new AgentToolRefusal(
+      places.length > 0
+        ? `No backlog connection is named "${named}". Name one of: ${labelsOf(places)}.`
+        : `No backlog connection is named "${named}": Ajour has none.`,
+    );
+  }
+  const items = localStore.snapshot().workItems;
+  const holding = places.filter(({ group, connection }) =>
+    items.some(
+      (item) =>
+        item.source === group.plugin.id &&
+        item.sourceConnectionId === connection.id &&
+        sameName(item.sourceProjectName, project),
+    ),
+  );
+  if (holding.length === 1) return holding[0]!;
+  if (holding.length > 1) {
+    throw new AgentToolRefusal(
+      `More than one connection holds ${project}: ${labelsOf(holding)}. Name one with connection.`,
+    );
+  }
+  const creating = places.filter(
+    ({ group }) => group.plugin.capabilities.connector?.createItem,
+  );
+  if (creating.length === 1) return creating[0]!;
+  if (creating.length > 1) {
+    throw new AgentToolRefusal(
+      `Ajour has no item from ${project} yet, so it can't tell which connection it's on. Name one with connection: ${labelsOf(creating)}.`,
+    );
+  }
+  throw new AgentToolRefusal(
+    places.length > 0
+      ? `None of Ajour's backlog connections can create items from Ajour (${labelsOf(places)}).`
+      : "Ajour has no backlog connection to create the item in.",
+  );
+}
+
+/** The parent's connection, for an item created under it. */
+function placeOfParent(
+  overview: PluginsOverview,
+  parent: LocalWorkItem,
+): CreatePlace {
+  const place = backlogPlaces(overview).find(
+    ({ group, connection }) =>
+      group.plugin.id === parent.source &&
+      connection.id === parent.sourceConnectionId,
+  );
+  if (place) return place;
+  throw new AgentToolRefusal(
+    `The parent's connection${parent.sourceConnectionLabel ? `, "${parent.sourceConnectionLabel}",` : ""} is gone or turned off, so Ajour can't create an item under it.`,
+  );
+}
+
+/**
+ * Refuses the create unless the plugin creates items, the connection gives
+ * agents "Read and write", and its Create work items choice is on.
+ */
+function requireCreateAccess({ group, connection }: CreatePlace) {
+  const tracker = group.plugin.displayName;
+  if (
+    !isCapabilityActive(group, "connector") ||
+    !group.plugin.capabilities.connector?.createItem
+  ) {
+    throw new AgentToolRefusal(`${tracker} can't create items from Ajour.`);
+  }
+  if (!agentAccessAllows(connectionAgentAccess(connection), "readWrite")) {
+    throw new AgentToolRefusal(
+      `The user hasn't allowed agents to write to ${tracker} on the "${connection.label}" connection. They can set "Agent access" to "Read and write" on it in Ajour's Settings, under Plugins.`,
+    );
+  }
+  const choice = accessChoiceOfOperation(
+    group.connectionAccess ?? [],
+    CREATE_ITEM_OPERATION,
+  );
+  // Only a plugin whose access choices gate its creates may create: the
+  // local API refuses the others too.
+  if (!choice) {
+    throw new AgentToolRefusal(
+      `${tracker} has no Create work items access choice, so Ajour doesn't let agents create items with it.`,
+    );
+  }
+  if (!connectionAccessAllows(group, connection, CREATE_ITEM_OPERATION)) {
+    throw new AgentToolRefusal(
+      `Creating work items is off on the "${connection.label}" connection, so Ajour created nothing in ${tracker}. The user can turn on "${choice.label}" on it in Ajour's Settings, under Plugins.`,
+    );
+  }
+}
+
+/** The plugin settings, read now from the local API (ADR 0004). */
+async function readOverview() {
+  try {
+    return await fetchPluginsOverview();
+  } catch (error) {
+    throw new AgentToolRefusal(
+      `Ajour couldn't read its plugin settings: ${errorMessage(error)}`,
+    );
+  }
+}
+
+/** What the agent asked for, read from either tool's input. */
+interface CreateAsk {
+  as: "spec" | "item";
+  title: string;
+  description?: string;
+  project?: string;
+  parentReference?: string;
+  connection?: string;
+  with?: ProcessCreateRequest["with"];
+  process?: string;
+  type?: string;
+}
+
+function readAsk(tool: CreateTool, rawInput: unknown): CreateAsk {
+  if (tool === "create_spec") {
+    const input = writeToolInputSchemas.create_spec.parse(rawInput);
+    return {
+      as: "spec",
+      title: input.title,
+      description: input.description,
+      project: input.in,
+      connection: input.connection,
+      with: input.with,
+      process: input.process,
+      type: input.type,
+    };
+  }
+  const input = writeToolInputSchemas.create_work_item.parse(rawInput);
+  for (const [field, tool] of LOCAL_ONLY_FIELDS) {
+    if (input[field] !== undefined) {
+      throw new AgentToolRefusal(
+        `With source, Ajour creates the item in its tracker from its title, description, parent, with and type. Set ${field} with ${tool} once it's created.`,
+      );
+    }
+  }
+  if (input.source === true && input.parentWorkItemId === undefined) {
+    throw new AgentToolRefusal(
+      "Source true puts the item in its parent's tracker: give parentWorkItemId, or a source project, such as owner/repo, for an item at the top there.",
+    );
+  }
+  if (input.source !== true && input.parentWorkItemId !== undefined) {
+    throw new AgentToolRefusal(
+      "An item under a parent goes in its parent's tracker: give source true with parentWorkItemId.",
+    );
+  }
+  return {
+    as: "item",
+    title: input.title,
+    description: input.description,
+    ...(input.source === true
+      ? { parentReference: input.parentWorkItemId }
+      : { project: input.source }),
+    connection: input.connection,
+    with: input.with,
+    type: input.type,
+  };
+}
+
+/** The parent a child is created under, which must be in a tracker. */
+async function findParent(reference: string, connection: string | undefined) {
+  const parent = await resolveAgentItem({ item: reference, connection });
+  if (
+    parent.source === "manual" ||
+    !parent.sourceId ||
+    !parent.sourceConnectionId
+  ) {
+    throw new AgentToolRefusal(
+      "The parent is only in Ajour, so it has no tracker to create the item in. Leave out source for an item only in Ajour.",
+    );
+  }
+  if (parent.status === "archived") {
+    throw new AgentToolRefusal(
+      "The parent is done in Ajour, so Ajour doesn't create items under it.",
+    );
+  }
+  if (!parent.sourceProjectName) {
+    throw new AgentToolRefusal(
+      "Ajour doesn't know the parent's source project yet. It learns it on the next full sync.",
+    );
+  }
+  return parent;
+}
+
+/** Brings the new item into the backlog: the item, or why it isn't there. */
+async function refreshCreated(
+  { group, connection }: CreatePlace,
+  created: BacklogCreateItemResult,
+  asAgent: ReturnType<typeof reentry>,
+): Promise<{ item?: LocalWorkItem; notIn?: string }> {
+  try {
+    await asAgent(() =>
+      syncBacklogConnection(
+        group.plugin.id,
+        connection.id,
+        {
+          refresh: true,
+          sourceId: created.sourceId,
+          ...(created.externalId ? { externalId: created.externalId } : {}),
+        },
+        { byAgent: true },
+      ),
+    );
+  } catch (error) {
+    // The reason goes inside a sentence, without its own full stop.
+    const reason = errorMessage(error).replace(/[.\s]+$/, "");
+    return { notIn: `refreshing it failed: ${reason}` };
+  }
+  const item = localStore
+    .snapshot()
+    .workItems.find(
+      (candidate) =>
+        candidate.source === group.plugin.id &&
+        candidate.sourceConnectionId === connection.id &&
+        candidate.sourceId === created.sourceId,
+    );
+  return item
+    ? { item }
+    : {
+        notIn:
+          "the refresh didn't bring it in, so it may be outside the connection's reach",
+      };
+}
+
+/** Where the create went, as the result says it. */
+function trackerWriteOf(
+  tracker: string,
+  reference: string,
+  missing: readonly string[],
+  notIn: string | undefined,
+): TrackerWrite {
+  const notInBacklog = notIn
+    ? ` It isn't in Ajour's backlog yet: ${notIn}. Name it by ${reference} later.`
+    : "";
+  if (missing.length > 0) {
+    return {
+      outcome: "partial",
+      message: `Created in ${tracker} as ${reference}, but a step after it failed. Don't create it again: fix what's missing.${notInBacklog}`,
+    };
+  }
+  return {
+    outcome: "written",
+    message: `Created in ${tracker} as ${reference}.${notInBacklog}`,
+  };
+}
+
+export const CREATE_TOOLS = ["create_spec", "create_work_item"] as const;
+export type CreateTool = (typeof CREATE_TOOLS)[number];
+
+/**
+ * Creates a spec, or an item with `source`, in its tracker at once. Every
+ * refusal comes before the create.
+ */
+export async function runCreateInTracker(
+  tool: CreateTool,
+  rawInput: unknown,
+  client: AgentClientRef,
+): Promise<AgentWriteOutcome> {
+  // Taken now, before the first `await`, so the writes after one are the agent's.
+  const asAgent = reentry({ trigger: "agent" });
+  const clientName = chatAgentName(client);
+  const ask = readAsk(tool, rawInput);
+  const parent = ask.parentReference
+    ? await findParent(ask.parentReference, ask.connection)
+    : undefined;
+  const overview = await readOverview();
+  const place = parent
+    ? placeOfParent(overview, parent)
+    : placeForProject(overview, ask.project!, ask.connection);
+  requireCreateAccess(place);
+  const { group, connection } = place;
+  const tracker = group.plugin.displayName;
+  const sourceProject = parent?.sourceProjectName ?? ask.project!;
+
+  const { process } = await readAgentProcess("always");
+  const plan = process.reading.createPlanOf({
+    as: ask.as,
+    where: {
+      sourceConnectionId: connection.id,
+      sourceProjectName: sourceProject,
+    },
+    ...(parent ? { parent } : {}),
+    ...(ask.process ? { process: ask.process } : {}),
+    ...(ask.with ? { with: ask.with } : {}),
+    ...(ask.type ? { type: ask.type } : {}),
+  });
+  if (plan.kind === "refused") throw new AgentToolRefusal(plan.reason);
+
+  const request: BacklogCreateItemRequest = {
+    sourceProject,
+    ...(plan.itemType ? { itemType: plan.itemType } : {}),
+    title: ask.title,
+    ...(ask.description ? { description: ask.description } : {}),
+    ...(parent?.sourceId ? { parentSourceId: parent.sourceId } : {}),
+    ...(plan.labels.length > 0 ? { labels: plan.labels } : {}),
+    ...(plan.assignee ? { assignee: plan.assignee.id } : {}),
+    ...(plan.state ? { state: plan.state } : {}),
+  };
+  let created: BacklogCreateItemResult;
+  try {
+    created = await asAgent(() =>
+      createBacklogItemInSource(group.plugin.id, connection.id, request),
+    );
+  } catch (error) {
+    throw new AgentToolRefusal(
+      `${tracker} didn't create it: ${errorMessage(error)}`,
+    );
+  }
+
+  const reference = created.externalId ?? created.url ?? created.sourceId;
+  const missing = created.missing ?? [];
+  const { item, notIn } = await refreshCreated(place, created, asAgent);
+  const trackerWrite = trackerWriteOf(tracker, reference, missing, notIn);
+  const noun =
+    ask.as === "spec"
+      ? "spec"
+      : plan.level === "subitem"
+        ? "subitem"
+        : "backlog item";
+  const action = `Created a ${noun} in ${tracker}`;
+  const extra = {
+    trackerWrite,
+    ...(missing.length > 0 ? { missing } : {}),
+  };
+  if (!item) {
+    return {
+      output: {
+        title: ask.title,
+        source: group.plugin.id,
+        sourceProjectName: sourceProject,
+        ...(created.externalId ? { externalId: created.externalId } : {}),
+        ...(created.url ? { sourceUrl: created.url } : {}),
+        ...extra,
+      },
+      undoToken: null,
+      action,
+      objectId: created.sourceId,
+      objectTitle: ask.title,
+      undoSubject: noun,
+    };
+  }
+  recordTrackerWrite(item, ["created"], clientName);
+  const after = await readAgentProcess("withSettings");
+  const current =
+    after.state.workItems.find((candidate) => candidate._id === item._id) ??
+    item;
+  const holder = agentWithOf(after.process, current);
+  return {
+    output: {
+      ...toAgentWorkItem(after.state, current, Date.now()),
+      ...trackerFieldsOf(current),
+      ...(holder ? { with: holder } : {}),
+      ...extra,
+    },
+    undoToken: null,
+    action,
+    objectId: current._id,
+    objectTitle: current.title,
+    undoSubject: noun,
+  };
+}

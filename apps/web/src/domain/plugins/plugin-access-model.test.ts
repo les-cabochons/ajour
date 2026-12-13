@@ -300,6 +300,20 @@ describe("the consent panel's lines", () => {
     expect(items.every((item) => item.isNew)).toBe(true);
   });
 
+  it("names the create a choice unlocks (#1091)", () => {
+    const [gated] = describeAccess(view, labels, {
+      onlyNew: true,
+      difference: {
+        ...NOTHING,
+        accessOperations: [{ choice: "peopleSearch", operation: "createItem" }],
+      },
+    });
+
+    expect(gated?.detail).toBe(
+      "Now also lets a connection create backlog items in the source.",
+    );
+  });
+
   it("names operations it has no words for as the plugin does", () => {
     const [ungated] = describeAccess(view, labels, {
       onlyNew: true,

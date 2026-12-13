@@ -23,6 +23,7 @@ Export these as named functions from your entry point. Each can be `async`.
 | `searchItemPeople`       | `capabilities.connector.comments.mentions`  | The user types `@` in a comment, and each name after it.                                                                               |
 | `describeItemTypes`      | `capabilities.connector.itemTypes`          | The user opens a saved connection's form, when it has a `typeOverrides` field.                                                         |
 | `listItemActivity`       | `capabilities.connector.activity`           | The backlog peek opens on one of your items.                                                                                           |
+| `createItem`             | `capabilities.connector.createItem`         | An agent creates a spec or an item through Ajour's MCP server, while the connection's create access choice is on.                      |
 
 ```ts
 export async function validateConnection(
@@ -310,6 +311,17 @@ Declare `capabilities.connector.activity` (`{}`) to list an item's activity in t
 - Ajour marks a change only when it is sure. The change must have the values the write set: the state name your `writeSettle` returned, or the assignee's display name. `writeSettle` must have returned a `revision`, and the change must carry the same `revision`, or, when your changes carry none, come within two minutes of the write. When more than one change could be the write's, Ajour marks none. Leave `from` out when you don't know the previous value, rather than guess it.
 - Include the `created` change only when it is among the newest `limit`.
 - A read needs no access choice. If you call an endpoint the sync doesn't, declare it under the access choice that reads the backlog.
+
+## createItem
+
+Declare `capabilities.connector.createItem` (`{}`) to let an agent create specs and items in your tool through Ajour's MCP server, with `create_spec` and `create_work_item` with `source`. Ajour never creates an item for the user. Plugin API 4 only.
+
+- Declare a `connectionAccess` choice that lists `createItem` in its `operations`, off by default (`always: false`), such as GitHub's **Create work items**. Ajour refuses every create for a plugin without one, and calls `createItem` only while the connection has the choice on and gives agents **Read and write**. When your create goes through an endpoint the sync uses too, such as a GraphQL endpoint, the broker can't hold it back by the endpoint: check `connection.access` in `createItem` as well.
+- The request has the `sourceProject` (as your sync's `projectName`), the `title`, and, when they apply, a Markdown `description`, the `itemType`, the `parentSourceId` of the item it goes under, the `labels` by name, the `assignee` by the id your people use, and a `state`. Ajour fills the type and labels from the process profile's `createAs` for the level, and the labels, assignee and state from its With change.
+- Look up everything first, and refuse with a reason, creating nothing, when your tool lacks a label, type, person or parent, or when the project is outside the connection.
+- Return the new item's `sourceId`, the one your sync gives it, its `externalId` and `url`. Ajour refreshes it into the backlog at once by `sourceId`.
+- A step after the create that fails, such as linking the parent, must not fail the call: return the item with `missing`, up to 10 sentences, one per step. Ajour gives them to the agent, who fixes them rather than creating the item again.
+- There is no delete.
 
 ## describeItemTypes
 

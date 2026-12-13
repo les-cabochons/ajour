@@ -149,6 +149,7 @@ export const APP_API_CLIENT = {
   writeBacklogSettle: "backlog.write_source",
   readBacklogDescription: "description.read",
   listItemActivity: "activity.list",
+  createBacklogItemInSource: "backlog.create_in_source",
   writeBacklogDescription: "description.write",
   listBacklogImportCandidates: "backlog_import.list",
   updateBacklogImportSelection: "backlog_import.select",

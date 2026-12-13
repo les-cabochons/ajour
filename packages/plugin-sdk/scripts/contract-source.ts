@@ -44,6 +44,10 @@ import type {
   backlogItemActivityResultSchema,
 } from "../../shared/backlog-activity.ts";
 import type {
+  backlogCreateItemRequestSchema,
+  backlogCreateItemResultSchema,
+} from "../../shared/backlog-create.ts";
+import type {
   projectDataShapeExportProjectSchema,
   projectDataShapeExportResponseSchema,
   projectDataShapeImportResponseSchema,
@@ -146,6 +150,13 @@ export type ItemActivityRequest = Output<
   typeof backlogItemActivityRequestSchema
 >;
 export type ItemActivityResult = Input<typeof backlogItemActivityResultSchema>;
+/**
+ * Needs `connector.createItem` and a connection access choice listing
+ * `createItem`. Throw when nothing was created; once the item exists, answer
+ * its `sourceId` and name each later step that failed in `missing`.
+ */
+export type CreateItemRequest = Output<typeof backlogCreateItemRequestSchema>;
+export type CreateItemResult = Input<typeof backlogCreateItemResultSchema>;
 
 /** Each code host operation's request and result, by the function name it exports. */
 export type CodeHostOperations = Operations<typeof codeHostOperations>;

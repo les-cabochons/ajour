@@ -184,6 +184,9 @@ import {
   backlogItemActivityRequestSchema,
   backlogItemActivityResultSchema,
   type BacklogItemActivityRequest,
+  backlogCreateItemRequestSchema,
+  backlogCreateItemResultSchema,
+  type BacklogCreateItemRequest,
   backlogListItemCommentsResultSchema,
   type BacklogListItemCommentsRequest,
   type BacklogListItemCommentsResult,
@@ -2800,6 +2803,27 @@ export function listItemActivity(
     (unit) => {
       if (itemId) unit.set({ backlog_item: { id: itemId } });
     },
+  );
+}
+
+/**
+ * Creates an item in the connection's tracker for an agent (#1091). The local
+ * API refuses it without Read and write agent access or with Create work
+ * items off, a 403 that is never held: the agent hears why.
+ */
+export function createBacklogItemInSource(
+  pluginId: string,
+  connectionId: string,
+  request: BacklogCreateItemRequest,
+) {
+  return appApiRequest(
+    "createBacklogItemInSource",
+    `/api/plugins/${encodeURIComponent(pluginId)}/connections/${encodeURIComponent(connectionId)}/items`,
+    {
+      method: "POST",
+      body: JSON.stringify(backlogCreateItemRequestSchema.parse(request)),
+    },
+    backlogCreateItemResultSchema,
   );
 }
 

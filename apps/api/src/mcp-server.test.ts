@@ -1152,7 +1152,7 @@ describe("MCP endpoint", () => {
     // 46 data, session and log tools, Deck's eight for a client the user
     // created (#981, #982, #988), and the four the API answers itself
     // (#1023, #1024).
-    expect(tools).toHaveLength(58);
+    expect(tools).toHaveLength(59);
     expect(tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         "list_pull_requests",
@@ -1178,6 +1178,7 @@ describe("MCP endpoint", () => {
         "set_work_item_with",
         "assign_work_item",
         "set_work_item_labels",
+        "create_spec",
       ]),
     );
     expect(tools.map((tool) => tool.name)).not.toContain("get_submit_lines");
@@ -1401,6 +1402,94 @@ describe("MCP endpoint", () => {
         { item: "AB#101", add: [], remove: ["ready-for-agent"] },
       ],
     ]);
+  });
+
+  it("hands a create in a tracker to the window, and gives the agent its reference and what's missing (#1091)", async () => {
+    const { baseUrl } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl, "Claude Code");
+    const calls: BridgeToolCall[] = [];
+    const created = {
+      workItemId: "w12",
+      title: "PDF export",
+      status: "active",
+      priority: null,
+      source: "github",
+      sourceProjectName: "acme/api",
+      externalId: "acme/api#12",
+      sourceUrl: "https://github.com/acme/api/issues/12",
+      labels: ["ready-for-agent"],
+      undoToken: null,
+      trackerWrite: {
+        outcome: "partial",
+        message:
+          "Created in GitHub as acme/api#12, but a step after it failed. Don't create it again: fix what's missing.",
+      },
+      missing: ["The sub-issue link to acme/api#1: GitHub refused it."],
+    };
+    await openFakeRenderer(baseUrl, (call) => {
+      calls.push(call);
+      return { requestId: call.requestId, ok: true, output: created };
+    });
+    const agent = await connectAgent(baseUrl, token);
+    const { tools } = await agent.listTools();
+    const description = (name: string) =>
+      tools.find((tool) => tool.name === name)?.description ?? "";
+    expect(description("create_spec")).toMatch(/Create work items/);
+    expect(description("create_work_item")).toMatch(/source/);
+
+    for (const [name, args] of [
+      [
+        "create_spec",
+        {
+          in: "acme/api",
+          title: "PDF export",
+          description: "## Why",
+          with: "agent",
+        },
+      ],
+      [
+        "create_work_item",
+        { title: "Render it", parentWorkItemId: "acme/api#1", source: true },
+      ],
+    ] as const) {
+      const result = await agent.callTool({ name, arguments: args });
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toEqual(created);
+    }
+    expect(calls.map((call) => [call.tool, call.input])).toEqual([
+      [
+        "create_spec",
+        {
+          in: "acme/api",
+          title: "PDF export",
+          description: "## Why",
+          with: "agent",
+        },
+      ],
+      [
+        "create_work_item",
+        { title: "Render it", parentWorkItemId: "acme/api#1", source: true },
+      ],
+    ]);
+  });
+
+  it("refuses a create_spec without a description before the window runs it (#1091)", async () => {
+    const { baseUrl } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl);
+    const calls: BridgeToolCall[] = [];
+    await openFakeRenderer(baseUrl, (call) => {
+      calls.push(call);
+      return { requestId: call.requestId, ok: true, output: {} };
+    });
+    const agent = await connectAgent(baseUrl, token);
+
+    const result = await agent.callTool({
+      name: "create_spec",
+      arguments: { in: "acme/api", title: "PDF export" },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(calls).toEqual([]);
   });
 
   it("gives the agent the window's refusal of a write the plugin can't make (#1085)", async () => {

@@ -3462,6 +3462,190 @@ describe("backlog item activity route", () => {
   });
 });
 
+describe("backlog create item route", () => {
+  const tempDirs: string[] = [];
+  const servers: Server[] = [];
+
+  afterEach(async () => {
+    for (const server of servers.splice(0)) {
+      server.emit("close");
+    }
+    await Promise.all(
+      tempDirs
+        .splice(0)
+        .map((directory) => rm(directory, { recursive: true, force: true })),
+    );
+  });
+
+  const createPluginSource = [
+    "export async function validateConnection({ config }) {",
+    "  return { normalizedConfig: config, connectionSummary: {} };",
+    "}",
+    "export async function syncConnection() {",
+    "  return { items: [], workItemUpdates: [] };",
+    "}",
+    "export async function createItem(connection, request) {",
+    "  if (request.title === 'Fail') throw new Error('No such project.');",
+    "  return {",
+    "    sourceId: 'NEW-' + request.sourceProject,",
+    "    externalId: 'NEW-1',",
+    "    ...(request.parentSourceId ? { missing: ['The link to ' + request.parentSourceId + ' failed.'] } : {}),",
+    "  };",
+    "}",
+  ].join("\n");
+
+  const createWorkItems = {
+    id: "createWorkItems",
+    label: "Create work items",
+    operations: ["createItem"],
+  };
+
+  async function createServer({
+    capability = true,
+    choice = true,
+  }: { capability?: boolean; choice?: boolean } = {}) {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ajour-create-api-"));
+    tempDirs.push(root);
+    const pluginDirectory = await createPlugin(
+      path.join(root, "source"),
+      createPluginSource,
+      "plugin.mjs",
+      {
+        capabilities: {
+          connector: {
+            settle: true,
+            ...(capability ? { createItem: {} } : {}),
+          },
+        },
+        ...(choice ? { connectionAccess: [createWorkItems] } : {}),
+      },
+    );
+    const server = createAppApiServer({
+      pluginRuntime: new InProcessPluginRuntime(),
+      ...windowServerOptions,
+      vault: new MemorySecretVault(),
+      statePath: path.join(root, "state.json"),
+      installedPluginDirectory: path.join(root, "installed"),
+      developmentPluginDirectories: [pluginDirectory],
+      allowDevelopmentPlugins: true,
+    });
+    servers.push(server);
+    const values = {
+      label: "Main Jira",
+      tenantLabel: "Acme",
+      autoSync: false,
+      autoSyncIntervalMinutes: 15,
+      baseUrl: "https://acme.atlassian.net",
+    };
+    const connectionResponse = await dispatchJsonRequest(server, {
+      method: "POST",
+      path: "/api/plugins/jira/connections",
+      body: JSON.stringify({ values }),
+    });
+    const connectionId = (
+      connectionResponse.body as { connection: { id: string } }
+    ).connection.id;
+    const save = (agentAccess: string, access: string[]) =>
+      dispatchJsonRequest(server, {
+        method: "POST",
+        path: "/api/plugins/jira/connections",
+        body: JSON.stringify({
+          id: connectionId,
+          values: { ...values, agentAccess },
+          access,
+        }),
+      });
+    const create = (body: unknown) =>
+      dispatchJsonRequest(server, {
+        method: "POST",
+        path: `/api/plugins/jira/connections/${connectionId}/items`,
+        body: JSON.stringify(body),
+      });
+    return { create, save };
+  }
+
+  it("creates an item through a connection that lets agents write and create, and names what's missing", async () => {
+    const { create, save } = await createServer();
+    expect((await save("readWrite", ["createWorkItems"])).status).toBe(200);
+
+    await expect(
+      create({ sourceProject: "PAY", title: "Export as PDF" }),
+    ).resolves.toEqual({
+      status: 200,
+      body: { sourceId: "NEW-PAY", externalId: "NEW-1" },
+    });
+    await expect(
+      create({
+        sourceProject: "PAY",
+        title: "Export as PDF",
+        parentSourceId: "PAY-1",
+      }),
+    ).resolves.toEqual({
+      status: 200,
+      body: {
+        sourceId: "NEW-PAY",
+        externalId: "NEW-1",
+        missing: ["The link to PAY-1 failed."],
+      },
+    });
+  });
+
+  it("refuses without Read and write agent access, and without Create work items, never holding it", async () => {
+    const { create, save } = await createServer();
+    const request = { sourceProject: "PAY", title: "Export as PDF" };
+
+    await expect(create(request)).resolves.toEqual({
+      status: 403,
+      body: {
+        error: `The user hasn't allowed agents to create items on the "Main Jira" connection.`,
+      },
+    });
+    expect((await save("readWrite", [])).status).toBe(200);
+    await expect(create(request)).resolves.toEqual({
+      status: 403,
+      body: {
+        error: `The "Main Jira" connection's access doesn't include "Create work items". Turn it on in the connection's settings.`,
+        reason: "access_off",
+        access: "createWorkItems",
+      },
+    });
+    expect((await save("read", ["createWorkItems"])).status).toBe(200);
+    expect((await create(request)).status).toBe(403);
+  });
+
+  it("refuses every create of a plugin without the capability, or with no choice that gates it", async () => {
+    const without = await createServer({ capability: false });
+    await expect(
+      without.create({ sourceProject: "PAY", title: "Export" }),
+    ).resolves.toEqual({
+      status: 409,
+      body: { error: "This plugin does not create items." },
+    });
+
+    const ungated = await createServer({ choice: false });
+    expect((await ungated.save("readWrite", [])).status).toBe(200);
+    await expect(
+      ungated.create({ sourceProject: "PAY", title: "Export" }),
+    ).resolves.toEqual({
+      status: 409,
+      body: {
+        error:
+          "This plugin has no Create work items access choice, so Ajour doesn't let agents create items with it.",
+      },
+    });
+  });
+
+  it("rejects a malformed request, and reports a failed create as a gateway error", async () => {
+    const { create, save } = await createServer();
+    expect((await save("readWrite", ["createWorkItems"])).status).toBe(200);
+
+    expect((await create({ sourceProject: "PAY" })).status).toBe(400);
+    await expect(
+      create({ sourceProject: "PAY", title: "Fail" }),
+    ).resolves.toEqual({ status: 502, body: { error: "No such project." } });
+  });
+});
+
 describe("plugin errors that echo a secret", () => {
   const tempDirs: string[] = [];
   const servers: Server[] = [];

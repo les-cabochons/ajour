@@ -372,6 +372,29 @@ const commentBodySchema = backlogCommentBodySchema;
 const sourceStateInputSchema = z.string().trim().min(1).max(120);
 /** A label or tag name, as its tracker shows it. */
 const labelNameSchema = z.string().trim().min(1).max(400);
+/** Where a created item goes in its tracker: `owner/repo`, a project. */
+const sourceProjectSchema = z.string().trim().min(1).max(400);
+const connectionReferenceSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .describe(
+    "The connection to create it on, by its id or its name, when two connections could hold the source project.",
+  );
+const createWithSchema = z
+  .enum(["agent", "you", "nobody"])
+  .describe(
+    "Who has it once created, by its process profile's change, such as the ready-for-agent label for agent.",
+  );
+const createTypeSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(120)
+  .describe(
+    "The tracker's item type, in place of the one its process profile gives, such as Bug.",
+  );
 
 /** Input schemas of the write tools, by MCP tool name. */
 export const writeToolInputSchemas = {
@@ -485,6 +508,13 @@ export const writeToolInputSchemas = {
   continue_entry: z.object({ entryId: z.string().min(1) }),
   /** The `undoToken` a write tool returned. */
   undo: z.object({ undoToken: z.string().min(1) }),
+  /**
+   * A manual item, as before, or, with `source`, an item created in a
+   * tracker at once, with no Undo (#1091): `true` puts it in its parent's
+   * tracker, one level below its parent, and a source project reference
+   * puts it at the top there. With `source`, only the title, description,
+   * parent, `with` and `type` apply.
+   */
   create_work_item: z.object({
     title: z.string().trim().min(1).max(500),
     description: z.string().max(10_000).optional(),
@@ -492,8 +522,49 @@ export const writeToolInputSchemas = {
     taskId: z.string().optional(),
     priority: priorityInputSchema.optional(),
     workflowStateId: z.string().optional(),
-    parentWorkItemId: z.string().optional(),
+    parentWorkItemId: z
+      .string()
+      .trim()
+      .min(1)
+      .max(2_000)
+      .optional()
+      .describe(
+        "The parent: Ajour's workItemId, or its tracker's reference, such as AB#4123, owner/repo#12 or its URL.",
+      ),
     remainingEstimateHours: z.number().min(0).max(1000).optional(),
+    source: z
+      .union([z.literal(true), sourceProjectSchema])
+      .optional()
+      .describe(
+        "Create it in a tracker: true for its parent's tracker, or a source project, such as owner/repo on GitHub or a project's name on Azure DevOps, for an item at the top there. Leave it out for an item only in Ajour.",
+      ),
+    connection: connectionReferenceSchema.optional(),
+    with: createWithSchema.optional(),
+    type: createTypeSchema.optional(),
+  }),
+  /**
+   * Creates a spec in a tracker at once, with no Undo (#1091), as its
+   * process profile's spec type and labels.
+   */
+  create_spec: z.object({
+    in: sourceProjectSchema.describe(
+      "The source project to create it in, such as owner/repo on GitHub or a project's name on Azure DevOps.",
+    ),
+    connection: connectionReferenceSchema.optional(),
+    title: z.string().trim().min(1).max(500),
+    /** Markdown. */
+    description: z.string().max(10_000),
+    with: createWithSchema.optional(),
+    process: z
+      .string()
+      .trim()
+      .min(1)
+      .max(60)
+      .optional()
+      .describe(
+        "The process profile to follow, by its name or id, such as Wayfinder, when not the first one on for the project.",
+      ),
+    type: createTypeSchema.optional(),
   }),
   edit_work_item: z.object({
     ...workItemReferenceShape,
@@ -1087,6 +1158,21 @@ const agentWithWriteResultSchema = agentWorkItemSchema.extend({
 });
 
 /**
+ * What a create returns (#1091): the item as the other tools give it. A
+ * create in a tracker adds where it went (`trackerWrite`, partial when a
+ * step after the create failed) and what's `missing`, and, in a spec, who
+ * has it. Ajour's `workItemId`, its status and priority are absent when
+ * the item isn't in the backlog yet: name it by its `externalId` later.
+ */
+const agentCreatedItemSchema = agentWorkItemSchema.partial().extend({
+  ...agentTrackerFieldsShape,
+  with: agentWithSchema.optional(),
+  trackerWrite: trackerWriteSchema.optional(),
+  /** The steps after the create that failed. Never create it again. */
+  missing: z.array(z.string()).optional(),
+});
+
+/**
  * What each write tool returns, by MCP tool name, before Ajour adds the
  * write's `undoToken`.
  */
@@ -1125,7 +1211,8 @@ export const writeToolResultSchemas = {
   }),
   /** The undone action, as its Undo toast names it, such as "Deleted 2 entries". */
   undo: z.object({ undone: z.string() }),
-  create_work_item: agentWorkItemSchema,
+  create_work_item: agentCreatedItemSchema,
+  create_spec: agentCreatedItemSchema,
   edit_work_item: agentWorkItemSchema.extend({
     trackerWrite: trackerWriteSchema.optional(),
     /**

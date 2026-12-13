@@ -83,6 +83,11 @@ import azureDevOpsLabelWritesManifest from "./fixtures/ajour-plugins-azure-devop
 // `buildSource`, and that commit's plugin.json.
 import azureDevOpsProfilesEntry from "./fixtures/ajour-plugins-azure-devops-process-profiles-entry.json";
 import azureDevOpsProfilesManifest from "./fixtures/ajour-plugins-azure-devops-process-profiles-plugin.json";
+// The GitHub entry built from ajour-plugins commit 437bd33 (GitHub 0.29.0:
+// agents create issues behind Create work items, ajour#1091) by its own
+// `buildSource`, and that commit's plugin.json.
+import gitHubCreateItemsEntry from "./fixtures/ajour-plugins-github-create-items-entry.json";
+import gitHubCreateItemsManifest from "./fixtures/ajour-plugins-github-create-items-plugin.json";
 const require = createRequire(import.meta.url);
 const sources = require("./electron/plugin-sources.cjs") as {
   BLOCKED_TRUST_STATES: Set<string>;
@@ -547,6 +552,57 @@ describe("ajour.json", () => {
         (profile) => profile.name,
       ),
     ).toEqual(["Feature → PBI → Task"]);
+  });
+
+  it("keeps the GitHub entry whose agents create issues (#1091)", () => {
+    for (const skipInvalidPlugins of [false, true]) {
+      const parsed = sources.parseSourceManifest(
+        bytesOf({
+          schemaVersion: 1,
+          name: "Ajour official plugins",
+          plugins: [gitHubCreateItemsEntry],
+        }),
+        { skipInvalidPlugins },
+      );
+      expect(parsed.skippedPluginIds).toEqual([]);
+      expect(parsed.plugins).toEqual([
+        expect.objectContaining({
+          id: "github",
+          version: "0.29.0",
+          capabilities: ["connector", "codeHost"],
+          features: ["work-item-sync", "pull-requests", "process-profiles"],
+        }),
+      ]);
+    }
+  });
+
+  it("installs the GitHub plugin with its create flag and Create work items choice (#1091)", async () => {
+    expect(gitHubCreateItemsManifest).toMatchObject({
+      id: gitHubCreateItemsEntry.id,
+      version: gitHubCreateItemsEntry.version,
+    });
+    const root = await mkdtemp(path.join(os.tmpdir(), "ajour-create-items-"));
+    temporaryDirectories.push(root);
+    const installed = await installPluginArchive({
+      archiveBytes: sources.createPluginArchive([
+        { path: "plugin.json", bytes: bytesOf(gitHubCreateItemsManifest) },
+        // A stand-in: the installer only checks that the entrypoint is there.
+        {
+          path: gitHubCreateItemsManifest.entrypoint,
+          bytes: Buffer.from("export {};\n"),
+        },
+      ]),
+      archiveFilename: `github-${gitHubCreateItemsEntry.version}.ajour-connector`,
+      installRoot: path.join(root, "plugins"),
+    });
+    expect(installed.manifest.capabilities.connector?.createItem).toEqual({});
+    expect(installed.manifest.connectionAccess).toContainEqual(
+      expect.objectContaining({
+        id: "createWorkItems",
+        always: false,
+        operations: ["createItem"],
+      }),
+    );
   });
 
   it("keeps the GitHub entry whose issues list and post comments (#1070)", () => {
