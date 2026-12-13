@@ -121,6 +121,7 @@ import {
   type BacklogSyncResult,
 } from "@ajour/shared";
 import { newDescriptionConflicts } from "@/domain/backlog/description-sync";
+import { agentCreatedOf } from "@/domain/backlog/agent-created-items";
 import {
   processConnectionsOf,
   readProcess,
@@ -184,6 +185,9 @@ import {
   backlogItemActivityRequestSchema,
   backlogItemActivityResultSchema,
   type BacklogItemActivityRequest,
+  backlogCreateItemRequestSchema,
+  backlogCreateItemResultSchema,
+  type BacklogCreateItemRequest,
   backlogListItemCommentsResultSchema,
   type BacklogListItemCommentsRequest,
   type BacklogListItemCommentsResult,
@@ -1418,6 +1422,8 @@ function startClientUnit<Client extends AppApiClientFunction>(
  */
 const SENT_ONCE: ReadonlySet<AppApiClientFunction> = new Set([
   "claimMcpBridgeCall",
+  // A create sent again after a lost answer would create a duplicate (#1091).
+  "createBacklogItemInSource",
 ]);
 
 async function appApiRequest<Client extends AppApiClientFunction, T>(
@@ -2024,6 +2030,7 @@ export async function deletePluginConnection(
       localStore.removeConnectionProjectSource(pluginId, connectionId);
       localStore.removeConnectionTimeSync(connectionId);
       localStore.setProcessSettings(connectionId, undefined);
+      localStore.removeConnectionAgentCreated(connectionId);
       removeConnectionSourceItems(pluginId, connectionId);
       describeConnectionDelete(
         before,
@@ -2420,11 +2427,15 @@ async function specTreesOf(
 ) {
   const overview = getCachedPluginsOverview() ?? (await getPluginsOverview());
   const plugin = overview.plugins.find((entry) => entry.id === pluginId);
-  return specTreeScopeOf({
-    connectionId,
-    available: plugin?.capabilities.connector?.processProfiles ?? [],
-    settings,
-  });
+  return specTreeScopeOf(
+    {
+      connectionId,
+      available: plugin?.capabilities.connector?.processProfiles ?? [],
+      settings,
+    },
+    // Read after the await, so a create kept meanwhile goes too.
+    agentCreatedOf(localStore.snapshot().agentCreatedSourceIds, connectionId),
+  );
 }
 
 async function runBacklogSync(
@@ -2596,6 +2607,11 @@ async function runBacklogSync(
         ? localStore.importSyncedWorkItems(result.items, {
             stateBucketOf: readStateBucketLookup(),
             sinceGeneration,
+            // Only an item the sync asked about can be missing from its
+            // answer: one that came in since, such as an agent's create, stays.
+            askedSourceIds: new Set(
+              payload.workItems.map((workItem) => workItem.sourceId),
+            ),
             // A check lists only changed items: the rest aren't missing.
             archiveMissingFromConnectionId:
               payload.trigger === "auto" &&
@@ -2800,6 +2816,27 @@ export function listItemActivity(
     (unit) => {
       if (itemId) unit.set({ backlog_item: { id: itemId } });
     },
+  );
+}
+
+/**
+ * Creates an item in the connection's tracker for an agent (#1091). The local
+ * API refuses it without Read and write agent access or with Create work
+ * items off, a 403 that is never held: the agent hears why.
+ */
+export function createBacklogItemInSource(
+  pluginId: string,
+  connectionId: string,
+  request: BacklogCreateItemRequest,
+) {
+  return appApiRequest(
+    "createBacklogItemInSource",
+    `/api/plugins/${encodeURIComponent(pluginId)}/connections/${encodeURIComponent(connectionId)}/items`,
+    {
+      method: "POST",
+      body: JSON.stringify(backlogCreateItemRequestSchema.parse(request)),
+    },
+    backlogCreateItemResultSchema,
   );
 }
 

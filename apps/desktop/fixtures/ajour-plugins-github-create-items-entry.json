@@ -1,0 +1,124 @@
+{
+  "id": "github",
+  "name": "GitHub",
+  "description": "Bring your GitHub issues into Ajour's backlog, and the pull requests you wrote or were asked to review.",
+  "version": "0.29.0",
+  "pluginApiVersion": 4,
+  "capabilities": ["connector", "codeHost"],
+  "features": ["work-item-sync", "pull-requests", "process-profiles"],
+  "tags": ["github", "code-review", "pull-requests"],
+  "author": {
+    "name": "Alex Trépanier",
+    "url": "https://github.com/alextrepa"
+  },
+  "license": {
+    "name": "MIT License",
+    "spdxId": "MIT"
+  },
+  "website": "https://github.com/les-cabochons/ajour-plugins/tree/main/plugins/github#readme",
+  "status": "available",
+  "commit": "05ca1893f42a2873f8a50eff70278699fe1cfcdf",
+  "path": "plugins/github",
+  "files": [
+    {
+      "path": "LICENSE",
+      "sha256": "cefb70dc3a5e34281052cacce4e03396f3f4b6eb36312f96d56e8091e559e21d",
+      "size": 1069
+    },
+    {
+      "path": "package.json",
+      "sha256": "4fbe37ae0f0965f4d6098b9885c8b2369b75081e47148dd9afae0a59a06d5670",
+      "size": 1205
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "6e1a2bcf0edc82b8aa842eb6f141889777d4797589df2e4150f9a5d9c8ab8a47",
+      "size": 11655
+    },
+    {
+      "path": "src/activity.ts",
+      "sha256": "4961ca500720a0814c0a2219d08092ff3f3ca0e646de58ecc6e3a99593f887b4",
+      "size": 5194
+    },
+    {
+      "path": "src/assignees.ts",
+      "sha256": "0bf81cd9e7da4acea3cb5870e347cf6cfe574e8eece72277b949d4304a9dab63",
+      "size": 1429
+    },
+    {
+      "path": "src/comments.ts",
+      "sha256": "be0933361f15bf8818fe32ce1540f342915471b2d5fe151339850c5237c8feea",
+      "size": 7603
+    },
+    {
+      "path": "src/config.ts",
+      "sha256": "f12a6bea8b01cdff378c70780c5f1ffa4d235990115db82133659413308bd604",
+      "size": 3213
+    },
+    {
+      "path": "src/contract.ts",
+      "sha256": "db75b83710c9544f3ffaf961fae127147cbee186c3b30ce8c0c4397ad826f343",
+      "size": 23231
+    },
+    {
+      "path": "src/create.ts",
+      "sha256": "52af8413841a9cd4821c4d843f155aae8fc2d3271ede7693dbdc4a16fe64ea0b",
+      "size": 9501
+    },
+    {
+      "path": "src/description-source.ts",
+      "sha256": "0412798abf99addebb523a79ff8150fe1e99c45714e53f561914cf91f9e141c2",
+      "size": 3969
+    },
+    {
+      "path": "src/description.ts",
+      "sha256": "2a16f6d19efa821f75f12868a06eacc25ed679de852124b31d6c17c177f6b977",
+      "size": 6191
+    },
+    {
+      "path": "src/github.ts",
+      "sha256": "70dbc6db11e7502cc5c751921c510cd48a6c25435a581627ca6b8c4dae61c791",
+      "size": 35299
+    },
+    {
+      "path": "src/issues.ts",
+      "sha256": "f96c0d4f50ee6447ed88e5eade6ab7c7abef083236759412e9c35e35cccbfe7d",
+      "size": 62519
+    },
+    {
+      "path": "src/plugin.ts",
+      "sha256": "f3e2753b77e3f55cf7abec6d986b7392261bd7dd25aa3741965a3cfcb6a920bb",
+      "size": 10606
+    },
+    {
+      "path": "src/pull-request-author.ts",
+      "sha256": "fd11f7626e9b3c86ea030af8497f15c222cfadb00c9744010784dfeba21ea8f9",
+      "size": 5002
+    },
+    {
+      "path": "src/pull-request-content.ts",
+      "sha256": "d7d25c37c30fff94b0b955eb3ac1c9826899b3f130cd43978fa6e80663bb494f",
+      "size": 10904
+    },
+    {
+      "path": "src/pull-request-review.ts",
+      "sha256": "6d81207f515d77f4336c3d23a1f2226552abfc84f20818e25f7b70b6b324e78c",
+      "size": 24590
+    },
+    {
+      "path": "src/pull-request-versions.ts",
+      "sha256": "2c20a30a8d90f59445dcd7a68d25d46601b8813d15ff66c310da2dc20c9a9409",
+      "size": 8426
+    },
+    {
+      "path": "src/pull-request-writes.ts",
+      "sha256": "01da81224aae864d1fec4cd127a6ab5ec33457e34ec8e220bfe45c8b1123c1c0",
+      "size": 18313
+    },
+    {
+      "path": "src/spec-trees.ts",
+      "sha256": "a8763513dc5ea6a9654165239c3d3639a84092e4e6e2a1d5fe00c24fa1e33df4",
+      "size": 4286
+    }
+  ]
+}

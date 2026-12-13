@@ -526,6 +526,11 @@ export const ROUTES = {
     path: "/api/plugins/:pluginId/connections/:connectionId/activity",
     name: "activity.list",
   },
+  itemCreate: {
+    method: "POST",
+    path: "/api/plugins/:pluginId/connections/:connectionId/items",
+    name: "backlog.create_in_source",
+  },
   descriptionWrite: {
     method: "POST",
     path: "/api/plugins/:pluginId/connections/:connectionId/description-write",

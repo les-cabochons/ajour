@@ -12,6 +12,7 @@ import {
   processProfilesCapabilitySchema,
 } from "./process-profiles.ts";
 import { backlogActivityCapabilitySchema } from "./backlog-activity.ts";
+import { backlogCreateItemCapabilitySchema } from "./backlog-create.ts";
 import {
   backlogCommentsCapabilitySchema,
   backlogItemCommentFactsSchema,
@@ -514,6 +515,14 @@ export const pluginCapabilitiesObjectSchema = z.object({
        * never stored (ADR 0008). A read: no access choice gates it.
        */
       activity: backlogActivityCapabilitySchema.optional(),
+      /**
+       * `createItem`: creates an item in the tracker for an agent, through
+       * Ajour's MCP server (#1091). Ajour runs it only on a connection whose
+       * access choice that lists `createItem` is on, such as GitHub's Create
+       * work items, and with Read and write agent access. Off, a create is
+       * refused, never held: a held change belongs to an item that exists.
+       */
+      createItem: backlogCreateItemCapabilitySchema.optional(),
     })
     .optional(),
   codeHost: z.object({}).optional(),
@@ -727,7 +736,8 @@ const agentAccessField: PluginField = {
 /**
  * Whether the plugin's connections get Agent access: a plugin with comments,
  * or one that writes to its tracker (descriptions, settle writes of state
- * and priority, or titles), which agents can do only with Read and write.
+ * and priority, titles, or creates), which agents can do only with Read and
+ * write.
  */
 export function pluginOffersAgentAccess(
   plugin: Pick<PluginManifest, "capabilities">,
@@ -737,7 +747,8 @@ export function pluginOffersAgentAccess(
     connector?.comments ||
     connector?.description?.write ||
     connector?.settle ||
-    connector?.title?.write,
+    connector?.title?.write ||
+    connector?.createItem,
   );
 }
 
@@ -1596,13 +1607,14 @@ export const backlogImportCandidateInputSchema = z.object({
   connectionLabel: z.string().trim().min(1).max(120),
   tenantLabel: z.string().trim().min(1).max(120),
   sourceId: z.string().trim().min(1).max(400),
-  externalId: z.string().trim().min(1).max(120),
+  // A GitHub owner/repo#n reaches 150 characters: kept whole (#1091).
+  externalId: z.string().trim().min(1).max(400),
   sourceUrl: z.string().url().optional(),
   title: z.string().trim().min(1).max(240),
   note: z.string().trim().max(4000).optional(),
   /** The full description, synced both ways. When present, `note` is ignored. */
   description: backlogSyncedDescriptionSchema.optional(),
-  projectName: z.string().trim().max(120).optional(),
+  projectName: z.string().trim().max(400).optional(),
   workItemType: z.string().trim().min(1).max(120),
   state: z.string().trim().max(120).optional(),
   /** The source's category for `state`, such as Azure DevOps "Resolved". */
@@ -1904,7 +1916,8 @@ export type BacklogDoneWorkItem = z.infer<typeof backlogDoneWorkItemSchema>;
  */
 export const backlogContextItemSchema = z.object({
   sourceId: z.string().trim().min(1).max(400),
-  externalId: z.string().trim().min(1).max(120),
+  // A GitHub owner/repo#n reaches 150 characters: kept whole (#1091).
+  externalId: z.string().trim().min(1).max(400),
   sourceUrl: z.string().url().optional(),
   title: z.string().trim().min(1).max(240),
   workItemType: z.string().trim().min(1).max(120),

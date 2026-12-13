@@ -54,8 +54,13 @@ import {
 import { readAgentProcess } from "@/features/agents/agent-process";
 import { rememberAgentWrite, runAgentUndo } from "@/features/agents/agent-undo";
 import {
+  createsInTracker,
+  runCreateInTracker,
+} from "@/features/agents/agent-create-tools";
+import {
   ITEM_REFERENCE_TOOLS,
   withResolvedItem,
+  withResolvedParent,
 } from "@/features/agents/agent-item-references";
 import {
   WITH_WRITE_TOOLS,
@@ -465,6 +470,19 @@ export async function runAgentToolCall(
           before,
         ),
       );
+    }
+    // A spec, or an item with `source`, goes to its tracker at once (#1091).
+    if (
+      tool === "create_spec" ||
+      (tool === "create_work_item" && createsInTracker(call.input))
+    ) {
+      const outcome = await asAgent(() =>
+        runCreateInTracker(tool, call.input, call.client),
+      );
+      return asAgent(() => finishWrite(call, outcome, unit));
+    }
+    if (tool === "create_work_item") {
+      call = { ...call, input: await withResolvedParent(call.input) };
     }
     if (isWorkItemWriteTool(tool)) {
       const outcome = await asAgent(() =>

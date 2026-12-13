@@ -479,4 +479,39 @@ describe("the spec trees a sync asks for (ADR 0036)", () => {
       }),
     ).toEqual({ rules: [{ treeTop: true }] });
   });
+
+  it("sends a spec an agent created while its profile, or a copy of it, applies to its project (#1091)", () => {
+    const copy: ProcessProfile = { ...skills, id: "copy:matt-pocock-skills" };
+    const created = [
+      { sourceId: "pdf", profileId: skills.id, sourceProject: "acme/api" },
+      { sourceId: "map", profileId: "wayfinder", sourceProject: "acme/api" },
+    ];
+    const createdOf = (settings: Parameters<typeof gitHub>[0]) =>
+      specTreeScopeOf(gitHub(settings), created)?.created;
+
+    expect(
+      createdOf({ profileIds: ["matt-pocock-skills", "wayfinder"] }),
+    ).toEqual(["pdf", "map"]);
+    expect(createdOf({ profileIds: ["wayfinder"] })).toEqual(["map"]);
+    expect(
+      createdOf({
+        profileIds: ["copy:matt-pocock-skills"],
+        copies: [{ from: skills.id, base: skills, profile: copy }],
+      }),
+    ).toEqual(["pdf"]);
+  });
+
+  it("matches a created spec's project to the connection's per-project profiles without case (#1091)", () => {
+    // The agent wrote acme/API; the user's override names the repository as GitHub spells it.
+    const created = [
+      { sourceId: "pdf", profileId: skills.id, sourceProject: "acme/API" },
+    ];
+
+    expect(
+      specTreeScopeOf(
+        gitHub({ profileIds: [], projects: { "Acme/Api": [skills.id] } }),
+        created,
+      )?.created,
+    ).toEqual(["pdf"]);
+  });
 });

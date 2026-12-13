@@ -161,6 +161,12 @@ import {
   type BacklogItemActivityRequest,
   type BacklogItemActivityResult,
 } from "../../../packages/shared/backlog-activity.ts";
+import {
+  backlogCreateItemRequestSchema,
+  backlogCreateItemResultSchema,
+  type BacklogCreateItemRequest,
+  type BacklogCreateItemResult,
+} from "../../../packages/shared/backlog-create.ts";
 import { z } from "zod";
 import type {
   PluginAccessSummary,
@@ -340,6 +346,7 @@ export const PLUGIN_OPERATION_EVENTS = {
   writeDescription: "description.write",
   describeItemTypes: "item_type.describe",
   listItemActivity: "activity.list",
+  createItem: "backlog.create_in_source",
   ...CODE_HOST_EVENTS,
   ...CALENDAR_EVENTS,
   ...COMMENT_EVENTS,
@@ -374,6 +381,7 @@ export function capabilityOfMethod(
     method === "writeDescription" ||
     method === "describeItemTypes" ||
     method === "listItemActivity" ||
+    method === "createItem" ||
     method in backlogCommentOperations
   ) {
     return "connector";
@@ -1844,6 +1852,32 @@ export class PluginManager {
       requireFeature(
         (manifest) => manifest.capabilities.connector?.activity,
         "does not read item activity",
+      ),
+    );
+  }
+
+  /**
+   * Creates an item in the tracker for an agent (#1091), and the steps
+   * after it, naming those that failed rather than undoing the create.
+   */
+  async createItem(
+    pluginId: string,
+    connection: PluginInvocationConnection,
+    request: BacklogCreateItemRequest,
+    admit?: PluginAdmission,
+  ): Promise<BacklogCreateItemResult> {
+    return await this.invokePlugin(
+      pluginId,
+      "createItem",
+      {
+        connection: pluginInvocationConnectionSchema.parse(connection),
+        request: backlogCreateItemRequestSchema.parse(request),
+      },
+      backlogCreateItemResultSchema,
+      admit,
+      requireFeature(
+        (manifest) => manifest.capabilities.connector?.createItem,
+        "does not create items",
       ),
     );
   }

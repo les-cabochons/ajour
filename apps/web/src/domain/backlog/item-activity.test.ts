@@ -366,6 +366,40 @@ describe("which changes came through Ajour's MCP server", () => {
   });
 });
 
+describe("an item Ajour's MCP server created (#1091)", () => {
+  const created: BacklogActivityChange = {
+    id: "created",
+    kind: "created",
+    at: "2026-12-12T10:00:02Z",
+    actor: me,
+  };
+  const creation: ActivityMcpWrite = {
+    changes: ["created"],
+    at: at("2026-12-12T10:00:05Z"),
+    client: "Claude Code",
+  };
+
+  it("reads its creation as the agent's, via Ajour MCP", () => {
+    const rows = readItemActivity(answer(moved, created), [creation]);
+
+    expect(rows).toEqual([
+      { change: moved },
+      { change: created, viaMcp: { client: "Claude Code" } },
+    ]);
+    expect(activityAuthor(rows[1]!)).toBe("Claude Code via Ajour MCP");
+  });
+
+  it("leaves a creation by someone else, or long before the write, as the tracker names it", () => {
+    expect(
+      readItemActivity(answer({ ...created, actor: ana }), [creation]),
+    ).toEqual([{ change: { ...created, actor: ana } }]);
+    const earlier = { ...created, at: "2026-12-11T10:00:00Z" };
+    expect(readItemActivity(answer(earlier), [creation])).toEqual([
+      { change: earlier },
+    ]);
+  });
+});
+
 describe("how a change reads", () => {
   it.each([
     [{ kind: "created" }, "Created"],

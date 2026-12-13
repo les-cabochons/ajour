@@ -1171,6 +1171,8 @@ channel to read the event each emits.
 | `backlog.apply_updates`              | command                                 | store command                                    |
 | `backlog.archive_context`            | command                                 | store command                                    |
 | `backlog.archive_done`               | command                                 | store command                                    |
+| `backlog.create_in_source`           | command, request, plugin_operation      | route, plugin method, client call                |
+| `backlog.keep_agent_created`         | command                                 | store command                                    |
 | `backlog.process_profiles_update`    | command                                 | store command                                    |
 | `backlog.sort`                       | command                                 | store command                                    |
 | `backlog.sync`                       | job, request, plugin_operation          | route, plugin method, client call, renderer      |
