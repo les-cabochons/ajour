@@ -63,7 +63,7 @@ import azureDevOpsSpecTreesManifest from "./fixtures/ajour-plugins-azure-devops-
 // own `buildSource`, and that commit's plugin.json.
 import azureDevOpsViewerEntry from "./fixtures/ajour-plugins-azure-devops-viewer-assignee-entry.json";
 import azureDevOpsViewerManifest from "./fixtures/ajour-plugins-azure-devops-viewer-assignee-plugin.json";
-// The GitHub and Azure DevOps entries built from ajour-plugins commit d02c060
+// The GitHub and Azure DevOps entries built from ajour-plugins commit 7685a31
 // (GitHub 0.28.0, Azure DevOps 2.29.0: label writes and GitHub assignees,
 // ajour#1082) by its own `buildSource`, and that commit's plugin.json files.
 import gitHubLabelWritesEntry from "./fixtures/ajour-plugins-github-label-writes-entry.json";
