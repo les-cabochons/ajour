@@ -306,4 +306,46 @@ describe("blocking order", () => {
       ]),
     ).toEqual({ start: ["1"], then: [], last: [], done: [] });
   });
+
+  it("reads a blocker that left the sync from what the last sync saw of it, not the state it was archived with", () => {
+    const left = synced("900", {
+      parentSourceId: undefined,
+      sourceStatusLabel: "Active",
+      status: "archived",
+      archivedByMissingSync: true,
+    });
+    const closed: BacklogSourceItem = {
+      source: "azure_devops",
+      connectionId: "ado-1",
+      sourceId: "900",
+      externalId: "900",
+      title: "Source 900",
+      workItemType: "Product Backlog Item",
+      stateDone: true,
+    };
+    const items = [left, synced("1", { blockedBy: ["900"] })];
+    expect(orderOf(items, [closed])).toEqual({
+      start: ["1"],
+      then: [],
+      last: [],
+      done: [],
+    });
+    const process = read(items, [closed]);
+    expect(
+      process.blockingOf(process.blockingOrderOf(spec)!.start[0]!)?.blockers,
+    ).toEqual([
+      expect.objectContaining({
+        sourceId: "900",
+        sourceItem: closed,
+        done: true,
+      }),
+    ]);
+    // With no fresh copy, the archived item is all there is to go by.
+    expect(orderOf(items)).toEqual({
+      start: [],
+      then: [],
+      last: ["1"],
+      done: [],
+    });
+  });
 });

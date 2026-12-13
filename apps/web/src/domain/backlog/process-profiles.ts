@@ -720,7 +720,12 @@ export function readProcess(input: {
       connectionId: item.sourceConnectionId,
       sourceId,
     });
-    const blocker = byIdentity.get(key);
+    const sourceItem = sourceByIdentity!.get(key);
+    const stored = byIdentity.get(key);
+    // An item gone from the sync keeps the state it was archived with; the
+    // plugin's fresh copy of it, when it sends one, is newer.
+    const blocker =
+      stored?.archivedByMissingSync && sourceItem ? undefined : stored;
     if (blocker) {
       const place = placeOf(blocker);
       const bucket = bucketOf((place?.spec ?? spec).profile, blocker);
@@ -730,7 +735,6 @@ export function readProcess(input: {
         done: isFinished(bucket),
       };
     }
-    const sourceItem = sourceByIdentity!.get(key);
     return {
       sourceId,
       ...(sourceItem ? { sourceItem } : {}),
