@@ -22,6 +22,7 @@ import {
   isSubitem,
   type WorkItemHierarchy,
 } from "@/domain/backlog/work-item-hierarchy";
+import type { AgentCreatedTop } from "@/domain/backlog/agent-created-items";
 import { assignedAfterWrite } from "@/domain/backlog/assignees";
 import type {
   LocalAppState,
@@ -459,6 +460,76 @@ export interface ProcessReading {
    * the spec heads its own order and is not among them.
    */
   subitemsInOrderOf(item: LocalWorkItem): readonly LocalWorkItem[];
+  /**
+   * What an agent's create writes (#1091): the profile's "create as" type
+   * and labels for the new item's level, with the With change laid over
+   * them. A spec follows the first profile on its source project's list,
+   * or the one `process` names; a child is its parent's level plus one in
+   * its parent's spec, and an issue at the top of a tree is the spec of a
+   * child created under it; an item at the top follows the first profile's
+   * items. Refused, with a reason, for a spec its profile wouldn't read as
+   * one, a With its rules wouldn't give the new item, an assignee Ajour
+   * can't name, or, with no profile, a spec, `with`, or an item without
+   * `type`.
+   */
+  createPlanOf(request: ProcessCreateRequest): ProcessCreatePlan;
+}
+
+/** What an agent asks to create (#1091). */
+export interface ProcessCreateRequest {
+  /** A spec (`create_spec`), or an item (`create_work_item`). */
+  as: "spec" | "item";
+  /** Its connection and source project: the parent's for a child. */
+  where: ProcessItemRef;
+  /** The item it goes under, for a child. */
+  parent?: LocalWorkItem;
+  /** A profile's name or id, for a spec that follows another than the first. */
+  process?: string;
+  /** Who has it once created, by the profile's With change. */
+  with?: ProcessWithTarget;
+  /** The tracker's item type, in place of the profile's. */
+  type?: string;
+}
+
+/** What to create, or why Ajour won't. Only the keys that apply are set. */
+export type ProcessCreatePlan =
+  | {
+      kind: "create";
+      /** The profile that decided it; absent with no profile on. */
+      profile?: ProcessProfile;
+      /** Its level in its spec; absent for an item outside every spec. */
+      level?: ProcessLevel;
+      itemType?: string;
+      labels: string[];
+      assignee?: BacklogPerson;
+      state?: string;
+    }
+  | { kind: "refused"; reason: string };
+
+/** "a Bug", "an Epic". */
+function withArticle(noun: string) {
+  return `${/^[aeiou]/i.test(noun) ? "an" : "a"} ${noun}`;
+}
+
+/**
+ * Why the profile wouldn't read a new spec with this type and these labels
+ * as a spec, or undefined when it would. A tree top is one once it has a
+ * child, which the agent creates next.
+ */
+function specRuleRefusal(
+  profile: ProcessProfile,
+  itemType: string | undefined,
+  labels: readonly string[],
+) {
+  const { itemTypes, labels: specLabels } = profile.spec;
+  const another = "Leave out type, or name another process.";
+  if (itemTypes && (itemType === undefined || !itemTypes.includes(itemType))) {
+    return `${profile.name} reads a spec from its type (${itemTypes.join(", ")}), so ${itemType === undefined ? "an item without a type" : withArticle(itemType)} wouldn't be a spec. ${another}`;
+  }
+  if (specLabels && !labels.some((label) => specLabels.includes(label))) {
+    return `${profile.name} reads a spec from its label (${specLabels.join(", ")}), which the new item wouldn't have. Name another process.`;
+  }
+  return undefined;
 }
 
 const NONE: readonly ProcessProfile[] = [];
@@ -1304,7 +1375,123 @@ export function readProcess(input: {
       : undefined;
   }
 
+  function createPlanOf(request: ProcessCreateRequest): ProcessCreatePlan {
+    const refused = (reason: string): ProcessCreatePlan => ({
+      kind: "refused",
+      reason,
+    });
+    const { parent } = request;
+    const where = parent ?? request.where;
+    const project = where.sourceProjectName ?? "its project";
+    const connection = connections.get(where.sourceConnectionId ?? "");
+    const profiles = profilesFor(where);
+
+    let profile: ProcessProfile | undefined;
+    let level: ProcessLevel | undefined;
+    if (request.as === "spec") {
+      if (profiles.length === 0) {
+        return refused(
+          `No process is on for ${project}, so Ajour can't tell what a spec is there. Turn on a process for this connection.`,
+        );
+      }
+      if (request.process !== undefined) {
+        const wanted = request.process.trim().toLowerCase();
+        profile = profiles.find(
+          (entry) =>
+            entry.id.toLowerCase() === wanted ||
+            entry.name.toLowerCase() === wanted,
+        );
+        if (!profile) {
+          return refused(
+            `No process named "${request.process}" is on for ${project}. Name one of: ${profiles.map((entry) => entry.name).join(", ")}.`,
+          );
+        }
+      } else profile = profiles[0];
+      level = "spec";
+    } else if (parent) {
+      const place = placeOf(parent);
+      if (place) {
+        profile = place.spec.profile;
+        level = place.depth === 0 ? "item" : "subitem";
+      } else if (!isSubitem(parent)) {
+        // A tree top is a spec once it has a child: this one.
+        profile = profiles.find((entry) => entry.spec.treeTop === true);
+        if (profile) level = "item";
+      }
+    } else profile = profiles[0];
+
+    if (!profile) {
+      const why =
+        parent && profiles.length > 0
+          ? "The parent is in no spec, so no process profile says what to create under it"
+          : `No process is on for ${project}, so Ajour can't tell what to create it as`;
+      if (request.with) {
+        return refused(
+          `${parent && profiles.length > 0 ? "The parent is in no spec" : `No process is on for ${project}`}, so no process profile says how to put the item with ${WITH_WORDS[request.with]}.`,
+        );
+      }
+      if (request.type === undefined) {
+        return refused(
+          `${why}. Give a type, such as Issue on GitHub or Task on Azure DevOps.`,
+        );
+      }
+      return { kind: "create", itemType: request.type, labels: [] };
+    }
+
+    const createAs = profile.createAs?.[level ?? "item"];
+    const itemType = request.type ?? createAs?.itemType;
+    let labels = [...(createAs?.labels ?? [])];
+    let assignee: BacklogPerson | undefined;
+    let state: string | undefined;
+    if (request.with) {
+      // A new item has no state, no assignee and isn't done.
+      const plan = planWithChange(
+        profile,
+        {
+          labels,
+          state: "",
+          assignee: "nobody",
+          ...(itemType !== undefined ? { itemType } : {}),
+          done: false,
+        },
+        request.with,
+      );
+      if (plan.kind === "refused") return refused(plan.reason);
+      labels = [...plan.after.labels];
+      state = plan.change.state;
+      if (plan.change.assignee === "me") {
+        if (!connection?.viewer) {
+          return refused(
+            `Ajour doesn't know your ${connection?.toolName ?? "tracker"} account yet. It learns it on the next full sync.`,
+          );
+        }
+        assignee = connection.viewer;
+      } else if (plan.change.assignee === "agent") {
+        assignee = connection?.settings?.agentAccounts?.[0];
+        if (!assignee) {
+          return refused(
+            "Choose an agent account for this connection in Settings, so Ajour knows whom to assign.",
+          );
+        }
+      }
+    }
+    if (level === "spec") {
+      const notSpec = specRuleRefusal(profile, itemType, labels);
+      if (notSpec) return refused(notSpec);
+    }
+    return {
+      kind: "create",
+      profile,
+      ...(level ? { level } : {}),
+      ...(itemType !== undefined ? { itemType } : {}),
+      labels,
+      ...(assignee ? { assignee } : {}),
+      ...(state !== undefined ? { state } : {}),
+    };
+  }
+
   return {
+    createPlanOf,
     blockingOf,
     blockingOrderOf,
     subitemsInOrderOf,
@@ -1380,16 +1567,82 @@ function specTreeRule({ spec }: ProcessProfile): SpecTreeRule {
 }
 
 /**
+ * The plugin profile a profile id stands for: a copy's `from` (#1089), else
+ * the id. A spec an agent created under a copy stays while the profile it
+ * copies applies, and the other way round.
+ */
+export function profileOriginOf(
+  settings: ProcessSettings | undefined,
+  profileId: string,
+) {
+  return (
+    settings?.copies?.find((copy) => copy.profile.id === profileId)?.from ??
+    profileId
+  );
+}
+
+/**
+ * The connection's per-project key for a source project, matched without
+ * case: an agent may spell a repository or project otherwise than the
+ * user's override does, and trackers name them without case. The name as
+ * given when no override names it.
+ */
+function projectKeyOf(
+  settings: ProcessSettings | undefined,
+  sourceProject: string,
+) {
+  const projects = settings?.projects;
+  if (!projects || Object.hasOwn(projects, sourceProject)) return sourceProject;
+  const lower = sourceProject.toLowerCase();
+  return (
+    Object.keys(projects).find((name) => name.toLowerCase() === lower) ??
+    sourceProject
+  );
+}
+
+/**
+ * Whether the profile that created a kept tree top still applies to its
+ * source project, by the connection's settings alone (#1091). Past the
+ * kept limit, those it no longer applies to leave before one it does.
+ */
+export function createdTopApplies(
+  settings: ProcessSettings | undefined,
+  top: AgentCreatedTop,
+) {
+  if (!settings) return false;
+  const ids =
+    projectOverride(settings, projectKeyOf(settings, top.sourceProject)) ??
+    settings.profileIds;
+  return ids.some((id) => profileOriginOf(settings, id) === top.profileId);
+}
+
+/**
  * The spec trees a full sync of the connection asks its plugin for (ADR
  * 0036): the spec rules of the profiles on, the connection's and each
- * source project's own, once each in the user's order. Undefined while no
- * profile is on, so the sync stays the user's own items.
+ * source project's own, once each in the user's order, and the tree tops
+ * agents created on it (`created`, #1091) whose profile still applies to
+ * their source project, which stay whatever the rules say. Undefined while
+ * no profile is on, so the sync stays the user's own items.
  */
 export function specTreeScopeOf(
   connection: ProcessConnection,
+  created: readonly AgentCreatedTop[] = [],
 ): BacklogSpecTrees | undefined {
   const process = readProcess({ connections: [connection] });
   if (!process.isOn(connection.connectionId)) return undefined;
+  const createdSourceIds = created.flatMap((top) =>
+    process
+      .profilesFor({
+        sourceConnectionId: connection.connectionId,
+        sourceProjectName: projectKeyOf(connection.settings, top.sourceProject),
+      })
+      .some(
+        (profile) =>
+          profileOriginOf(connection.settings, profile.id) === top.profileId,
+      )
+      ? [top.sourceId]
+      : [],
+  );
   const rulesOf = (sourceProjectName?: string) => {
     const seen = new Set<string>();
     return process
@@ -1415,6 +1668,7 @@ export function specTreeScopeOf(
           ),
         }
       : {}),
+    ...(createdSourceIds.length > 0 ? { created: createdSourceIds } : {}),
   };
 }
 

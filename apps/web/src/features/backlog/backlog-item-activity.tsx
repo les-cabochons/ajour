@@ -52,7 +52,10 @@ export function BacklogItemActivity({
         if (!active) return;
         setLoad({
           kind: "ready",
-          rows: readItemActivity(result, mcpWritesOf(itemId)),
+          rows: readItemActivity(
+            result,
+            mcpWritesOf(itemId, { pluginId, connectionId, sourceId }),
+          ),
         });
       },
       (error: unknown) => {

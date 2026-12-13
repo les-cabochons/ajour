@@ -8,6 +8,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import {
   dataToolOutputSchemas,
+  isTrackerCreate,
   logToolInputSchemas,
   logToolOutputSchemas,
   readToolInputSchemas,
@@ -669,7 +670,9 @@ const TOOL_DESCRIPTIONS: Record<
     "Continues a saved entry, as Continue does in Ajour: today's entry resumes with its saved time, and another day's entry is left as it is while a new running entry starts today with its task and note. A running entry is saved first, as Switch does, and returned in `saved`. Refused for the running entry.",
   undo: "Takes back one of your writes, as Undo in its toast does: pass the `undoToken` the write returned. Only the last action can be undone, and only while its toast shows: Ajour refuses once a later action replaced it, or when a record changed since. It covers changes in Ajour only: a write to a tracker has no undoToken.",
   create_work_item:
-    "Adds a manual backlog item, or a subitem with parentWorkItemId.",
+    "Adds a backlog item only in Ajour, or a subitem with parentWorkItemId (Ajour's id or the parent's tracker reference). With `source`, creates it in a tracker instead, at once, with no Undo: `source: true` creates it under its parent in the parent's tracker and source project, one level below it in its spec (a spec's child is a Backlog item, deeper ones Subitems), and a source project, such as owner/repo, creates it at the top there. Its type and labels come from the process profile's create-as for that level; `type` names another type, and `with` (agent, you or nobody) applies the profile's change, such as the ready-for-agent label. With no process on, give `type`, such as Issue on GitHub. With `source`, set only the title, description, parent, `with` and `type`. Creating needs the user to allow Read and write on the connection and to turn on its Create work items; otherwise Ajour refuses, creating nothing. Ajour brings the new item into the backlog at once and returns it with its `externalId`, its `sourceUrl` and `trackerWrite`. When the tracker created it but a later step failed, such as the sub-issue link or labels, `trackerWrite` is partial and `missing` says what: never create it again; fix what's missing instead. There is no delete: close a mistake with move_work_item.",
+  create_spec:
+    "Creates a spec in a tracker at once, with no Undo: in the source project `in`, such as owner/repo on GitHub, as its process profile's spec type and labels, such as a GitHub issue with ready-for-agent. It follows the first process on for that project, or the one `process` names, such as Wayfinder; `type` names another type, and `with` (agent, you or nobody) applies the profile's change. Refused when no process is on (\"Turn on a process for this connection\"), and when the profile wouldn't read the new item as a spec. Needs the user to allow Read and write on the connection and to turn on its Create work items; otherwise Ajour refuses, creating nothing. Give `connection` when two connections could hold the project. Then create its items with create_work_item and `source: true`. Returns it as create_work_item does, with `missing` when a step after the create failed: never create it again.",
   edit_work_item:
     "Changes a backlog item's title, description, priority, remaining estimate, project or task. Null clears a field, except a synced item's priority while its source has one. A synced item's new priority and new title are written to its tracker at once, with no Undo, and `trackerWrite` says where they went; the other fields keep their undoToken. A title edit on a synced item is refused when its tracker's plugin can't write titles. A synced description is written to its tracker at once, merged with what changed there: it needs Read and write on the item's connection, and its result is in `descriptionSave`; a change to the same lines becomes a conflict the user resolves.",
   move_work_item:
@@ -717,6 +720,16 @@ function structuredResult(value: Record<string, unknown>): ToolResult {
     content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
     structuredContent: value,
   };
+}
+
+/**
+ * What a tracker create that timed out tells the agent (#1091): the window
+ * may still have created it, since the create goes at once and its answer
+ * came too late, so the agent looks before creating it again.
+ */
+function mayHaveCreated(input: unknown) {
+  const title = (input as { title?: unknown } | null)?.title;
+  return `Ajour may have created it in its tracker: look for ${typeof title === "string" ? `"${title}"` : "it"} there before you create it again.`;
 }
 
 function errorResult(message: string): ToolResult {
@@ -831,7 +844,11 @@ function forwardToRenderer(
           : { reason: "bridge_unavailable" },
       );
       context.sessions.recordError(error.message, client);
-      return errorResult(error.message);
+      return errorResult(
+        error.reason === "timeout" && isTrackerCreate(tool, input)
+          ? `${error.message} ${mayHaveCreated(input)}`
+          : error.message,
+      );
     }
     call?.unit.set({ agent_tool: { bridge_ms: Date.now() - startedAt } });
     if (!result.ok) {

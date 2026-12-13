@@ -12,6 +12,7 @@ export * from "./plugin-access";
 export * from "./plugin-access-schemas";
 export * from "./backlog-comments";
 export * from "./backlog-activity";
+export * from "./backlog-create";
 export * from "./process-profiles";
 export * from "./project-data-shapes";
 export * from "./plugin-catalog";

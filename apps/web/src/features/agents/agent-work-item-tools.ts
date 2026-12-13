@@ -408,6 +408,14 @@ export async function runWorkItemWriteTool(
   switch (tool) {
     case "create_work_item": {
       const input = writeToolInputSchemas.create_work_item.parse(rawInput);
+      const trackerOnly = (["with", "type", "connection"] as const).find(
+        (field) => input[field] !== undefined,
+      );
+      if (trackerOnly) {
+        throw new AgentToolRefusal(
+          `${trackerOnly} applies to an item created in a tracker: give source too, or leave out ${trackerOnly} for an item only in Ajour.`,
+        );
+      }
       if (input.parentWorkItemId) {
         assertAllowed(
           actionsFor(findWorkItemOrRefuse(state, input.parentWorkItemId)),

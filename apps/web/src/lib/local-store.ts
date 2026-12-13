@@ -102,9 +102,16 @@ import {
 import type { DeckSectionDefinition } from "@/domain/deck/deck-sections";
 import { normalizeDeckSections } from "@/domain/deck/deck-section-edits";
 import {
+  createdTopApplies,
   normalizeProcessSettings,
   type ProcessSettings,
 } from "@/domain/backlog/process-profiles";
+import {
+  normalizeAgentCreatedSourceIds,
+  withAgentCreated,
+  withoutAgentCreated,
+  type AgentCreatedTop,
+} from "@/domain/backlog/agent-created-items";
 import type { DeckPullRequestDiff } from "@ajour/shared/deck";
 import {
   changePullRequest,
@@ -733,6 +740,9 @@ function normalizeState(state: Partial<LocalAppState>): LocalAppState {
       projectSources: normalizeProjectSources(persistedState.projectSources),
       timeSyncs: normalizeTimeSyncs(persistedState.timeSyncs),
       processProfiles: normalizeProcessSettings(persistedState.processProfiles),
+      agentCreatedSourceIds: normalizeAgentCreatedSourceIds(
+        persistedState.agentCreatedSourceIds,
+      ),
       teamPushHold: normalizeTeamPushHold(
         persistedState.teamPushHold,
         Date.now(),
@@ -2065,6 +2075,54 @@ const store = {
       };
     });
   },
+  /**
+   * Keeps a tree top an agent created in the connection's tracker (#1091),
+   * so full syncs keep it while its profile applies. Past the limit, those
+   * done in Ajour go first. No Undo: the create went at once.
+   */
+  keepAgentCreatedSourceId(connectionId: string, top: AgentCreatedTop) {
+    return updateState((state) => {
+      const settings =
+        state.processProfiles &&
+        Object.hasOwn(state.processProfiles, connectionId)
+          ? state.processProfiles[connectionId]
+          : undefined;
+      const done = new Set(
+        state.workItems.flatMap((item) =>
+          item.sourceConnectionId === connectionId &&
+          item.sourceId &&
+          item.status === "archived" &&
+          !item.archivedByMissingSync
+            ? [item.sourceId]
+            : [],
+        ),
+      );
+      return {
+        ...state,
+        agentCreatedSourceIds: withAgentCreated(
+          state.agentCreatedSourceIds,
+          connectionId,
+          top,
+          {
+            isDone: (sourceId) => done.has(sourceId),
+            applies: (entry) => createdTopApplies(settings, entry),
+          },
+        ),
+      };
+    });
+  },
+  /** A removed connection: the items agents created there are forgotten. */
+  removeConnectionAgentCreated(connectionId: string) {
+    return updateState((state) => {
+      const next = withoutAgentCreated(
+        state.agentCreatedSourceIds,
+        connectionId,
+      );
+      return next === state.agentCreatedSourceIds
+        ? state
+        : { ...state, agentCreatedSourceIds: next };
+    });
+  },
   /** Replaces the repositories the review bot runs in (#987). */
   setReviewBots(bots: readonly ReviewBotRepository[]) {
     return updateState((state) => ({
@@ -3182,6 +3240,8 @@ const store = {
     workItems: BacklogImportCandidate[],
     options?: {
       archiveMissingFromConnectionId?: string;
+      /** The source ids the sync sent: only those can be missing from it. */
+      askedSourceIds?: ReadonlySet<string>;
       /**
        * The `sourceWriteGeneration` when the sync asked the source, so the
        * writes it took since stand.
@@ -4474,6 +4534,12 @@ export const STORE_COMMANDS = {
   },
   removeConnectionProjectSource: "connection.delete",
   removeConnectionTimeSync: "connection.delete",
+  removeConnectionAgentCreated: "connection.delete",
+  keepAgentCreatedSourceId: {
+    name: "backlog.keep_agent_created",
+    trigger: "agent",
+    fields: { connection: { id: ([connectionId]) => connectionId } },
+  },
   followTimeSyncSwitches: { name: "time_sync.reconcile", trigger: "system" },
   applyTimeSyncRound: {
     name: "time_sync.apply_round",

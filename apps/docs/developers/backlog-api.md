@@ -23,6 +23,7 @@ Export these as named functions from your entry point. Each can be `async`.
 | `searchItemPeople`       | `capabilities.connector.comments.mentions`  | The user types `@` in a comment, and each name after it.                                                                               |
 | `describeItemTypes`      | `capabilities.connector.itemTypes`          | The user opens a saved connection's form, when it has a `typeOverrides` field.                                                         |
 | `listItemActivity`       | `capabilities.connector.activity`           | The backlog peek opens on one of your items.                                                                                           |
+| `createItem`             | `capabilities.connector.createItem`         | An agent creates a spec or an item through Ajour's MCP server, while the connection's create access choice is on.                      |
 
 ```ts
 export async function validateConnection(
@@ -277,12 +278,14 @@ type SpecRule =
 interface BacklogSpecTrees {
   rules: SpecRule[]; // every source project, unless it has its own
   projects?: Record<string, SpecRule[]>; // a source project's own; [] = no specs there
+  created?: string[]; // source ids of tree tops agents created through Ajour, up to 500
 }
 ```
 
 An item is a spec when any rule of its source project (its `projectName`) matches it: its type is one of `itemTypes`, it has one of `labels`, or, for `treeTop`, it has no parent and has children. Compare names as written.
 
-- **Which specs.** A spec is in scope when it is assigned to the user, is the spec of one of the user's items (the nearest item up its parents that is a spec), or was created by the user, which covers a spec an agent created through Ajour's MCP server with the user's credential. The user's items are those assigned to them: when your connection lists anyone's items, as Azure DevOps' "Open tasks across organization" does, only those assigned to the user bring their spec, or the trees of everyone's recent items would join and keep growing. You may leave out specs in a done state.
+- **Which specs.** A spec is in scope when it is assigned to the user, is the spec of one of the user's items (the nearest item up its parents that is a spec), or was created by the user. The user's items are those assigned to them: when your connection lists anyone's items, as Azure DevOps' "Open tasks across organization" does, only those assigned to the user bring their spec, or the trees of everyone's recent items would join and keep growing. You may leave out specs in a done state.
+- **What Ajour created.** `created` names, by `sourceId`, the items agents created at the top of a tree on the connection through Ajour's MCP server with [`createItem`](#createitem), while the profile that created each still applies to its source project. An item created under a parent isn't named: it comes with its parent's tree when the parent is in one, and otherwise follows the usual rules, the same as any other item nobody has. Read them by id, and return each with its whole tree as if it were a spec, whatever the rules say, while its source project's rules aren't `[]`: a spec an agent just created has no children yet, so a `treeTop` rule doesn't match it, and nobody has it. A source id your sync can't read, because it is gone or the token may not see it (GitHub answers not found or forbidden), or one in a done state Ajour doesn't track, you may leave out. Read each once: one you already read, such as an item assigned to the user, needs no second read.
 - **What to return.** Every item under each spec in scope, at any depth, the spec included, as candidates with their `parentSourceId`, whoever they are assigned to. Your usual cap doesn't apply: read the tree in batches, as the Azure DevOps plugin reads it 200 work items at a time, past its query's limit of 200. Return a tree's done items when Ajour tracks them, so it archives them as done. The spec's own parent stays a context item.
 - **Whole trees or nothing.** A full sync's answer replaces the connection's items: an item of a tree you leave out is archived as missing from sync. When a tree is too large to return, throw.
 - **When.** Ajour sends `specTrees` with a full sync and a one-item refresh, never with a check (`changedSince`): a check lists only the user's changed items, Ajour archives nothing after it, and the trees refresh at the next full sync. A sync without `specTrees`, such as after the user turns the profile off, returns the user's own items again, and Ajour archives the trees' items as missing from sync, except those kept when missing from sync. A one-item refresh carries `specTrees` for a plugin that answers `sourceIds` with a full sync, whose answer would otherwise leave out someone else's tree item, so the refresh fails. A plugin that reads just the items `sourceIds` names, as the GitHub and Azure DevOps plugins do, can ignore `specTrees` there: Ajour archives nothing after a one-item sync.
@@ -310,6 +313,18 @@ Declare `capabilities.connector.activity` (`{}`) to list an item's activity in t
 - Ajour marks a change only when it is sure. The change must have the values the write set: the state name your `writeSettle` returned, or the assignee's display name. `writeSettle` must have returned a `revision`, and the change must carry the same `revision`, or, when your changes carry none, come within two minutes of the write. When more than one change could be the write's, Ajour marks none. Leave `from` out when you don't know the previous value, rather than guess it.
 - Include the `created` change only when it is among the newest `limit`.
 - A read needs no access choice. If you call an endpoint the sync doesn't, declare it under the access choice that reads the backlog.
+
+## createItem
+
+Declare `capabilities.connector.createItem` (`{}`) to let an agent create specs and items in your tool through Ajour's MCP server, with `create_spec` and `create_work_item` with `source`. Ajour never creates an item for the user. Plugin API 4 only.
+
+- Declare a `connectionAccess` choice that lists `createItem` in its `operations`, off by default (`always: false`), such as GitHub's **Create work items**. Ajour refuses every create for a plugin without one, and calls `createItem` only while the connection has the choice on and gives agents **Read and write**. When your create goes through an endpoint the sync uses too, such as a GraphQL endpoint, the broker can't hold it back by the endpoint: check `connection.access` in `createItem` as well.
+- The request has the `sourceProject` (as your sync's `projectName`), the `title`, and, when they apply, a Markdown `description`, the `itemType`, the `parentSourceId` of the item it goes under, the `labels` by name, the `assignee` by the id your people use, and a `state`. Ajour fills the type and labels from the process profile's `createAs` for the level, and the labels, assignee and state from its With change.
+- Look up everything first, and refuse with a reason, creating nothing, when your tool lacks a label, type, person or parent, or when the project is outside the connection. A plain error means nothing was created: Ajour tells the agent so. When the create may have happened but no answer confirmed it, such as a dropped connection or a 5xx answer to the create, throw an error with `mayHaveStarted: true`. Ajour then tells the agent it can't tell, and to look before creating it again, as it does after a timeout, a crash or a result it can't read. Ajour never sends a create twice.
+- Ajour keeps the `sourceId` of each item you create, and sends it in every full sync's [`specTrees.created`](#spec-trees) while a process profile is on, so the item stays in the backlog.
+- Return the new item's `sourceId`, the one your sync gives it, its `externalId` and `url`. Ajour refreshes it into the backlog at once by `sourceId`.
+- A step after the create that fails, such as linking the parent, must not fail the call: return the item with `missing`, up to 10 sentences, one per step. Ajour gives them to the agent, who fixes them rather than creating the item again.
+- There is no delete.
 
 ## describeItemTypes
 
@@ -463,7 +478,7 @@ export interface BacklogImportCandidateInput {
   tenantLabel: string;
   /** Stable and unique within the connection. Up to 400 characters. */
   sourceId: string;
-  /** The ID people see, such as "42" or "ENG-1". Up to 120 characters. */
+  /** The ID people see, such as "42", "ENG-1" or "acme/api#42". Up to 400 characters. */
   externalId: string;
   /** An absolute URL. */
   sourceUrl?: string;
@@ -480,7 +495,7 @@ export interface BacklogImportCandidateInput {
     /** The source's text was longer, and you cut it. */
     cut?: boolean;
   };
-  /** Up to 120 characters. */
+  /** Up to 400 characters: a GitHub `owner/repo` reaches 140. */
   projectName?: string;
   /** Such as "Bug" or "User Story". Up to 120 characters. */
   workItemType: string;

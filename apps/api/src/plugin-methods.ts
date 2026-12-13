@@ -24,6 +24,7 @@ export type PluginMethod =
   | "writeDescription"
   | "describeItemTypes"
   | "listItemActivity"
+  | "createItem"
   | CodeHostOperation
   | CalendarOperation
   | BacklogCommentOperation
@@ -71,6 +72,7 @@ const PLUGIN_METHOD_ARGUMENTS: Record<PluginMethod, ArgumentNames> = {
   writeDescription: CONNECTION_AND_REQUEST,
   describeItemTypes: CONNECTION_AND_REQUEST,
   listItemActivity: CONNECTION_AND_REQUEST,
+  createItem: CONNECTION_AND_REQUEST,
   ...connectionOperations(codeHostOperations),
   ...connectionOperations(calendarOperations),
   ...connectionOperations(backlogCommentOperations),

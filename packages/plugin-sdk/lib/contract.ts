@@ -107,6 +107,7 @@ export type PluginManifest = {
             | undefined;
           labels?: { write?: boolean | undefined } | undefined;
           itemTypes?: boolean | undefined;
+          createItem?: {} | undefined;
           settle?: boolean | undefined;
           assign?: boolean | undefined;
           blockers?: {} | undefined;
@@ -230,6 +231,8 @@ export type PluginManifest = {
             prompt: string;
             id: string;
             tools: (
+              | "create_spec"
+              | "create_work_item"
               | "find_entries"
               | "get_last_saved_entry"
               | "get_running_timer"
@@ -258,7 +261,6 @@ export type PluginManifest = {
               | "discard_timer"
               | "continue_entry"
               | "undo"
-              | "create_work_item"
               | "edit_work_item"
               | "move_work_item"
               | "settle_work_item"
@@ -762,9 +764,9 @@ export type BacklogSyncResult = {
     source: string;
     connectionId: string;
     sourceId: string;
+    externalId: string;
     tenantLabel: string;
     connectionLabel: string;
-    externalId: string;
     workItemType: string;
     state?: string | undefined;
     projectName?: string | undefined;
@@ -777,6 +779,7 @@ export type BacklogSyncResult = {
       | { id: string; displayName: string; email?: string | undefined }
       | null
       | undefined;
+    parentSourceId?: string | undefined;
     note?: string | undefined;
     sourceUrl?: string | undefined;
     originalEstimateHours?: number | undefined;
@@ -790,7 +793,6 @@ export type BacklogSyncResult = {
       | undefined;
     blockedBy?: string[] | undefined;
     priority?: "urgent" | "high" | "medium" | "low" | undefined;
-    parentSourceId?: string | undefined;
     selected?: boolean | undefined;
     parentTitle?: string | undefined;
     depth?: number | undefined;
@@ -806,11 +808,11 @@ export type BacklogSyncResult = {
         externalId: string;
         workItemType: string;
         state?: string | undefined;
+        parentSourceId?: string | undefined;
         sourceUrl?: string | undefined;
         remainingEstimateHours?: number | undefined;
         stateDone?: boolean | undefined;
         assignedTo?: string | undefined;
-        parentSourceId?: string | undefined;
       }[]
     | undefined;
   workItemUpdates?:
@@ -879,6 +881,7 @@ export type BacklogSpecTrees = {
         ({ itemTypes: string[] } | { labels: string[] } | { treeTop: true })[]
       >
     | undefined;
+  created?: string[] | undefined;
 };
 
 export type SettleStatesRequest = { sourceId: string };
@@ -973,6 +976,29 @@ export type ItemActivityResult = {
   }[];
   viewer?:
     { id: string; displayName: string; email?: string | undefined } | undefined;
+};
+
+/** Needs `connector.createItem` and a connection access choice listing
+`createItem`. Throw when nothing was created; once the item exists, answer
+its `sourceId` and name each later step that failed in `missing`. When the
+create may have happened but no answer confirmed it, throw an error with
+`mayHaveStarted: true`, so Ajour tells the agent to look first. */
+export type CreateItemRequest = {
+  title: string;
+  sourceProject: string;
+  state?: string | undefined;
+  description?: string | undefined;
+  labels?: string[] | undefined;
+  assignee?: string | undefined;
+  itemType?: string | undefined;
+  parentSourceId?: string | undefined;
+};
+
+export type CreateItemResult = {
+  sourceId: string;
+  missing?: string[] | undefined;
+  url?: string | undefined;
+  externalId?: string | undefined;
 };
 
 /** Each code host operation's request and result, by the function name it exports. */

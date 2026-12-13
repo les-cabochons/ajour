@@ -18,6 +18,8 @@ import {
   installPluginForServer,
   uninstallPluginForServer,
 } from "./server.ts";
+import { PluginManager } from "./plugin-host.ts";
+import { AppApiStorage } from "./storage.ts";
 import { InProcessPluginRuntime } from "./test-support/in-process-plugin-runtime.ts";
 import { MemorySecretVault } from "./test-support/memory-secret-vault.ts";
 import { dispatchJsonRequest } from "./test-support/dispatch-json-request.ts";
@@ -3458,6 +3460,296 @@ describe("backlog item activity route", () => {
     await expect(read({ sourceId: "OPEN-1", limit: 5 })).resolves.toEqual({
       status: 409,
       body: { error: "This plugin does not read item activity." },
+    });
+  });
+});
+
+describe("backlog create item route", () => {
+  const tempDirs: string[] = [];
+  const servers: Server[] = [];
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    for (const server of servers.splice(0)) {
+      server.emit("close");
+    }
+    await Promise.all(
+      tempDirs
+        .splice(0)
+        .map((directory) => rm(directory, { recursive: true, force: true })),
+    );
+  });
+
+  const createPluginSource = [
+    "export async function validateConnection({ config }) {",
+    "  return { normalizedConfig: config, connectionSummary: {} };",
+    "}",
+    "export async function syncConnection() {",
+    "  return { items: [], workItemUpdates: [] };",
+    "}",
+    "import { writeFileSync } from 'node:fs';",
+    "export async function createItem(connection, request) {",
+    "  if (request.title.startsWith('Mark|')) writeFileSync(request.title.slice(5), '');",
+    "  if (request.title.startsWith('Hold|')) {",
+    "    writeFileSync(request.title.slice(5), '');",
+    "    await new Promise(() => {});",
+    "  }",
+    "  if (request.title === 'Fail') throw new Error('No such project.');",
+    "  if (request.title === 'Lost') {",
+    "    throw Object.assign(new Error('The tracker did not confirm the create.'), { mayHaveStarted: true });",
+    "  }",
+    "  if (request.title === 'Garbled') return { externalId: 7 };",
+    "  return {",
+    "    sourceId: 'NEW-' + request.sourceProject,",
+    "    externalId: 'NEW-1',",
+    "    ...(request.parentSourceId ? { missing: ['The link to ' + request.parentSourceId + ' failed.'] } : {}),",
+    "  };",
+    "}",
+  ].join("\n");
+
+  const createWorkItems = {
+    id: "createWorkItems",
+    label: "Create work items",
+    operations: ["createItem"],
+  };
+
+  async function createServer({
+    capability = true,
+    choice = true,
+  }: { capability?: boolean; choice?: boolean } = {}) {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ajour-create-api-"));
+    tempDirs.push(root);
+    const pluginDirectory = await createPlugin(
+      path.join(root, "source"),
+      createPluginSource,
+      "plugin.mjs",
+      {
+        capabilities: {
+          connector: {
+            settle: true,
+            ...(capability ? { createItem: {} } : {}),
+          },
+        },
+        ...(choice ? { connectionAccess: [createWorkItems] } : {}),
+      },
+    );
+    const server = createAppApiServer({
+      pluginRuntime: new InProcessPluginRuntime(),
+      ...windowServerOptions,
+      vault: new MemorySecretVault(),
+      statePath: path.join(root, "state.json"),
+      installedPluginDirectory: path.join(root, "installed"),
+      developmentPluginDirectories: [pluginDirectory],
+      allowDevelopmentPlugins: true,
+    });
+    servers.push(server);
+    const values = {
+      label: "Main Jira",
+      tenantLabel: "Acme",
+      autoSync: false,
+      autoSyncIntervalMinutes: 15,
+      baseUrl: "https://acme.atlassian.net",
+    };
+    const connectionResponse = await dispatchJsonRequest(server, {
+      method: "POST",
+      path: "/api/plugins/jira/connections",
+      body: JSON.stringify({ values }),
+    });
+    const connectionId = (
+      connectionResponse.body as { connection: { id: string } }
+    ).connection.id;
+    const save = (agentAccess: string, access: string[]) =>
+      dispatchJsonRequest(server, {
+        method: "POST",
+        path: "/api/plugins/jira/connections",
+        body: JSON.stringify({
+          id: connectionId,
+          values: { ...values, agentAccess },
+          access,
+        }),
+      });
+    const create = (body: unknown) =>
+      dispatchJsonRequest(server, {
+        method: "POST",
+        path: `/api/plugins/jira/connections/${connectionId}/items`,
+        body: JSON.stringify(body),
+      });
+    return { create, save };
+  }
+
+  it("creates an item through a connection that lets agents write and create, and names what's missing", async () => {
+    const { create, save } = await createServer();
+    expect((await save("readWrite", ["createWorkItems"])).status).toBe(200);
+
+    await expect(
+      create({ sourceProject: "PAY", title: "Export as PDF" }),
+    ).resolves.toEqual({
+      status: 200,
+      body: { sourceId: "NEW-PAY", externalId: "NEW-1" },
+    });
+    await expect(
+      create({
+        sourceProject: "PAY",
+        title: "Export as PDF",
+        parentSourceId: "PAY-1",
+      }),
+    ).resolves.toEqual({
+      status: 200,
+      body: {
+        sourceId: "NEW-PAY",
+        externalId: "NEW-1",
+        missing: ["The link to PAY-1 failed."],
+      },
+    });
+  });
+
+  it("refuses without Read and write agent access, and without Create work items, never holding it", async () => {
+    const { create, save } = await createServer();
+    const request = { sourceProject: "PAY", title: "Export as PDF" };
+
+    await expect(create(request)).resolves.toEqual({
+      status: 403,
+      body: {
+        error: `The user hasn't allowed agents to create items on the "Main Jira" connection.`,
+      },
+    });
+    expect((await save("readWrite", [])).status).toBe(200);
+    await expect(create(request)).resolves.toEqual({
+      status: 403,
+      body: {
+        error: `The "Main Jira" connection's access doesn't include "Create work items". Turn it on in the connection's settings.`,
+        reason: "access_off",
+        access: "createWorkItems",
+      },
+    });
+    expect((await save("read", ["createWorkItems"])).status).toBe(200);
+    expect((await create(request)).status).toBe(403);
+  });
+
+  it("refuses every create of a plugin without the capability, or with no choice that gates it", async () => {
+    const without = await createServer({ capability: false });
+    await expect(
+      without.create({ sourceProject: "PAY", title: "Export" }),
+    ).resolves.toEqual({
+      status: 409,
+      body: { error: "This plugin does not create items." },
+    });
+
+    const ungated = await createServer({ choice: false });
+    expect((await ungated.save("readWrite", [])).status).toBe(200);
+    await expect(
+      ungated.create({ sourceProject: "PAY", title: "Export" }),
+    ).resolves.toEqual({
+      status: 409,
+      body: {
+        error:
+          "This plugin has no Create work items access choice, so Ajour doesn't let agents create items with it.",
+      },
+    });
+  });
+
+  it("rejects a malformed request, and reports a failed create as a gateway error that says whether it created anything", async () => {
+    const { create, save } = await createServer();
+    expect((await save("readWrite", ["createWorkItems"])).status).toBe(200);
+
+    expect((await create({ sourceProject: "PAY" })).status).toBe(400);
+    await expect(
+      create({ sourceProject: "PAY", title: "Fail" }),
+    ).resolves.toEqual({
+      status: 502,
+      body: { error: "No such project.", created: "no" },
+    });
+    // A result Ajour can't read may come after the issue was created.
+    await expect(
+      create({ sourceProject: "PAY", title: "Garbled" }),
+    ).resolves.toMatchObject({ status: 502, body: { created: "unknown" } });
+    // So may a create the tracker didn't confirm, as the plugin's error says.
+    await expect(
+      create({ sourceProject: "PAY", title: "Lost" }),
+    ).resolves.toEqual({
+      status: 502,
+      body: {
+        error: "The tracker did not confirm the create.",
+        created: "unknown",
+      },
+    });
+  });
+
+  it("checks Agent access and Create work items again at the plugin's admission, so a change saved meanwhile stops the create", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ajour-create-admit-"));
+    tempDirs.push(root);
+    const { create, save } = await createServer();
+    expect((await save("readWrite", ["createWorkItems"])).status).toBe(200);
+    // The user's change lands once the route's checks passed, before the
+    // plugin's admission reads the connection again.
+    let change: ((stored: object) => object) | undefined;
+    let started = false;
+    const createItem = PluginManager.prototype.createItem;
+    vi.spyOn(PluginManager.prototype, "createItem").mockImplementation(
+      async function (this: PluginManager, ...args) {
+        started = true;
+        try {
+          return await createItem.apply(this, args);
+        } finally {
+          started = false;
+        }
+      },
+    );
+    const getConnection = AppApiStorage.prototype.getConnection;
+    vi.spyOn(AppApiStorage.prototype, "getConnection").mockImplementation(
+      async function (this: AppApiStorage, ...args) {
+        const stored = await getConnection.apply(this, args);
+        return started && stored && change
+          ? (change(stored) as typeof stored)
+          : stored;
+      },
+    );
+    const ran = path.join(root, "ran");
+    const request = { sourceProject: "PAY", title: `Mark|${ran}` };
+
+    change = (stored) => ({ ...stored, agentAccess: "read" });
+    await expect(create(request)).resolves.toEqual({
+      status: 403,
+      body: {
+        error: `The user hasn't allowed agents to create items on the "Main Jira" connection.`,
+      },
+    });
+    change = (stored) => ({ ...stored, access: [] });
+    await expect(create(request)).resolves.toEqual({
+      status: 403,
+      body: {
+        error: `The "Main Jira" connection's access doesn't include "Create work items". Turn it on in the connection's settings.`,
+        reason: "access_off",
+        access: "createWorkItems",
+        created: "no",
+      },
+    });
+    await expect(access(ran)).rejects.toThrow();
+
+    change = undefined;
+    expect((await create(request)).status).toBe(200);
+    await expect(access(ran)).resolves.toBeUndefined();
+  });
+
+  it("stops a create that's running when Create work items is turned off, saying it may have created the item", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ajour-create-off-"));
+    tempDirs.push(root);
+    const { create, save } = await createServer();
+    expect((await save("readWrite", ["createWorkItems"])).status).toBe(200);
+    const started = path.join(root, "started");
+
+    const answer = create({ sourceProject: "PAY", title: `Hold|${started}` });
+    await vi.waitFor(() => access(started), { timeout: 5_000 });
+    expect((await save("readWrite", [])).status).toBe(200);
+
+    await expect(answer).resolves.toEqual({
+      status: 403,
+      body: {
+        error: `The "Main Jira" connection's access doesn't include "Create work items". Turn it on in the connection's settings.`,
+        reason: "access_off",
+        access: "createWorkItems",
+        created: "unknown",
+      },
     });
   });
 });
