@@ -411,7 +411,6 @@ const createTypeSchema = z
     "The tracker's item type, in place of the one its process profile gives, such as Bug.",
   );
 
-/** Input schemas of the write tools, by MCP tool name. */
 /**
  * Why `create_work_item` refuses an `area` or `iteration`, creating nothing:
  * an item under a parent takes its parent's placement, one at the top the
@@ -420,6 +419,7 @@ const createTypeSchema = z
 export const CREATE_WORK_ITEM_PLACEMENT_REFUSAL =
   "create_work_item doesn't take area or iteration: an item under a parent takes its parent's, and one at the top goes in the project's root. Leave out area and iteration, or give them to create_spec.";
 
+/** Input schemas of the write tools, by MCP tool name. */
 export const writeToolInputSchemas = {
   /** Without a workItemId or projectId, an empty entry, as S starts one. */
   start_timer: z.object({
