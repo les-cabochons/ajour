@@ -379,9 +379,11 @@ async function setBlockers(
     self,
   });
   refuseBothWays(add, remove);
-  // Naming a blocker may have refreshed it: write to the item as it is now.
+  // Naming a blocker may have refreshed it: write to the item as it is now,
+  // with the Agent access the user gives it now.
   const item = findWorkItemOrRefuse(localStore.snapshot(), seen._id);
   requireSynced(item, "write blocking links to");
+  await requireAgentTrackerWriteAccess(item);
   const trackerWrite = await writeAtOnce(
     item,
     {

@@ -952,11 +952,11 @@ describe("an agent writing blocking links to its source (#1093)", () => {
       ],
     });
 
-  it("shows the links at once and keeps a pending write of what differs", () => {
+  it("shows the links at once and keeps a pending write of them", () => {
     const next = writeBacklogItemToSource(
       state(),
       "a",
-      { addBlockedBy: ["c", "b"], removeBlockedBy: ["b"] },
+      { addBlockedBy: ["c", "c"], removeBlockedBy: ["b"] },
       1_000,
     );
 
@@ -971,16 +971,20 @@ describe("an agent writing blocking links to its source (#1093)", () => {
     });
   });
 
-  it("changes nothing when the source already has the links", () => {
-    const before = state();
+  it("writes every link asked, even one Ajour's copy already shows, so the tracker decides", () => {
+    // Ajour's copy can lag the tracker: after a write the tracker took in
+    // part, or a change made in the tracker itself.
     const next = writeBacklogItemToSource(
-      before,
+      state(),
       "a",
       { addBlockedBy: ["b"], removeBlockedBy: ["c"] },
       1_000,
     );
 
-    expect(find(next, "a")).toEqual(find(before, "a"));
+    expect(find(next, "a")).toMatchObject({
+      blockedBy: ["b"],
+      pendingSourceWrite: { addBlockedBy: ["b"], removeBlockedBy: ["c"] },
+    });
   });
 
   it("writes every link asked of an item whose links Ajour never read", () => {
@@ -1021,6 +1025,148 @@ describe("an agent writing blocking links to its source (#1093)", () => {
     });
     expect(find(joined, "a")?.pendingSourceWrite?.addBlockedBy).toBeUndefined();
     expect(find(failSourceWrite(joined, "a"), "a")?.blockedBy).toEqual(["b"]);
+  });
+
+  it("sends a remove of a link Ajour's copy lost after a write the tracker took in part", () => {
+    // The tracker linked c and refused another link in the same call, so
+    // Ajour put back the links it showed before: none of c.
+    const written = writeBacklogItemToSource(
+      state(),
+      "a",
+      { addBlockedBy: ["c"] },
+      1_000,
+    );
+    const failed = failSourceWrite(written, "a");
+    expect(find(failed, "a")?.blockedBy).toEqual(["b"]);
+
+    const next = writeBacklogItemToSource(
+      failed,
+      "a",
+      { removeBlockedBy: ["c"] },
+      2_000,
+    );
+
+    expect(find(next, "a")).toMatchObject({
+      blockedBy: ["b"],
+      pendingSourceWrite: { removeBlockedBy: ["c"] },
+    });
+  });
+
+  describe("while a blocker write is held for Sync review", () => {
+    const held = () =>
+      holdSourceWrite(
+        writeBacklogItemToSource(state(), "a", { addBlockedBy: ["c"] }, 1_000),
+        "a",
+        1_500,
+      );
+
+    it("keeps the hold when a new change keeps a held link", () => {
+      // The user turned editing on but hasn't approved c in Sync review:
+      // the agent's next link goes with c, held, not as an approval of c.
+      const next = writeBacklogItemToSource(
+        held(),
+        "a",
+        { addBlockedBy: ["unread"] },
+        2_000,
+      );
+
+      expect(find(next, "a")).toMatchObject({
+        blockedBy: ["b", "c", "unread"],
+        pendingSourceWrite: {
+          heldAt: 1_500,
+          addBlockedBy: ["c", "unread"],
+          previous: { blockedBy: ["b"] },
+        },
+      });
+    });
+
+    it("keeps the hold when a new change unlinks another blocker", () => {
+      const next = writeBacklogItemToSource(
+        held(),
+        "a",
+        { removeBlockedBy: ["b"] },
+        2_000,
+      );
+
+      expect(find(next, "a")?.pendingSourceWrite).toMatchObject({
+        heldAt: 1_500,
+        addBlockedBy: ["c"],
+        removeBlockedBy: ["b"],
+      });
+    });
+
+    it("lifts the hold when the change takes every held link back", () => {
+      const next = writeBacklogItemToSource(
+        held(),
+        "a",
+        { removeBlockedBy: ["c"], addBlockedBy: ["unread"] },
+        2_000,
+      );
+
+      const write = find(next, "a")?.pendingSourceWrite;
+      expect(write).toMatchObject({ addBlockedBy: ["unread"] });
+      expect(write?.heldAt).toBeUndefined();
+      expect(write?.removeBlockedBy).toBeUndefined();
+    });
+
+    it("drops the held write when the change takes its only link back", () => {
+      const next = writeBacklogItemToSource(
+        held(),
+        "a",
+        { removeBlockedBy: ["c"] },
+        2_000,
+      );
+
+      expect(find(next, "a")).toMatchObject({
+        blockedBy: ["b"],
+        pendingSourceWrite: undefined,
+      });
+      // Nothing is left for Sync review to approve.
+      expect(
+        find(releaseHeldSourceWrite(next, "a"), "a")?.pendingSourceWrite,
+      ).toBeUndefined();
+    });
+
+    it("keeps a held state when the change takes the held link back", () => {
+      const withState = holdSourceWrite(
+        writeBacklogItemToSource(
+          state(),
+          "a",
+          { addBlockedBy: ["c"], state: { name: "Done", done: true } },
+          1_000,
+        ),
+        "a",
+        1_500,
+      );
+      const next = writeBacklogItemToSource(
+        withState,
+        "a",
+        { removeBlockedBy: ["c"] },
+        2_000,
+      );
+
+      const write = find(next, "a")?.pendingSourceWrite;
+      expect(write).toMatchObject({ heldAt: 1_500, state: "Done" });
+      expect(write?.addBlockedBy).toBeUndefined();
+      expect(find(next, "a")?.blockedBy).toEqual(["b"]);
+    });
+  });
+
+  it("drops a pending label write the agent takes back", () => {
+    const added = writeBacklogItemToSource(
+      state(),
+      "a",
+      { addLabels: ["bug"] },
+      1_000,
+    );
+    const next = writeBacklogItemToSource(
+      added,
+      "a",
+      { removeLabels: ["bug"] },
+      2_000,
+    );
+
+    expect(find(next, "a")?.pendingSourceWrite).toBeUndefined();
   });
 
   it("finishes the write once the source has the links", () => {

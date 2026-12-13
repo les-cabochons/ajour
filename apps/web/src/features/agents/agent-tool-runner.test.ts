@@ -6504,6 +6504,76 @@ describe("agents change who has an item (#1085)", () => {
       });
     });
 
+    it("sends an unlink Ajour's copy doesn't show, so the tracker's own read decides", async () => {
+      const { call, idOf } = await setupBlockers();
+
+      expect(
+        await call("set_blockers", {
+          item: idOf("Export CSV"),
+          remove: [idOf("Spike")],
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: { trackerWrite: { outcome: "written" } },
+      });
+      expect(writeBacklogSettle).toHaveBeenCalledExactlyOnceWith(
+        "azure_devops",
+        "ado-1",
+        { sourceId: "101", removeBlockedBy: ["102"] },
+      );
+    });
+
+    it("refreshes an unknown blocker once, and refuses with the source's reason", async () => {
+      // One connection only, so the reference alone names where to look.
+      const { call, idOf } = await setupItems({
+        built: overview("readWrite", { blockers: { write: true } }),
+      });
+      syncBacklogConnection.mockRejectedValue(
+        new Error("The source did not return this item."),
+      );
+
+      expect(
+        await call("set_blockers", {
+          item: idOf("Export CSV"),
+          add: [url("998")],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("The source did not return this item."),
+      });
+      expect(syncBacklogConnection).toHaveBeenCalledTimes(1);
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+    });
+
+    it("refuses when agent access turns off while a blocker refreshes", async () => {
+      const { call, idOf, find } = await setupBlockers();
+      syncBacklogConnection.mockImplementation(async () => {
+        // The user sets Agent access to Read while Ajour reads the blocker.
+        fetchPluginsOverview.mockResolvedValue(
+          overview("read", { blockers: { write: true } }),
+        );
+        const { localStore } = await import("@/lib/local-store");
+        localStore.importSyncedWorkItems([
+          adoItem("104", "Fresh", "Product Backlog Item"),
+        ]);
+        return {};
+      });
+
+      expect(
+        await call("set_blockers", {
+          item: idOf("Export CSV"),
+          add: [url("104")],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(
+          "The user hasn't allowed agents to write to Azure DevOps",
+        ),
+      });
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+      expect(find("Export CSV").pendingSourceWrite).toBeUndefined();
+    });
+
     it("refuses a blocker on another connection, changing nothing", async () => {
       const { call, idOf, find } = await setupBlockers();
       const before = find("Export CSV");
@@ -7483,7 +7553,7 @@ describe("an agent's creates in a tracker (#1091)", () => {
       ).toMatchObject({
         ok: false,
         error: expect.stringContaining(
-          'Editing work items is off on the "Work" connection, and blocking links count as edits',
+          'Editing work items is off on the "Work" connection, and blocking links count as edits, so Ajour created nothing in GitHub. To link them anyway, take two steps: call create_work_item again without blocked_by, then set_blockers on the new item, and Ajour holds those links for the user to approve in Sync review.',
         ),
       });
 

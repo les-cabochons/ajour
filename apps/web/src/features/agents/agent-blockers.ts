@@ -1,6 +1,9 @@
 import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
 import type { LocalWorkItem } from "@/domain/local-state";
-import { resolveAgentItem } from "@/features/agents/agent-item-references";
+import {
+  findStoredItem,
+  resolveAgentItem,
+} from "@/features/agents/agent-item-references";
 
 /**
  * The items an agent names as blockers (#1093), for `set_blockers` and
@@ -24,20 +27,22 @@ export interface ResolvedBlocker {
 }
 
 /**
- * The backlog item a reference names: as the agent wrote it, else as a
- * reference on the blocked item's connection, so a number alone, such as
- * `AB#12` or `#12`, means an item there.
+ * The backlog item a reference names, looked for on the blocked item's
+ * connection first, so a number alone, such as `AB#12` or `#12`, means an
+ * item there. Any connection's stored item comes next, so the refusal can
+ * name where it is. A reference no stored item matches refreshes once
+ * (spec #1067), on the blocked item's connection when it can name an item
+ * there.
  */
 async function findNamed(place: BlockerPlace, reference: string) {
-  try {
-    return await resolveAgentItem({ item: reference });
-  } catch (error) {
-    if (!(error instanceof AgentToolRefusal)) throw error;
-    return await resolveAgentItem({
-      item: reference,
-      connection: place.connectionId,
-    });
-  }
+  const here = { item: reference, connection: place.connectionId };
+  const onConnection = findStoredItem(here);
+  if (onConnection.kind === "found") return onConnection.item;
+  const anywhere = findStoredItem({ item: reference });
+  if (anywhere.kind === "found") return anywhere.item;
+  return resolveAgentItem(
+    onConnection.kind === "refresh" ? here : { item: reference },
+  );
 }
 
 /**

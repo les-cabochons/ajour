@@ -249,7 +249,9 @@ function requireCreateAccess({ group, connection }: CreatePlace) {
  * The source ids of the items that block the new one, in its connection
  * (#1093). Blocking links count under Edit work items: a create can't be
  * held for Sync review, so with that choice off one that links is refused,
- * as the local API refuses it.
+ * as the local API refuses it (spec #1067: a create refuses rather than
+ * being held). The refusal names the two steps that get the links held:
+ * create without them, then `set_blockers`.
  */
 async function blockersOfCreate(
   { group, connection }: CreatePlace,
@@ -267,7 +269,7 @@ async function blockersOfCreate(
       "writeSettle",
     );
     throw new AgentToolRefusal(
-      `Editing work items is off on the "${connection.label}" connection, and blocking links count as edits, so Ajour created nothing in ${tracker}. Create it without blocked_by and link it later with set_blockers, which Ajour holds for the user's Sync review, or ask the user to turn on "${choice?.label ?? "Edit work items"}" on it in Ajour's Settings, under Plugins.`,
+      `Editing work items is off on the "${connection.label}" connection, and blocking links count as edits, so Ajour created nothing in ${tracker}. To link them anyway, take two steps: call create_work_item again without blocked_by, then set_blockers on the new item, and Ajour holds those links for the user to approve in Sync review. Or ask the user to turn on "${choice?.label ?? "Edit work items"}" on it in Ajour's Settings, under Plugins.`,
     );
   }
   const blockers = await resolveBlockers(

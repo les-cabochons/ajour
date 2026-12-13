@@ -959,27 +959,48 @@ function withWrittenBlockers(write: BlockerWrite | undefined): BlockerWrite {
 }
 
 /**
- * The blockers a change links and unlinks that differ from the item's, and
- * the links the item shows once they are written. An item whose links
- * aren't known writes every id given and shows none.
+ * The blockers a change links and unlinks, and the links the item shows
+ * once they are written. Every id given is written, even one the item
+ * already shows or lacks: Ajour's copy can lag the tracker, after a write
+ * the tracker took in part or a change made there, and the plugin reads the
+ * links afresh and skips those already as asked. An item whose links aren't
+ * known shows none.
  */
 function blockerChangeOf(
   workItem: LocalWorkItem,
   change: Pick<BacklogSettleChange, "addBlockedBy" | "removeBlockedBy">,
 ) {
   const known = workItem.blockedBy;
-  const add = [...new Set(change.addBlockedBy ?? [])].filter(
-    (id) => !known?.includes(id),
-  );
+  const add = [...new Set(change.addBlockedBy ?? [])];
   const remove = [...new Set(change.removeBlockedBy ?? [])].filter(
-    (id) => (known === undefined || known.includes(id)) && !add.includes(id),
+    (id) => !add.includes(id),
   );
   if (add.length === 0 && remove.length === 0) return undefined;
   const shown = known && [
-    ...known.filter((id) => !remove.includes(id)),
+    ...known.filter((id) => !remove.includes(id) && !add.includes(id)),
     ...add,
   ];
   return { add, remove, shown };
+}
+
+/**
+ * Whether a held write's links stay in the write a change joins it to. The
+ * user approves a held link only in Sync review, so one that stays keeps
+ * the write held, with the change's links in it.
+ */
+function keepsHeldBlockers(
+  pending: LocalPendingSourceWrite | undefined,
+  joined: BlockerWrite,
+) {
+  if (pending?.heldAt === undefined) return false;
+  return (
+    (pending.addBlockedBy ?? []).some((id) =>
+      joined.addBlockedBy?.includes(id),
+    ) ||
+    (pending.removeBlockedBy ?? []).some((id) =>
+      joined.removeBlockedBy?.includes(id),
+    )
+  );
 }
 
 /**
@@ -1269,7 +1290,9 @@ function getSourceWrite(
           priority: priority !== undefined,
           assignee: assignee !== undefined,
           labels: labelChange !== undefined,
-          blockers: blockerChange !== undefined,
+          blockers:
+            blockerChange !== undefined &&
+            !keepsHeldBlockers(pending, writtenBlockers),
         }),
         // A failed state write puts the item back in the state it left.
         previous:
@@ -1482,7 +1505,15 @@ export function writeBacklogItemToSource(
   return updateOne(state, workItemId, (workItem) => {
     if (workItem.status === "archived") return workItem;
     const sourceChange = getSourceWrite(workItem, change);
-    if (!sourceChange?.write) return workItem;
+    if (!sourceChange) return workItem;
+    // The change took back all a waiting write had left to send, such as a
+    // held link: the write goes, so approving it can't send what was
+    // taken back, and the item shows the values as they now stand.
+    if (!sourceChange.write) {
+      return workItem.pendingSourceWrite
+        ? withSourceWrite(workItem, sourceChange, undefined)
+        : workItem;
+    }
     const written = withSourceWrite(workItem, sourceChange, {
       ...sourceChange.write,
       readyAt: now + UNDO_WINDOW_MS,
