@@ -1149,10 +1149,10 @@ describe("MCP endpoint", () => {
     const agent = await connectAgent(baseUrl, token);
 
     const { tools } = await agent.listTools();
-    // 41 data, session and log tools, Deck's eight for a client the user
+    // 43 data, session and log tools, Deck's eight for a client the user
     // created (#981, #982, #988), and the four the API answers itself
     // (#1023, #1024).
-    expect(tools).toHaveLength(53);
+    expect(tools).toHaveLength(55);
     expect(tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         "list_pull_requests",
@@ -1173,6 +1173,8 @@ describe("MCP endpoint", () => {
         "restore_work_item",
         "list_work_item_comments",
         "post_work_item_comment",
+        "list_specs",
+        "get_spec",
       ]),
     );
     expect(tools.map((tool) => tool.name)).not.toContain("get_submit_lines");
@@ -1224,6 +1226,135 @@ describe("MCP endpoint", () => {
     ).toMatchObject({
       structuredContent: { trackerWrite, undoToken: null },
     });
+  });
+
+  it("forwards the spec reads and checks their answers (#1084)", async () => {
+    const { baseUrl } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl, "Claude Code");
+    const calls: BridgeToolCall[] = [];
+    const spec = {
+      workItemId: "w100",
+      title: "Invoice export",
+      label: "Feature",
+      profile: "Feature → PBI → Task",
+      status: "active",
+      sourceState: "Active",
+      specProgress: {
+        progress: "inProgress",
+        done: 1,
+        total: 3,
+        disagrees: false,
+      },
+      needYou: 1,
+    };
+    const blocking = {
+      tier: "last",
+      waitSteps: 1,
+      cycle: false,
+      blockers: [
+        { reference: "101", workItemId: "w101", title: "CSV", done: false },
+      ],
+      blockerCount: 1,
+    };
+    const outputs: Record<string, unknown> = {
+      list_specs: { specs: [spec], total: 1 },
+      get_spec: {
+        spec,
+        rows: [
+          {
+            workItemId: "w102",
+            title: "Email export",
+            level: "item",
+            depth: 1,
+            parentWorkItemId: "w100",
+            status: "active",
+            sourceState: "New",
+            with: { with: "agent", by: "rules" },
+            needYou: 0,
+            blocking,
+          },
+        ],
+        total: 1,
+        specsInside: [],
+      },
+      get_work_item: {
+        workItemId: "w102",
+        title: "Email export",
+        status: "active",
+        priority: null,
+        source: "azure_devops",
+        subitems: [],
+        spec: {
+          workItemId: "w100",
+          title: "Invoice export",
+          profile: "Feature → PBI → Task",
+          level: "item",
+        },
+        with: { with: "you", by: "handoff" },
+        needYou: 0,
+        blocking,
+      },
+    };
+    await openFakeRenderer(baseUrl, (call) => {
+      calls.push(call);
+      return {
+        requestId: call.requestId,
+        ok: true,
+        output: outputs[call.tool],
+      };
+    });
+    const agent = await connectAgent(baseUrl, token);
+
+    for (const [name, args] of [
+      ["list_specs", { limit: 10 }],
+      ["get_spec", { item: "AB#100", cursor: "w101" }],
+      ["get_work_item", { item: "AB#102" }],
+    ] as const) {
+      const result = await agent.callTool({ name, arguments: args });
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toEqual(outputs[name]);
+    }
+    expect(calls.map((call) => [call.tool, call.input])).toEqual([
+      ["list_specs", { limit: 10 }],
+      ["get_spec", { item: "AB#100", cursor: "w101", limit: 100 }],
+      ["get_work_item", { item: "AB#102" }],
+    ]);
+  });
+
+  it("says when no process profile is on in list_specs's answer (#1084)", async () => {
+    const { baseUrl } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl);
+    const noProcess =
+      "Turn on a process for this connection: no process profile is on, so Ajour reads no specs.";
+    await openFakeRenderer(baseUrl, (call) => ({
+      requestId: call.requestId,
+      ok: true,
+      output: { specs: [], total: 0, noProcess },
+    }));
+    const agent = await connectAgent(baseUrl, token);
+
+    expect(
+      await agent.callTool({ name: "list_specs", arguments: {} }),
+    ).toMatchObject({ structuredContent: { specs: [], noProcess } });
+  });
+
+  it("refuses a page of more than 200 specs before the window runs it", async () => {
+    const { baseUrl } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl);
+    const calls: BridgeToolCall[] = [];
+    await openFakeRenderer(baseUrl, (call) => {
+      calls.push(call);
+      return { requestId: call.requestId, ok: true, output: {} };
+    });
+    const agent = await connectAgent(baseUrl, token);
+
+    const result = await agent.callTool({
+      name: "get_spec",
+      arguments: { item: "AB#100", limit: 201 },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(calls).toEqual([]);
   });
 
   it("returns the renderer's refusal as a tool error", async () => {
@@ -2150,6 +2281,28 @@ describe("an agent task's declared tools", () => {
       );
       expect(toolNames(undeclared.replies[0]!.reply)).not.toContain(
         "continue_entry",
+      );
+    },
+  );
+
+  it(
+    "lists the spec reads only when an API 4 task declares them (#1084)",
+    { timeout: 20_000 },
+    async () => {
+      const declared = await runTask(
+        { apiVersion: 4, tools: ["list_specs", "get_spec"] },
+        [{ method: "tools/list" }],
+      );
+      const undeclared = await runTask(
+        { apiVersion: 4, tools: ["get_work_item"] },
+        [{ method: "tools/list" }],
+      );
+
+      expect(toolNames(declared.replies[0]!.reply)).toEqual(
+        ["get_spec", "list_specs", ...SESSION_TOOLS].sort(),
+      );
+      expect(toolNames(undeclared.replies[0]!.reply)).not.toContain(
+        "list_specs",
       );
     },
   );

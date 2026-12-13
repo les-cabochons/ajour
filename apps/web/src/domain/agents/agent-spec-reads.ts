@@ -1,0 +1,350 @@
+import {
+  MAX_LISTED_BLOCKERS,
+  type AgentWith,
+  type DataToolOutput,
+  type ReadToolInput,
+} from "@ajour/shared/agent-tools";
+import type {
+  BlockerReading,
+  BlockingReading,
+  ProcessOffer,
+  ProcessReading,
+  ProcessSpec,
+} from "@/domain/backlog/process-profiles";
+import { getWorkItemHierarchy } from "@/domain/backlog/work-item-hierarchy";
+import type { LocalAppState, LocalWorkItem } from "@/domain/local-state";
+import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
+import {
+  findWorkItemOrRefuse,
+  sourceReferenceOf,
+} from "@/domain/agents/agent-read-model";
+
+/**
+ * What the spec reads give agents (#1084): `list_specs`, `get_spec` and
+ * what `get_work_item` adds. Every answer comes from the process reading
+ * (`readProcess`), which holds the rules: this module only shapes them.
+ */
+
+/** The process reading of the stored items, and what the Backlog page offers. */
+export interface AgentProcess {
+  reading: ProcessReading;
+  /** The connections whose plugin ships any profile. */
+  offers: readonly ProcessOffer[];
+  /** Whether any connection turns any profile on. */
+  anyOn: boolean;
+}
+
+type AgentSpec = DataToolOutput<"list_specs">["specs"][number];
+type AgentSpecRow = DataToolOutput<"get_spec">["rows"][number];
+type AgentBlocking = NonNullable<AgentSpecRow["blocking"]>;
+type WorkItemProcessFields = Pick<
+  DataToolOutput<"get_work_item">,
+  "spec" | "with" | "needYou" | "blocking" | "noProcess"
+>;
+
+/** The most specs inside a spec that get_spec names. */
+const MAX_SPECS_INSIDE = 50;
+
+/**
+ * The Backlog page's "Turn on a process for this connection", for the
+ * connections in `offers`; undefined when none ships a profile.
+ */
+function turnOnProcessNotice(offers: readonly ProcessOffer[]) {
+  if (offers.length === 0) return undefined;
+  const places = offers
+    .map((offer) => `Process for ${offer.connectionLabel}`)
+    .join(", ");
+  return `Turn on a process for this connection: no process profile is on, so Ajour reads no specs. The user turns one on in Ajour's Settings › Plugins, under ${places}.`;
+}
+
+const NO_PROFILE_SHIPPED =
+  "None of your connections ships a process profile yet, so Ajour reads no specs.";
+
+/** Why an item's connection reads no spec, while it offers a profile. */
+function noProcessFor(process: AgentProcess, item: LocalWorkItem) {
+  const connectionId = item.sourceConnectionId;
+  if (item.source === "manual" || !connectionId) return undefined;
+  if (process.reading.isOn(connectionId)) return undefined;
+  return turnOnProcessNotice(
+    process.offers.filter((offer) => offer.connectionId === connectionId),
+  );
+}
+
+function workflowStateName(state: LocalAppState, item: LocalWorkItem) {
+  return state.workflowStates.find(
+    (candidate) => candidate._id === item.workflowStateId,
+  )?.name;
+}
+
+/** The item's states, its source state first, as the list shows them. */
+function statesOf(state: LocalAppState, item: LocalWorkItem) {
+  const workflowState = workflowStateName(state, item);
+  return {
+    status: item.status,
+    ...(item.sourceStatusLabel ? { sourceState: item.sourceStatusLabel } : {}),
+    ...(workflowState ? { workflowState } : {}),
+  };
+}
+
+function withOf(
+  reading: ProcessReading,
+  item: LocalWorkItem,
+): { with?: AgentWith } {
+  const found = reading.withOf(item);
+  if (!found) return {};
+  return {
+    with: {
+      with: found.with,
+      by: found.by,
+      ...(found.person
+        ? { person: { id: found.person.id, name: found.person.displayName } }
+        : {}),
+    },
+  };
+}
+
+function specRefOf(spec: ProcessSpec) {
+  return {
+    workItemId: spec.spec._id,
+    title: spec.spec.title,
+    ...(spec.label ? { label: spec.label } : {}),
+    profile: spec.profile.name,
+  };
+}
+
+function toAgentSpec(
+  state: LocalAppState,
+  reading: ProcessReading,
+  spec: ProcessSpec,
+): AgentSpec {
+  const item = spec.spec;
+  const progress = reading.specProgressOf(item);
+  return {
+    ...specRefOf(spec),
+    ...statesOf(state, item),
+    ...sourceReferenceOf(item),
+    ...(item.sourceProjectName
+      ? { sourceProjectName: item.sourceProjectName }
+      : {}),
+    ...(progress
+      ? {
+          specProgress: {
+            progress: progress.progress,
+            done: progress.done,
+            total: progress.total,
+            disagrees: progress.disagrees,
+            ...(progress.moveTo ? { moveTo: progress.moveTo } : {}),
+          },
+        }
+      : {}),
+    ...withOf(reading, item),
+    needYou: reading.needYouCount(item),
+  };
+}
+
+function toAgentBlocker(blocker: BlockerReading) {
+  const { item, sourceItem } = blocker;
+  const done = blocker.done ?? null;
+  if (item) {
+    return {
+      reference: item.sourceExternalId ?? blocker.sourceId,
+      workItemId: item._id,
+      title: item.title,
+      ...(item.sourceUrl ? { sourceUrl: item.sourceUrl } : {}),
+      done,
+    };
+  }
+  if (sourceItem) {
+    return {
+      reference: sourceItem.externalId,
+      title: sourceItem.title,
+      ...(sourceItem.sourceUrl ? { sourceUrl: sourceItem.sourceUrl } : {}),
+      done,
+    };
+  }
+  return { reference: blocker.sourceId, done };
+}
+
+function toAgentBlocking(reading: BlockingReading): AgentBlocking {
+  return {
+    tier: reading.tier,
+    ...(reading.level !== undefined ? { waitSteps: reading.level } : {}),
+    cycle: reading.cycle,
+    ...(reading.cycleWith ? { cycleWith: reading.cycleWith._id } : {}),
+    blockers: reading.blockers
+      .slice(0, MAX_LISTED_BLOCKERS)
+      .map(toAgentBlocker),
+    blockerCount: reading.blockers.length,
+  };
+}
+
+/**
+ * A page of `list` after the item `cursor` names, and the cursor of the
+ * next page. A cursor the list no longer holds refuses: the list changed.
+ */
+function pageAfter<T>(
+  list: readonly T[],
+  idOf: (entry: T) => string,
+  cursor: string | undefined,
+  limit: number,
+  tool: string,
+) {
+  let start = 0;
+  if (cursor !== undefined) {
+    const at = list.findIndex((entry) => idOf(entry) === cursor);
+    if (at < 0) {
+      throw new AgentToolRefusal(
+        `The list changed since that cursor: call ${tool} again without \`cursor\`.`,
+      );
+    }
+    start = at + 1;
+  }
+  const page = list.slice(start, start + limit);
+  const last = page.at(-1);
+  return {
+    page,
+    ...(last && start + limit < list.length ? { nextCursor: idOf(last) } : {}),
+  };
+}
+
+/** Whether an item is a spec the reads list: its own spec, not archived. */
+function isListedSpec(reading: ProcessReading, item: LocalWorkItem) {
+  return (
+    item.status !== "archived" &&
+    !item.archivedByMissingSync &&
+    reading.specOf(item)?.spec === item
+  );
+}
+
+export function listSpecsForAgent(
+  state: LocalAppState,
+  process: AgentProcess,
+  input: ReadToolInput<"list_specs">,
+): DataToolOutput<"list_specs"> {
+  if (!process.anyOn) {
+    return {
+      specs: [],
+      total: 0,
+      noProcess: turnOnProcessNotice(process.offers) ?? NO_PROFILE_SHIPPED,
+    };
+  }
+  const { reading } = process;
+  const specs = state.workItems.filter((item) => isListedSpec(reading, item));
+  const { page, nextCursor } = pageAfter(
+    specs,
+    (item) => item._id,
+    input.cursor,
+    input.limit,
+    "list_specs",
+  );
+  return {
+    specs: page.map((item) =>
+      toAgentSpec(state, reading, reading.specOf(item)!),
+    ),
+    total: specs.length,
+    ...(nextCursor ? { nextCursor } : {}),
+  };
+}
+
+/** Why get_spec has no spec for the item. */
+function noSpecReason(process: AgentProcess, item: LocalWorkItem) {
+  if (!process.anyOn) {
+    return turnOnProcessNotice(process.offers) ?? NO_PROFILE_SHIPPED;
+  }
+  return (
+    noProcessFor(process, item) ??
+    `"${item.title}" is in no spec: no process profile that is on reads it as a spec or puts it under one. Call list_specs for the specs.`
+  );
+}
+
+/**
+ * The spec of the item `workItemId` names, the spec itself or any item in
+ * it, and its tree depth first: each Backlog item in blocking order, then
+ * its subitems in theirs. A spec inside the tree heads its own order, so it
+ * is named in `specsInside` instead.
+ */
+export function getSpecForAgent(
+  state: LocalAppState,
+  process: AgentProcess,
+  workItemId: string,
+  input: Pick<ReadToolInput<"get_spec">, "limit" | "cursor">,
+): DataToolOutput<"get_spec"> {
+  const item = findWorkItemOrRefuse(state, workItemId);
+  const { reading } = process;
+  const spec = reading.specOf(item);
+  if (!spec) throw new AgentToolRefusal(noSpecReason(process, item));
+
+  const order = reading.blockingOrderOf(spec.spec);
+  const top = order
+    ? [...order.start, ...order.then, ...order.last, ...order.done]
+    : [];
+  const tree: { item: LocalWorkItem; parent: LocalWorkItem }[] = [];
+  const seen = new Set<LocalWorkItem>();
+  const visit = (node: LocalWorkItem, parent: LocalWorkItem) => {
+    if (seen.has(node)) return;
+    seen.add(node);
+    tree.push({ item: node, parent });
+    for (const child of reading.subitemsInOrderOf(node)) visit(child, node);
+  };
+  for (const child of top) visit(child, spec.spec);
+
+  const hierarchy = getWorkItemHierarchy(state.workItems);
+  const specsInside = [spec.spec, ...tree.map((entry) => entry.item)]
+    .flatMap((node) => hierarchy.subitemsOf(node))
+    .filter((child) => child !== spec.spec && isListedSpec(reading, child))
+    .slice(0, MAX_SPECS_INSIDE)
+    .map((child) => specRefOf(reading.specOf(child)!));
+
+  const { page, nextCursor } = pageAfter(
+    tree,
+    (entry) => entry.item._id,
+    input.cursor,
+    input.limit,
+    "get_spec",
+  );
+  return {
+    spec: toAgentSpec(state, reading, spec),
+    rows: page.map(({ item: row, parent }) => {
+      const blocking = reading.blockingOf(row);
+      return {
+        workItemId: row._id,
+        title: row.title,
+        level: reading.levelOf(row) === "subitem" ? "subitem" : "item",
+        depth: reading.depthOf(row) ?? 1,
+        parentWorkItemId: parent._id,
+        ...statesOf(state, row),
+        ...sourceReferenceOf(row),
+        ...withOf(reading, row),
+        needYou: reading.needYouCount(row),
+        ...(blocking ? { blocking: toAgentBlocking(blocking) } : {}),
+      };
+    }),
+    total: tree.length,
+    ...(nextCursor ? { nextCursor } : {}),
+    specsInside,
+  };
+}
+
+/**
+ * What get_work_item adds: the item's spec and level, its With, its
+ * "n need you" and its blockers; or, when its connection offers a process
+ * and none is on, the Backlog page's words for that.
+ */
+export function workItemProcessFields(
+  process: AgentProcess,
+  item: LocalWorkItem,
+): WorkItemProcessFields {
+  const { reading } = process;
+  const spec = reading.specOf(item);
+  if (!spec) {
+    const noProcess = noProcessFor(process, item);
+    return noProcess ? { noProcess } : {};
+  }
+  const blocking = reading.blockingOf(item);
+  return {
+    spec: { ...specRefOf(spec), level: reading.levelOf(item) ?? "item" },
+    ...withOf(reading, item),
+    needYou: reading.needYouCount(item),
+    ...(blocking ? { blocking: toAgentBlocking(blocking) } : {}),
+  };
+}

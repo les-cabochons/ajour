@@ -15,7 +15,13 @@ import {
   deckListPullRequestsInputSchema,
 } from "@ajour/shared/deck";
 import {
+  getSpecForAgent,
+  listSpecsForAgent,
+  workItemProcessFields,
+} from "@/domain/agents/agent-spec-reads";
+import {
   findEntriesForAgent,
+  findWorkItemOrRefuse,
   getLastSavedEntryForAgent,
   getWeekChangesForAgent,
   getWeekLinesForAgent,
@@ -45,6 +51,7 @@ import {
   type AgentWriteOutcome,
   type EntryWriteTool,
 } from "@/features/agents/agent-write-tools";
+import { readAgentProcess } from "@/features/agents/agent-process";
 import { rememberAgentWrite, runAgentUndo } from "@/features/agents/agent-undo";
 import {
   ITEM_REFERENCE_TOOLS,
@@ -166,12 +173,25 @@ const readTools: {
       readToolInputSchemas.list_work_items.parse(rawInput),
       Date.now(),
     ),
-  get_work_item: (rawInput) =>
-    getWorkItemForAgent(
-      localStore.snapshot(),
-      readToolInputSchemas.get_work_item.parse(rawInput).item,
-      Date.now(),
-    ),
+  get_work_item: async (rawInput) => {
+    const { item } = readToolInputSchemas.get_work_item.parse(rawInput);
+    const { state, process } = await readAgentProcess();
+    const output = getWorkItemForAgent(state, item, Date.now());
+    return {
+      ...output,
+      ...workItemProcessFields(process, findWorkItemOrRefuse(state, item)),
+    };
+  },
+  list_specs: async (rawInput) => {
+    const input = readToolInputSchemas.list_specs.parse(rawInput);
+    const { state, process } = await readAgentProcess();
+    return listSpecsForAgent(state, process, input);
+  },
+  get_spec: async (rawInput) => {
+    const input = readToolInputSchemas.get_spec.parse(rawInput);
+    const { state, process } = await readAgentProcess();
+    return getSpecForAgent(state, process, input.item, input);
+  },
   list_work_item_comments: listCommentsForAgent,
   get_week_changes: async (rawInput) => {
     const input = readToolInputSchemas.get_week_changes.parse(rawInput);
