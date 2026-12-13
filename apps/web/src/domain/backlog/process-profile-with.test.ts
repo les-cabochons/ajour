@@ -142,6 +142,27 @@ describe("who has an item", () => {
     expect(process.withOf(subitem)).toEqual({ with: "agent", by: "rules" });
   });
 
+  it("reads every assignee of an item with several: the user first, then an agent account", () => {
+    const shared = adoTree({ assignee: sam, otherAssignees: [me] });
+    expect(
+      readProcess({ connections: [ado()], items: shared.items }).withOf(
+        shared.subitem,
+      )?.with,
+    ).toBe("you");
+    const withBot = adoTree({ assignee: sam, otherAssignees: [bot] });
+    expect(
+      readProcess({ connections: [ado()], items: withBot.items }).withOf(
+        withBot.subitem,
+      )?.with,
+    ).toBe("agent");
+    const both = adoTree({ assignee: bot, otherAssignees: [me] });
+    expect(
+      readProcess({ connections: [ado()], items: both.items }).withOf(
+        both.subitem,
+      )?.with,
+    ).toBe("you");
+  });
+
   it("matches tracker accounts whatever their case", () => {
     const { subitem, items } = adoTree({
       assignee: { id: "BOT@Example.com", displayName: "Build bot" },

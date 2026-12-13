@@ -744,8 +744,14 @@ function withAssignees(
   items: BacklogImportCandidateInput[],
 ): BacklogImportCandidateInput[] {
   const assigns = Boolean(plugin.capabilities.connector?.assign);
-  return items.map(({ assignee, ...item }) =>
-    assigns ? { ...item, assignee: assignee ?? null } : item,
+  return items.map(({ assignee, otherAssignees, ...item }) =>
+    assigns
+      ? {
+          ...item,
+          assignee: assignee ?? null,
+          otherAssignees: assignee ? (otherAssignees ?? []) : [],
+        }
+      : item,
   );
 }
 
@@ -860,6 +866,9 @@ function splitDoneItems(items: BacklogImportCandidateInput[]) {
         sourceId: item.sourceId,
         state: item.state,
         ...(item.assignee !== undefined ? { assignee: item.assignee } : {}),
+        ...(item.otherAssignees !== undefined
+          ? { otherAssignees: item.otherAssignees }
+          : {}),
         ...(item.labels !== undefined ? { labels: item.labels } : {}),
         ...(item.description ? { description: item.description } : {}),
       })),

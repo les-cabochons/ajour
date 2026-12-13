@@ -940,6 +940,12 @@ export interface LocalWorkItem {
    */
   assignee?: BacklogPerson | null;
   /**
+   * The item's other assignees, from a tracker that assigns several people
+   * (#1082): `assignee` is the one Ajour shows and a settle replaces, and
+   * these stay. Absent when there are none, or the plugin doesn't say.
+   */
+  otherAssignees?: BacklogPerson[];
+  /**
    * The assignee's id when the item was settled, or null when it had none, to
    * notice a reassignment in the source since. Absent when the settle didn't
    * know the assignee, which then never returns the item.

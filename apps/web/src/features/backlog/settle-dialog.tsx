@@ -54,6 +54,7 @@ import type { ProcessHandBack } from "@/domain/backlog/process-profiles";
 import { readSettleHandBack } from "@/features/backlog/settle-hand-back";
 import {
   buildSettleChange,
+  describeAssigneeChange,
   describeHandBack,
   groupSettleStates,
   isSettleStateDraftValid,
@@ -492,6 +493,10 @@ export function SettleDialogHost() {
       load,
     ],
   );
+  const assigneeChange =
+    currentItem && searchAssignees
+      ? describeAssigneeChange(currentItem, assignee)
+      : undefined;
   const archives = Boolean(
     currentItem &&
     settleArchivesWorkItem(state, currentItem, change ?? undefined),
@@ -675,11 +680,14 @@ export function SettleDialogHost() {
                     Hand back to the agent
                   </TooltipTrigger>
                   <TooltipContent>
-                    {describeHandBack(handBackPlan.change)}
+                    {describeHandBack(handBackPlan.change, currentItem ?? {})}
                   </TooltipContent>
                 </Tooltip>
               ) : null}
             </div>
+            {assigneeChange ? (
+              <FieldDescription>{assigneeChange}</FieldDescription>
+            ) : null}
             {handBackPlan?.kind === "refused" ? (
               <FieldDescription>
                 Not handed back: {handBackPlan.reason}

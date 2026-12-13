@@ -57,7 +57,11 @@ function listed(names: readonly string[]) {
  * What a hand-back writes, as the settle dialog's Hand back chip tells it:
  * "Adds ready-for-agent and removes ready-for-human".
  */
-export function describeHandBack(change: ProcessHandBackChange) {
+export function describeHandBack(
+  change: ProcessHandBackChange,
+  item: AssignedItem = {},
+) {
+  const replaced = item.otherAssignees?.length ? item.assignee : undefined;
   const parts = [
     change.addLabels?.length ? `adds ${listed(change.addLabels)}` : undefined,
     change.removeLabels?.length
@@ -67,12 +71,53 @@ export function describeHandBack(change: ProcessHandBackChange) {
     change.assignee === undefined
       ? undefined
       : change.assignee === null
-        ? "unassigns it"
-        : `assigns ${change.assignee.displayName}`,
+        ? replaced
+          ? `unassigns ${replaced.displayName}`
+          : "unassigns it"
+        : replaced
+          ? `assigns ${change.assignee.displayName} in place of ${replaced.displayName}`
+          : `assigns ${change.assignee.displayName}`,
   ].filter((part): part is string => part !== undefined);
   if (parts.length === 0) return "Nothing to change in the source";
   const text = listed(parts);
-  return text.charAt(0).toUpperCase() + text.slice(1);
+  const stays = change.assignee !== undefined ? staysAssigned(item) : undefined;
+  return (
+    text.charAt(0).toUpperCase() + text.slice(1) + (stays ? `. ${stays}` : "")
+  );
+}
+
+/** Who an item is assigned to, as the settle dialog tells it. */
+export interface AssignedItem {
+  assignee?: BacklogPerson | null;
+  otherAssignees?: readonly BacklogPerson[];
+}
+
+/** "Sam stays assigned", for an item's other assignees, which a settle keeps. */
+function staysAssigned(item: AssignedItem) {
+  const others = item.otherAssignees ?? [];
+  if (others.length === 0) return undefined;
+  return `${listed(others.map((person) => person.displayName))} ${
+    others.length === 1 ? "stays" : "stay"
+  } assigned`;
+}
+
+/**
+ * What choosing an assignee in the settle dialog does to an item assigned
+ * to several people (#1082): it replaces the one Ajour shows, and the
+ * others stay. Undefined when the item has no other assignee, or the
+ * choice changes nothing.
+ */
+export function describeAssigneeChange(
+  item: AssignedItem,
+  chosen: BacklogPerson | null | undefined,
+) {
+  const stays = staysAssigned(item);
+  if (!stays || chosen === undefined || !item.assignee) return undefined;
+  if (chosen?.id === item.assignee.id) return undefined;
+  const replaced = item.assignee.displayName;
+  return chosen === null
+    ? `Unassigns ${replaced}. ${stays}.`
+    : `Assigns ${chosen.displayName} in place of ${replaced}. ${stays}.`;
 }
 
 /** Groups states by category, in the order the plugin listed them. */

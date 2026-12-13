@@ -4,6 +4,7 @@ import {
   findSettleState,
   groupSettleStates,
   settleToastTitle,
+  describeAssigneeChange,
   describeHandBack,
 } from "@/features/backlog/settle-draft";
 
@@ -162,5 +163,34 @@ describe("a settle that hands the item back (#1082)", () => {
     );
     expect(describeHandBack({ assignee: null })).toBe("Unassigns it");
     expect(describeHandBack({})).toBe("Nothing to change in the source");
+  });
+
+  it("says whom a new assignee replaces, and who stays, on an item assigned to several people", () => {
+    const alex = { id: "alex", displayName: "Alex" };
+    const sam = { id: "sam", displayName: "Sam" };
+    const kim = { id: "kim", displayName: "Kim" };
+    const bot = { id: "bot", displayName: "Build bot" };
+    const shared = { assignee: alex, otherAssignees: [sam] };
+    expect(
+      describeHandBack(
+        { addLabels: ["ready-for-agent"], assignee: bot },
+        shared,
+      ),
+    ).toBe(
+      "Adds ready-for-agent and assigns Build bot in place of Alex. Sam stays assigned",
+    );
+    expect(
+      describeAssigneeChange(
+        { assignee: alex, otherAssignees: [sam, kim] },
+        null,
+      ),
+    ).toBe("Unassigns Alex. Sam and Kim stay assigned.");
+    expect(describeAssigneeChange(shared, bot)).toBe(
+      "Assigns Build bot in place of Alex. Sam stays assigned.",
+    );
+    // Nothing to say with no other assignee, or no change.
+    expect(describeAssigneeChange({ assignee: alex }, bot)).toBeUndefined();
+    expect(describeAssigneeChange(shared, alex)).toBeUndefined();
+    expect(describeAssigneeChange(shared, undefined)).toBeUndefined();
   });
 });

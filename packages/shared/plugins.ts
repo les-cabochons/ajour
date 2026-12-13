@@ -1601,6 +1601,13 @@ export const backlogImportCandidateInputSchema = z.object({
    */
   assignee: backlogPersonSchema.nullable().optional(),
   /**
+   * The item's other assignees, from a plugin whose tracker assigns several
+   * people, such as GitHub (#1082). `assignee` is the one Ajour shows and a
+   * settle write replaces: these stay. Ajour's API records an empty list
+   * when a plugin with `connector.assign` leaves them out.
+   */
+  otherAssignees: z.array(backlogPersonSchema).max(20).optional(),
+  /**
    * The item's labels, from a plugin with `connector.labels`. Ajour's API
    * records an empty list when such a plugin leaves them out; an item from
    * a plugin without `labels` has none.
@@ -1851,6 +1858,8 @@ export const backlogDoneWorkItemSchema = z.object({
   sourceId: z.string().trim().min(1).max(400),
   state: z.string().trim().max(120).optional(),
   assignee: backlogPersonSchema.nullable().optional(),
+  /** The item's other assignees, as on an import candidate. */
+  otherAssignees: z.array(backlogPersonSchema).max(20).optional(),
   /** The item's labels, as on an import candidate. */
   labels: backlogLabelsSchema.optional(),
   /** The item's description, which syncs whether or not the item stays open. */

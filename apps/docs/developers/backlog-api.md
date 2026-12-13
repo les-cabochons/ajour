@@ -220,9 +220,10 @@ Ajour sends the write once the Undo toast closes, about 8 seconds after the user
 Declare `capabilities.connector.assign` when your tool lets the user reassign an item. The settle dialog then shows an Assignee field, which starts on the item's assignee, and Ajour sends the person the user picks with the settle.
 
 - **Sync.** Return each item's `assignee`: an id, a display name and an email when you know it. Leave it out, or send `null`, for an unassigned item. Keep `assignedTo` for older Ajour versions. Ajour brings a settled item back when a sync shows another assignee than the one it had when it was settled.
+- **Several assignees.** When your tool assigns an item to several people, send one as `assignee`, the user when they are among them, and the rest as `otherAssignees`, at most 20. Ajour shows `assignee`, reads With from all of them, and keeps a settled item settled while the person it had is still one of them. Ajour records `[]` when you leave `otherAssignees` out.
 - **The user.** Return the user as `viewerAssignee` on each full sync, in the same id space as `assignee`, so a process profile's `assignee: me` rule finds the user's items. Ajour keeps the last one it received for the connection. Without it, Ajour can't tell the user's items from someone else's. It may differ from `viewer`, which is in the id space of comment authors.
 - **`searchAssignees`.** Ajour calls it when the field opens, with an empty `query`: return the people most likely to take the item, such as the people on it and those recently active in its project. It calls it again for each name the user types: search everyone the item can be assigned to. Return at most `limit` people.
-- **`writeSettle`.** `assignee` is an id you returned. Assign the item to that person, or unassign it for `null`.
+- **`writeSettle`.** `assignee` is an id you returned. Assign the item to that person, or unassign it for `null`. With several assignees, replace only the one you send as `assignee`, and keep `otherAssignees`.
 
 The ids are yours, and Ajour only hands them back. Use the id your write takes, which may not be your mention id: Azure DevOps mentions use the identity id, while its assigned-to field takes the unique name.
 

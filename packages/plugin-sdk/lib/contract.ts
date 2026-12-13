@@ -779,6 +779,9 @@ export type BacklogSyncResult = {
     stateCategory?: string | undefined;
     stateDone?: boolean | undefined;
     assignedTo?: string | undefined;
+    otherAssignees?:
+      | { id: string; displayName: string; email?: string | undefined }[]
+      | undefined;
     priority?: "urgent" | "high" | "medium" | "low" | undefined;
     parentSourceId?: string | undefined;
     selected?: boolean | undefined;

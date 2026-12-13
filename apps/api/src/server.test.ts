@@ -1280,7 +1280,7 @@ describe("backlog settle routes", () => {
     });
   });
 
-  it("records an unassigned item as null from a plugin that assigns, and drops assignees from one that doesn't", async () => {
+  it("records an unassigned item as null, and no other assignees as an empty list, from a plugin that assigns, and drops assignees from one that doesn't", async () => {
     const assignees = async (capabilities: {
       settle: boolean;
       assign?: boolean;
@@ -1298,19 +1298,28 @@ describe("backlog settle routes", () => {
       expect(synced.status).toBe(200);
       // Staged items come back in no set order.
       return (
-        staged.body as { items: { sourceId: string; assignee?: unknown }[] }
+        staged.body as {
+          items: {
+            sourceId: string;
+            assignee?: unknown;
+            otherAssignees?: unknown;
+          }[];
+        }
       ).items
-        .map((item) => [item.sourceId, item.assignee] as const)
+        .map(
+          (item) =>
+            [item.sourceId, item.assignee, item.otherAssignees] as const,
+        )
         .sort(([left], [right]) => left.localeCompare(right));
     };
 
     await expect(assignees({ settle: true, assign: true })).resolves.toEqual([
-      ["OPEN-1", { id: "ana@acme.test", displayName: "Ana Silva" }],
-      ["OPEN-2", null],
+      ["OPEN-1", { id: "ana@acme.test", displayName: "Ana Silva" }, []],
+      ["OPEN-2", null, []],
     ]);
     await expect(assignees({ settle: true })).resolves.toEqual([
-      ["OPEN-1", undefined],
-      ["OPEN-2", undefined],
+      ["OPEN-1", undefined, undefined],
+      ["OPEN-2", undefined, undefined],
     ]);
   });
 

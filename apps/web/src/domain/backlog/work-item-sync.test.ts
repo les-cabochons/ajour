@@ -1311,6 +1311,29 @@ describe("backlog sync of assignees", () => {
     ).toBeUndefined();
   });
 
+  it("keeps the other assignees the source sends, and a settled item stays settled while its assignee is still one of them", () => {
+    const synced = sync(
+      createState(),
+      createCandidate({ assignee: alex, otherAssignees: [ana] }),
+    );
+    expect(synced.workItems[0]?.otherAssignees).toEqual([ana]);
+    const settled = settleBacklogItem(synced, "work-item-1", factories);
+    // GitHub's order can put Ana first once Alex isn't the user's account.
+    const resynced = sync(
+      settled,
+      createCandidate({ assignee: ana, otherAssignees: [alex] }),
+    ).workItems[0];
+    expect(resynced).toMatchObject({
+      status: "settled",
+      assignee: ana,
+      otherAssignees: [alex],
+    });
+    const dropped = sync(settled, createCandidate({ assignee: ana }))
+      .workItems[0];
+    expect(dropped?.otherAssignees).toBeUndefined();
+    expect(dropped?.status).toBe("active");
+  });
+
   it("clears the old assignee and settle baseline when the plugin drops assign", () => {
     const settled = settleBacklogItem(
       sync(createState(), createCandidate({ assignee: alex })),

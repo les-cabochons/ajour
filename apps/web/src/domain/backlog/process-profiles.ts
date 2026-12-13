@@ -57,7 +57,11 @@ function sameAccount(left: string, right: string) {
   return left.toLowerCase() === right.toLowerCase();
 }
 
-/** Who the item is assigned to, as a With rule reads it. */
+/**
+ * Who the item is assigned to, as a With rule reads it. An item assigned to
+ * several people (#1082) is the user's when they are one of them, else an
+ * agent's when an agent account is.
+ */
 function assigneeFactOf(
   item: LocalWorkItem,
   connection: ProcessConnection | undefined,
@@ -65,11 +69,16 @@ function assigneeFactOf(
   const { assignee } = item;
   if (assignee === undefined) return "unknown";
   if (assignee === null) return "nobody";
+  const people = [assignee, ...(item.otherAssignees ?? [])];
   const me = connection?.me;
-  if (me !== undefined && sameAccount(assignee.id, me)) return "me";
+  if (me !== undefined && people.some((person) => sameAccount(person.id, me))) {
+    return "me";
+  }
   if (
-    connection?.settings?.agentAccounts?.some((account) =>
-      sameAccount(account.id, assignee.id),
+    people.some((person) =>
+      connection?.settings?.agentAccounts?.some((account) =>
+        sameAccount(account.id, person.id),
+      ),
     )
   ) {
     return "agent";

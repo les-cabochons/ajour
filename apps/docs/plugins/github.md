@@ -54,7 +54,7 @@ Press **Sync** on the connection: open issues assigned to you wait in [Sync revi
 - Each issue brings its parent issue and all its sub-issues, closed ones included. Those that aren't in your backlog show as source items and open on GitHub. See [Parents and subitems](#parents-and-subitems).
 - The owner Ajour shows is the issue's first assignee, by display name, or by login when they have none.
 - When an issue closes on GitHub, Ajour archives it.
-- When you settle an issue, Ajour can close it, as completed or as not planned, or reopen it, change its assignee, and add or remove labels, as a process profile's hand-back does. Ajour assigns by login and never creates a label: a label the repository doesn't have fails the settle. Needs GitHub plugin 0.28.0.
+- When you settle an issue, Ajour can close it, as completed or as not planned, or reopen it, change its assignee, and add or remove labels, as a process profile's hand-back does. Ajour assigns by login and never creates a label: a label the repository doesn't have fails the settle. An issue assigned to several people shows you when you are one of them, and a settle replaces only the person Ajour shows: the others stay assigned. Needs GitHub plugin 0.28.0.
 - GitHub issues have no estimates or priorities, so Ajour writes none back.
 - Comments stay on GitHub. The item page shows none for an issue.
 
