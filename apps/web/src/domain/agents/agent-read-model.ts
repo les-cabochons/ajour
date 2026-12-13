@@ -386,6 +386,34 @@ export function sourceReferenceOf(
   };
 }
 
+/**
+ * A synced item's labels and assignees, as the writes that change them
+ * read them (#1085): each left out while its plugin doesn't send it.
+ */
+export function trackerFieldsOf(item: LocalWorkItem): {
+  labels?: string[];
+  assignees?: { id: string; name: string }[];
+} {
+  const people =
+    item.assignee === undefined
+      ? undefined
+      : [
+          ...(item.assignee ? [item.assignee] : []),
+          ...(item.otherAssignees ?? []),
+        ];
+  return {
+    ...(item.labels ? { labels: item.labels.map((label) => label.name) } : {}),
+    ...(people
+      ? {
+          assignees: people.map((person) => ({
+            id: person.id,
+            name: person.displayName,
+          })),
+        }
+      : {}),
+  };
+}
+
 export function toAgentWorkItem(
   state: LocalAppState,
   item: LocalWorkItem,
@@ -470,6 +498,7 @@ export function getWorkItemForAgent(
   return {
     ...toAgentWorkItem(state, item, now),
     ...(item.description ? { description: item.description } : {}),
+    ...trackerFieldsOf(item),
     // Manual subitems only, as before; #359 decides whether synced ones join.
     subitems: getDirectChildWorkItems(item, state.workItems)
       .filter((candidate) => candidate.parentWorkItemId === item._id)

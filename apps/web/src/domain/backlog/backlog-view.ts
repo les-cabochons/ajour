@@ -4,7 +4,10 @@ import {
   PRIORITY_LEVELS,
   type PriorityLevel,
 } from "@/domain/backlog/priority";
-import type { ProcessReading } from "@/domain/backlog/process-profiles";
+import {
+  NO_SPEC_WITH_REFUSAL,
+  type ProcessReading,
+} from "@/domain/backlog/process-profiles";
 import {
   getWorkItemHierarchy,
   isSubitem,
@@ -598,6 +601,10 @@ const NO_PROCESS: ProcessReading = {
   specProgressOf: () => undefined,
   stateBucketOf: () => undefined,
   handBackOf: () => undefined,
+  withChangeOf: () => ({
+    kind: "refused",
+    reason: NO_SPEC_WITH_REFUSAL,
+  }),
   blockingOf: () => undefined,
   blockingOrderOf: () => undefined,
   subitemsInOrderOf: () => [],

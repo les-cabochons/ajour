@@ -89,6 +89,31 @@ function noProcessFor(process: AgentProcess, item: LocalWorkItem) {
   return offers?.length ? noProcessNotice(offers) : undefined;
 }
 
+/**
+ * Why a write that needs the item's process can't read it (#1085): Ajour
+ * couldn't read the plugins in time, or no profile is on for the item's
+ * connection, in the Backlog page's words. Undefined when one is on.
+ */
+export function processRefusalFor(
+  process: AgentProcess,
+  item: LocalWorkItem,
+): string | undefined {
+  if (process.pluginsUnread) return PLUGINS_UNREAD;
+  if (process.reading.isOn(item.sourceConnectionId ?? "")) return undefined;
+  return noProcessFor(process, item) ?? noProcessNotice(undefined);
+}
+
+/**
+ * Who has the item, in `agentWithSchema`'s shape; undefined outside every
+ * spec and while Ajour couldn't read the plugins.
+ */
+export function agentWithOf(
+  process: AgentProcess,
+  item: LocalWorkItem,
+): AgentWith | undefined {
+  return process.pluginsUnread ? undefined : withOf(process.reading, item).with;
+}
+
 function workflowStateName(state: LocalAppState, item: LocalWorkItem) {
   return state.workflowStates.find(
     (candidate) => candidate._id === item.workflowStateId,

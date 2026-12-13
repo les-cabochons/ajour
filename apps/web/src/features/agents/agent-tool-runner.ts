@@ -58,6 +58,11 @@ import {
   withResolvedItem,
 } from "@/features/agents/agent-item-references";
 import {
+  WITH_WRITE_TOOLS,
+  runWithWriteTool,
+  type WithWriteTool,
+} from "@/features/agents/agent-with-tools";
+import {
   WORK_ITEM_WRITE_TOOLS,
   runWorkItemWriteTool,
   type WorkItemWriteTool,
@@ -238,6 +243,10 @@ function isEntryWriteTool(tool: string): tool is EntryWriteTool {
 
 function isWorkItemWriteTool(tool: string): tool is WorkItemWriteTool {
   return (WORK_ITEM_WRITE_TOOLS as readonly string[]).includes(tool);
+}
+
+function isWithWriteTool(tool: string): tool is WithWriteTool {
+  return (WITH_WRITE_TOOLS as readonly string[]).includes(tool);
 }
 
 /**
@@ -460,6 +469,13 @@ export async function runAgentToolCall(
     if (isWorkItemWriteTool(tool)) {
       const outcome = await asAgent(() =>
         runWorkItemWriteTool(tool, call.input, call.client),
+      );
+      return asAgent(() => finishWrite(call, outcome, unit));
+    }
+    if (isWithWriteTool(tool)) {
+      // Each goes to the tracker at once (ADR 0034): no Undo toast.
+      const outcome = await asAgent(() =>
+        runWithWriteTool(tool, call.input, call.client),
       );
       return asAgent(() => finishWrite(call, outcome, unit));
     }

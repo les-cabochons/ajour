@@ -31,6 +31,7 @@ import {
   unpinBacklogItem,
   unsettleBacklogItem,
   unsnoozeBacklogItem,
+  writeBacklogItemToSource,
 } from "@/domain/backlog/backlog-item-lifecycle";
 import { updateWorkflowState } from "@/domain/backlog/workflow-states";
 import {
@@ -829,6 +830,114 @@ describe("settling with label changes, a hand-back (#1082)", () => {
       bug,
       { name: "ready-for-agent" },
     ]);
+  });
+});
+
+describe("an agent writing who has an item to its source (#1085)", () => {
+  const human = { name: "ready-for-human", color: "0e8a16" };
+  const alex = { id: "alex", displayName: "Alex" };
+  const sam = { id: "sam", displayName: "Sam" };
+  const state = () =>
+    createState({
+      workflowStates: [
+        {
+          _id: "doing",
+          name: "Doing",
+          color: "#000000",
+          createdAt: 1,
+        },
+        {
+          _id: "review",
+          name: "In review",
+          color: "#000000",
+          createdAt: 1,
+        },
+      ],
+      workflowStateMappings: [
+        {
+          source: "azure_devops",
+          connectionId: "connection-1",
+          sourceStatusKey: "ready for review",
+          workflowStateId: "review",
+        },
+      ],
+      workItems: [
+        synced("a", {
+          labels: [human],
+          assignee: alex,
+          workflowStateId: "doing",
+          importedWorkflowStateId: "doing",
+        }),
+        synced("done", { status: "archived", labels: [human] }),
+        item("manual", { labels: [human] }),
+      ],
+    });
+
+  it("shows the new values at once and keeps a pending write after the Undo window, without settling", () => {
+    const next = writeBacklogItemToSource(
+      state(),
+      "a",
+      {
+        addLabels: ["ready-for-agent"],
+        removeLabels: ["ready-for-human"],
+        assignee: sam,
+      },
+      1_000,
+    );
+
+    expect(find(next, "a")).toMatchObject({
+      status: "active",
+      labels: [{ name: "ready-for-agent" }],
+      assignee: sam,
+      pendingSourceWrite: {
+        readyAt: 9_000,
+        addLabels: ["ready-for-agent"],
+        removeLabels: ["ready-for-human"],
+        assignee: sam,
+        previous: { labels: [human], assignee: alex },
+      },
+    });
+  });
+
+  it("takes a new source state's mapping as the imported state and stays in its workflow state", () => {
+    const next = writeBacklogItemToSource(
+      state(),
+      "a",
+      { state: { name: "Ready for review", done: false } },
+      1_000,
+    );
+
+    expect(find(next, "a")).toMatchObject({
+      status: "active",
+      sourceStatusKey: "ready for review",
+      sourceStatusLabel: "Ready for review",
+      importedWorkflowStateId: "review",
+      workflowStateId: "doing",
+      pendingSourceWrite: { state: "Ready for review" },
+    });
+  });
+
+  it("changes nothing when the source already has every value", () => {
+    const before = state();
+    const next = writeBacklogItemToSource(
+      before,
+      "a",
+      { addLabels: ["ready-for-human"], assignee: alex },
+      1_000,
+    );
+
+    expect(find(next, "a")).toEqual(find(before, "a"));
+  });
+
+  it("changes nothing on a done item or one only in Ajour", () => {
+    const before = state();
+    const change = { removeLabels: ["ready-for-human"] };
+
+    const done = writeBacklogItemToSource(before, "done", change, 1_000);
+    const manual = writeBacklogItemToSource(before, "manual", change, 1_000);
+
+    expect(find(done, "done")).toEqual(find(before, "done"));
+    expect(find(manual, "manual")).toEqual(find(before, "manual"));
   });
 });
 
