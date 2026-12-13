@@ -276,6 +276,47 @@ describe("title writes (#1094)", () => {
   });
 });
 
+describe("label writes (#1082)", () => {
+  it("lets a backlog plugin declare that it writes labels, beside reading them", () => {
+    expect(
+      pluginManifestSchema.parse({
+        ...validManifest,
+        capabilities: { connector: { settle: true, labels: { write: true } } },
+      }).capabilities.connector?.labels,
+    ).toEqual({ write: true });
+  });
+
+  it("adds and removes labels by name on the settle write, alone", () => {
+    expect(
+      backlogSettleWriteRequestSchema.parse({
+        sourceId: "42",
+        addLabels: [" ready-for-agent "],
+        removeLabels: ["ready-for-human", "needs-info"],
+      }),
+    ).toEqual({
+      sourceId: "42",
+      addLabels: ["ready-for-agent"],
+      removeLabels: ["ready-for-human", "needs-info"],
+    });
+    expect(
+      backlogSettleWriteRequestSchema.parse({
+        sourceId: "42",
+        removeLabels: ["needs-info"],
+      }),
+    ).toEqual({ sourceId: "42", removeLabels: ["needs-info"] });
+  });
+
+  it("refuses an empty label list, a blank name and a label both added and removed", () => {
+    for (const request of [
+      { sourceId: "42", addLabels: [] },
+      { sourceId: "42", addLabels: ["  "] },
+      { sourceId: "42", addLabels: ["x"], removeLabels: ["x"] },
+    ]) {
+      expect(() => backlogSettleWriteRequestSchema.parse(request)).toThrow();
+    }
+  });
+});
+
 describe("assignees", () => {
   const ana = {
     id: "ana.silva@contoso.com",
@@ -333,7 +374,7 @@ describe("assignees", () => {
     ).toEqual({ sourceId: "42", assignee: null });
     expect(() =>
       backlogSettleWriteRequestSchema.parse({ sourceId: "42" }),
-    ).toThrow(/state, a priority, an assignee or a title/);
+    ).toThrow(/state, a priority, an assignee, a title or labels/);
   });
 
   it("searches assignees with an optional query and returns at most 20 people", () => {

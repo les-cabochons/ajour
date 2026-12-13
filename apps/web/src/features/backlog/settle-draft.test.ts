@@ -4,6 +4,8 @@ import {
   findSettleState,
   groupSettleStates,
   settleToastTitle,
+  describeAssigneeChange,
+  describeHandBack,
 } from "@/features/backlog/settle-draft";
 
 const states = [
@@ -130,5 +132,78 @@ describe("settle dialog fields", () => {
     // Not known yet: whoever the user picks is written.
     expect(assigneeOf({}, ana)).toEqual(ana);
     expect(assigneeOf({}, null)).toBeNull();
+  });
+});
+
+describe("a settle that hands the item back (#1082)", () => {
+  it("says it handed the item back, with what else it did", () => {
+    expect(
+      settleToastTitle({ archived: false, commented: false, handedBack: true }),
+    ).toBe("Handed back and settled");
+    expect(
+      settleToastTitle({
+        archived: false,
+        commented: true,
+        handedBack: true,
+        assignee: { id: "bot", displayName: "Build bot" },
+      }),
+    ).toBe("Commented, handed back, assigned to Build bot and settled");
+  });
+
+  it("lists what the hand-back writes, in the dialog's words", () => {
+    expect(
+      describeHandBack({
+        addLabels: ["ready-for-agent"],
+        removeLabels: ["ready-for-human", "needs-info"],
+        state: { name: "In progress", done: false },
+        assignee: { id: "bot", displayName: "Build bot" },
+      }),
+    ).toBe(
+      "Adds ready-for-agent, removes ready-for-human and needs-info, moves to In progress and assigns Build bot",
+    );
+    expect(describeHandBack({ assignee: null })).toBe("Unassigns it");
+    expect(describeHandBack({})).toBe("Nothing to change in the source");
+  });
+
+  it("says whom a new assignee replaces, and who stays, on an item assigned to several people", () => {
+    const alex = { id: "alex", displayName: "Alex" };
+    const sam = { id: "sam", displayName: "Sam" };
+    const kim = { id: "kim", displayName: "Kim" };
+    const bot = { id: "bot", displayName: "Build bot" };
+    const shared = { assignee: alex, otherAssignees: [sam] };
+    expect(
+      describeHandBack(
+        { addLabels: ["ready-for-agent"], assignee: bot },
+        shared,
+      ),
+    ).toBe(
+      "Adds ready-for-agent and assigns Build bot in place of Alex. Sam stays assigned",
+    );
+    expect(
+      describeAssigneeChange(
+        { assignee: alex, otherAssignees: [sam, kim] },
+        null,
+      ),
+    ).toBe("Unassigns Alex. Sam and Kim stay assigned.");
+    expect(describeAssigneeChange(shared, bot)).toBe(
+      "Assigns Build bot in place of Alex. Sam stays assigned.",
+    );
+    // Choosing one of the others moves them, and lists them once.
+    expect(describeAssigneeChange(shared, sam)).toBe(
+      "Assigns Sam in place of Alex.",
+    );
+    expect(
+      describeAssigneeChange(
+        { assignee: alex, otherAssignees: [sam, kim] },
+        sam,
+      ),
+    ).toBe("Assigns Sam in place of Alex. Kim stays assigned.");
+    expect(describeHandBack({ assignee: sam }, shared)).toBe(
+      "Assigns Sam in place of Alex",
+    );
+    // Nothing to say with no other assignee, or no change.
+    expect(describeAssigneeChange({ assignee: alex }, bot)).toBeUndefined();
+    expect(describeAssigneeChange(shared, alex)).toBeUndefined();
+    expect(describeAssigneeChange(shared, undefined)).toBeUndefined();
   });
 });

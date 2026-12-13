@@ -761,3 +761,24 @@ describe("the comment typed with Comment and snooze", () => {
     expect(settleCommentsOf("a").map((entry) => entry.id)).toEqual(["z1"]);
   });
 });
+
+it("sends a hand-back's labels by name once its Undo window closes (#1082)", async () => {
+  const { sendPendingSourceWrites } = await import("./backlog-source-writes");
+  item = {
+    ...item,
+    pendingSourceWrite: {
+      readyAt: 9000,
+      addLabels: ["ready-for-agent"],
+      removeLabels: ["ready-for-human"],
+      previous: { labels: [{ name: "ready-for-human" }] },
+    },
+  };
+  await sendPendingSourceWrites(["a"]);
+  expect(mocks.write).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(8000);
+  expect(mocks.write).toHaveBeenCalledWith("azure_devops", "c", {
+    sourceId: "1",
+    addLabels: ["ready-for-agent"],
+    removeLabels: ["ready-for-human"],
+  });
+});

@@ -586,6 +586,7 @@ const NO_PROCESS: ProcessReading = {
   reasonOf: () => undefined,
   specProgressOf: () => undefined,
   stateBucketOf: () => undefined,
+  handBackOf: () => undefined,
   blockingOf: () => undefined,
   blockingOrderOf: () => undefined,
   subitemsInOrderOf: () => [],

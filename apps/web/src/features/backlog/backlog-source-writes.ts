@@ -182,6 +182,9 @@ function sendSourceWrite(
           priority_sent: write.priority !== undefined,
           assignee_sent: write.assignee !== undefined,
           title_sent: write.title !== undefined,
+          labels_sent: Boolean(
+            write.addLabels?.length || write.removeLabels?.length,
+          ),
         },
       });
       const delay = (write.readyAt ?? 0) - Date.now();
@@ -227,6 +230,11 @@ function sendSourceWrite(
               ? { assignee: write.assignee?.id ?? null }
               : {}),
             ...(write.title !== undefined ? { title: write.title } : {}),
+            // By name: the item's other labels stay as the source has them.
+            ...(write.addLabels?.length ? { addLabels: write.addLabels } : {}),
+            ...(write.removeLabels?.length
+              ? { removeLabels: write.removeLabels }
+              : {}),
           },
         );
         job.set({ source_write: { result: "sent" } });

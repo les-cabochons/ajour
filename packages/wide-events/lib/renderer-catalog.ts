@@ -643,6 +643,11 @@ export const rendererEvents = {
       priority_changed: operational<boolean>(),
       /** Whether the settle assigns or unassigns the item. Never who. */
       assignee_changed: operational<boolean>(),
+      /**
+       * The profile's hand-back (#1082): written with the settle, refused
+       * with a reason the toast shows, or none for an item not with the user.
+       */
+      hand_back: operational<"written" | "refused" | "none">(),
       subitems_included: operational<boolean>(),
       subitem_count: operational<number>(),
       settle_id: operational(),

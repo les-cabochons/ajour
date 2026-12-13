@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { PluginsOverview } from "@ajour/shared";
 import {
+  anyProcessOn,
   processConnectionsOf,
   readProcess,
   type ProcessConnection,
@@ -108,8 +109,7 @@ export function useProcessReading(
     sourceItems,
   );
   const anyOn = useMemo(
-    () =>
-      connections.some((connection) => process.isOn(connection.connectionId)),
+    () => anyProcessOn(connections, process),
     [connections, process],
   );
   return { process, offers, anyOn };

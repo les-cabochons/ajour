@@ -95,10 +95,22 @@ The defaults are `1`, `2`, `3` and `4`, the values of the standard priority fiel
 
 An item whose value is in no range, or has no priority, gets no priority in Ajour. When Ajour writes a level, it sends the lowest value of the level's range. Ajour refuses ranges that overlap.
 
+## Process profile
+
+The plugin ships one process profile, **Feature → PBI → Task**. It stays off until you turn it on in the connection's **Process** section. With it on:
+
+- A Feature is a spec. Any child of it is a backlog item, and the work items below those, such as Tasks, are subitems.
+- The `ready-for-human` tag puts a work item with you, and `ready-for-agent` with an agent. A Task assigned to you, without either tag, is with you, and a work item assigned to one of the connection's agent accounts is with an agent. A done or removed work item is with nobody, whatever its tags.
+- Putting a work item with you assigns it to you and tags it `ready-for-human`. With an agent, it tags it `ready-for-agent` and keeps the assignee. With nobody, it removes both tags and unassigns it, since your agents usually work as you. Each removes the other tag. Settle's **Hand back to the agent** puts the work item with an agent this way.
+- The reason a work item needs you is its newest comment that starts with `Needs you:`.
+- Spec progress counts New and Approved as not started, In Progress and Committed as in progress, Resolved as in review, Done and Closed as done, and Removed as dropped. Other states count by their state category. To name a state your process adds, copy the profile and edit it.
+
+Needs Azure DevOps plugin 2.30.0.
+
 ## What it writes
 
 - **Estimates**: when you change an estimate in Ajour, the next sync writes it to the field you mapped, or to the one its work item type uses. If the estimate also changed in Azure DevOps, Ajour asks you which to keep in [Sync review](/plugins/sync-review).
-- **State, priority and assignee**: when you settle an item, Ajour writes the state, priority and assignee in one update. When you move an item to another workflow state, it writes the state only, and when you change its priority, the priority only. These writes go after the Undo toast closes, or at once when you save the item editor. See [Settle and snooze](/backlog/settle-and-snooze).
+- **State, priority and assignee**: when you settle an item, Ajour writes the state, priority and assignee in one update, and the tags a process profile's hand-back adds or removes. The item's other tags stay as they are (Azure DevOps plugin 2.29.0). When you move an item to another workflow state, it writes the state only, and when you change its priority, the priority only. These writes go after the Undo toast closes, or at once when you save the item editor. See [Settle and snooze](/backlog/settle-and-snooze).
 - **Comments**: a comment you post or edit goes at once. A delete goes when its Undo toast closes.
 
 Work item URLs must belong to the organization of the connection. The plugin refuses to write elsewhere.

@@ -940,6 +940,12 @@ export interface LocalWorkItem {
    */
   assignee?: BacklogPerson | null;
   /**
+   * The item's other assignees, from a tracker that assigns several people
+   * (#1082): `assignee` is the one Ajour shows and a settle replaces, and
+   * these stay. Absent when there are none, or the plugin doesn't say.
+   */
+  otherAssignees?: BacklogPerson[];
+  /**
    * The assignee's id when the item was settled, or null when it had none, to
    * notice a reassignment in the source since. Absent when the settle didn't
    * know the assignee, which then never returns the item.
@@ -1022,6 +1028,13 @@ export interface LocalPendingSourceWrite {
    */
   title?: string;
   /**
+   * Labels a settle's hand-back adds and removes by name, written by a
+   * plugin with `connector.labels.write` (#1082). The item's other labels
+   * stay as the source has them.
+   */
+  addLabels?: string[];
+  removeLabels?: string[];
+  /**
    * When the connection refused the write because editing work items was
    * off. A held write stays, with the item as the user left it, and goes
    * only once the user approves it in Sync review.
@@ -1049,8 +1062,12 @@ export interface LocalPendingSourceWrite {
     priority?: PriorityLevel;
     /** The item's assignee, put back when a write that assigns fails. */
     assignee?: BacklogPerson | null;
+    /** The item's other assignees (#1082), put back with it. */
+    otherAssignees?: BacklogPerson[];
     /** The item's title, put back when a write that renames it fails. */
     title?: string;
+    /** The item's labels, put back when a write that changes them fails. */
+    labels?: BacklogLabel[];
     /** Set by a move, which a failed write undoes. */
     workflowStateId?: string;
     importedWorkflowStateId?: string;
