@@ -942,7 +942,7 @@ type BlockerWrite = Pick<
 >;
 
 /** Whether a write links or unlinks any blocker. */
-function writesBlockers(write: BlockerWrite) {
+export function writesBlockers(write: BlockerWrite) {
   return Boolean(write.addBlockedBy?.length || write.removeBlockedBy?.length);
 }
 

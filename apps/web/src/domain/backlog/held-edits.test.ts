@@ -8,6 +8,7 @@ import {
 } from "@/domain/backlog/description-sync";
 import {
   discardHeldEstimate,
+  heldBlockerNames,
   heldItemEdits,
   holdPendingEstimates,
   holdSourceWrite,
@@ -217,5 +218,27 @@ describe("held edits on backlog items", () => {
         (edit) => edit.kind,
       ),
     ).toEqual(["description"]);
+  });
+});
+
+describe("the blockers a held write names (#1093)", () => {
+  it("names each by its title on the item's connection, else by its source id", () => {
+    const held = item();
+    const workItems = [
+      held,
+      item({ _id: "b1", sourceId: "7", title: "Ship API" }),
+      // The same source id on another connection is another item.
+      item({
+        _id: "b2",
+        sourceId: "8",
+        sourceConnectionId: "fabrikam",
+        title: "Elsewhere",
+      }),
+    ];
+
+    expect(heldBlockerNames(held, ["7", "8"], workItems)).toEqual([
+      "Ship API",
+      "8",
+    ]);
   });
 });

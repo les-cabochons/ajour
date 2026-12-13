@@ -26,6 +26,7 @@ import {
   restoreBacklogItem,
   sourceChangeSnooze,
   unsettleBacklogItem,
+  writesBlockers,
 } from "@/domain/backlog/backlog-item-lifecycle";
 import {
   findMappedWorkflowStateId,
@@ -298,8 +299,7 @@ function mergeSyncedWorkItem(
     // as it does while an agent's blocker write (#1093) still has to land,
     // or landed after this sync started.
     blockedBy:
-      existingWorkItem.pendingSourceWrite?.addBlockedBy?.length ||
-      existingWorkItem.pendingSourceWrite?.removeBlockedBy?.length ||
+      writesBlockers(existingWorkItem.pendingSourceWrite ?? {}) ||
       landedSince(existingWorkItem, sinceGeneration)
         ? existingWorkItem.blockedBy
         : (nextImportedState.blockedBy ?? existingWorkItem.blockedBy),

@@ -285,3 +285,24 @@ export function heldEstimateFields(item: LocalWorkItem) {
     (field) => item.estimateSync?.[field]?.held !== undefined,
   );
 }
+
+/**
+ * The blockers a held write links or unlinks (#1093), for Sync review: each
+ * by its title when Ajour holds it on the item's connection, else by its
+ * source id.
+ */
+export function heldBlockerNames(
+  item: LocalWorkItem | undefined,
+  sourceIds: readonly string[],
+  workItems: readonly LocalWorkItem[],
+) {
+  return sourceIds.map(
+    (sourceId) =>
+      workItems.find(
+        (candidate) =>
+          candidate.source === item?.source &&
+          candidate.sourceConnectionId === item?.sourceConnectionId &&
+          candidate.sourceId === sourceId,
+      )?.title ?? sourceId,
+  );
+}

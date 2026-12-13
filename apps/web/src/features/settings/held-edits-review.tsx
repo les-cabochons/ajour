@@ -17,6 +17,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Value } from "@/components/ui/value";
+import { heldBlockerNames } from "@/domain/backlog/held-edits";
 import { getPriorityLevelName } from "@/domain/backlog/priority";
 import type { LocalWorkItem } from "@/domain/local-state";
 import {
@@ -60,25 +61,13 @@ function heldEditLabel(edit: HeldEdit) {
   }
 }
 
-/**
- * The blockers a held write links or unlinks, by their titles in Ajour, or
- * their source ids when Ajour doesn't hold them.
- */
+/** The blockers a held write names, each in quotes. */
 function blockerNames(
   item: LocalWorkItem | undefined,
   sourceIds: readonly string[],
   workItems: readonly LocalWorkItem[],
 ) {
-  return sourceIds
-    .map(
-      (sourceId) =>
-        workItems.find(
-          (candidate) =>
-            candidate.source === item?.source &&
-            candidate.sourceConnectionId === item?.sourceConnectionId &&
-            candidate.sourceId === sourceId,
-        )?.title ?? sourceId,
-    )
+  return heldBlockerNames(item, sourceIds, workItems)
     .map((name) => `"${name}"`)
     .join(", ");
 }

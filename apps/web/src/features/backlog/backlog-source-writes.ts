@@ -4,7 +4,10 @@ import {
   type BacklogSettleWriteResult,
 } from "@ajour/shared";
 import type { LocalWorkItem } from "@/domain/local-state";
-import { hasSameSourceWriteRequest } from "@/domain/backlog/backlog-item-lifecycle";
+import {
+  hasSameSourceWriteRequest,
+  writesBlockers,
+} from "@/domain/backlog/backlog-item-lifecycle";
 import { isCommentSourceOf } from "@/domain/backlog/comments";
 import {
   getPriorityLevelName,
@@ -185,9 +188,7 @@ function sendSourceWrite(
           labels_sent: Boolean(
             write.addLabels?.length || write.removeLabels?.length,
           ),
-          blockers_sent: Boolean(
-            write.addBlockedBy?.length || write.removeBlockedBy?.length,
-          ),
+          blockers_sent: writesBlockers(write),
         },
       });
       const delay = (write.readyAt ?? 0) - Date.now();

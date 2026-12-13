@@ -5,7 +5,10 @@ import {
 } from "@ajour/shared";
 import type { TrackerWrite } from "@ajour/shared/agent-tools";
 import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
-import { hasSourceWriteInUndoWindow } from "@/domain/backlog/backlog-item-lifecycle";
+import {
+  hasSourceWriteInUndoWindow,
+  writesBlockers,
+} from "@/domain/backlog/backlog-item-lifecycle";
 import type { CommentSource } from "@/domain/backlog/comments";
 import type { LocalWorkItem } from "@/domain/local-state";
 import { announcePostedComment } from "@/features/backlog/comment-threads";
@@ -167,9 +170,7 @@ function changesOf(item: LocalWorkItem): McpWriteChange[] {
     ...(write.addLabels?.length || write.removeLabels?.length
       ? (["labels"] as const)
       : []),
-    ...(write.addBlockedBy?.length || write.removeBlockedBy?.length
-      ? (["blockers"] as const)
-      : []),
+    ...(writesBlockers(write) ? (["blockers"] as const) : []),
   ];
 }
 
