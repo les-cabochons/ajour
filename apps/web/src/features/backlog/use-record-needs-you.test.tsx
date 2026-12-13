@@ -67,7 +67,7 @@ describe("recording when items started waiting on the user", () => {
     appApi.cachePluginsOverview({} as PluginsOverview);
     handoffs.setHandoffs([]);
 
-    renderHook(() => useRecordNeedsYou(readingWith("other"), true));
+    renderHook(() => useRecordNeedsYou(readingWith("other")));
 
     expect(Object.keys(since.getWaitingSince())).toEqual(["other"]);
   });

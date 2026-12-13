@@ -85,7 +85,7 @@ export function NeedsYouCard({
     [process, spec, since],
   );
   // Comments are read only while the card is open (ADR 0008).
-  const reasonLineOf = useNeedYouReasonLines(process, items, open);
+  const reasonLineOf = useNeedYouReasonLines(process, items, open, since);
   const count = items.length;
   const summary = (
     <p className="text-xs text-muted-foreground">

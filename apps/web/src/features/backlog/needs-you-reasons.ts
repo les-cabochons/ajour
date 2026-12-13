@@ -6,6 +6,7 @@ import type { ProcessReading } from "@/domain/backlog/process-profiles";
 import type { LocalWorkItem } from "@/domain/local-state";
 import {
   commentThreadKey,
+  type FirstCommentPage,
   firstCommentPageGeneration,
   freshFirstCommentPage,
   keepFirstCommentPage,
@@ -16,6 +17,7 @@ import {
   listItemComments,
   subscribePluginsOverview,
 } from "@/lib/app-api";
+import type { Handoff } from "@ajour/shared/handoffs";
 import { useHandoffs } from "@/lib/handoffs";
 import { useNow } from "@/lib/use-now";
 
@@ -35,9 +37,17 @@ const MAX_LOADING = 3;
 /** A failed load waits this long before the next try. */
 const RETRY_MS = 5 * 60_000;
 
+type Waits = Readonly<Record<string, number>>;
+
 const loading = new Set<string>();
 const failedAt = new Map<string, number>();
 const queue: { key: string; source: CommentSource; itemId: string }[] = [];
+/**
+ * What each mounted list wants read, by thread key: when that row's wait
+ * began, which its page must not be older than. A queued read goes out
+ * only while a list still wants it.
+ */
+const lists = new Set<ReadonlyMap<string, number | undefined>>();
 const listeners = new Set<() => void>();
 let version = 0;
 
@@ -55,11 +65,48 @@ function subscribe(listener: () => void) {
 
 const getVersion = () => version;
 
+/**
+ * A thread's newest page if it was read after `since`, when the row's wait
+ * began: an older one may hold the ask the user already answered. A wait
+ * dated ahead of the clock, which moved back, binds nothing, so no read
+ * goes out again and again.
+ */
+function pageSince(
+  page: FirstCommentPage | undefined,
+  since: number | undefined,
+) {
+  return page && (since === undefined || page.at >= since || since > Date.now())
+    ? page
+    : undefined;
+}
+
+/** Whether a list still wants a thread read: no fresh page answers it. */
+function stillWanted(key: string) {
+  for (const wants of lists) {
+    if (
+      wants.has(key) &&
+      !pageSince(freshFirstCommentPage(key), wants.get(key))
+    )
+      return true;
+  }
+  return false;
+}
+
+/** Drops the queued reads no list wants any more. */
+function prune() {
+  for (let index = queue.length - 1; index >= 0; index -= 1) {
+    if (!stillWanted(queue[index]!.key)) queue.splice(index, 1);
+  }
+}
+
 function pump() {
   while (loading.size < MAX_LOADING && queue.length > 0) {
     const { key, source, itemId } = queue.shift()!;
+    // The row left, or another read answered it, while this one waited.
+    if (!stillWanted(key)) continue;
     loading.add(key);
     const generation = firstCommentPageGeneration(key);
+    const startedAt = Date.now();
     listItemComments(
       source.pluginId,
       source.connectionId,
@@ -67,7 +114,7 @@ function pump() {
       { itemId, cacheHit: false },
     )
       .then((result) => {
-        keepFirstCommentPage(key, generation, result);
+        keepFirstCommentPage(key, generation, result, startedAt);
         failedAt.delete(key);
       })
       .catch(() => {
@@ -82,24 +129,31 @@ function pump() {
   }
 }
 
-function want(item: LocalWorkItem, source: CommentSource) {
-  const key = commentThreadKey(source);
-  if (freshFirstCommentPage(key) || loading.has(key)) return;
+/** Queues a thread's read unless a page, a load or a recent failure answers. */
+function want(
+  key: string,
+  source: CommentSource,
+  itemId: string,
+  since: number | undefined,
+) {
+  if (pageSince(freshFirstCommentPage(key), since) || loading.has(key)) return;
   if (queue.some((queued) => queued.key === key)) return;
   const failed = failedAt.get(key);
   if (failed !== undefined && Date.now() - failed < RETRY_MS) return;
-  queue.push({ key, source, itemId: item._id });
+  queue.push({ key, source, itemId });
 }
 
 /**
  * The newest comments of each of `items`, once fetched: undefined while
- * they load, and for an item whose plugin has no comments. A page past its
- * few minutes keeps showing while a fresh one loads, asked for each minute
- * the rows show. Pass only the items with the user whose reason needs
- * their comments, as they show.
+ * they load, for an item whose plugin has no comments, and while the only
+ * page was read before the item's wait began (`since`), as it may hold an
+ * earlier ask. A page past its few minutes keeps showing while a fresh one
+ * loads, asked for each minute the rows show. Pass only the items with the
+ * user whose reason needs their comments, as they show.
  */
 function useNeedYouComments(
   items: readonly LocalWorkItem[],
+  since: Waits,
 ): (item: LocalWorkItem) => readonly BacklogComment[] | undefined {
   const overview = useSyncExternalStore(
     subscribePluginsOverview,
@@ -110,47 +164,63 @@ function useNeedYouComments(
   // Each minute asks again for the pages that went stale meanwhile.
   const minute = useNow(60_000);
   useEffect(() => {
-    let queued = false;
+    const wants = new Map<string, number | undefined>();
     for (const item of items.slice(0, MAX_ITEMS)) {
       const source = commentSourceOf(item, overview);
       if (!source) continue;
-      const before = queue.length;
-      want(item, source);
-      queued ||= queue.length > before;
+      const key = commentThreadKey(source);
+      wants.set(key, since[item._id]);
+      want(key, source, item._id, since[item._id]);
     }
-    if (queued) pump();
-  }, [items, overview, minute]);
+    lists.add(wants);
+    pump();
+    return () => {
+      lists.delete(wants);
+      // After the next lists register, so their own reads keep their place.
+      queueMicrotask(prune);
+    };
+    // A finished read runs this again (`current`): one that began before a
+    // row's wait doesn't answer it, so it asks once more.
+  }, [items, overview, minute, since, current]);
   return useMemo(() => {
     void current;
     return (item: LocalWorkItem) => {
       const source = commentSourceOf(item, overview);
       return source
-        ? lastFirstCommentPage(commentThreadKey(source))?.result.comments
+        ? pageSince(
+            lastFirstCommentPage(commentThreadKey(source)),
+            since[item._id],
+          )?.result.comments
         : undefined;
     };
-  }, [current, overview]);
+  }, [current, overview, since]);
 }
 
 const NO_ITEMS: readonly LocalWorkItem[] = [];
 
+const NO_WAITS: Waits = {};
+
 /**
  * Each row's reason line while `enabled`: the agent's marked comment, read
- * only for `items` whose reason needs comments, or the review's line with
+ * only for `items` whose reason needs comments and never from before the
+ * row's wait began (`since`, by work item id), or the review's line with
  * its pull request.
  */
 export function useNeedYouReasonLines(
   process: ProcessReading,
   items: readonly LocalWorkItem[],
   enabled: boolean,
+  since: Waits,
 ): (item: LocalWorkItem) => string | undefined {
   const asking = useMemo(
     () =>
       enabled
-        ? items.filter((item) => process.reasonOf(item) === undefined)
+        ? items.filter((item) => process.reasonNeedsComments(item))
         : NO_ITEMS,
     [enabled, items, process],
   );
-  const commentsOf = useNeedYouComments(asking);
+  // Disabled, a wait that changes asks nothing again.
+  const commentsOf = useNeedYouComments(asking, enabled ? since : NO_WAITS);
   const pullRequestOf = useHandoffPullRequests(enabled);
   return useCallback(
     (item: LocalWorkItem) =>
@@ -166,19 +236,25 @@ const NO_PULL_REQUESTS: ReadonlyMap<string, string> = new Map();
 
 /**
  * The pull request each item's newest handoff opened, by work item id, for
- * a review's line ("Review · PR !211"). Empty while `enabled` is false.
+ * a review's line ("Review · PR !211"); none when that handoff opened none.
+ * Empty while `enabled` is false.
  */
 function useHandoffPullRequests(enabled: boolean): ReadonlyMap<string, string> {
   const records = useHandoffs();
   return useMemo(() => {
     if (!enabled) return NO_PULL_REQUESTS;
+    // The newest handoff of each item first: an older handoff's pull
+    // request isn't the one in review.
+    const newest = new Map<string, Handoff>();
+    for (const record of records) {
+      const seen = newest.get(record.workItemId);
+      if (!seen || record.changedAt > seen.changedAt)
+        newest.set(record.workItemId, record);
+    }
     const urls = new Map<string, string>();
-    const newestFirst = [...records].sort(
-      (left, right) => right.changedAt - left.changedAt,
-    );
-    for (const record of newestFirst) {
+    for (const [workItemId, record] of newest) {
       const url = record.pullRequests?.at(-1)?.url;
-      if (url && !urls.has(record.workItemId)) urls.set(record.workItemId, url);
+      if (url) urls.set(workItemId, url);
     }
     return urls;
   }, [enabled, records]);

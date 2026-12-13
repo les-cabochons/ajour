@@ -78,10 +78,7 @@ import {
   SpecProgressHint,
   TurnOnProcessNotice,
 } from "@/features/backlog/backlog-spec-group";
-import {
-  useProcessReading,
-  useRecordNeedsYou,
-} from "@/features/backlog/use-process-reading";
+import { useProcessReading } from "@/features/backlog/use-process-reading";
 import { useWaitingSince } from "@/lib/needs-you-since";
 import { useNeedYouReasonLines } from "@/features/backlog/needs-you-reasons";
 import { needYouRowLine, orderByWait } from "@/domain/backlog/needs-you";
@@ -220,7 +217,6 @@ export function BacklogPage() {
   const since = useWaitingSince();
   // Waits matter only to that order: other views ignore their changes.
   const waitingSince = withYou ? since : undefined;
-  useRecordNeedsYou(process, withYou);
   const filtersWith = view.filters.some((filter) => filter.field === "with");
   const items = useMemo(() => {
     const ordered = orderBacklogItems(
@@ -251,8 +247,9 @@ export function BacklogPage() {
   );
   const inArchive = showsArchiveFilter(view.filters);
   // Each row with the user says why on a second line. Comments are fetched
-  // only for those rows, and not for a review, which needs none, nor on the
-  // board, whose cards show no reason (ADR 0008).
+  // only for the rows that show, the open Settled shelf's included, and not
+  // for a review, which needs none, nor on the board, whose cards show no
+  // reason (ADR 0008).
   const showsReasons = withYou && !board;
   const needingYou = useMemo(
     () => (showsReasons ? new Set(process.needsYou()) : undefined),
@@ -261,14 +258,18 @@ export function BacklogPage() {
   const needingRows = useMemo(
     () =>
       needingYou
-        ? shelf.grouped.filter((item) => needingYou.has(item))
+        ? [
+            ...shelf.grouped,
+            ...(view.settledShelfOpen ? shelf.settled : NO_ITEMS),
+          ].filter((item) => needingYou.has(item))
         : NO_ITEMS,
-    [needingYou, shelf.grouped],
+    [needingYou, shelf.grouped, shelf.settled, view.settledShelfOpen],
   );
   const reasonLineOf = useNeedYouReasonLines(
     process,
     needingRows,
     showsReasons,
+    since,
   );
   // The Done shelf stays while anything is archived, even with nothing done
   // in the window, so View archive stays in reach. The state board's done
@@ -714,7 +715,8 @@ export function BacklogPage() {
   const drag = useBacklogDrag({
     targets,
     canReorder: canReorderItem,
-    disabled: narrow,
+    // Longest waiting first is no order to drag into, on the board too.
+    disabled: narrow || withYou,
     // Grouped by spec, a drop never moves an item to another spec, so only
     // its own spec's group takes it.
     accepts: (itemId, key) => {

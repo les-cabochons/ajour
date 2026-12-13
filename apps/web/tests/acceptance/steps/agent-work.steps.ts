@@ -847,3 +847,73 @@ Then(
     await expect(link.locator(".backlog-item-reason")).toHaveText(reason);
   },
 );
+
+Given("Backlog is saved as a board with subitems hidden", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("agent-work-board")) return;
+    sessionStorage.setItem("agent-work-board", "true");
+    localStorage.setItem(
+      "ajour.backlog-view",
+      JSON.stringify({ layout: "board", showSubitems: false }),
+    );
+  });
+});
+
+const needsYouRow = (page: Page, title: string) =>
+  needsYouSection(page).locator("[data-needs-you-item-id]", {
+    hasText: title,
+  });
+
+When(
+  "I press {string} on the sidebar's Needs you row {string}",
+  async ({ page }, key: string, title: string) => {
+    await needsYouRow(page, title).focus();
+    await page.keyboard.press(key);
+  },
+);
+
+Then(
+  "the sidebar's Needs you row {string} has focus",
+  async ({ page }, title: string) => {
+    await expect(needsYouRow(page, title)).toBeFocused();
+  },
+);
+
+Then("the page of {string} opens", async ({ page }, title: string) => {
+  await expect(
+    page.getByRole("heading", { name: title, level: 1 }),
+  ).toBeVisible();
+});
+
+Then("Backlog shows a list with its subitems", async ({ page }) => {
+  const view = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem("ajour.backlog-view") ?? "{}"),
+  );
+  expect(view).toMatchObject({ layout: "list", showSubitems: true });
+});
+
+// Waits are recorded only once the handoff list is known, which the
+// acceptance server has no route for.
+Given("Ajour runs no handoffs", async ({ page }) => {
+  await page.route(/\/api\/handoffs(\?.*)?$/, (route) =>
+    route.fulfill({ json: [], headers: cors }),
+  );
+});
+
+Given("the app sidebar starts hidden", async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("ajour.app-sidebar", "hidden"),
+  );
+});
+
+Then(
+  "the spec's Needs you card says {string} has waited {string}",
+  async ({ page }, title: string, age: string) => {
+    const card = page
+      .locator(".backlog-item-side-cards")
+      .getByRole("region", { name: "Needs you", exact: true });
+    await expect(
+      card.getByRole("link", { name: new RegExp(title) }),
+    ).toContainText(age);
+  },
+);

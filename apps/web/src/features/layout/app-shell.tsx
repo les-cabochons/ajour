@@ -69,6 +69,7 @@ import {
 } from "@/features/time/new-entry-request";
 import { TimeEntryModal } from "@/features/timer/time-entry-modal";
 import { WeekTargetPromptHost } from "@/features/time/week-target-prompt";
+import { RecordsNeedsYou } from "@/features/backlog/use-process-reading";
 import {
   MAIN_CONTENT_ID,
   SkipToContent,
@@ -702,6 +703,8 @@ export function AppShell() {
       <WaitingTasksDialogHost />
       <SourceStateDialogHost />
       <WeekTargetPromptHost />
+      {/* When each item with the user started waiting, sidebar or not. */}
+      <RecordsNeedsYou />
       {!isNarrowView && settingsWindowLocation ? (
         <SettingsWindow location={settingsWindowLocation} />
       ) : null}

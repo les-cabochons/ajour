@@ -1,10 +1,17 @@
-import { memo, useCallback, useMemo, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { RiArrowDownSLine as ChevronDown } from "@remixicon/react";
 import { TooltipButton } from "@/components/tooltip-button";
 import { WITH_YOU_FILTER } from "@/domain/backlog/backlog-view";
 import { orderByWait, waitLabel } from "@/domain/backlog/needs-you";
 import type { SidebarMatcher } from "@/domain/backlog/sidebar-filter";
+import { getParentWorkItem } from "@/domain/backlog/work-item-hierarchy";
 import type { LocalWorkItem } from "@/domain/local-state";
 import { getBacklogItemOriginFor } from "@/features/backlog/backlog-item-search";
 import { useNeedsYou } from "@/features/backlog/use-process-reading";
@@ -15,7 +22,14 @@ import {
 } from "@/features/backlog/work-item-icons";
 import { updateBacklogView } from "@/lib/backlog-view-settings";
 import { useWatchBacklog } from "@/lib/backlog-watch";
+import {
+  BACKLOG_ITEM_ROW_KEYS,
+  OPEN_BACKLOG_ITEM_ACTION,
+  OPEN_PARENT_ACTION,
+  handleItemKeyDown,
+} from "@/lib/item-keys";
 import { useLocalStateField } from "@/lib/local-hooks";
+import { localStore } from "@/lib/local-store";
 import {
   updateSidebarLayout,
   useSidebarLayoutField,
@@ -37,7 +51,9 @@ function WatchesBacklog() {
 /**
  * One item with the user: its type icon, its title and how long it has
  * waited. No menu, tooltip or hover control: the row opens the item, so a
- * long section costs a plain row each on every page (`just ui-perf`).
+ * long section costs a plain row each on every page (`just ui-perf`). Its
+ * keys are the work list's: ↑ and ↓ move between rows, Enter opens the
+ * item and Shift+Enter its parent.
  */
 const NeedsYouRow = memo(function NeedsYouRow({
   item,
@@ -52,6 +68,20 @@ const NeedsYouRow = memo(function NeedsYouRow({
   iconData: IconData;
   onOpen: (item: LocalWorkItem) => void;
 }) {
+  function onKeyDown(event: KeyboardEvent<HTMLElement>) {
+    // The parent is looked up at the key press, so a row re-renders for its
+    // own item only.
+    const parent = getParentWorkItem(item, localStore.snapshot().workItems);
+    handleItemKeyDown(event, {
+      actions: [
+        OPEN_BACKLOG_ITEM_ACTION,
+        ...(parent ? [OPEN_PARENT_ACTION] : []),
+      ],
+      keys: BACKLOG_ITEM_ROW_KEYS,
+      onAction: (actionId) =>
+        onOpen(actionId === "open-parent" && parent ? parent : item),
+    });
+  }
   return (
     <div
       role="link"
@@ -66,10 +96,7 @@ const NeedsYouRow = memo(function NeedsYouRow({
       onClick={(event) => {
         if (!openModifiedSourceClick(event, item.sourceUrl)) onOpen(item);
       }}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" && event.target === event.currentTarget)
-          onOpen(item);
-      }}
+      onKeyDown={onKeyDown}
     >
       <WorkItemIcon icon={resolveWorkItemIcon(item, iconData)} />
       <span data-row-title className="min-w-0 flex-1 truncate">
@@ -151,7 +178,13 @@ export const SidebarNeedsYou = memo(function SidebarNeedsYou({
           className="flex min-w-0 items-center gap-1 rounded-sm outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
           title="Show the items with you in Backlog, longest waiting first"
           onClick={() => {
-            updateBacklogView({ filters: [WITH_YOU_FILTER] });
+            // The list, where rows say why, with every row the section
+            // lists: a subitem stays in view whatever Display hid.
+            updateBacklogView({
+              filters: [WITH_YOU_FILTER],
+              layout: "list",
+              showSubitems: true,
+            });
             void navigate({ to: "/backlog" });
           }}
         >

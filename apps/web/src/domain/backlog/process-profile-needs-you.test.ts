@@ -117,6 +117,30 @@ describe("what needs the user", () => {
     expect(process.needsYou()).toContain(first);
   });
 
+  it("reads done and dropped as Spec progress does, whatever the state's case", () => {
+    const { feature, first, items } = tree();
+    const dropping = {
+      ...ado,
+      available: [
+        {
+          ...featurePbiTask,
+          stateBuckets: { ...featurePbiTask.stateBuckets, Removed: "dropped" },
+        } satisfies ProcessProfile,
+      ],
+    };
+    const removed = synced("104", {
+      parentSourceId: "100",
+      labels: human,
+      sourceStatusLabel: "removed",
+    });
+    const process = readProcess({
+      connections: [dropping],
+      items: [...items, removed],
+    });
+    expect(process.needsYou()).toEqual([first, items[3]]);
+    expect(process.needYouCount(feature)).toBe(2);
+  });
+
   it("lists a spec whose handoff waits on the user", () => {
     const { feature, items } = tree();
     const process = readProcess({
@@ -202,6 +226,26 @@ describe("why an item needs the user", () => {
     expect(
       process.reasonOf(first, [comment("Needs you: look", "2026-12-01")]),
     ).toBeUndefined();
+  });
+
+  it("asks for comments only where a marked one can give the reason", () => {
+    const { first, second, items } = tree();
+    const inReview = { ...first, sourceStatusLabel: "In Review" };
+    const marked = readProcess({ connections: [ado], items });
+    expect(marked.reasonNeedsComments(first)).toBe(true);
+    expect(marked.reasonNeedsComments(second)).toBe(false);
+    const reviewing = readProcess({
+      connections: [ado],
+      items: items.map((item) => (item === first ? inReview : item)),
+    });
+    expect(reviewing.reasonNeedsComments(inReview)).toBe(false);
+    const unmarked = readProcess({
+      connections: [
+        { ...ado, available: [{ ...featurePbiTask, reasonMarker: undefined }] },
+      ],
+      items,
+    });
+    expect(unmarked.reasonNeedsComments(first)).toBe(false);
   });
 
   it("is nothing for an item that doesn't need the user", () => {

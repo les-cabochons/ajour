@@ -61,10 +61,6 @@ export const DEFAULT_BACKLOG_VIEW_SETTINGS: BacklogViewSettings = {
 };
 
 /**
- * The grouping the page shows: the board has no None or Spec columns, so it
- * groups by state instead.
- */
-/**
  * The grouping the page shows. The board has no None or Spec columns, and
  * the list under With: You (`byWait`) is one list, longest waiting first.
  */
@@ -131,15 +127,15 @@ export interface BacklogViewContext {
   withOf?: (workItem: LocalWorkItem) => string | undefined;
 }
 
+/** The With: You filter, as the sidebar's Needs you heading applies it. */
+export const WITH_YOU_FILTER: BacklogFilter = { field: "with", value: "you" };
+
 /**
  * Whether the filters ask for exactly the items with the user, as the
  * sidebar's Needs you heading applies them (#1081): the With filter is on
  * with You alone. The list then orders by wait, longest first, and rows
  * show why.
  */
-/** The With: You filter, as the sidebar's Needs you heading applies it. */
-export const WITH_YOU_FILTER: BacklogFilter = { field: "with", value: "you" };
-
 export function filtersWithYou(filters: readonly BacklogFilter[]) {
   const withValues = filters.filter((filter) => filter.field === "with");
   return (
@@ -598,6 +594,7 @@ const NO_PROCESS: ProcessReading = {
   needYouCount: () => 0,
   needsYou: () => [],
   reasonOf: () => undefined,
+  reasonNeedsComments: () => false,
   specProgressOf: () => undefined,
   stateBucketOf: () => undefined,
   handBackOf: () => undefined,

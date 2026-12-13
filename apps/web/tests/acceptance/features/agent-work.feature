@@ -72,10 +72,16 @@ Feature: Agent work in Backlog
     And "Pick the paper size" has waited 1 day
     And "Export one invoice" has waited 2 days
     And the tracker's newest comment on "Pick the paper size" reads "Needs you: A4 or Letter?"
+    And Backlog is saved as a board with subitems hidden
     When I open the Time page
     Then the sidebar's Needs you lists "Export one invoice" waiting "2d", then "Pick the paper size"
+    When I press "ArrowDown" on the sidebar's Needs you row "Export one invoice"
+    Then the sidebar's Needs you row "Pick the paper size" has focus
+    When I press "Shift+Enter" on the sidebar's Needs you row "Pick the paper size"
+    Then the page of "Export one invoice" opens
     When I click the sidebar's Needs you heading
     Then the Backlog filters to With: You
+    And Backlog shows a list with its subitems
     And the Backlog lists "Export one invoice, Pick the paper size"
     And the row "Pick the paper size" says "A4 or Letter? · 1d" on its second line
     And the row "Export one invoice" says "Review · 2d" on its second line
@@ -86,13 +92,16 @@ Feature: Agent work in Backlog
     When the window is 375px wide
     Then the row "Export one invoice" shows its title over "Review · 2d"
 
-  Scenario: A spec's page shows what in it needs me
+  Scenario: A spec's page shows what in it needs me, and since when, with the sidebar hidden
     Given the connection turns on the Wayfinder and Matt Pocock skills profiles
     And the profiles mark reasons with "Needs you:" and count "In review" as a review
     And the tracker's newest comment on "Pick the paper size" reads "Needs you: A4 or Letter?"
+    And the app sidebar starts hidden
+    And Ajour runs no handoffs
     When I open the Backlog grouped by spec
     And I open the page of the spec "Invoice export to PDF"
     Then the spec's Needs you card lists "Pick the paper size" with "A4 or Letter?"
+    And the spec's Needs you card says "Pick the paper size" has waited "Just now"
 
   Scenario: An agent puts an item with you at once, and the peek's Activity marks the assignment "via Ajour MCP"
     Given the connection turns on the Azure DevOps "Feature → PBI → Task" profile, with "Invoice export to PDF" a Feature and "Export one invoice" tagged "ready-for-agent"

@@ -227,12 +227,16 @@ it("leaves the With out of board cards", async () => {
 });
 
 describe("With: You's reasons", () => {
-  /** The same plugin, with comments to read reasons from. */
+  /** The same plugin, with comments to read reasons from and a marker. */
   function cacheOverviewWithComments() {
     const commenting = {
       ...plugin,
       capabilities: {
-        connector: { ...plugin.capabilities.connector, comments: {} },
+        connector: {
+          ...plugin.capabilities.connector,
+          processProfiles: [{ ...skills, reasonMarker: "Needs you:" }],
+          comments: {},
+        },
       },
     };
     cachePluginsOverview({
@@ -261,6 +265,27 @@ describe("With: You's reasons", () => {
     await renderBacklog("Pick the paper size");
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(commentReads()).toEqual([]);
+  });
+
+  it("reads the reasons of the open Settled shelf's rows with the user", async () => {
+    const footer = localStore
+      .snapshot()
+      .workItems.find((item) => item.title === "Write the footer")!;
+    localStore.settleWorkItem(footer._id);
+    updateBacklogView({ filters: [WITH_YOU_FILTER], settledShelfOpen: true });
+    try {
+      await renderBacklog("Write the footer");
+      await waitFor(() =>
+        expect(
+          commentReads().some(([, init]) =>
+            String(init?.body).includes('"sourceId":"4"'),
+          ),
+        ).toBe(true),
+      );
+    } finally {
+      localStore.unsettleWorkItem(footer._id);
+      updateBacklogView({ settledShelfOpen: false });
+    }
   });
 
   it("reads the newest comments of the rows with the user", async () => {

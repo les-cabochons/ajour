@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { memo, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { PluginsOverview } from "@ajour/shared";
 import {
   anyProcessOn,
@@ -116,37 +116,48 @@ export function useProcessReading(
 }
 
 /**
+ * The reading Needs you reads (#1081). It reads only the work items, the
+ * process settings, the workflow and the handoffs, so a store write that
+ * changes none of them renders nothing, and it shares the reading Backlog
+ * and the spec page build from the same fields.
+ */
+function useNeedsYouProcess(): ProcessReading {
+  const workItems = useLocalStateField("workItems");
+  const processProfiles = useLocalStateField("processProfiles");
+  const workflowStates = useLocalStateField("workflowStates");
+  const handoffs = useHandoffMarks();
+  return useProcessReading(
+    { workItems, processProfiles, workflowStates },
+    handoffs,
+  ).process;
+}
+
+/**
  * Needs you (#1081): the items with the user, and when each started
- * waiting, for the sidebar's section, which records the waits. It reads
- * only the work items, the process settings, the workflow and the
- * handoffs, so a store write that changes none of them renders nothing,
- * and shares the reading Backlog and the spec page build from the same
- * fields.
+ * waiting, for the sidebar's section. `RecordsNeedsYou` records the waits.
  */
 export function useNeedsYou(): {
   items: readonly LocalWorkItem[];
   since: Readonly<Record<string, number>>;
 } {
-  const workItems = useLocalStateField("workItems");
-  const processProfiles = useLocalStateField("processProfiles");
-  const workflowStates = useLocalStateField("workflowStates");
-  const handoffs = useHandoffMarks();
-  const { process } = useProcessReading(
-    { workItems, processProfiles, workflowStates },
-    handoffs,
-  );
-  const items = process.needsYou();
+  const items = useNeedsYouProcess().needsYou();
   const since = useWaitingSince();
-  useRecordNeedsYou(process);
   return { items, since };
 }
 
 /**
- * Records when each item with the user started waiting while `enabled`:
- * the sidebar's section does it, and Backlog's With: You view too, for the
- * narrow view and a hidden sidebar, which have no section.
+ * Records when each item with the user started waiting, on every page and
+ * whether or not the sidebar shows, so the spec page's card and With: You
+ * read the same waits in the narrow view and with the sidebar hidden. The
+ * app shell mounts it once.
  */
-export function useRecordNeedsYou(process: ProcessReading, enabled = true) {
+export const RecordsNeedsYou = memo(function RecordsNeedsYou() {
+  useRecordNeedsYou(useNeedsYouProcess());
+  return null;
+});
+
+/** Records when each item with the user started waiting. */
+export function useRecordNeedsYou(process: ProcessReading) {
   // Until the plugins say which profiles they ship, nothing reads as with
   // the user, and until the bridge's first handoff snapshot, no spec a
   // handoff waits on does: recording then would forget those waits at each
@@ -158,8 +169,7 @@ export function useRecordNeedsYou(process: ProcessReading, enabled = true) {
       getCachedPluginsOverview,
     ) != null;
   const handoffsKnown = useHandoffListKnown();
-  const items =
-    enabled && overviewKnown && handoffsKnown ? process.needsYou() : undefined;
+  const items = overviewKnown && handoffsKnown ? process.needsYou() : undefined;
   useEffect(() => {
     if (items) recordNeedsYou(items.map((item) => item._id));
   }, [items]);

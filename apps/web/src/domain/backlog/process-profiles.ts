@@ -393,6 +393,12 @@ export interface ProcessReading {
     comments?: readonly NeedYouComment[],
   ): NeedYouReason | undefined;
   /**
+   * Whether `reasonOf` needs the item's comments: it needs the user, isn't
+   * in review, and its profile has a reason marker. Only these are worth a
+   * comment read.
+   */
+  reasonNeedsComments(item: LocalWorkItem): boolean;
+  /**
    * A spec's Spec progress; undefined for an item that isn't a spec and for
    * a spec with no backlog items.
    */
@@ -728,7 +734,8 @@ export function readProcess(input: {
   /**
    * Whether the item needs the user: in a spec, With You, and still open.
    * A done, dropped or archived item waits on no one, whatever its With,
-   * nor does a manual one, which has no With.
+   * nor does a manual one, which has no With. Done reads as blocking order
+   * and Spec progress read it.
    */
   function waitsOnYou(item: LocalWorkItem) {
     if (item.status === "archived" || item.source === "manual") return false;
@@ -736,7 +743,7 @@ export function readProcess(input: {
     return (
       place !== null &&
       withOf(item)?.with === "you" &&
-      !isDoneUnder(place.spec.profile, item)
+      !isDoneInSpec(place.spec, item)
     );
   }
   let needingYou: readonly LocalWorkItem[] | undefined;
@@ -1308,6 +1315,13 @@ export function readProcess(input: {
       return needingYou;
     },
     reasonOf,
+    reasonNeedsComments(item) {
+      if (!waitsOnYou(item)) return false;
+      const { profile } = placeOf(item)!.spec;
+      return (
+        Boolean(profile.reasonMarker) && bucketOf(profile, item) !== "inReview"
+      );
+    },
     withChangeOf,
     needYouCount(item) {
       return placeOf(item) ? (needYouCounts().get(item) ?? 0) : 0;
