@@ -429,6 +429,13 @@ describe("the items agents create, in a full sync (#1091)", () => {
     for (let index = 1; index <= 501; index += 1) {
       localStore.keepAgentCreatedSourceId("c1", top(`s${index}`));
     }
+    const keptIds = () =>
+      localStore
+        .snapshot()
+        .agentCreatedSourceIds!.c1!.map((entry) => entry.sourceId);
+    // The 501st drops the done one, not the oldest.
+    expect(keptIds()).toContain("s1");
+    expect(keptIds()).not.toContain("s2");
     localStore.keepAgentCreatedSourceId("c1", top("s502"));
 
     await syncBacklogConnection("github", "c1", { trigger: "auto" });
@@ -438,6 +445,33 @@ describe("the items agents create, in a full sync (#1091)", () => {
     // The done one went first, then the oldest.
     expect(sent.slice(0, 2)).toEqual(["s3", "s4"]);
     expect(sent.at(-1)).toBe("s502");
+  });
+
+  it("drops created specs whose profile no longer applies before an active one, past 500", async () => {
+    const { localStore, syncBacklogConnection, cachePluginsOverview } =
+      await load();
+    const { requests } = fakeLocalApi();
+    cachePluginsOverview(gitHubOverview());
+    localStore.setProcessSettings("c1", {
+      profileIds: [skills.id, wayfinder.id],
+    });
+    localStore.keepAgentCreatedSourceId("c1", top("pdf"));
+    for (let index = 1; index <= 499; index += 1) {
+      localStore.keepAgentCreatedSourceId(
+        "c1",
+        top(`map${index}`, wayfinder.id),
+      );
+    }
+    // Wayfinder off: its 499 maps are no longer sent, and the next spec comes.
+    localStore.setProcessSettings("c1", { profileIds: [skills.id] });
+    localStore.keepAgentCreatedSourceId("c1", top("new"));
+
+    await syncBacklogConnection("github", "c1", { trigger: "auto" });
+
+    expect(requests[0]!.specTrees!.created).toEqual(["pdf", "new"]);
+    const kept = localStore.snapshot().agentCreatedSourceIds!.c1!;
+    expect(kept).toHaveLength(500);
+    expect(kept.map((entry) => entry.sourceId)).not.toContain("map1");
   });
 
   it("forgets the created specs of a deleted connection", async () => {

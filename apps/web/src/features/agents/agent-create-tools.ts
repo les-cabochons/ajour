@@ -541,8 +541,9 @@ export async function runCreateInTracker(
   try {
     // Kept before the refresh, so a failed one loses neither: full syncs
     // keep a tree top while its profile applies, and Activity names the
-    // agent once a sync brings the item in. An item under a parent comes
-    // with its parent's tree, unless its link failed.
+    // agent once a sync brings the item in. An item under a parent isn't
+    // kept, unless its link failed: it comes with its parent's tree when the
+    // parent is in one, and otherwise follows the usual rules.
     let unkept: string | undefined;
     const top = !parent || missing.length > 0;
     if (top && plan.profile) {

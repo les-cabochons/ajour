@@ -500,4 +500,18 @@ describe("the spec trees a sync asks for (ADR 0036)", () => {
       }),
     ).toEqual(["pdf"]);
   });
+
+  it("matches a created spec's project to the connection's per-project profiles without case (#1091)", () => {
+    // The agent wrote acme/API; the user's override names the repository as GitHub spells it.
+    const created = [
+      { sourceId: "pdf", profileId: skills.id, sourceProject: "acme/API" },
+    ];
+
+    expect(
+      specTreeScopeOf(
+        gitHub({ profileIds: [], projects: { "Acme/Api": [skills.id] } }),
+        created,
+      )?.created,
+    ).toEqual(["pdf"]);
+  });
 });

@@ -1491,6 +1491,41 @@ export function profileOriginOf(
 }
 
 /**
+ * The connection's per-project key for a source project, matched without
+ * case: an agent may spell a repository or project otherwise than the
+ * user's override does, and trackers name them without case. The name as
+ * given when no override names it.
+ */
+function projectKeyOf(
+  settings: ProcessSettings | undefined,
+  sourceProject: string,
+) {
+  const projects = settings?.projects;
+  if (!projects || Object.hasOwn(projects, sourceProject)) return sourceProject;
+  const lower = sourceProject.toLowerCase();
+  return (
+    Object.keys(projects).find((name) => name.toLowerCase() === lower) ??
+    sourceProject
+  );
+}
+
+/**
+ * Whether the profile that created a kept tree top still applies to its
+ * source project, by the connection's settings alone (#1091). Past the
+ * kept limit, those it no longer applies to leave before one it does.
+ */
+export function createdTopApplies(
+  settings: ProcessSettings | undefined,
+  top: AgentCreatedTop,
+) {
+  if (!settings) return false;
+  const ids =
+    projectOverride(settings, projectKeyOf(settings, top.sourceProject)) ??
+    settings.profileIds;
+  return ids.some((id) => profileOriginOf(settings, id) === top.profileId);
+}
+
+/**
  * The spec trees a full sync of the connection asks its plugin for (ADR
  * 0036): the spec rules of the profiles on, the connection's and each
  * source project's own, once each in the user's order, and the tree tops
@@ -1508,7 +1543,7 @@ export function specTreeScopeOf(
     process
       .profilesFor({
         sourceConnectionId: connection.connectionId,
-        sourceProjectName: top.sourceProject,
+        sourceProjectName: projectKeyOf(connection.settings, top.sourceProject),
       })
       .some(
         (profile) =>

@@ -102,6 +102,7 @@ import {
 import type { DeckSectionDefinition } from "@/domain/deck/deck-sections";
 import { normalizeDeckSections } from "@/domain/deck/deck-section-edits";
 import {
+  createdTopApplies,
   normalizeProcessSettings,
   type ProcessSettings,
 } from "@/domain/backlog/process-profiles";
@@ -2081,6 +2082,11 @@ const store = {
    */
   keepAgentCreatedSourceId(connectionId: string, top: AgentCreatedTop) {
     return updateState((state) => {
+      const settings =
+        state.processProfiles &&
+        Object.hasOwn(state.processProfiles, connectionId)
+          ? state.processProfiles[connectionId]
+          : undefined;
       const done = new Set(
         state.workItems.flatMap((item) =>
           item.sourceConnectionId === connectionId &&
@@ -2097,7 +2103,10 @@ const store = {
           state.agentCreatedSourceIds,
           connectionId,
           top,
-          (sourceId) => done.has(sourceId),
+          {
+            isDone: (sourceId) => done.has(sourceId),
+            applies: (entry) => createdTopApplies(settings, entry),
+          },
         ),
       };
     });

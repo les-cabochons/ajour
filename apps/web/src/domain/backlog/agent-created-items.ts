@@ -7,12 +7,14 @@ import { SPEC_TREES_CREATED_MAX } from "@ajour/shared";
  * wouldn't find it, and nobody has it: every full sync sends these with the
  * spec trees (ADR 0036), so the plugin brings each with its tree whatever
  * the rules say. Only tree tops are kept: an item created under a parent
- * comes with its parent's tree. Each remembers the profile that created it,
+ * comes with its parent's tree when the parent is in one, and otherwise
+ * follows the usual rules. Each remembers the profile that created it,
  * and goes only while that profile applies to its source project, so
  * turning a profile off takes its created trees out too. Archiving an item
  * keeps it, so a reopened one comes back; removing the connection drops
  * them all. Each connection keeps `SPEC_TREES_CREATED_MAX`: past that, those
- * done in Ajour go first, then the oldest.
+ * done in Ajour go first, then those whose profile no longer applies, then
+ * the oldest.
  */
 export interface AgentCreatedTop {
   sourceId: string;
@@ -44,13 +46,20 @@ export function agentCreatedOf(
 
 /**
  * The record with `top` kept on the connection, as its newest. Past the
- * limit, the oldest of those `isDone` names leaves first, then the oldest.
+ * limit, the oldest of those `isDone` names leave first, then the oldest of
+ * those `applies` refuses, then the oldest. The newest always stays.
  */
 export function withAgentCreated(
   record: AgentCreatedSourceIds | undefined,
   connectionId: string,
   top: AgentCreatedTop,
-  isDone: (sourceId: string) => boolean,
+  {
+    isDone,
+    applies,
+  }: {
+    isDone: (sourceId: string) => boolean;
+    applies: (entry: AgentCreatedTop) => boolean;
+  },
 ): AgentCreatedSourceIds {
   const kept = [
     ...agentCreatedOf(record, connectionId).filter(
@@ -59,17 +68,22 @@ export function withAgentCreated(
     { ...top },
   ];
   let over = kept.length - SPEC_TREES_CREATED_MAX;
-  const trimmed =
-    over > 0
-      ? kept.filter((entry, index) => {
-          if (over <= 0 || index === kept.length - 1) return true;
-          if (!isDone(entry.sourceId)) return true;
-          over -= 1;
-          return false;
-        })
-      : kept;
+  const leaving = new Set<AgentCreatedTop>();
+  const goesFirst: ((entry: AgentCreatedTop) => boolean)[] = [
+    (entry) => isDone(entry.sourceId),
+    (entry) => !applies(entry),
+    () => true,
+  ];
+  for (const goes of goesFirst) {
+    for (const entry of kept.slice(0, -1)) {
+      if (over <= 0) break;
+      if (leaving.has(entry) || !goes(entry)) continue;
+      leaving.add(entry);
+      over -= 1;
+    }
+  }
   return Object.assign(emptyRecord(), record, {
-    [connectionId]: trimmed.slice(-SPEC_TREES_CREATED_MAX),
+    [connectionId]: kept.filter((entry) => !leaving.has(entry)),
   });
 }
 
