@@ -56,7 +56,8 @@ export interface BrokerResponse {
  * Why the broker didn't answer, as `ajour.http` rejects: `refused` when the
  * manifest, the connection or its access doesn't allow the request, `limit`
  * when it is too large or too frequent, `timeout`, or `network` when the
- * service couldn't be reached.
+ * service couldn't be reached. `limit` can come after the request was sent:
+ * `response_too_large` and `unchecked_response` drop the service's answer.
  */
 export type BrokerErrorCode = "refused" | "limit" | "timeout" | "network";
 

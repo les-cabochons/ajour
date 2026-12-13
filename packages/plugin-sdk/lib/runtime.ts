@@ -96,9 +96,15 @@ export type AjourLogFields = Readonly<
 >;
 
 /**
- * Why the broker didn't send a request: `refused` when the manifest or the
+ * Why a request has no answer: `refused` when the manifest or the
  * connection's access doesn't allow it, `limit` when it is too large or too
  * frequent, `timeout`, or `network` when the service couldn't be reached.
+ * `refused` comes before the broker sends the request, or after the
+ * service answered with a redirect the broker won't follow. `limit` can
+ * also come after the broker sent the request, when it drops an answer too
+ * large or one it couldn't check for secrets, and so can `timeout` and
+ * `network`: after a write, any of these three may mean the service made the
+ * change.
  */
 export type AjourRequestErrorCode = "refused" | "limit" | "timeout" | "network";
 

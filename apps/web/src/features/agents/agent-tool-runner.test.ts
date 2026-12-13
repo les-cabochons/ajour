@@ -7191,6 +7191,33 @@ describe("an agent's creates in a tracker (#1091)", () => {
     expect(createBacklogItemInSource).not.toHaveBeenCalled();
   });
 
+  it("refuses area and iteration on create_work_item rather than dropping them, creating nothing (#1092)", async () => {
+    const { call } = await setupGitHub();
+    const refusal = {
+      ok: false,
+      error:
+        "create_work_item doesn't take area or iteration: an item under a parent takes its parent's, and one at the top goes in the project's root. Leave out area and iteration, or give them to create_spec.",
+    };
+
+    await expect(
+      call("create_work_item", {
+        title: "Render the PDF",
+        parentWorkItemId: "acme/api#1",
+        source: true,
+        area: "Payments",
+      }),
+    ).resolves.toMatchObject(refusal);
+    await expect(
+      call("create_work_item", {
+        title: "Triage me",
+        source: "acme/api",
+        type: "Issue",
+        iteration: "Sprint 13",
+      }),
+    ).resolves.toMatchObject(refusal);
+    expect(createBacklogItemInSource).not.toHaveBeenCalled();
+  });
+
   it("creates a spec on Azure DevOps in the area and iteration asked for (#1092)", async () => {
     const plugin = azureDevOpsCreateItemsPlugin as unknown as ReturnType<
       typeof gitHubOverview

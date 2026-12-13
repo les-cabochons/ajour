@@ -288,6 +288,13 @@ function readAsk(tool: CreateTool, rawInput: unknown): CreateAsk {
       iteration: input.iteration,
     };
   }
+  // The schema would drop them unread, and the item would land somewhere the agent didn't ask.
+  const raw = (rawInput ?? {}) as { area?: unknown; iteration?: unknown };
+  if (raw.area !== undefined || raw.iteration !== undefined) {
+    throw new AgentToolRefusal(
+      "create_work_item doesn't take area or iteration: an item under a parent takes its parent's, and one at the top goes in the project's root. Leave out area and iteration, or give them to create_spec.",
+    );
+  }
   const input = writeToolInputSchemas.create_work_item.parse(rawInput);
   for (const [field, editTool] of LOCAL_ONLY_FIELDS) {
     if (input[field] !== undefined) {
