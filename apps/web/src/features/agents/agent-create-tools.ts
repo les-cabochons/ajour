@@ -600,11 +600,11 @@ export async function runCreateInTracker(
       );
       try {
         asAgent(() =>
-          localStore.keepAgentCreatedSourceId(connection.id, {
-            sourceId: created.sourceId,
-            profileId,
-            sourceProject,
-          }),
+          localStore.keepAgentCreatedSourceId(
+            connection.id,
+            { sourceId: created.sourceId, profileId, sourceProject },
+            group.plugin.capabilities.connector?.processProfiles ?? [],
+          ),
         );
       } catch (error) {
         unkept = errorMessage(error).replace(/[.\s]+$/, "");
