@@ -854,12 +854,6 @@ function readSyncedItems(
 }
 
 /**
- * What a sync asks the plugin for: one item, the changes since a time, or
- * the whole scope. Spec trees (ADR 0036) go with a full sync or a refresh to
- * a plugin that fetches them, never with a check: a check lists only the
- * user's changed items and archives nothing, so it can't remove a tree.
- */
-/**
  * Whether a failed create may have made the item (#1091). "no" when the
  * create never reached the plugin's code (the host or the connection's
  * access refused it before the plugin started), or when the plugin threw a
@@ -885,6 +879,12 @@ function createdBy(error: unknown): "no" | "unknown" {
   return "unknown";
 }
 
+/**
+ * What a sync asks the plugin for: one item, the changes since a time, or
+ * the whole scope. Spec trees (ADR 0036) go with a full sync or a refresh to
+ * a plugin that fetches them, never with a check: a check lists only the
+ * user's changed items and archives nothing, so it can't remove a tree.
+ */
 function syncOptionsOf(
   plugin: PluginManifest,
   payload: BacklogSyncRequest,

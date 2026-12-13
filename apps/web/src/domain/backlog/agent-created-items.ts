@@ -1,46 +1,79 @@
 import { SPEC_TREES_CREATED_MAX } from "@ajour/shared";
 
 /**
- * The items agents created in a tracker through Ajour's MCP server, kept by
- * source id per backlog connection (#1091, spec #1067: "Ajour keeps the
- * source ids it created"). While a process profile is on, every full sync
- * sends them with the spec trees (ADR 0036), so the plugin brings each with
- * its tree whatever the rules say: a spec just created has no item yet, so
- * a tree-top rule wouldn't find it, and nobody has it. Archiving an item
- * keeps its id, so a reopened one comes back; only removing the connection
- * drops them. Each connection keeps its newest `SPEC_TREES_CREATED_MAX`.
+ * The tree tops agents created in a tracker through Ajour's MCP server,
+ * kept per backlog connection (#1091, spec #1067: "Ajour keeps the source
+ * ids it created"). A spec just created has no item yet, so a tree-top rule
+ * wouldn't find it, and nobody has it: every full sync sends these with the
+ * spec trees (ADR 0036), so the plugin brings each with its tree whatever
+ * the rules say. Only tree tops are kept: an item created under a parent
+ * comes with its parent's tree. Each remembers the profile that created it,
+ * and goes only while that profile applies to its source project, so
+ * turning a profile off takes its created trees out too. Archiving an item
+ * keeps it, so a reopened one comes back; removing the connection drops
+ * them all. Each connection keeps `SPEC_TREES_CREATED_MAX`: past that, those
+ * done in Ajour go first, then the oldest.
  */
-export type AgentCreatedSourceIds = Record<string, string[]>;
+export interface AgentCreatedTop {
+  sourceId: string;
+  /**
+   * The profile that created it: a copy's plugin profile (`from`), so a
+   * copy and the profile it copies keep each other's trees.
+   */
+  profileId: string;
+  /** Its source project, as the connection's per-project profiles name it. */
+  sourceProject: string;
+}
+
+/** The kept tree tops by connection id, oldest first. */
+export type AgentCreatedSourceIds = Record<string, AgentCreatedTop[]>;
 
 /** A record whose keys, connection ids, never meet an object's members. */
 const emptyRecord = (): AgentCreatedSourceIds =>
   Object.create(null) as AgentCreatedSourceIds;
 
-/** The connection's kept ids, oldest first. */
+/** The connection's kept tree tops, oldest first. */
 export function agentCreatedOf(
   record: AgentCreatedSourceIds | undefined,
   connectionId: string,
-): readonly string[] {
+): readonly AgentCreatedTop[] {
   return record && Object.hasOwn(record, connectionId)
     ? record[connectionId]!
     : [];
 }
 
-/** The record with `sourceId` kept on the connection, as its newest. */
+/**
+ * The record with `top` kept on the connection, as its newest. Past the
+ * limit, the oldest of those `isDone` names leaves first, then the oldest.
+ */
 export function withAgentCreated(
   record: AgentCreatedSourceIds | undefined,
   connectionId: string,
-  sourceId: string,
+  top: AgentCreatedTop,
+  isDone: (sourceId: string) => boolean,
 ): AgentCreatedSourceIds {
-  const kept = agentCreatedOf(record, connectionId).filter(
-    (id) => id !== sourceId,
-  );
+  const kept = [
+    ...agentCreatedOf(record, connectionId).filter(
+      (entry) => entry.sourceId !== top.sourceId,
+    ),
+    { ...top },
+  ];
+  let over = kept.length - SPEC_TREES_CREATED_MAX;
+  const trimmed =
+    over > 0
+      ? kept.filter((entry, index) => {
+          if (over <= 0 || index === kept.length - 1) return true;
+          if (!isDone(entry.sourceId)) return true;
+          over -= 1;
+          return false;
+        })
+      : kept;
   return Object.assign(emptyRecord(), record, {
-    [connectionId]: [...kept, sourceId].slice(-SPEC_TREES_CREATED_MAX),
+    [connectionId]: trimmed.slice(-SPEC_TREES_CREATED_MAX),
   });
 }
 
-/** The record without the connection's ids, or undefined once it's empty. */
+/** The record without the connection's tree tops, or undefined once it's empty. */
 export function withoutAgentCreated(
   record: AgentCreatedSourceIds | undefined,
   connectionId: string,
@@ -51,7 +84,10 @@ export function withoutAgentCreated(
   return Object.keys(rest).length > 0 ? rest : undefined;
 }
 
-/** The record as stored, keeping only connections with string ids. */
+const text = (value: unknown): value is string =>
+  typeof value === "string" && value.trim() !== "";
+
+/** The record as stored, keeping only whole entries, each source id once. */
 export function normalizeAgentCreatedSourceIds(
   value: unknown,
 ): AgentCreatedSourceIds | undefined {
@@ -59,15 +95,22 @@ export function normalizeAgentCreatedSourceIds(
     return undefined;
   }
   const record = emptyRecord();
-  for (const [connectionId, ids] of Object.entries(value)) {
-    if (!Array.isArray(ids)) continue;
-    const kept = [
-      ...new Set(
-        ids.filter(
-          (id): id is string => typeof id === "string" && id.trim() !== "",
-        ),
-      ),
-    ].slice(-SPEC_TREES_CREATED_MAX);
+  for (const [connectionId, entries] of Object.entries(value)) {
+    if (!Array.isArray(entries)) continue;
+    const bySourceId = new Map<string, AgentCreatedTop>();
+    for (const entry of entries as unknown[]) {
+      if (!entry || typeof entry !== "object") continue;
+      const { sourceId, profileId, sourceProject } = entry as Record<
+        string,
+        unknown
+      >;
+      if (!text(sourceId) || !text(profileId) || !text(sourceProject)) {
+        continue;
+      }
+      bySourceId.delete(sourceId);
+      bySourceId.set(sourceId, { sourceId, profileId, sourceProject });
+    }
+    const kept = [...bySourceId.values()].slice(-SPEC_TREES_CREATED_MAX);
     if (kept.length > 0) record[connectionId] = kept;
   }
   return Object.keys(record).length > 0 ? record : undefined;

@@ -1607,13 +1607,14 @@ export const backlogImportCandidateInputSchema = z.object({
   connectionLabel: z.string().trim().min(1).max(120),
   tenantLabel: z.string().trim().min(1).max(120),
   sourceId: z.string().trim().min(1).max(400),
-  externalId: z.string().trim().min(1).max(120),
+  // A GitHub owner/repo#n reaches 150 characters: kept whole (#1091).
+  externalId: z.string().trim().min(1).max(400),
   sourceUrl: z.string().url().optional(),
   title: z.string().trim().min(1).max(240),
   note: z.string().trim().max(4000).optional(),
   /** The full description, synced both ways. When present, `note` is ignored. */
   description: backlogSyncedDescriptionSchema.optional(),
-  projectName: z.string().trim().max(120).optional(),
+  projectName: z.string().trim().max(400).optional(),
   workItemType: z.string().trim().min(1).max(120),
   state: z.string().trim().max(120).optional(),
   /** The source's category for `state`, such as Azure DevOps "Resolved". */
@@ -1915,7 +1916,8 @@ export type BacklogDoneWorkItem = z.infer<typeof backlogDoneWorkItemSchema>;
  */
 export const backlogContextItemSchema = z.object({
   sourceId: z.string().trim().min(1).max(400),
-  externalId: z.string().trim().min(1).max(120),
+  // A GitHub owner/repo#n reaches 150 characters: kept whole (#1091).
+  externalId: z.string().trim().min(1).max(400),
   sourceUrl: z.string().url().optional(),
   title: z.string().trim().min(1).max(240),
   workItemType: z.string().trim().min(1).max(120),

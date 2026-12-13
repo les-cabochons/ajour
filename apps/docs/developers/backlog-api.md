@@ -278,14 +278,14 @@ type SpecRule =
 interface BacklogSpecTrees {
   rules: SpecRule[]; // every source project, unless it has its own
   projects?: Record<string, SpecRule[]>; // a source project's own; [] = no specs there
-  created?: string[]; // source ids of items agents created through Ajour, up to 500
+  created?: string[]; // source ids of tree tops agents created through Ajour, up to 500
 }
 ```
 
 An item is a spec when any rule of its source project (its `projectName`) matches it: its type is one of `itemTypes`, it has one of `labels`, or, for `treeTop`, it has no parent and has children. Compare names as written.
 
 - **Which specs.** A spec is in scope when it is assigned to the user, is the spec of one of the user's items (the nearest item up its parents that is a spec), or was created by the user. The user's items are those assigned to them: when your connection lists anyone's items, as Azure DevOps' "Open tasks across organization" does, only those assigned to the user bring their spec, or the trees of everyone's recent items would join and keep growing. You may leave out specs in a done state.
-- **What Ajour created.** `created` names, by `sourceId`, the items agents created on the connection through Ajour's MCP server with [`createItem`](#createitem). Read them by id, and return each with its whole tree as if it were a spec, whatever the rules say, while its source project's rules aren't `[]`: a spec an agent just created has no children yet, so a `treeTop` rule doesn't match it, and nobody has it. A source id your sync can't read, or one in a done state Ajour doesn't track, you may leave out.
+- **What Ajour created.** `created` names, by `sourceId`, the items agents created at the top of a tree on the connection through Ajour's MCP server with [`createItem`](#createitem), while the profile that created each still applies to its source project. An item created under a parent isn't named: it comes with its parent's tree. Read them by id, and return each with its whole tree as if it were a spec, whatever the rules say, while its source project's rules aren't `[]`: a spec an agent just created has no children yet, so a `treeTop` rule doesn't match it, and nobody has it. A source id your sync can't read, because it is gone or the token may not see it (GitHub answers not found or forbidden), or one in a done state Ajour doesn't track, you may leave out. Read each once: one you already read, such as an item assigned to the user, needs no second read.
 - **What to return.** Every item under each spec in scope, at any depth, the spec included, as candidates with their `parentSourceId`, whoever they are assigned to. Your usual cap doesn't apply: read the tree in batches, as the Azure DevOps plugin reads it 200 work items at a time, past its query's limit of 200. Return a tree's done items when Ajour tracks them, so it archives them as done. The spec's own parent stays a context item.
 - **Whole trees or nothing.** A full sync's answer replaces the connection's items: an item of a tree you leave out is archived as missing from sync. When a tree is too large to return, throw.
 - **When.** Ajour sends `specTrees` with a full sync and a one-item refresh, never with a check (`changedSince`): a check lists only the user's changed items, Ajour archives nothing after it, and the trees refresh at the next full sync. A sync without `specTrees`, such as after the user turns the profile off, returns the user's own items again, and Ajour archives the trees' items as missing from sync, except those kept when missing from sync. A one-item refresh carries `specTrees` for a plugin that answers `sourceIds` with a full sync, whose answer would otherwise leave out someone else's tree item, so the refresh fails. A plugin that reads just the items `sourceIds` names, as the GitHub and Azure DevOps plugins do, can ignore `specTrees` there: Ajour archives nothing after a one-item sync.
@@ -478,7 +478,7 @@ export interface BacklogImportCandidateInput {
   tenantLabel: string;
   /** Stable and unique within the connection. Up to 400 characters. */
   sourceId: string;
-  /** The ID people see, such as "42" or "ENG-1". Up to 120 characters. */
+  /** The ID people see, such as "42", "ENG-1" or "acme/api#42". Up to 400 characters. */
   externalId: string;
   /** An absolute URL. */
   sourceUrl?: string;
@@ -495,7 +495,7 @@ export interface BacklogImportCandidateInput {
     /** The source's text was longer, and you cut it. */
     cut?: boolean;
   };
-  /** Up to 120 characters. */
+  /** Up to 400 characters: a GitHub `owner/repo` reaches 140. */
   projectName?: string;
   /** Such as "Bug" or "User Story". Up to 120 characters. */
   workItemType: string;

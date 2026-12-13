@@ -22,6 +22,7 @@ import {
   isSubitem,
   type WorkItemHierarchy,
 } from "@/domain/backlog/work-item-hierarchy";
+import type { AgentCreatedTop } from "@/domain/backlog/agent-created-items";
 import { assignedAfterWrite } from "@/domain/backlog/assignees";
 import type {
   LocalAppState,
@@ -1475,18 +1476,47 @@ function specTreeRule({ spec }: ProcessProfile): SpecTreeRule {
 }
 
 /**
+ * The plugin profile a profile id stands for: a copy's `from` (#1089), else
+ * the id. A spec an agent created under a copy stays while the profile it
+ * copies applies, and the other way round.
+ */
+export function profileOriginOf(
+  settings: ProcessSettings | undefined,
+  profileId: string,
+) {
+  return (
+    settings?.copies?.find((copy) => copy.profile.id === profileId)?.from ??
+    profileId
+  );
+}
+
+/**
  * The spec trees a full sync of the connection asks its plugin for (ADR
  * 0036): the spec rules of the profiles on, the connection's and each
- * source project's own, once each in the user's order, and the items agents
- * created on it (`created`, #1091), which stay whatever the rules say.
- * Undefined while no profile is on, so the sync stays the user's own items.
+ * source project's own, once each in the user's order, and the tree tops
+ * agents created on it (`created`, #1091) whose profile still applies to
+ * their source project, which stay whatever the rules say. Undefined while
+ * no profile is on, so the sync stays the user's own items.
  */
 export function specTreeScopeOf(
   connection: ProcessConnection,
-  created: readonly string[] = [],
+  created: readonly AgentCreatedTop[] = [],
 ): BacklogSpecTrees | undefined {
   const process = readProcess({ connections: [connection] });
   if (!process.isOn(connection.connectionId)) return undefined;
+  const createdSourceIds = created.flatMap((top) =>
+    process
+      .profilesFor({
+        sourceConnectionId: connection.connectionId,
+        sourceProjectName: top.sourceProject,
+      })
+      .some(
+        (profile) =>
+          profileOriginOf(connection.settings, profile.id) === top.profileId,
+      )
+      ? [top.sourceId]
+      : [],
+  );
   const rulesOf = (sourceProjectName?: string) => {
     const seen = new Set<string>();
     return process
@@ -1512,7 +1542,7 @@ export function specTreeScopeOf(
           ),
         }
       : {}),
-    ...(created.length > 0 ? { created: [...created] } : {}),
+    ...(createdSourceIds.length > 0 ? { created: createdSourceIds } : {}),
   };
 }
 

@@ -19,6 +19,7 @@ import {
   connectionAgentAccess,
   connectionSendsNotes,
   backlogImportCandidateInputSchema,
+  backlogContextItemSchema,
   backlogSearchAssigneesRequestSchema,
   backlogSearchAssigneesResultSchema,
   backlogItemTypesRequestSchema,
@@ -396,6 +397,38 @@ describe("assignees", () => {
         })),
       }),
     ).toThrow();
+  });
+});
+
+describe("long references (#1091)", () => {
+  // GitHub's longest repository name: a 39-character owner and a 100-character name.
+  const repository = `${"o".repeat(39)}/${"r".repeat(100)}`;
+
+  it("keeps a long repository's whole name and owner/repo#n reference on candidates and context items", () => {
+    const candidate = backlogImportCandidateInputSchema.parse({
+      source: "github",
+      connectionId: "work",
+      connectionLabel: "Work",
+      tenantLabel: "Acme",
+      sourceId: `https://github.com/${repository}/issues/12345`,
+      externalId: `${repository}#12345`,
+      title: "Export as PDF",
+      projectName: repository,
+      workItemType: "Issue",
+      depth: 0,
+    });
+    expect([candidate.externalId, candidate.projectName]).toEqual([
+      `${repository}#12345`,
+      repository,
+    ]);
+    expect(
+      backlogContextItemSchema.parse({
+        sourceId: `https://github.com/${repository}/issues/12000`,
+        externalId: `${repository}#12000`,
+        title: "Exports",
+        workItemType: "Issue",
+      }).externalId,
+    ).toBe(`${repository}#12000`);
   });
 });
 

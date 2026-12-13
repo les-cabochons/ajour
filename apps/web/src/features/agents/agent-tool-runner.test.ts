@@ -6938,7 +6938,15 @@ describe("an agent's creates in a tracker (#1091)", () => {
     });
 
     const state = localStore.snapshot();
-    expect(state.agentCreatedSourceIds).toEqual({ "gh-1": [issueUrl(12)] });
+    expect(state.agentCreatedSourceIds).toEqual({
+      "gh-1": [
+        {
+          sourceId: issueUrl(12),
+          profileId: "matt-pocock-skills",
+          sourceProject: "acme/api",
+        },
+      ],
+    });
     // The next full sync asks for it whatever the rules say: a tree-top spec
     // with no item yet is no spec, and nobody has it.
     const { specTreeScopeOf } =
@@ -6970,6 +6978,61 @@ describe("an agent's creates in a tracker (#1091)", () => {
     ).toEqual([
       expect.objectContaining({ changes: ["created"], client: "Claude Code" }),
     ]);
+  });
+
+  it("keeps only tree tops: an item created under a parent comes with its parent's tree, unless its link failed", async () => {
+    const linked = await setupGitHub();
+    await linked.call("create_work_item", {
+      title: "Render the PDF",
+      parentWorkItemId: "acme/api#1",
+      source: true,
+    });
+    expect(linked.localStore.snapshot().agentCreatedSourceIds).toBeUndefined();
+
+    const unlinked = await setupGitHub({
+      created: { missing: ["It isn't a sub-issue of acme/api#1."] },
+    });
+    await unlinked.call("create_work_item", {
+      title: "Render the PDF",
+      parentWorkItemId: "acme/api#1",
+      source: true,
+    });
+    expect(unlinked.localStore.snapshot().agentCreatedSourceIds).toEqual({
+      "gh-1": [
+        {
+          sourceId: issueUrl(12),
+          profileId: "matt-pocock-skills",
+          sourceProject: "acme/api",
+        },
+      ],
+    });
+  });
+
+  it("returns the reference as a partial success when Ajour fails to keep the created item, never inviting a retry", async () => {
+    const { call, localStore, find } = await setupGitHub();
+    vi.spyOn(localStore, "keepAgentCreatedSourceId").mockImplementation(() => {
+      throw new Error("This window is out of date.");
+    });
+
+    const result = await call("create_spec", {
+      in: "acme/api",
+      title: "PDF export",
+      description: "",
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        workItemId: find("PDF export")!._id,
+        externalId: "acme/api#12",
+        trackerWrite: {
+          outcome: "partial",
+          message:
+            "Created in GitHub as acme/api#12, but Ajour couldn't keep it for its full syncs: This window is out of date. It may leave Ajour's backlog until a sync finds it again. Don't create it again: name it by acme/api#12.",
+        },
+      },
+    });
+    expect(createBacklogItemInSource).toHaveBeenCalledTimes(1);
   });
 
   it("asks for the connection's id when two connections share the name given, creating nothing", async () => {

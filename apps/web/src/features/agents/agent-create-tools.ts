@@ -25,7 +25,10 @@ import {
 import { agentWithOf } from "@/domain/agents/agent-spec-reads";
 import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
 import { chatAgentName } from "@/domain/agents/chat-client";
-import type { ProcessCreateRequest } from "@/domain/backlog/process-profiles";
+import {
+  profileOriginOf,
+  type ProcessCreateRequest,
+} from "@/domain/backlog/process-profiles";
 import type { LocalWorkItem } from "@/domain/local-state";
 import { errorMessage } from "@/features/agents/agent-comment-tools";
 import { resolveAgentItem } from "@/features/agents/agent-item-references";
@@ -48,12 +51,13 @@ import { reentry } from "@/lib/wide-events";
  * item or a subitem is created there. Every check runs before the create,
  * so a refusal creates nothing: the plugin creates items, the connection
  * gives agents "Read and write", and its Create work items choice is on.
- * Ajour keeps the new item's source id, so full syncs keep it whatever the
- * spec rules say (spec #1067, ADR 0036), and its creation for Activity,
- * both before the refresh that brings it into the backlog at once. A step
- * after the create that failed comes back as `missing`, with the item's
- * reference, so the agent fixes it rather than creating the item again.
- * There is no delete.
+ * Ajour keeps a new tree top's source id with its profile, so full syncs
+ * keep it whatever the spec rules say while that profile applies (spec
+ * #1067, ADR 0036), and its creation for Activity, both before the refresh
+ * that brings it into the backlog at once. A step after the create that
+ * failed, in the tracker or in Ajour's own record, comes back as a partial
+ * success with the item's reference, so the agent fixes it rather than
+ * creating the item again. There is no delete.
  */
 
 type ConnectionGroup = PluginsOverview["connectionGroups"][number];
@@ -395,10 +399,18 @@ function trackerWriteOf(
   reference: string,
   missing: readonly string[],
   notIn: string | undefined,
+  unkept: string | undefined,
 ): TrackerWrite {
   const notInBacklog = notIn
     ? ` It isn't in Ajour's backlog yet: ${notIn}. Name it by ${reference} later.`
     : "";
+  // Ajour's own record failed: the create stands, so the agent never retries it.
+  if (unkept !== undefined) {
+    return {
+      outcome: "partial",
+      message: `Created in ${tracker} as ${reference}, but Ajour couldn't keep it for its full syncs: ${unkept}. It may leave Ajour's backlog until a sync finds it again.${notInBacklog} Don't create it again: name it by ${reference}.`,
+    };
+  }
   if (missing.length > 0) {
     return {
       outcome: "partial",
@@ -480,21 +492,6 @@ export async function runCreateInTracker(
 
   const reference = created.externalId ?? created.url ?? created.sourceId;
   const missing = created.missing ?? [];
-  // Kept before the refresh, so a failed one loses neither: full syncs keep
-  // the item, and Activity names the agent on it once a sync brings it in.
-  asAgent(() =>
-    localStore.keepAgentCreatedSourceId(connection.id, created.sourceId),
-  );
-  recordMcpWrite({
-    pluginId: group.plugin.id,
-    connectionId: connection.id,
-    sourceId: created.sourceId,
-    changes: ["created"],
-    client: clientName,
-    at: Date.now(),
-  });
-  const { item, notIn } = await refreshCreated(place, created, asAgent);
-  const trackerWrite = trackerWriteOf(tracker, reference, missing, notIn);
   const noun =
     ask.as === "spec"
       ? "spec"
@@ -502,43 +499,101 @@ export async function runCreateInTracker(
         ? "subitem"
         : "backlog item";
   const action = `Created a ${noun} in ${tracker}`;
-  const extra = {
-    trackerWrite,
-    ...(missing.length > 0 ? { missing } : {}),
+  // From here the item exists: a failure says so with its reference, never
+  // as a refusal, so the agent doesn't create it again.
+  const answer = (
+    item: LocalWorkItem | undefined,
+    trackerWrite: TrackerWrite,
+    state = localStore.snapshot(),
+    holder?: ReturnType<typeof agentWithOf>,
+  ): AgentWriteOutcome => {
+    const extra = { trackerWrite, ...(missing.length > 0 ? { missing } : {}) };
+    return item
+      ? {
+          output: {
+            ...toAgentWorkItem(state, item, Date.now()),
+            ...trackerFieldsOf(item),
+            ...(holder ? { with: holder } : {}),
+            ...extra,
+          },
+          undoToken: null,
+          action,
+          objectId: item._id,
+          objectTitle: item.title,
+          undoSubject: noun,
+        }
+      : {
+          output: {
+            title: ask.title,
+            source: group.plugin.id,
+            sourceProjectName: sourceProject,
+            ...(created.externalId ? { externalId: created.externalId } : {}),
+            ...(created.url ? { sourceUrl: created.url } : {}),
+            ...extra,
+          },
+          undoToken: null,
+          action,
+          objectId: created.sourceId,
+          objectTitle: ask.title,
+          undoSubject: noun,
+        };
   };
-  if (!item) {
-    return {
-      output: {
-        title: ask.title,
-        source: group.plugin.id,
-        sourceProjectName: sourceProject,
-        ...(created.externalId ? { externalId: created.externalId } : {}),
-        ...(created.url ? { sourceUrl: created.url } : {}),
-        ...extra,
-      },
-      undoToken: null,
-      action,
-      objectId: created.sourceId,
-      objectTitle: ask.title,
-      undoSubject: noun,
-    };
+  try {
+    // Kept before the refresh, so a failed one loses neither: full syncs
+    // keep a tree top while its profile applies, and Activity names the
+    // agent once a sync brings the item in. An item under a parent comes
+    // with its parent's tree, unless its link failed.
+    let unkept: string | undefined;
+    const top = !parent || missing.length > 0;
+    if (top && plan.profile) {
+      const profileId = profileOriginOf(
+        localStore.snapshot().processProfiles?.[connection.id],
+        plan.profile.id,
+      );
+      try {
+        asAgent(() =>
+          localStore.keepAgentCreatedSourceId(connection.id, {
+            sourceId: created.sourceId,
+            profileId,
+            sourceProject,
+          }),
+        );
+      } catch (error) {
+        unkept = errorMessage(error).replace(/[.\s]+$/, "");
+      }
+    }
+    recordMcpWrite({
+      pluginId: group.plugin.id,
+      connectionId: connection.id,
+      sourceId: created.sourceId,
+      changes: ["created"],
+      client: clientName,
+      at: Date.now(),
+    });
+    const { item, notIn } = await refreshCreated(place, created, asAgent);
+    const trackerWrite = trackerWriteOf(
+      tracker,
+      reference,
+      missing,
+      notIn,
+      unkept,
+    );
+    if (!item) return answer(undefined, trackerWrite);
+    const after = await readAgentProcess("withSettings");
+    const current =
+      after.state.workItems.find((candidate) => candidate._id === item._id) ??
+      item;
+    return answer(
+      current,
+      trackerWrite,
+      after.state,
+      agentWithOf(after.process, current),
+    );
+  } catch (error) {
+    const reason = errorMessage(error).replace(/[.\s]+$/, "");
+    return answer(undefined, {
+      outcome: "partial",
+      message: `Created in ${tracker} as ${reference}, but Ajour failed after it: ${reason}. Don't create it again: name it by ${reference}.`,
+    });
   }
-  const after = await readAgentProcess("withSettings");
-  const current =
-    after.state.workItems.find((candidate) => candidate._id === item._id) ??
-    item;
-  const holder = agentWithOf(after.process, current);
-  return {
-    output: {
-      ...toAgentWorkItem(after.state, current, Date.now()),
-      ...trackerFieldsOf(current),
-      ...(holder ? { with: holder } : {}),
-      ...extra,
-    },
-    undoToken: null,
-    action,
-    objectId: current._id,
-    objectTitle: current.title,
-    undoSubject: noun,
-  };
 }

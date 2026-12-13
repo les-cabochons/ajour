@@ -1267,9 +1267,10 @@ export interface LocalAppState {
    */
   processProfiles?: Record<string, ProcessSettings>;
   /**
-   * The source ids of the items agents created in each backlog connection's
-   * tracker through Ajour's MCP server, oldest first, by connection ID
-   * (#1091). Full syncs send them with the spec trees, so they stay. See
+   * The tree tops agents created in each backlog connection's tracker
+   * through Ajour's MCP server, with the profile that created each, oldest
+   * first, by connection ID (#1091). Full syncs send them with the spec
+   * trees while their profile applies, so they stay. See
    * `domain/backlog/agent-created-items.ts`.
    */
   agentCreatedSourceIds?: AgentCreatedSourceIds;

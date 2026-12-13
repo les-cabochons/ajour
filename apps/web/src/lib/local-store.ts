@@ -109,6 +109,7 @@ import {
   normalizeAgentCreatedSourceIds,
   withAgentCreated,
   withoutAgentCreated,
+  type AgentCreatedTop,
 } from "@/domain/backlog/agent-created-items";
 import type { DeckPullRequestDiff } from "@ajour/shared/deck";
 import {
@@ -2074,18 +2075,32 @@ const store = {
     });
   },
   /**
-   * Keeps the source id of an item an agent created in the connection's
-   * tracker (#1091), so full syncs keep it. No Undo: the create went at once.
+   * Keeps a tree top an agent created in the connection's tracker (#1091),
+   * so full syncs keep it while its profile applies. Past the limit, those
+   * done in Ajour go first. No Undo: the create went at once.
    */
-  keepAgentCreatedSourceId(connectionId: string, sourceId: string) {
-    return updateState((state) => ({
-      ...state,
-      agentCreatedSourceIds: withAgentCreated(
-        state.agentCreatedSourceIds,
-        connectionId,
-        sourceId,
-      ),
-    }));
+  keepAgentCreatedSourceId(connectionId: string, top: AgentCreatedTop) {
+    return updateState((state) => {
+      const done = new Set(
+        state.workItems.flatMap((item) =>
+          item.sourceConnectionId === connectionId &&
+          item.sourceId &&
+          item.status === "archived" &&
+          !item.archivedByMissingSync
+            ? [item.sourceId]
+            : [],
+        ),
+      );
+      return {
+        ...state,
+        agentCreatedSourceIds: withAgentCreated(
+          state.agentCreatedSourceIds,
+          connectionId,
+          top,
+          (sourceId) => done.has(sourceId),
+        ),
+      };
+    });
   },
   /** A removed connection: the items agents created there are forgotten. */
   removeConnectionAgentCreated(connectionId: string) {
@@ -3216,6 +3231,8 @@ const store = {
     workItems: BacklogImportCandidate[],
     options?: {
       archiveMissingFromConnectionId?: string;
+      /** The source ids the sync sent: only those can be missing from it. */
+      askedSourceIds?: ReadonlySet<string>;
       /**
        * The `sourceWriteGeneration` when the sync asked the source, so the
        * writes it took since stand.

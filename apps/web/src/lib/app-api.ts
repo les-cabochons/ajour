@@ -2607,6 +2607,11 @@ async function runBacklogSync(
         ? localStore.importSyncedWorkItems(result.items, {
             stateBucketOf: readStateBucketLookup(),
             sinceGeneration,
+            // Only an item the sync asked about can be missing from its
+            // answer: one that came in since, such as an agent's create, stays.
+            askedSourceIds: new Set(
+              payload.workItems.map((workItem) => workItem.sourceId),
+            ),
             // A check lists only changed items: the rest aren't missing.
             archiveMissingFromConnectionId:
               payload.trigger === "auto" &&

@@ -3490,6 +3490,10 @@ describe("backlog create item route", () => {
     "import { writeFileSync } from 'node:fs';",
     "export async function createItem(connection, request) {",
     "  if (request.title.startsWith('Mark|')) writeFileSync(request.title.slice(5), '');",
+    "  if (request.title.startsWith('Hold|')) {",
+    "    writeFileSync(request.title.slice(5), '');",
+    "    await new Promise(() => {});",
+    "  }",
     "  if (request.title === 'Fail') throw new Error('No such project.');",
     "  if (request.title === 'Lost') {",
     "    throw Object.assign(new Error('The tracker did not confirm the create.'), { mayHaveStarted: true });",
@@ -3725,6 +3729,28 @@ describe("backlog create item route", () => {
     change = undefined;
     expect((await create(request)).status).toBe(200);
     await expect(access(ran)).resolves.toBeUndefined();
+  });
+
+  it("stops a create that's running when Create work items is turned off, saying it may have created the item", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ajour-create-off-"));
+    tempDirs.push(root);
+    const { create, save } = await createServer();
+    expect((await save("readWrite", ["createWorkItems"])).status).toBe(200);
+    const started = path.join(root, "started");
+
+    const answer = create({ sourceProject: "PAY", title: `Hold|${started}` });
+    await vi.waitFor(() => access(started), { timeout: 5_000 });
+    expect((await save("readWrite", [])).status).toBe(200);
+
+    await expect(answer).resolves.toEqual({
+      status: 403,
+      body: {
+        error: `The "Main Jira" connection's access doesn't include "Create work items". Turn it on in the connection's settings.`,
+        reason: "access_off",
+        access: "createWorkItems",
+        created: "unknown",
+      },
+    });
   });
 });
 

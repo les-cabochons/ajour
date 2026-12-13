@@ -590,6 +590,12 @@ export function importSyncedWorkItems(
     | {
         archiveMissingFromConnectionId?: string;
         /**
+         * The source ids the sync sent. Only those can be missing from its
+         * answer: an item that came in after it asked, such as one an agent
+         * just created and refreshed (#1091), stays.
+         */
+        askedSourceIds?: ReadonlySet<string>;
+        /**
          * The `sourceWriteGeneration` when the sync asked the source. Its
          * answer keeps the values of a write the source took since, as it
          * keeps a pending write's.
@@ -729,6 +735,8 @@ export function importSyncedWorkItems(
       if (
         workItem.sourceConnectionId !== archiveConnectionId ||
         !workItem.sourceId ||
+        (options.askedSourceIds &&
+          !options.askedSourceIds.has(workItem.sourceId)) ||
         importedKeysForConnection.has(
           getWorkItemSourceKey({
             source: workItem.source,
