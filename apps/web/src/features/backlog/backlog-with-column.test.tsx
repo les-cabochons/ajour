@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   BacklogImportCandidate,
@@ -8,9 +15,16 @@ import type {
 } from "@ajour/shared";
 import { BacklogPage } from "./backlog-page";
 import { WITH_YOU_FILTER } from "@/domain/backlog/backlog-view";
+import { createSidebarMatcher } from "@/domain/backlog/sidebar-filter";
+import { SidebarNeedsYou } from "@/features/layout/sidebar-needs-you";
 import { cachePluginsOverview } from "@/lib/app-api";
-import { updateBacklogView } from "@/lib/backlog-view-settings";
+import { readBacklogSearch, updateBacklogSearch } from "@/lib/backlog-search";
+import {
+  readBacklogView,
+  updateBacklogView,
+} from "@/lib/backlog-view-settings";
 import { localStore } from "@/lib/local-store";
+import { recordNeedsYou } from "@/lib/needs-you-since";
 import { ShortcutProvider } from "@/lib/shortcut-handlers";
 import { installDomShims, renderRoutes } from "@/test-support/dom";
 
@@ -123,6 +137,8 @@ afterEach(() => {
   updateBacklogView({
     grouping: "state",
     filters: [],
+    showSettled: true,
+    showSubitems: true,
     properties: {
       id: true,
       priority: true,
@@ -152,6 +168,16 @@ function row(title: string) {
         item.querySelector(".backlog-item-title")?.textContent === title,
     )!;
 }
+
+const itemTitled = (title: string) =>
+  localStore.snapshot().workItems.find((item) => item.title === title)!;
+
+/** The list's row titles in order, the Needs you section's left out. */
+const listedTitles = () =>
+  screen
+    .getAllByRole("listitem")
+    .map((item) => item.querySelector(".backlog-item-title")?.textContent)
+    .filter(Boolean);
 
 const withOf = (title: string) =>
   row(title).querySelector(".backlog-item-with")?.textContent;
@@ -267,14 +293,22 @@ describe("With: You's reasons", () => {
     expect(commentReads()).toEqual([]);
   });
 
-  it("reads the reasons of the open Settled shelf's rows with the user", async () => {
-    const footer = localStore
-      .snapshot()
-      .workItems.find((item) => item.title === "Write the footer")!;
+  it("lists a settled item still with the user among the others by its wait, with its reason", async () => {
+    const footer = itemTitled("Write the footer");
+    const paper = itemTitled("Pick the paper size");
     localStore.settleWorkItem(footer._id);
-    updateBacklogView({ filters: [WITH_YOU_FILTER], settledShelfOpen: true });
+    // The settled item has waited longer.
+    recordNeedsYou([], 0);
+    recordNeedsYou([footer._id], 1_000);
+    recordNeedsYou([footer._id, paper._id], 2_000);
+    updateBacklogView({ filters: [WITH_YOU_FILTER], settledShelfOpen: false });
     try {
       await renderBacklog("Write the footer");
+      expect(listedTitles()).toEqual([
+        "Write the footer",
+        "Pick the paper size",
+      ]);
+      expect(screen.queryByRole("button", { name: /^Settled/ })).toBeNull();
       await waitFor(() =>
         expect(
           commentReads().some(([, init]) =>
@@ -284,7 +318,57 @@ describe("With: You's reasons", () => {
       );
     } finally {
       localStore.unsettleWorkItem(footer._id);
-      updateBacklogView({ settledShelfOpen: false });
+      recordNeedsYou([], 0);
+    }
+  });
+
+  it("opens from the sidebar's heading on every item the section lists, oldest first, whatever the search and Display hid", async () => {
+    const footer = itemTitled("Write the footer");
+    const paper = itemTitled("Pick the paper size");
+    localStore.settleWorkItem(footer._id);
+    recordNeedsYou([], 0);
+    recordNeedsYou([footer._id], 1_000);
+    recordNeedsYou([footer._id, paper._id], 2_000);
+    // A board with settled items hidden, and a search left from earlier
+    // that matches neither item.
+    updateBacklogView({
+      layout: "board",
+      showSettled: false,
+      showSubitems: false,
+    });
+    updateBacklogSearch({ open: true, query: "typo" });
+    const matcher = createSidebarMatcher({ query: "" }, []);
+    const Shell = ({ children }: { children: ReactNode }) => (
+      <ShortcutProvider>
+        <SidebarNeedsYou pathname="/" matcher={matcher} />
+        {children}
+      </ShortcutProvider>
+    );
+    try {
+      await renderRoutes({
+        shell: Shell,
+        routes: { "/": () => null, "/backlog": BacklogPage },
+        path: "/",
+      });
+      fireEvent.click(
+        await screen.findByRole("button", { name: /^Needs you/ }),
+      );
+      await waitFor(() =>
+        expect(listedTitles()).toEqual([
+          "Write the footer",
+          "Pick the paper size",
+        ]),
+      );
+      expect(readBacklogSearch().query).toBe("");
+      expect(readBacklogView()).toMatchObject({
+        layout: "list",
+        showSettled: true,
+        showSubitems: true,
+      });
+    } finally {
+      localStore.unsettleWorkItem(footer._id);
+      recordNeedsYou([], 0);
+      updateBacklogSearch({ open: false, query: "" });
     }
   });
 

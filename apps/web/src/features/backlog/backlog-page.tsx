@@ -236,34 +236,33 @@ export function BacklogPage() {
   // Settled and archived items leave their groups for the shelves, so the
   // groups show only the work on the user's plate. On the board grouped by
   // state, the done columns keep the done window's items instead, and their
-  // headers lead to the archive.
+  // headers lead to the archive. Under With: You, a settled item still with
+  // the user keeps its place by wait, as the sidebar's section lists it.
   const doneInColumns = board && grouping === "state";
   const shelf = useMemo(
     () =>
       splitBacklogShelves(items, view.filters, {
         doneInGroups: doneInColumns,
+        settledInGroups: withYou,
       }),
-    [items, view.filters, doneInColumns],
+    [items, view.filters, doneInColumns, withYou],
   );
   const inArchive = showsArchiveFilter(view.filters);
   // Each row with the user says why on a second line. Comments are fetched
-  // only for the rows that show, the open Settled shelf's included, and not
-  // for a review, which needs none, nor on the board, whose cards show no
-  // reason (ADR 0008).
+  // only for the rows that show, and not for a review, which needs none,
+  // nor on the board, whose cards show no reason (ADR 0008).
   const showsReasons = withYou && !board;
   const needingYou = useMemo(
     () => (showsReasons ? new Set(process.needsYou()) : undefined),
     [showsReasons, process],
   );
+  // Under With: You the settled items list with the others: no shelf.
   const needingRows = useMemo(
     () =>
       needingYou
-        ? [
-            ...shelf.grouped,
-            ...(view.settledShelfOpen ? shelf.settled : NO_ITEMS),
-          ].filter((item) => needingYou.has(item))
+        ? shelf.grouped.filter((item) => needingYou.has(item))
         : NO_ITEMS,
-    [needingYou, shelf.grouped, shelf.settled, view.settledShelfOpen],
+    [needingYou, shelf.grouped],
   );
   const reasonLineOf = useNeedYouReasonLines(
     process,

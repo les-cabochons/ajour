@@ -155,6 +155,20 @@ describe("Needs you's comment reads", () => {
     expect(reads[0]!.sourceId).toBe("3");
   });
 
+  it("counts toward its 50 only the rows whose comments it can read", async () => {
+    const { useNeedYouReasonLines } = await load();
+    // Fifty rows from a connection whose plugin reads no comments come first.
+    const unreadable = Array.from({ length: 50 }, (_, index) => ({
+      ...item(`x${index}`),
+      sourceConnectionId: "elsewhere-1",
+    }));
+    renderHook(() =>
+      useNeedYouReasonLines(process, [...unreadable, item("51")], true, {}),
+    );
+    await waitFor(() => expect(reads.length).toBe(1));
+    expect(reads[0]!.sourceId).toBe("51");
+  });
+
   it("shows no ask from before the item came back, and asks again", async () => {
     const { useNeedYouReasonLines } = await load();
     const asked = item("1");

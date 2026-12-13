@@ -85,19 +85,20 @@ export function firstCommentPageGeneration(threadKey: string) {
 
 /**
  * Keeps a loaded newest page, unless a comment was posted since the load
- * began (`generation`), which the page may not hold. `startedAt`, when the
- * load began, dates the page, so a reader can tell it from a page older
- * than what it waits on.
+ * began (`generation`), which the page may not hold, or a load that began
+ * later already kept its own. `startedAt`, when the load began, dates the
+ * page, so a reader can tell it from a page older than what it waits on.
  */
 export function keepFirstCommentPage(
   threadKey: string,
   generation: number,
   result: BacklogListItemCommentsResult,
-  startedAt = Date.now(),
+  startedAt: number,
 ) {
-  if (firstCommentPageGeneration(threadKey) === generation) {
-    firstPages.set(threadKey, { at: startedAt, result });
-  }
+  if (firstCommentPageGeneration(threadKey) !== generation) return;
+  const kept = firstPages.get(threadKey);
+  if (kept && kept.at > startedAt) return;
+  firstPages.set(threadKey, { at: startedAt, result });
 }
 
 /** Drops a thread's cached page after an edit or a delete. */

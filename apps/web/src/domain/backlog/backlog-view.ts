@@ -419,15 +419,20 @@ export function selectBacklogViewItems(
  * first, and archived items for the Done shelf, latest archived first, so the
  * groups hold only the work on the user's plate in every grouping. With
  * `doneInGroups`, as on the board grouped by state, archived items stay in
- * their done state's column instead and the Done shelf is empty. Under the
- * Archived state filter the page is the archive, so the groups keep every
- * item and both shelves are empty. "Shelves" under "Backlog" in
+ * their done state's column instead and the Done shelf is empty. With
+ * `settledInGroups`, as under With: You (#1081), settled items keep their
+ * place in the list's order, by wait, and the Settled shelf is empty. Under
+ * the Archived state filter the page is the archive, so the groups keep
+ * every item and both shelves are empty. "Shelves" under "Backlog" in
  * docs/agents/ux-spec.md.
  */
 export function splitBacklogShelves(
   items: readonly LocalWorkItem[],
   filters: readonly BacklogFilter[],
-  { doneInGroups = false }: { doneInGroups?: boolean } = {},
+  {
+    doneInGroups = false,
+    settledInGroups = false,
+  }: { doneInGroups?: boolean; settledInGroups?: boolean } = {},
 ): {
   /** The items that stay in the groups and columns. */
   grouped: LocalWorkItem[];
@@ -442,7 +447,8 @@ export function splitBacklogShelves(
   for (const workItem of items) {
     if (workItem.status === "archived")
       (doneInGroups ? grouped : done).push(workItem);
-    else if (workItem.status === "settled") settled.push(workItem);
+    else if (workItem.status === "settled" && !settledInGroups)
+      settled.push(workItem);
     else grouped.push(workItem);
   }
   // Array.prototype.sort is stable, so equal dates keep the page's order.

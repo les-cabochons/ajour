@@ -30,7 +30,7 @@ import { useNow } from "@/lib/use-now";
 
 /** As many newest comments as the item page opens with. */
 const FIRST_PAGE = 5;
-/** The rows a list asks reasons for at most, from its top. */
+/** The rows with readable comments a list asks reasons for at most, from its top. */
 const MAX_ITEMS = 50;
 /** Loads at once, so a long list doesn't flood the plugin. */
 const MAX_LOADING = 3;
@@ -165,7 +165,10 @@ function useNeedYouComments(
   const minute = useNow(60_000);
   useEffect(() => {
     const wants = new Map<string, number | undefined>();
-    for (const item of items.slice(0, MAX_ITEMS)) {
+    // The cap counts only the rows whose comments can be read, so rows a
+    // plugin can't answer never keep a later one from its reason.
+    for (const item of items) {
+      if (wants.size >= MAX_ITEMS) break;
       const source = commentSourceOf(item, overview);
       if (!source) continue;
       const key = commentThreadKey(source);

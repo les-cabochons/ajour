@@ -20,6 +20,7 @@ import {
   resolveWorkItemIcon,
   useWorkItemIconData,
 } from "@/features/backlog/work-item-icons";
+import { updateBacklogSearch } from "@/lib/backlog-search";
 import { updateBacklogView } from "@/lib/backlog-view-settings";
 import { useWatchBacklog } from "@/lib/backlog-watch";
 import {
@@ -179,12 +180,15 @@ export const SidebarNeedsYou = memo(function SidebarNeedsYou({
           title="Show the items with you in Backlog, longest waiting first"
           onClick={() => {
             // The list, where rows say why, with every row the section
-            // lists: a subitem stays in view whatever Display hid.
+            // lists: a subitem or a settled item stays in view whatever
+            // Display hid, and no search left from earlier narrows it.
             updateBacklogView({
               filters: [WITH_YOU_FILTER],
               layout: "list",
               showSubitems: true,
+              showSettled: true,
             });
+            updateBacklogSearch({ open: false, query: "" });
             void navigate({ to: "/backlog" });
           }}
         >

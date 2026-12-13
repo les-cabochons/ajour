@@ -205,6 +205,9 @@ export function BacklogItemComments({
     const current = sourceRef.current;
     const loadKey = commentThreadKey(current);
     const generation = firstCommentPageGeneration(loadKey);
+    // The page is dated by when its load began, as Needs you's are, so a
+    // load that outlives a new wait never passes for a fresh read.
+    const startedAt = Date.now();
     postedDuringLoad.current = { key: loadKey, comments: [] };
     try {
       const page = await listItemComments(
@@ -217,7 +220,7 @@ export function BacklogItemComments({
         postedDuringLoad.current.key === loadKey
           ? withPostedComments(page, postedDuringLoad.current.comments)
           : page;
-      keepFirstCommentPage(loadKey, generation, result);
+      keepFirstCommentPage(loadKey, generation, result, startedAt);
       setThread({ kind: "ready", ...result, loadingEarlier: false });
     } catch (error) {
       setThread(
