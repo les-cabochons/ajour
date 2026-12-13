@@ -151,8 +151,12 @@ The kind a synced backlog item has in its source tool, such as Task or Bug. A co
 _Avoid_: Work item type, source type
 
 **Settle**:
-To record that the user has nothing left to do on a backlog item or pull request for now. A manual backlog item becomes archived. A synced backlog item or a pull request becomes settled. For a synced backlog item, the user can change its state, priority or assignee in its source tool at the same time.
+To record that the user has nothing left to do on a backlog item or pull request for now. A manual backlog item becomes archived. A synced backlog item or a pull request becomes settled. For a synced backlog item, the user can change its state, priority or assignee in its source tool at the same time, and settling an item that is with the user hands it back.
 _Avoid_: Complete, close, finish, resolve
+
+**Hand back**:
+What settling does to a backlog item that is with the user under a process profile: it also writes the profile's change that puts the item with an agent, such as its labels, a state or an assignee, after the Undo window. When the plugin can't write that change, the item is still settled, and Ajour says why it wasn't handed back.
+_Avoid_: Return, give back, reassign (alone)
 
 **Settled**:
 The state of a synced backlog item or pull request that waits on someone or something else, such as another person, a client's answer, QA, a deployment or a reviewer.

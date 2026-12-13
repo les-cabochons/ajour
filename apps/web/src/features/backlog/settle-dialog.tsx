@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { BacklogPerson, BacklogSettleState } from "@ajour/shared";
 import { MarkdownEditor } from "@/components/markdown-editor";
 import { PersonCombobox } from "@/components/person-combobox";
@@ -63,7 +63,9 @@ import { offerUndo } from "@/features/feedback/undo-toast";
 import {
   getCachedPluginsOverview,
   listBacklogSettleStates,
+  subscribePluginsOverview,
 } from "@/lib/app-api";
+import { useHandoffMarks } from "@/lib/handoffs";
 import { localStore, runStoreCommandWith } from "@/lib/local-store";
 import { queueSettleComment } from "@/lib/settle-comments";
 import { useLocalState } from "@/lib/local-hooks";
@@ -446,8 +448,15 @@ export function SettleDialogHost() {
       )
     : null;
   // What the settle hands back with the dialog's own state and assignee.
-  // Read once per store change or choice, not on each keystroke in the
-  // comment: it reads the process over every item.
+  // Read again when the items, the plugins or the handoffs change, or the
+  // choice does, but not on each keystroke in the comment: it reads the
+  // process over every item. While the dialog is closed it reads nothing.
+  const overview = useSyncExternalStore(
+    subscribePluginsOverview,
+    getCachedPluginsOverview,
+    getCachedPluginsOverview,
+  );
+  const handoffs = useHandoffMarks();
   const handBackState = change?.state;
   const handBackAssignee = change?.assignee;
   const handBackStateKey = handBackState
@@ -467,6 +476,8 @@ export function SettleDialogHost() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       state,
+      overview,
+      handoffs,
       currentItem,
       change !== null,
       handBackStateKey,

@@ -699,8 +699,16 @@ export function readProcess(input: {
     }
 
     // The settle's own state and assignee are the user's choice: they stay.
+    // A state the item already has chooses nothing: the settle dialog starts
+    // on it, so leaving it as it is lets the profile's state through.
+    const chosenState =
+      settle.state &&
+      normalizeSourceStatusKey(settle.state.name) !==
+        normalizeSourceStatusKey(item.sourceStatusLabel ?? "")
+        ? settle.state
+        : undefined;
     if (
-      settle.state === undefined &&
+      chosenState === undefined &&
       change.state !== undefined &&
       normalizeSourceStatusKey(change.state) !==
         normalizeSourceStatusKey(item.sourceStatusLabel ?? "")
@@ -748,7 +756,7 @@ export function readProcess(input: {
       ...addLabels,
     ];
     const state =
-      settle.state?.name ?? written.state?.name ?? item.sourceStatusLabel ?? "";
+      chosenState?.name ?? written.state?.name ?? item.sourceStatusLabel ?? "";
     const after = withUnderRules(profile, {
       labels,
       state,
@@ -760,11 +768,11 @@ export function readProcess(input: {
         ? { itemType: item.sourceWorkItemType }
         : {}),
       done:
-        settle.state !== undefined || written.state !== undefined
+        chosenState !== undefined || written.state !== undefined
           ? isDoneUnder(profile, {
               ...item,
               sourceStatusLabel: state,
-              status: (settle.state ?? written.state)?.done
+              status: (chosenState ?? written.state)?.done
                 ? "archived"
                 : "active",
             })

@@ -282,6 +282,34 @@ describe("what Settle hands back", () => {
     );
   });
 
+  it("writes the change's state when the settle keeps the state the item has, as the dialog starts on it", () => {
+    const moving = github({
+      available: [
+        {
+          ...skills,
+          withChanges: {
+            ...skills.withChanges!,
+            agent: { ...skills.withChanges!.agent, state: "In progress" },
+          },
+        },
+      ],
+    });
+    expect(
+      handBackOf(
+        moving,
+        { labels: labelled("ready-for-human") },
+        { state: { name: "Open", done: false } },
+      ),
+    ).toEqual({
+      kind: "handBack",
+      change: {
+        addLabels: ["ready-for-agent"],
+        removeLabels: ["ready-for-human"],
+        state: { name: "In progress", done: false },
+      },
+    });
+  });
+
   it("refuses when the profile's rules wouldn't put the item with an agent afterwards", () => {
     // Wayfinder: a claimed grilling item is the user's whoever has it.
     const wayfinder: ProcessProfile = {

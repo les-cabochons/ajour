@@ -8,6 +8,8 @@ import {
   vi,
 } from "vitest";
 import type { BacklogImportCandidate, ProcessProfile } from "@ajour/shared";
+import type { AjourEvent } from "@ajour/wide-events/catalog.ts";
+import { createRecordingSink } from "@ajour/wide-events/sinks.ts";
 
 /*
  * Settle hands an item back (#1082), through the real settle workflow,
@@ -153,6 +155,8 @@ function fakeApi({ writesLabels }: { writesLabels: boolean }) {
 
 /** Ajour on the fake API, with a spec and an item under it with the user. */
 async function load() {
+  const sink = createRecordingSink<AjourEvent>();
+  (await import("@/lib/wide-events")).replaceEventSink(sink);
   const { localStore } = await import("@/lib/local-store");
   const { getPluginsOverview } = await import("@/lib/app-api");
   const { settleBacklogItemWithUndo } =
@@ -168,7 +172,12 @@ async function load() {
   localStore.setProcessSettings("gh", { profileIds: [skills.id] });
   const item = () =>
     localStore.snapshot().workItems.find((entry) => entry.sourceId === "2")!;
-  return { settleBacklogItemWithUndo, item };
+  /** The fields of each event with that name, in order. */
+  const fieldsOf = (name: string, field: "backlog_item" | "source_write") =>
+    sink.events
+      .filter((event) => event.name === name)
+      .map((event) => (event as unknown as Record<string, unknown>)[field]);
+  return { settleBacklogItemWithUndo, item, fieldsOf };
 }
 
 /** The Undo toast's window ends: its time passes and it closes. */
@@ -199,13 +208,16 @@ describe("Settle on an item with the user", () => {
 
   it("hands it back to the agent once the Undo toast closes", async () => {
     const api = fakeApi({ writesLabels: true });
-    const { settleBacklogItemWithUndo, item } = await load();
+    const { settleBacklogItemWithUndo, item, fieldsOf } = await load();
 
     await settleBacklogItemWithUndo(item(), {}, undefined, "ask", false);
     expect(item()).toMatchObject({
       status: "settled",
       labels: [{ name: "bug" }, { name: "ready-for-agent" }],
     });
+    expect(fieldsOf("backlog_item.settle", "backlog_item")).toEqual([
+      expect.objectContaining({ behavior: "ask", hand_back: "written" }),
+    ]);
     expect(toasts.undo.map(({ title }) => title)).toEqual([
       "Handed back and settled",
     ]);
@@ -221,11 +233,16 @@ describe("Settle on an item with the user", () => {
         },
       ]),
     );
+    await vi.waitFor(() =>
+      expect(fieldsOf("backlog.write_source", "source_write")).toEqual([
+        expect.objectContaining({ labels_sent: true, state_sent: false }),
+      ]),
+    );
   });
 
   it("still settles through a plugin that can't write labels, and says why it didn't hand back", async () => {
     const api = fakeApi({ writesLabels: false });
-    const { settleBacklogItemWithUndo, item } = await load();
+    const { settleBacklogItemWithUndo, item, fieldsOf } = await load();
 
     await settleBacklogItemWithUndo(item(), {}, undefined, "ask", false);
     expect(item()).toMatchObject({
@@ -233,6 +250,9 @@ describe("Settle on an item with the user", () => {
       labels: [{ name: "ready-for-human" }, { name: "bug" }],
     });
     expect(item().pendingSourceWrite).toBeUndefined();
+    expect(fieldsOf("backlog_item.settle", "backlog_item")).toEqual([
+      expect.objectContaining({ hand_back: "refused" }),
+    ]);
     expect(toasts.undo).toEqual([
       expect.objectContaining({
         title: "Backlog item settled",
@@ -245,10 +265,13 @@ describe("Settle on an item with the user", () => {
 
   it("settles without handing back when the dialog's chip is off", async () => {
     fakeApi({ writesLabels: true });
-    const { settleBacklogItemWithUndo, item } = await load();
+    const { settleBacklogItemWithUndo, item, fieldsOf } = await load();
 
     await settleBacklogItemWithUndo(item(), {}, undefined, "ask", false, false);
     expect(item().status).toBe("settled");
+    expect(fieldsOf("backlog_item.settle", "backlog_item")).toEqual([
+      expect.objectContaining({ hand_back: "none" }),
+    ]);
     expect(item().pendingSourceWrite).toBeUndefined();
     expect(toasts.undo.map(({ title }) => title)).toEqual([
       "Backlog item settled",
