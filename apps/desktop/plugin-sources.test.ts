@@ -78,6 +78,11 @@ import gitHubLabelWritesEntry from "./fixtures/ajour-plugins-github-label-writes
 import gitHubLabelWritesManifest from "./fixtures/ajour-plugins-github-label-writes-plugin.json";
 import azureDevOpsLabelWritesEntry from "./fixtures/ajour-plugins-azure-devops-label-writes-entry.json";
 import azureDevOpsLabelWritesManifest from "./fixtures/ajour-plugins-azure-devops-label-writes-plugin.json";
+// The Azure DevOps entry built from ajour-plugins commit 8b0482d (Azure DevOps
+// 2.30.0: the Feature → PBI → Task process profile, ajour#1090) by its own
+// `buildSource`, and that commit's plugin.json.
+import azureDevOpsProfilesEntry from "./fixtures/ajour-plugins-azure-devops-process-profiles-entry.json";
+import azureDevOpsProfilesManifest from "./fixtures/ajour-plugins-azure-devops-process-profiles-plugin.json";
 const require = createRequire(import.meta.url);
 const sources = require("./electron/plugin-sources.cjs") as {
   BLOCKED_TRUST_STATES: Set<string>;
@@ -489,6 +494,59 @@ describe("ajour.json", () => {
         (profile) => profile.name,
       ),
     ).toEqual(["Matt Pocock skills", "Wayfinder"]);
+  });
+
+  it("keeps the Azure DevOps entry that ships its process profile (#1090)", () => {
+    for (const skipInvalidPlugins of [false, true]) {
+      const parsed = sources.parseSourceManifest(
+        bytesOf({
+          schemaVersion: 1,
+          name: "Ajour official plugins",
+          plugins: [azureDevOpsProfilesEntry],
+        }),
+        { skipInvalidPlugins },
+      );
+      expect(parsed.skippedPluginIds).toEqual([]);
+      expect(parsed.plugins).toEqual([
+        expect.objectContaining({
+          id: "azure_devops",
+          version: "2.30.0",
+          capabilities: ["connector", "codeHost"],
+          features: [
+            "work-item-sync",
+            "estimate-update",
+            "pull-requests",
+            "process-profiles",
+          ],
+        }),
+      ]);
+    }
+  });
+
+  it("installs the Azure DevOps plugin with its process profile (#1090)", async () => {
+    expect(azureDevOpsProfilesManifest).toMatchObject({
+      id: azureDevOpsProfilesEntry.id,
+      version: azureDevOpsProfilesEntry.version,
+    });
+    const root = await mkdtemp(path.join(os.tmpdir(), "ajour-profiles-"));
+    temporaryDirectories.push(root);
+    const installed = await installPluginArchive({
+      archiveBytes: sources.createPluginArchive([
+        { path: "plugin.json", bytes: bytesOf(azureDevOpsProfilesManifest) },
+        // A stand-in: the installer only checks that the entrypoint is there.
+        {
+          path: azureDevOpsProfilesManifest.entrypoint,
+          bytes: Buffer.from("export {};\n"),
+        },
+      ]),
+      archiveFilename: `azure_devops-${azureDevOpsProfilesEntry.version}.ajour-connector`,
+      installRoot: path.join(root, "plugins"),
+    });
+    expect(
+      installed.manifest.capabilities.connector?.processProfiles?.map(
+        (profile) => profile.name,
+      ),
+    ).toEqual(["Feature → PBI → Task"]);
   });
 
   it("keeps the GitHub entry whose issues list and post comments (#1070)", () => {
