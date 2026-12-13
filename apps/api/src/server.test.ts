@@ -1025,7 +1025,10 @@ describe("backlog settle routes", () => {
     "    : request.assignee === null ? 'Unassigned' : 'Assigned to ' + request.assignee;",
     "  // And a title, so a test sees the plugin received it.",
     "  const renamed = request.title === undefined ? undefined : 'Renamed ' + request.title;",
-    "  return { state: request.state ?? assigned ?? renamed, priority: request.priority };",
+    "  // And labels, so a test sees the names the plugin received.",
+    "  const labelled = request.addLabels === undefined && request.removeLabels === undefined ? undefined",
+    "    : 'Labels +' + (request.addLabels ?? []).join(',') + ' -' + (request.removeLabels ?? []).join(',');",
+    "  return { state: request.state ?? assigned ?? renamed ?? labelled, priority: request.priority };",
     "}",
     "const people = [",
     "  { id: 'ana@acme.test', displayName: 'Ana Silva', email: 'ana@acme.test' },",
@@ -1041,7 +1044,7 @@ describe("backlog settle routes", () => {
   async function createServer(capabilities?: {
     settle: boolean;
     assign?: boolean;
-    labels?: Record<string, never>;
+    labels?: { write?: boolean };
     title?: { write?: boolean };
   }) {
     const root = await mkdtemp(path.join(os.tmpdir(), "ajour-settle-api-"));
@@ -1229,6 +1232,36 @@ describe("backlog settle routes", () => {
     ).resolves.toEqual({
       status: 409,
       body: { error: "This plugin does not write titles." },
+    });
+  });
+
+  it("writes labels with a settle only through a plugin that writes labels (#1082)", async () => {
+    const settle = (connectionId: string, server: Server) =>
+      dispatchJsonRequest(server, {
+        method: "POST",
+        path: `/api/plugins/jira/connections/${connectionId}/settle`,
+        body: JSON.stringify({
+          sourceId: "OPEN-1",
+          addLabels: ["ready-for-agent"],
+          removeLabels: ["ready-for-human"],
+        }),
+      });
+
+    const writes = await createServer({
+      settle: true,
+      labels: { write: true },
+    });
+    await expect(settle(writes.connectionId, writes.server)).resolves.toEqual({
+      status: 200,
+      body: { state: "Labels +ready-for-agent -ready-for-human" },
+    });
+
+    const readsOnly = await createServer({ settle: true, labels: {} });
+    await expect(
+      settle(readsOnly.connectionId, readsOnly.server),
+    ).resolves.toEqual({
+      status: 409,
+      body: { error: "This plugin does not write labels." },
     });
   });
 

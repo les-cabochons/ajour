@@ -116,6 +116,49 @@ export interface ProcessConnection {
    * `assignee: me` nor `assignee: someoneElse`.
    */
   me?: string;
+  /** The user's own account as a person, to assign it in a hand-back. */
+  viewer?: BacklogPerson;
+  /** The plugin's name, such as "GitHub", for the reasons the user reads. */
+  toolName?: string;
+  /**
+   * What the connection's plugin writes to its tracker. Undefined while the
+   * plugin isn't loaded: then a hand-back that writes anything refuses.
+   */
+  writes?: ProcessWrites;
+}
+
+/** What a plugin writes to its tracker, from its manifest's flags. */
+export interface ProcessWrites {
+  /** A source state: `connector.settle`. */
+  state: boolean;
+  /** Labels added and removed: `connector.labels.write`. */
+  labels: boolean;
+  /** An assignee: `connector.assign`. */
+  assignee: boolean;
+}
+
+/** What a hand-back writes to the tracker, only what would change. */
+export interface ProcessHandBackChange {
+  addLabels?: string[];
+  removeLabels?: string[];
+  /** Done by the profile's bucket for it: done or dropped. */
+  state?: { name: string; done: boolean };
+  /** The person to assign, or null to unassign the item. */
+  assignee?: BacklogPerson | null;
+}
+
+/**
+ * Settle's hand-back (#1082): the change to write, or why the item can't
+ * be handed back, which the user reads while the settle itself stands.
+ */
+export type ProcessHandBack =
+  | { kind: "handBack"; change: ProcessHandBackChange }
+  | { kind: "refused"; reason: string };
+
+/** What the settle itself changes, which a hand-back never overrides. */
+export interface ProcessSettleChoice {
+  state?: { name: string; done: boolean };
+  assignee?: BacklogPerson | null;
 }
 
 /** Where an item sits: its connection and its source project. */
@@ -224,6 +267,19 @@ export interface ProcessReading {
     ref: ProcessItemRef,
     sourceState: string,
   ): SourceStateBucket | undefined;
+  /**
+   * What Settle hands back to the agent (#1082): for an item with the user,
+   * its spec's profile's agent change, keeping the settle's own state and
+   * assignee. Refused, with a reason, when the plugin can't write what it
+   * needs, when Ajour can't name the assignee, or when the profile's rules
+   * wouldn't then put the item with an agent. Undefined, and Settle as
+   * before, for an item that isn't with the user, outside every spec, or
+   * whose profile declares no With changes.
+   */
+  handBackOf(
+    item: LocalWorkItem,
+    settle?: ProcessSettleChoice,
+  ): ProcessHandBack | undefined;
 }
 
 const NONE: readonly ProcessProfile[] = [];
@@ -611,8 +667,120 @@ export function readProcess(input: {
     return result ?? undefined;
   }
 
+  function handBackOf(
+    item: LocalWorkItem,
+    settle: ProcessSettleChoice = {},
+  ): ProcessHandBack | undefined {
+    if (withOf(item)?.with !== "you") return undefined;
+    const { profile } = placeOf(item)!.spec;
+    const change = profile.withChanges?.agent;
+    if (!change) return undefined;
+    const connection = connections.get(item.sourceConnectionId ?? "");
+    const tool = connection?.toolName ?? "This connection's plugin";
+    const writes = connection?.writes;
+    const refused = (reason: string): ProcessHandBack => ({
+      kind: "refused",
+      reason,
+    });
+
+    const known = item.labels?.map((label) => label.name);
+    const addLabels = (change.addLabels ?? []).filter(
+      (name) => !known?.includes(name),
+    );
+    const removeLabels = (change.removeLabels ?? []).filter(
+      (name) => known === undefined || known.includes(name),
+    );
+    const written: ProcessHandBackChange = {
+      ...(addLabels.length > 0 ? { addLabels } : {}),
+      ...(removeLabels.length > 0 ? { removeLabels } : {}),
+    };
+    if (written.addLabels || written.removeLabels) {
+      if (!writes?.labels) return refused(`${tool} can't write labels.`);
+    }
+
+    // The settle's own state and assignee are the user's choice: they stay.
+    if (
+      settle.state === undefined &&
+      change.state !== undefined &&
+      normalizeSourceStatusKey(change.state) !==
+        normalizeSourceStatusKey(item.sourceStatusLabel ?? "")
+    ) {
+      if (!writes?.state) return refused(`${tool} can't write states.`);
+      const bucket = namedStateBucket(profile, change.state);
+      written.state = {
+        name: change.state,
+        done: bucket === "done" || bucket === "dropped",
+      };
+    }
+
+    const before = assigneeFactOf(item, connection);
+    let assignee: BacklogPerson | null | undefined;
+    if (settle.assignee === undefined) {
+      if (change.assignee === "me" && before !== "me") {
+        if (!connection?.viewer) {
+          return refused(
+            `Ajour doesn't know your ${connection?.toolName ?? "tracker"} account yet. It learns it on the next full sync.`,
+          );
+        }
+        assignee = connection.viewer;
+      } else if (change.assignee === "agent" && before !== "agent") {
+        const account = connection?.settings?.agentAccounts?.[0];
+        if (!account) {
+          return refused(
+            "Choose an agent account for this connection in Settings, so Ajour knows whom to assign.",
+          );
+        }
+        assignee = account;
+      } else if (change.assignee === "unassigned" && item.assignee !== null) {
+        assignee = null;
+      }
+      if (assignee !== undefined) {
+        if (!writes?.assignee) return refused(`${tool} can't write assignees.`);
+        written.assignee = assignee;
+      }
+    }
+
+    // Read With again as the item will be once everything is written.
+    const finalAssignee =
+      settle.assignee !== undefined ? settle.assignee : assignee;
+    const labels = [
+      ...(known ?? []).filter((name) => !removeLabels.includes(name)),
+      ...addLabels,
+    ];
+    const state =
+      settle.state?.name ?? written.state?.name ?? item.sourceStatusLabel ?? "";
+    const after = withUnderRules(profile, {
+      labels,
+      state,
+      assignee:
+        finalAssignee === undefined
+          ? before
+          : assigneeFactOf({ ...item, assignee: finalAssignee }, connection),
+      ...(item.sourceWorkItemType !== undefined
+        ? { itemType: item.sourceWorkItemType }
+        : {}),
+      done:
+        settle.state !== undefined || written.state !== undefined
+          ? isDoneUnder(profile, {
+              ...item,
+              sourceStatusLabel: state,
+              status: (settle.state ?? written.state)?.done
+                ? "archived"
+                : "active",
+            })
+          : isDoneUnder(profile, item),
+    });
+    if (after !== "agent") {
+      return refused(
+        `${profile.name} can't put this item with ${WITH_WORDS.agent}: its rules would leave it with ${WITH_WORDS[after]}.`,
+      );
+    }
+    return { kind: "handBack", change: written };
+  }
+
   return {
     withOf,
+    handBackOf,
     needYouCount(item) {
       return placeOf(item) ? (needYouCounts().get(item) ?? 0) : 0;
     },
@@ -739,12 +907,20 @@ export function processConnectionsOf(
         connectionLabel: connection.label,
       });
       const own = settings?.[connection.id];
-      const me = connection.backlogViewerAssignee?.id;
+      const viewer = connection.backlogViewerAssignee;
+      const connector = group.plugin.capabilities.connector;
       connections.push({
         connectionId: connection.id,
         available,
         ...(own ? { settings: own } : {}),
-        ...(me !== undefined ? { me } : {}),
+        ...(viewer !== undefined ? { me: viewer.id, viewer } : {}),
+        toolName: group.plugin.displayName,
+        writes: {
+          state: Boolean(connector?.settle),
+          // Labels and an assignee ride the settle write.
+          labels: Boolean(connector?.settle && connector.labels?.write),
+          assignee: Boolean(connector?.settle && connector.assign),
+        },
       });
     }
   }

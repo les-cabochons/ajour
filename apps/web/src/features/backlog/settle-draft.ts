@@ -4,6 +4,7 @@ import {
   type BacklogSettleState,
 } from "@ajour/shared";
 import type { BacklogSettleChange } from "@/domain/backlog/backlog-item-lifecycle";
+import type { ProcessHandBackChange } from "@/domain/backlog/process-profiles";
 import type { PriorityLevel } from "@/domain/backlog/priority";
 import { parsePriorityInput } from "@/features/backlog/backlog-task-editor";
 
@@ -16,20 +17,24 @@ export interface SettleStateGroup {
  * The Undo toast's title for a settle: what it did besides settling, then
  * "settled" or "archived", such as "Commented, assigned to Ana Silva and
  * settled". `assignee` is the new one, null when unassigned, or undefined
- * when the settle kept it.
+ * when the settle kept it. `handedBack` when it applied the profile's
+ * hand-back (#1082).
  */
 export function settleToastTitle({
   archived,
   commented,
   assignee,
+  handedBack = false,
 }: {
   archived: boolean;
   commented: boolean;
   assignee?: BacklogPerson | null;
+  handedBack?: boolean;
 }) {
   const outcome = archived ? "archived" : "settled";
   const done = [
     commented ? "commented" : undefined,
+    handedBack ? "handed back" : undefined,
     assignee === undefined
       ? undefined
       : assignee === null
@@ -39,6 +44,35 @@ export function settleToastTitle({
   if (done.length === 0) return `Backlog item ${outcome}`;
   const title = `${done.join(", ")} and ${outcome}`;
   return title.charAt(0).toUpperCase() + title.slice(1);
+}
+
+/** Names in a sentence: "a", "a and b", "a, b and c". */
+function listed(names: readonly string[]) {
+  return names.length < 2
+    ? names.join("")
+    : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+/**
+ * What a hand-back writes, as the settle dialog's Hand back chip tells it:
+ * "Adds ready-for-agent and removes ready-for-human".
+ */
+export function describeHandBack(change: ProcessHandBackChange) {
+  const parts = [
+    change.addLabels?.length ? `adds ${listed(change.addLabels)}` : undefined,
+    change.removeLabels?.length
+      ? `removes ${listed(change.removeLabels)}`
+      : undefined,
+    change.state ? `moves to ${change.state.name}` : undefined,
+    change.assignee === undefined
+      ? undefined
+      : change.assignee === null
+        ? "unassigns it"
+        : `assigns ${change.assignee.displayName}`,
+  ].filter((part): part is string => part !== undefined);
+  if (parts.length === 0) return "Nothing to change in the source";
+  const text = listed(parts);
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /** Groups states by category, in the order the plugin listed them. */

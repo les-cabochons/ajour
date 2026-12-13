@@ -199,11 +199,13 @@ Return the states an item can move to, for the settle dialog. Ajour passes the i
 
 ## writeSettle
 
-Ajour sends only what changed: `state`, `priority`, `assignee`, `title`, or several of them. Write them, then return the item's values in the tool after the write. Ajour stores them as the item's source values.
+Ajour sends only what changed: `state`, `priority`, `assignee`, `title`, `addLabels` and `removeLabels`, or several of them. Write them, then return the item's values in the tool after the write. Ajour stores them as the item's source values.
 
 With `connector.assign`, `assignee` is the id of a person from your sync or `searchAssignees`, and `null` unassigns the item. See [Assignees](#assignees).
 
 With `connector.title.write`, `title` is the item's new title. See [Titles](#titles).
+
+With `connector.labels.write`, `addLabels` and `removeLabels` are label names. See [Labels](#labels).
 
 If your tool gives the change an id, such as a revision number, return it as `revision`, and return the same `revision` on the changes of [`listItemActivity`](#listitemactivity) that the write made. Ajour marks an agent's write in Activity only when its answer has a `revision`: without one, the answer doesn't say your tool changed anything, as when it was asked to close an issue the user had already closed, so Ajour can't tell the agent's change from the user's.
 
@@ -243,6 +245,12 @@ Declare `capabilities.connector.labels` (`{}`) when your tool puts labels or tag
 - `color`: six hex digits, without `#`, when your tool gives the label a color.
 
 Send at most 100 per item. Leave `labels` out, or send `[]`, for an item without any: Ajour records an empty list. Ajour keeps the labels of the last sync, so one you removed in your tool leaves Ajour's item at the next sync. Without the flag, Ajour drops any `labels` you send.
+
+Declare `labels` with `write: true` when Ajour may change them. The flag adds the write on [writeSettle](#writesettle), so it also needs `connector.settle`. Settle uses it to hand an item back with a process profile's `withChanges.agent`:
+
+- **`writeSettle`.** `addLabels` and `removeLabels` are label names, at most 100 each, never the same name in both. Add and remove them, and keep the item's other labels. A label already there, or one to remove that isn't, writes nothing. Throw when a label to add can't exist, such as a GitHub label the repository doesn't have: Ajour then restores the item's labels and shows your message. Labels can come alone or with a state, priority, assignee or title.
+- **Syncs.** While a label write waits, and after it lands until a sync that started later, Ajour keeps the labels it shows rather than the ones a sync sends.
+- **Without the flag,** Ajour sends no labels, and the API refuses a settle with labels: "This plugin does not write labels."
 
 ## Changed since
 

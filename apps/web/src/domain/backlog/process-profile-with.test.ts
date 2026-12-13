@@ -446,7 +446,15 @@ describe("the user's own account", () => {
         {
           plugin: {
             id: "azure_devops",
-            capabilities: { connector: { processProfiles: [featurePbiTask] } },
+            displayName: "Azure DevOps",
+            capabilities: {
+              connector: {
+                settle: true,
+                assign: true,
+                labels: {},
+                processProfiles: [featurePbiTask],
+              },
+            },
           },
           connections: [
             { id: "ado-1", label: "Work", backlogViewerAssignee: me },
@@ -458,14 +466,24 @@ describe("the user's own account", () => {
     const { connections } = processConnectionsOf(overview, {
       "ado-1": { profileIds: ["feature-pbi-task"] },
     });
+    // What the plugin writes, for Settle's hand-back (#1082).
+    const writes = { state: true, labels: false, assignee: true };
     expect(connections).toEqual([
       {
         connectionId: "ado-1",
         available: [featurePbiTask],
         settings: { profileIds: ["feature-pbi-task"] },
         me: me.id,
+        viewer: me,
+        toolName: "Azure DevOps",
+        writes,
       },
-      { connectionId: "ado-2", available: [featurePbiTask] },
+      {
+        connectionId: "ado-2",
+        available: [featurePbiTask],
+        toolName: "Azure DevOps",
+        writes,
+      },
     ]);
   });
 });

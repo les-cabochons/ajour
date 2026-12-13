@@ -277,8 +277,15 @@ function mergeSyncedWorkItem(
     ...(nextImportedState.assignee === undefined
       ? { settledAssigneeId: undefined }
       : {}),
-    // Labels always follow the source: Ajour doesn't write them yet.
-    labels: nextImportedState.labels,
+    // Labels follow the source, except those a write still has to change
+    // (a settle's hand-back, #1082) or one the source took after this sync
+    // started.
+    labels:
+      existingWorkItem.pendingSourceWrite?.addLabels?.length ||
+      existingWorkItem.pendingSourceWrite?.removeLabels?.length ||
+      landedSince(existingWorkItem, sinceGeneration)
+        ? existingWorkItem.labels
+        : nextImportedState.labels,
     keepWhenMissingFromSync: existingWorkItem.keepWhenMissingFromSync ?? false,
     status: existingWorkItem.archivedByMissingSync
       ? "active"
@@ -773,7 +780,9 @@ export function archiveDoneSyncedWorkItems(
           ? {
               ...workItem,
               sourceSyncedAt: syncedAt,
-              labels: doneItem.labels,
+              labels: pendingMoveItemIds.has(target._id)
+                ? workItem.labels
+                : doneItem.labels,
               ...(!pendingMoveItemIds.has(target._id)
                 ? {
                     assignee: doneItem.assignee,

@@ -446,6 +446,11 @@ const requireTitleWrite = requireFeature(
   "does not write titles",
 );
 
+const requireLabelWrite = requireFeature(
+  (manifest) => manifest.capabilities.connector?.labels?.write,
+  "does not write labels",
+);
+
 const requireItemTypes = requireFeature(
   (manifest) => manifest.capabilities.connector?.itemTypes,
   "does not describe item types",
@@ -1502,6 +1507,12 @@ export class PluginManager {
         requireSettle(manifest);
         if (request.assignee !== undefined) requireAssign(manifest);
         if (request.title !== undefined) requireTitleWrite(manifest);
+        if (
+          request.addLabels !== undefined ||
+          request.removeLabels !== undefined
+        ) {
+          requireLabelWrite(manifest);
+        }
       },
     );
   }

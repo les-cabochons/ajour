@@ -678,6 +678,114 @@ describe("settling with a new assignee", () => {
   });
 });
 
+describe("settling with label changes, a hand-back (#1082)", () => {
+  const human = { name: "ready-for-human", color: "0e8a16" };
+  const bug = { name: "bug", color: "d73a4a" };
+  const state = () =>
+    createState({
+      workItems: [
+        synced("a", { importedPriority: 2, priority: 2, labels: [human, bug] }),
+      ],
+    });
+  const handBack = {
+    addLabels: ["ready-for-agent"],
+    removeLabels: ["ready-for-human"],
+  };
+
+  it("shows the new labels at once and writes only those, after the Undo window", () => {
+    const next = settleBacklogItem(state(), "a", factories, handBack);
+
+    expect(find(next, "a")).toMatchObject({
+      status: "settled",
+      labels: [bug, { name: "ready-for-agent" }],
+      pendingSourceWrite: {
+        readyAt: 9_000,
+        addLabels: ["ready-for-agent"],
+        removeLabels: ["ready-for-human"],
+        previous: { labels: [human, bug] },
+      },
+    });
+    expect(find(next, "a")?.pendingSourceWrite?.state).toBeUndefined();
+  });
+
+  it("writes no label the item already has or lacks, and nothing when none changes", () => {
+    const next = settleBacklogItem(state(), "a", factories, {
+      addLabels: ["bug", "ready-for-agent"],
+      removeLabels: ["needs-info", "ready-for-human"],
+    });
+    expect(find(next, "a")?.pendingSourceWrite).toMatchObject({
+      addLabels: ["ready-for-agent"],
+      removeLabels: ["ready-for-human"],
+    });
+
+    const same = settleBacklogItem(state(), "a", factories, {
+      addLabels: ["bug"],
+      removeLabels: ["needs-info"],
+    });
+    expect(find(same, "a")?.status).toBe("settled");
+    expect(find(same, "a")?.pendingSourceWrite).toBeUndefined();
+  });
+
+  it("puts the labels back when the write fails, after a restart too", () => {
+    const settled = settleBacklogItem(state(), "a", factories, handBack);
+    const reloaded: LocalAppState = JSON.parse(JSON.stringify(settled));
+
+    for (const before of [settled, reloaded]) {
+      expect(find(failSourceWrite(before, "a"), "a")).toMatchObject({
+        status: "active",
+        labels: [human, bug],
+      });
+    }
+  });
+
+  it("keeps waiting labels when the priority changes or the item moves, and held ones stay held", () => {
+    const settled = settleBacklogItem(state(), "a", factories, handBack);
+    const changed = changeBacklogItemPriority(settled, "a", 1, {
+      writesToSource: true,
+      now: 2_000,
+    });
+    expect(find(changed, "a")?.pendingSourceWrite).toMatchObject({
+      priority: 1,
+      ...handBack,
+      previous: { labels: [human, bug] },
+    });
+    expect(
+      find(changeBacklogItemSourceState(settled, "a", "Resolved", 2_000), "a")
+        ?.pendingSourceWrite,
+    ).toMatchObject({ state: "Resolved", ...handBack });
+
+    const held = changeBacklogItemPriority(
+      holdSourceWrite(settled, "a", 1_500),
+      "a",
+      1,
+      { writesToSource: true, now: 2_000 },
+    );
+    expect(find(held, "a")?.pendingSourceWrite).toMatchObject({
+      priority: 1,
+      ...handBack,
+      heldAt: 1_500,
+    });
+  });
+
+  it("recovers to the labels a sent write landed when the newer write fails", () => {
+    const sent = settleBacklogItem(state(), "a", factories, handBack);
+    const newer = changeBacklogItemPriority(sent, "a", 1, {
+      writesToSource: true,
+      now: 2_000,
+    });
+    const landed = completeSourceWrite(newer, "a", sent.workItems);
+
+    expect(find(landed, "a")?.pendingSourceWrite).toMatchObject({
+      priority: 1,
+      previous: { labels: [bug, { name: "ready-for-agent" }] },
+    });
+    expect(find(failSourceWrite(landed, "a"), "a")?.labels).toEqual([
+      bug,
+      { name: "ready-for-agent" },
+    ]);
+  });
+});
+
 describe("renaming a synced item in its source (#1094)", () => {
   const state = () =>
     createState({

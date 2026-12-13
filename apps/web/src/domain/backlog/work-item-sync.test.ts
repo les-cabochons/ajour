@@ -897,6 +897,50 @@ describe("backlog sync of settled items", () => {
     );
   });
 
+  it("keeps labels a settle's hand-back still has to write, until the source has them (#1082)", () => {
+    const human = { name: "ready-for-human" };
+    const imported = importSyncedWorkItems(
+      createState(),
+      [createCandidate({ labels: [human] })],
+      undefined,
+      factories,
+    ).state;
+    const settled = settleBacklogItem(imported, "work-item-1", factories, {
+      addLabels: ["ready-for-agent"],
+      removeLabels: ["ready-for-human"],
+    });
+
+    const waiting = importSyncedWorkItems(
+      settled,
+      [createCandidate({ labels: [human] })],
+      undefined,
+      factories,
+    ).state;
+    expect(waiting.workItems[0]).toMatchObject({
+      labels: [{ name: "ready-for-agent" }],
+      pendingSourceWrite: { addLabels: ["ready-for-agent"] },
+    });
+
+    const written = importSyncedWorkItems(
+      {
+        ...waiting,
+        workItems: [
+          { ...waiting.workItems[0]!, pendingSourceWrite: undefined },
+        ],
+      },
+      [
+        createCandidate({
+          labels: [{ name: "ready-for-agent", color: "a2eeef" }],
+        }),
+      ],
+      undefined,
+      factories,
+    ).state;
+    expect(written.workItems[0]?.labels).toEqual([
+      { name: "ready-for-agent", color: "a2eeef" },
+    ]);
+  });
+
   describe("an answer older than a write the source took", () => {
     /** The imported item, renamed, re-levelled and moved in its source, and the write landed as the source's first. */
     function landedFirst() {

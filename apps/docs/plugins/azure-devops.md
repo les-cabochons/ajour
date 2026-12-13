@@ -98,7 +98,7 @@ An item whose value is in no range, or has no priority, gets no priority in Ajou
 ## What it writes
 
 - **Estimates**: when you change an estimate in Ajour, the next sync writes it to the field you mapped, or to the one its work item type uses. If the estimate also changed in Azure DevOps, Ajour asks you which to keep in [Sync review](/plugins/sync-review).
-- **State, priority and assignee**: when you settle an item, Ajour writes the state, priority and assignee in one update. When you move an item to another workflow state, it writes the state only, and when you change its priority, the priority only. These writes go after the Undo toast closes, or at once when you save the item editor. See [Settle and snooze](/backlog/settle-and-snooze).
+- **State, priority and assignee**: when you settle an item, Ajour writes the state, priority and assignee in one update, and the tags a process profile's hand-back adds or removes. The item's other tags stay as they are (Azure DevOps plugin 2.29.0). When you move an item to another workflow state, it writes the state only, and when you change its priority, the priority only. These writes go after the Undo toast closes, or at once when you save the item editor. See [Settle and snooze](/backlog/settle-and-snooze).
 - **Comments**: a comment you post or edit goes at once. A delete goes when its Undo toast closes.
 
 Work item URLs must belong to the organization of the connection. The plugin refuses to write elsewhere.

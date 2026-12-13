@@ -48,15 +48,23 @@ export function offerUndo(
   token: string | null,
   {
     title,
+    description,
     subject,
     onWindowClosed,
-  }: { title: string; subject: string; onWindowClosed?: () => void },
+  }: {
+    title: string;
+    /** A line under the title, such as what the action couldn't do. */
+    description?: string;
+    subject: string;
+    onWindowClosed?: () => void;
+  },
 ) {
   if (!token) return;
 
   rememberLabel(token, { title, subject });
   showUndoToast({
     title,
+    description,
     onUndo: () => {
       const result = localStore.undo(token);
       if (result !== "restored") refuseUndo(result, subject);

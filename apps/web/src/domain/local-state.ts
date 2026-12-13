@@ -1013,6 +1013,13 @@ export interface LocalPendingSourceWrite {
    */
   title?: string;
   /**
+   * Labels a settle's hand-back adds and removes by name, written by a
+   * plugin with `connector.labels.write` (#1082). The item's other labels
+   * stay as the source has them.
+   */
+  addLabels?: string[];
+  removeLabels?: string[];
+  /**
    * When the connection refused the write because editing work items was
    * off. A held write stays, with the item as the user left it, and goes
    * only once the user approves it in Sync review.
@@ -1042,6 +1049,8 @@ export interface LocalPendingSourceWrite {
     assignee?: BacklogPerson | null;
     /** The item's title, put back when a write that renames it fails. */
     title?: string;
+    /** The item's labels, put back when a write that changes them fails. */
+    labels?: BacklogLabel[];
     /** Set by a move, which a failed write undoes. */
     workflowStateId?: string;
     importedWorkflowStateId?: string;

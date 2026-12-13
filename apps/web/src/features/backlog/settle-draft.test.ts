@@ -4,6 +4,7 @@ import {
   findSettleState,
   groupSettleStates,
   settleToastTitle,
+  describeHandBack,
 } from "@/features/backlog/settle-draft";
 
 const states = [
@@ -130,5 +131,36 @@ describe("settle dialog fields", () => {
     // Not known yet: whoever the user picks is written.
     expect(assigneeOf({}, ana)).toEqual(ana);
     expect(assigneeOf({}, null)).toBeNull();
+  });
+});
+
+describe("a settle that hands the item back (#1082)", () => {
+  it("says it handed the item back, with what else it did", () => {
+    expect(
+      settleToastTitle({ archived: false, commented: false, handedBack: true }),
+    ).toBe("Handed back and settled");
+    expect(
+      settleToastTitle({
+        archived: false,
+        commented: true,
+        handedBack: true,
+        assignee: { id: "bot", displayName: "Build bot" },
+      }),
+    ).toBe("Commented, handed back, assigned to Build bot and settled");
+  });
+
+  it("lists what the hand-back writes, in the dialog's words", () => {
+    expect(
+      describeHandBack({
+        addLabels: ["ready-for-agent"],
+        removeLabels: ["ready-for-human", "needs-info"],
+        state: { name: "In progress", done: false },
+        assignee: { id: "bot", displayName: "Build bot" },
+      }),
+    ).toBe(
+      "Adds ready-for-agent, removes ready-for-human and needs-info, moves to In progress and assigns Build bot",
+    );
+    expect(describeHandBack({ assignee: null })).toBe("Unassigns it");
+    expect(describeHandBack({})).toBe("Nothing to change in the source");
   });
 });
