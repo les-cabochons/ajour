@@ -18,6 +18,8 @@ import {
   installPluginForServer,
   uninstallPluginForServer,
 } from "./server.ts";
+import { PluginManager } from "./plugin-host.ts";
+import { AppApiStorage } from "./storage.ts";
 import { InProcessPluginRuntime } from "./test-support/in-process-plugin-runtime.ts";
 import { MemorySecretVault } from "./test-support/memory-secret-vault.ts";
 import { dispatchJsonRequest } from "./test-support/dispatch-json-request.ts";
@@ -3467,6 +3469,7 @@ describe("backlog create item route", () => {
   const servers: Server[] = [];
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     for (const server of servers.splice(0)) {
       server.emit("close");
     }
@@ -3484,8 +3487,13 @@ describe("backlog create item route", () => {
     "export async function syncConnection() {",
     "  return { items: [], workItemUpdates: [] };",
     "}",
+    "import { writeFileSync } from 'node:fs';",
     "export async function createItem(connection, request) {",
+    "  if (request.title.startsWith('Mark|')) writeFileSync(request.title.slice(5), '');",
     "  if (request.title === 'Fail') throw new Error('No such project.');",
+    "  if (request.title === 'Lost') {",
+    "    throw Object.assign(new Error('The tracker did not confirm the create.'), { mayHaveStarted: true });",
+    "  }",
     "  if (request.title === 'Garbled') return { externalId: 7 };",
     "  return {",
     "    sourceId: 'NEW-' + request.sourceProject,",
@@ -3651,6 +3659,72 @@ describe("backlog create item route", () => {
     await expect(
       create({ sourceProject: "PAY", title: "Garbled" }),
     ).resolves.toMatchObject({ status: 502, body: { created: "unknown" } });
+    // So may a create the tracker didn't confirm, as the plugin's error says.
+    await expect(
+      create({ sourceProject: "PAY", title: "Lost" }),
+    ).resolves.toEqual({
+      status: 502,
+      body: {
+        error: "The tracker did not confirm the create.",
+        created: "unknown",
+      },
+    });
+  });
+
+  it("checks Agent access and Create work items again at the plugin's admission, so a change saved meanwhile stops the create", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "ajour-create-admit-"));
+    tempDirs.push(root);
+    const { create, save } = await createServer();
+    expect((await save("readWrite", ["createWorkItems"])).status).toBe(200);
+    // The user's change lands once the route's checks passed, before the
+    // plugin's admission reads the connection again.
+    let change: ((stored: object) => object) | undefined;
+    let started = false;
+    const createItem = PluginManager.prototype.createItem;
+    vi.spyOn(PluginManager.prototype, "createItem").mockImplementation(
+      async function (this: PluginManager, ...args) {
+        started = true;
+        try {
+          return await createItem.apply(this, args);
+        } finally {
+          started = false;
+        }
+      },
+    );
+    const getConnection = AppApiStorage.prototype.getConnection;
+    vi.spyOn(AppApiStorage.prototype, "getConnection").mockImplementation(
+      async function (this: AppApiStorage, ...args) {
+        const stored = await getConnection.apply(this, args);
+        return started && stored && change
+          ? (change(stored) as typeof stored)
+          : stored;
+      },
+    );
+    const ran = path.join(root, "ran");
+    const request = { sourceProject: "PAY", title: `Mark|${ran}` };
+
+    change = (stored) => ({ ...stored, agentAccess: "read" });
+    await expect(create(request)).resolves.toEqual({
+      status: 403,
+      body: {
+        error: `The user hasn't allowed agents to create items on the "Main Jira" connection.`,
+      },
+    });
+    change = (stored) => ({ ...stored, access: [] });
+    await expect(create(request)).resolves.toEqual({
+      status: 403,
+      body: {
+        error: `The "Main Jira" connection's access doesn't include "Create work items". Turn it on in the connection's settings.`,
+        reason: "access_off",
+        access: "createWorkItems",
+        created: "no",
+      },
+    });
+    await expect(access(ran)).rejects.toThrow();
+
+    change = undefined;
+    expect((await create(request)).status).toBe(200);
+    await expect(access(ran)).resolves.toBeUndefined();
   });
 });
 

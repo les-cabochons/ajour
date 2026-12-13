@@ -40,8 +40,12 @@ const CHANGES: readonly McpWriteChange[] = [
 ];
 
 export interface McpWrite {
-  /** The backlog item in Ajour. */
-  itemId: string;
+  /**
+   * The backlog item in Ajour. Absent for an item an agent created that
+   * isn't in the backlog yet (#1091): its tracker id finds it once a sync
+   * brings it in.
+   */
+  itemId?: string;
   pluginId: string;
   connectionId: string;
   /** The item's id in its tracker. */
@@ -90,9 +94,10 @@ const isMcpWrite = (value: unknown): value is McpWrite => {
   if (!value || typeof value !== "object") return false;
   const entry = value as Record<string, unknown>;
   return (
-    ["itemId", "pluginId", "connectionId", "sourceId", "client"].every(
+    ["pluginId", "connectionId", "sourceId", "client"].every(
       (key) => typeof entry[key] === "string",
     ) &&
+    (entry.itemId === undefined || typeof entry.itemId === "string") &&
     typeof entry.at === "number" &&
     Array.isArray(entry.changes) &&
     entry.changes.length > 0 &&
@@ -121,6 +126,11 @@ function load(newest = Date.now()): McpWrite[] {
   return kept;
 }
 
+/** The item a write counts against: Ajour's, else its tracker's. */
+const itemKeyOf = (entry: McpWrite) =>
+  entry.itemId ??
+  `${entry.pluginId}\u0000${entry.connectionId}\u0000${entry.sourceId}`;
+
 /** Keeps the write, and drops writes past their age or their item's count. */
 export function recordMcpWrite(write: McpWrite) {
   const kept = [...load(write.at), write].sort(
@@ -130,17 +140,39 @@ export function recordMcpWrite(write: McpWrite) {
   queue.write(
     kept
       .filter((entry) => {
-        const count = (perItem.get(entry.itemId) ?? 0) + 1;
-        perItem.set(entry.itemId, count);
+        const key = itemKeyOf(entry);
+        const count = (perItem.get(key) ?? 0) + 1;
+        perItem.set(key, count);
         return count <= MCP_WRITES_PER_ITEM;
       })
       .reverse(),
   );
 }
 
-/** The item's writes through Ajour's MCP server, newest first. */
-export function mcpWritesOf(itemId: string): McpWrite[] {
+/** Where an item is in its tracker. */
+export interface McpWriteSource {
+  pluginId: string;
+  connectionId: string;
+  sourceId: string;
+}
+
+/**
+ * The item's writes through Ajour's MCP server, newest first: those kept
+ * for it, and, by `source`, those kept before a sync brought it in, such as
+ * its creation (#1091).
+ */
+export function mcpWritesOf(
+  itemId: string,
+  source?: McpWriteSource,
+): McpWrite[] {
   return load()
-    .filter((entry) => entry.itemId === itemId)
+    .filter((entry) =>
+      entry.itemId !== undefined
+        ? entry.itemId === itemId
+        : source !== undefined &&
+          entry.pluginId === source.pluginId &&
+          entry.connectionId === source.connectionId &&
+          entry.sourceId === source.sourceId,
+    )
     .sort((left, right) => right.at - left.at);
 }

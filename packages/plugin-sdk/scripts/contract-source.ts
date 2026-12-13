@@ -153,7 +153,9 @@ export type ItemActivityResult = Input<typeof backlogItemActivityResultSchema>;
 /**
  * Needs `connector.createItem` and a connection access choice listing
  * `createItem`. Throw when nothing was created; once the item exists, answer
- * its `sourceId` and name each later step that failed in `missing`.
+ * its `sourceId` and name each later step that failed in `missing`. When the
+ * create may have happened but no answer confirmed it, throw an error with
+ * `mayHaveStarted: true`, so Ajour tells the agent to look first.
  */
 export type CreateItemRequest = Output<typeof backlogCreateItemRequestSchema>;
 export type CreateItemResult = Input<typeof backlogCreateItemResultSchema>;

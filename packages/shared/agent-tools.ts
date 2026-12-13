@@ -45,6 +45,17 @@ export const BRIDGE_TIMEOUT_MESSAGE = "Ajour did not answer in time.";
 /** How long the local API waits for the window's answer to a tool call. */
 export const BRIDGE_CALL_TIMEOUT_MS = 10_000;
 
+/**
+ * Whether the call creates an item in a tracker (#1091): `create_spec`, and
+ * `create_work_item` with `source`. Such a call goes at once, so one that
+ * timed out may still have created it.
+ */
+export function isTrackerCreate(tool: string, input: unknown): boolean {
+  if (tool === "create_spec") return true;
+  const source = (input as { source?: unknown } | null)?.source;
+  return tool === "create_work_item" && source !== undefined && source !== null;
+}
+
 /** An agent client as Settings lists it. The token is never part of it. */
 export const mcpClientSchema = z.object({
   id: z.string().min(1),

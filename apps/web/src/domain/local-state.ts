@@ -19,6 +19,7 @@ import type {
   TimeSyncEntryValues,
 } from "@ajour/shared";
 import type { ProcessSettings } from "@/domain/backlog/process-settings";
+import type { AgentCreatedSourceIds } from "@/domain/backlog/agent-created-items";
 import type { PriorityLevel } from "@/domain/backlog/priority";
 import type { LocalProjectIcon } from "@/domain/projects/project-icon";
 import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
@@ -1265,6 +1266,13 @@ export interface LocalAppState {
    * every connection starts. See `domain/backlog/process-profiles.ts`.
    */
   processProfiles?: Record<string, ProcessSettings>;
+  /**
+   * The source ids of the items agents created in each backlog connection's
+   * tracker through Ajour's MCP server, oldest first, by connection ID
+   * (#1091). Full syncs send them with the spec trees, so they stay. See
+   * `domain/backlog/agent-created-items.ts`.
+   */
+  agentCreatedSourceIds?: AgentCreatedSourceIds;
   /**
    * Shared projects the last action changed while its Undo is open, so a team
    * sync in any window waits for them. The acting window clears it when the

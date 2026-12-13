@@ -105,6 +105,11 @@ import {
   normalizeProcessSettings,
   type ProcessSettings,
 } from "@/domain/backlog/process-profiles";
+import {
+  normalizeAgentCreatedSourceIds,
+  withAgentCreated,
+  withoutAgentCreated,
+} from "@/domain/backlog/agent-created-items";
 import type { DeckPullRequestDiff } from "@ajour/shared/deck";
 import {
   changePullRequest,
@@ -733,6 +738,9 @@ function normalizeState(state: Partial<LocalAppState>): LocalAppState {
       projectSources: normalizeProjectSources(persistedState.projectSources),
       timeSyncs: normalizeTimeSyncs(persistedState.timeSyncs),
       processProfiles: normalizeProcessSettings(persistedState.processProfiles),
+      agentCreatedSourceIds: normalizeAgentCreatedSourceIds(
+        persistedState.agentCreatedSourceIds,
+      ),
       teamPushHold: normalizeTeamPushHold(
         persistedState.teamPushHold,
         Date.now(),
@@ -2063,6 +2071,32 @@ const store = {
         ...state,
         processProfiles: normalizeProcessSettings(next),
       };
+    });
+  },
+  /**
+   * Keeps the source id of an item an agent created in the connection's
+   * tracker (#1091), so full syncs keep it. No Undo: the create went at once.
+   */
+  keepAgentCreatedSourceId(connectionId: string, sourceId: string) {
+    return updateState((state) => ({
+      ...state,
+      agentCreatedSourceIds: withAgentCreated(
+        state.agentCreatedSourceIds,
+        connectionId,
+        sourceId,
+      ),
+    }));
+  },
+  /** A removed connection: the items agents created there are forgotten. */
+  removeConnectionAgentCreated(connectionId: string) {
+    return updateState((state) => {
+      const next = withoutAgentCreated(
+        state.agentCreatedSourceIds,
+        connectionId,
+      );
+      return next === state.agentCreatedSourceIds
+        ? state
+        : { ...state, agentCreatedSourceIds: next };
     });
   },
   /** Replaces the repositories the review bot runs in (#987). */
@@ -4474,6 +4508,12 @@ export const STORE_COMMANDS = {
   },
   removeConnectionProjectSource: "connection.delete",
   removeConnectionTimeSync: "connection.delete",
+  removeConnectionAgentCreated: "connection.delete",
+  keepAgentCreatedSourceId: {
+    name: "backlog.keep_agent_created",
+    trigger: "agent",
+    fields: { connection: { id: ([connectionId]) => connectionId } },
+  },
   followTimeSyncSwitches: { name: "time_sync.reconcile", trigger: "system" },
   applyTimeSyncRound: {
     name: "time_sync.apply_round",

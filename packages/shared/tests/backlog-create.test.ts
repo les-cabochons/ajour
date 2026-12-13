@@ -4,9 +4,11 @@ import {
   backlogCreateItemResultSchema,
 } from "../backlog-create";
 import {
+  backlogSyncRequestSchema,
   pluginCapabilitiesObjectSchema,
   pluginOffersAgentAccess,
 } from "../plugins";
+import { backlogSpecTreesSchema } from "../process-profiles";
 
 /*
  * Creating an item in the tracker (#1091): an agent's create, through
@@ -81,6 +83,46 @@ describe("the create item contract", () => {
     expect(backlogCreateItemResultSchema.parse(answer)).toEqual(answer);
     expect(() =>
       backlogCreateItemResultSchema.parse({ externalId: "acme/api#12" }),
+    ).toThrow();
+  });
+
+  it("takes the whole reference and URL of an issue in a long repository, as a sync's request does", () => {
+    // GitHub owners run to 39 characters and repository names to 100.
+    const repository = `${"o".repeat(39)}/${"r".repeat(80)}`;
+    expect(repository).toHaveLength(120);
+    const answer = {
+      sourceId: `https://github.com/${repository}/issues/12345`,
+      externalId: `${repository}#12345`,
+      url: `https://github.com/${repository}/issues/12345`,
+    };
+    expect(backlogCreateItemResultSchema.parse(answer)).toEqual(answer);
+    // The refresh after the create names the item by both.
+    expect(
+      backlogSyncRequestSchema.parse({
+        trigger: "manual",
+        refresh: true,
+        sourceId: answer.sourceId,
+        externalId: answer.externalId,
+        workItems: [],
+      }),
+    ).toMatchObject({ externalId: answer.externalId });
+  });
+});
+
+describe("the items Ajour created, in a full sync's spec trees", () => {
+  it("are sent with the rules, by source id, up to 500", () => {
+    const created = [
+      "https://github.com/acme/api/issues/12",
+      "https://github.com/acme/api/issues/13",
+    ];
+    expect(
+      backlogSpecTreesSchema.parse({ rules: [{ treeTop: true }], created }),
+    ).toEqual({ rules: [{ treeTop: true }], created });
+    expect(() =>
+      backlogSpecTreesSchema.parse({
+        rules: [],
+        created: Array.from({ length: 501 }, (_, n) => `acme/api#${n}`),
+      }),
     ).toThrow();
   });
 });

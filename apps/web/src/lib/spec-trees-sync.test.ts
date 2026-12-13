@@ -91,14 +91,27 @@ const tree = [
   candidate("t2", { assignedTo: "Maya", parentSourceId: "spec" }),
 ];
 
+/**
+ * A spec an agent created through Ajour's MCP server (#1091): nobody has it
+ * and it has no item yet, so no spec rule finds it. Only the source ids
+ * Ajour sends with the trees bring it.
+ */
+const created = candidate("new", { title: "PDF export" });
+
 function answer(request: BacklogSyncRequest): BacklogSyncResult {
   // A sync of one item, as the GitHub plugin answers it: just that item,
   // with its new values, and no context, since it archives nothing.
-  const named = [spec, ...tree].find((i) => i.sourceId === request.sourceId);
+  const named = [spec, ...tree, created].find(
+    (i) => i.sourceId === request.sourceId,
+  );
   const items = named
     ? [{ ...named, title: `${named.title}, renamed` }]
     : request.specTrees
-      ? [spec, ...tree]
+      ? [
+          spec,
+          ...tree,
+          ...(request.specTrees.created?.includes("new") ? [created] : []),
+        ]
       : [spec];
   return {
     connection: {
@@ -121,7 +134,7 @@ function answer(request: BacklogSyncRequest): BacklogSyncResult {
     skippedCount: 0,
     workItemUpdates: [],
     doneItems: [],
-    sourceItems: (named ? items : [spec, ...tree]).map(
+    sourceItems: (named ? items : [...new Set([spec, ...tree, ...items])]).map(
       ({
         source,
         connectionId,
@@ -289,5 +302,64 @@ describe("spec trees in a sync (#1076)", () => {
     });
     expect(item("t2")).toMatchObject({ status: "active", title: "Issue t2" });
     expect(item("spec")).toMatchObject({ status: "active" });
+  });
+});
+
+describe("the items agents create, in a full sync (#1091)", () => {
+  beforeAll(async () => {
+    installWindow();
+    await load();
+  }, 60_000);
+  beforeEach(() => {
+    vi.resetModules();
+    installWindow();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps a spec an agent created through a full sync before it has an item, by sending its source id with the trees", async () => {
+    const { localStore, syncBacklogConnection, cachePluginsOverview, item } =
+      await load();
+    const { requests } = fakeLocalApi();
+    cachePluginsOverview(gitHubOverview());
+    localStore.setProcessSettings("c1", { profileIds: [skills.id] });
+    // The create keeps its source id, then its refresh brings it in.
+    localStore.keepAgentCreatedSourceId("c1", "new");
+    await syncBacklogConnection("github", "c1", {
+      trigger: "auto",
+      refresh: true,
+      sourceId: "new",
+    });
+    expect(item("new")).toMatchObject({ status: "active" });
+
+    await syncBacklogConnection("github", "c1", { trigger: "auto" });
+
+    expect(requests[1]!.specTrees).toEqual({
+      rules: [{ treeTop: true }],
+      created: ["new"],
+    });
+    expect(item("new")).toMatchObject({ status: "active" });
+  });
+
+  it("sends none while no profile is on, and keeps the ids through the item's archive and the profile's", async () => {
+    const { localStore, syncBacklogConnection, cachePluginsOverview, item } =
+      await load();
+    const { requests } = fakeLocalApi();
+    cachePluginsOverview(gitHubOverview());
+    localStore.setProcessSettings("c1", { profileIds: [skills.id] });
+    localStore.keepAgentCreatedSourceId("c1", "new");
+    await syncBacklogConnection("github", "c1", { trigger: "auto" });
+    expect(item("new")).toMatchObject({ status: "active" });
+
+    localStore.setProcessSettings("c1", undefined);
+    await syncBacklogConnection("github", "c1", { trigger: "auto" });
+    expect(requests[1]).not.toHaveProperty("specTrees");
+    expect(item("new")).toMatchObject({ status: "archived" });
+
+    localStore.setProcessSettings("c1", { profileIds: [skills.id] });
+    await syncBacklogConnection("github", "c1", { trigger: "auto" });
+    expect(requests[2]!.specTrees).toMatchObject({ created: ["new"] });
+    expect(item("new")).toMatchObject({ status: "active" });
   });
 });

@@ -785,6 +785,8 @@ export const rendererEvents = {
   "deck.review_bots_update": command({}),
   /** The user changed Deck's sections, or reset them (#1033). */
   "deck.sections_update": command({}),
+  /** Ajour kept the source id of an item an agent created in a tracker, so full syncs keep it (#1091). */
+  "backlog.keep_agent_created": command({ connection: { id: operational() } }),
   /** The user changed the process profiles a connection turns on (#1074), or its copies (#1089). */
   "backlog.process_profiles_update": command({
     connection: { id: operational() },

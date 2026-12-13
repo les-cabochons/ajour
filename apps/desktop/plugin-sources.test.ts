@@ -83,7 +83,7 @@ import azureDevOpsLabelWritesManifest from "./fixtures/ajour-plugins-azure-devop
 // `buildSource`, and that commit's plugin.json.
 import azureDevOpsProfilesEntry from "./fixtures/ajour-plugins-azure-devops-process-profiles-entry.json";
 import azureDevOpsProfilesManifest from "./fixtures/ajour-plugins-azure-devops-process-profiles-plugin.json";
-// The GitHub entry built from ajour-plugins commit 437bd33 (GitHub 0.29.0:
+// The GitHub entry built from ajour-plugins commit 6f5a478 (GitHub 0.29.0:
 // agents create issues behind Create work items, ajour#1091) by its own
 // `buildSource`, and that commit's plugin.json.
 import gitHubCreateItemsEntry from "./fixtures/ajour-plugins-github-create-items-entry.json";

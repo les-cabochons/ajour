@@ -6643,7 +6643,13 @@ describe("an agent's creates in a tracker (#1091)", () => {
     expect(offerUndo).not.toHaveBeenCalled();
     expect(showUndoToast).not.toHaveBeenCalled();
     const { mcpWritesOf } = await import("@/lib/mcp-writes");
-    expect(mcpWritesOf(spec._id)).toEqual([
+    expect(
+      mcpWritesOf(spec._id, {
+        pluginId: "github",
+        connectionId: "gh-1",
+        sourceId: issueUrl(12),
+      }),
+    ).toEqual([
       expect.objectContaining({
         changes: ["created"],
         client: "Claude Code",
@@ -6872,6 +6878,24 @@ describe("an agent's creates in a tracker (#1091)", () => {
         "Internal app API unavailable. Restart the app. socket hang up",
       ),
     );
+    // The user turned Create work items off while the create ran.
+    createBacklogItemInSource.mockRejectedValueOnce(
+      new AppApiError(
+        'Creating work items is off on the "Work" connection.',
+        403,
+        undefined,
+        { reason: "access_off", created: "unknown" },
+      ),
+    );
+    // Refused before the plugin ran: nothing was sent.
+    createBacklogItemInSource.mockRejectedValueOnce(
+      new AppApiError(
+        'Creating work items is off on the "Work" connection.',
+        403,
+        undefined,
+        { reason: "access_off" },
+      ),
+    );
     const spec = { in: "acme/api", title: "PDF export", description: "" };
 
     await expect(call("create_spec", spec)).resolves.toMatchObject({
@@ -6890,7 +6914,143 @@ describe("an agent's creates in a tracker (#1091)", () => {
         /^Ajour couldn't tell whether GitHub created it: .*Look for "PDF export" in acme\/api/,
       ),
     });
+    await expect(call("create_spec", spec)).resolves.toMatchObject({
+      ok: false,
+      error: expect.stringMatching(
+        /^Ajour couldn't tell whether GitHub created it: Creating work items is off/,
+      ),
+    });
+    await expect(call("create_spec", spec)).resolves.toMatchObject({
+      ok: false,
+      error:
+        'GitHub didn\'t create it: Creating work items is off on the "Work" connection.',
+    });
     expect(syncBacklogConnection).not.toHaveBeenCalled();
+  });
+
+  it("keeps the created item's source id for the next full sync, and its Activity record when the refresh fails", async () => {
+    const { call, localStore, find } = await setupGitHub({ refresh: false });
+
+    await call("create_spec", {
+      in: "acme/api",
+      title: "PDF export",
+      description: "",
+    });
+
+    const state = localStore.snapshot();
+    expect(state.agentCreatedSourceIds).toEqual({ "gh-1": [issueUrl(12)] });
+    // The next full sync asks for it whatever the rules say: a tree-top spec
+    // with no item yet is no spec, and nobody has it.
+    const { specTreeScopeOf } =
+      await import("@/domain/backlog/process-profiles");
+    const { agentCreatedOf } =
+      await import("@/domain/backlog/agent-created-items");
+    expect(
+      specTreeScopeOf(
+        {
+          connectionId: "gh-1",
+          available: [mattPocock, wayfinder].map((profile) =>
+            processProfileSchema.parse(profile),
+          ),
+          settings: state.processProfiles?.["gh-1"],
+        },
+        agentCreatedOf(state.agentCreatedSourceIds, "gh-1"),
+      ),
+    ).toMatchObject({ created: [issueUrl(12)] });
+
+    // A later sync brings it in: Activity names the agent on its Created row.
+    localStore.importSyncedWorkItems([issue(12, "PDF export")]);
+    const { mcpWritesOf } = await import("@/lib/mcp-writes");
+    expect(
+      mcpWritesOf(find("PDF export")!._id, {
+        pluginId: "github",
+        connectionId: "gh-1",
+        sourceId: issueUrl(12),
+      }),
+    ).toEqual([
+      expect.objectContaining({ changes: ["created"], client: "Claude Code" }),
+    ]);
+  });
+
+  it("asks for the connection's id when two connections share the name given, creating nothing", async () => {
+    const built = gitHubOverview();
+    const group = built.connectionGroups[0]!;
+    group.connections.push({ ...group.connections[0]!, id: "gh-2" });
+    const { call, localStore } = await setupGitHub({ built });
+    localStore.setProcessSettings("gh-2", { profileIds: ["wayfinder"] });
+
+    await expect(
+      call("create_spec", {
+        in: "acme/api",
+        connection: "work",
+        title: "PDF export",
+        description: "",
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error:
+        'Several connections are named "work": gh-1, gh-2. Pass the id of the one to create it on.',
+    });
+    expect(createBacklogItemInSource).not.toHaveBeenCalled();
+
+    expect(
+      await call("create_spec", {
+        in: "acme/api",
+        connection: "gh-2",
+        title: "PDF export",
+        description: "",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(createBacklogItemInSource).toHaveBeenLastCalledWith(
+      "github",
+      "gh-2",
+      expect.objectContaining({ labels: ["wayfinder:map"] }),
+    );
+  });
+
+  it("follows a source project's own profiles whatever case the agent writes its name in", async () => {
+    const { call, localStore } = await setupGitHub();
+    const webUrl = "https://github.com/Acme/Web/issues/5";
+    localStore.importSyncedWorkItems([
+      issue(5, "Theme", {
+        id: "connector-gh-web-5",
+        sourceId: webUrl,
+        sourceUrl: webUrl,
+        externalId: "Acme/Web#5",
+        projectName: "Acme/Web",
+      }),
+    ]);
+    localStore.setProcessSettings("gh-1", {
+      profileIds: ["matt-pocock-skills", "wayfinder"],
+      projects: { "Acme/Web": ["wayfinder"], "Acme/Docs": ["wayfinder"] },
+    });
+
+    await call("create_spec", {
+      in: "acme/web",
+      title: "Dark mode",
+      description: "",
+    });
+    // A project Ajour has no item from yet is named by its override.
+    await call("create_spec", {
+      in: "ACME/docs",
+      title: "Guides",
+      description: "",
+    });
+
+    expect(createBacklogItemInSource.mock.calls.map((args) => args[2])).toEqual(
+      [
+        {
+          sourceProject: "Acme/Web",
+          title: "Dark mode",
+          labels: ["wayfinder:map"],
+        },
+        {
+          sourceProject: "Acme/Docs",
+          title: "Guides",
+          labels: ["wayfinder:map"],
+        },
+      ],
+    );
   });
 
   it("refuses with, type or connection on an item only in Ajour", async () => {

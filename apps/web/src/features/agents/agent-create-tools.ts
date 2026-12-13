@@ -13,6 +13,7 @@ import {
   connectionAccessAllows,
 } from "@ajour/shared/connection-access";
 import {
+  isTrackerCreate,
   writeToolInputSchemas,
   type AgentClientRef,
   type TrackerWrite,
@@ -29,7 +30,6 @@ import type { LocalWorkItem } from "@/domain/local-state";
 import { errorMessage } from "@/features/agents/agent-comment-tools";
 import { resolveAgentItem } from "@/features/agents/agent-item-references";
 import { readAgentProcess } from "@/features/agents/agent-process";
-import { recordTrackerWrite } from "@/features/agents/agent-tracker-writes";
 import type { AgentWriteOutcome } from "@/features/agents/agent-write-tools";
 import {
   AppApiError,
@@ -38,6 +38,7 @@ import {
   syncBacklogConnection,
 } from "@/lib/app-api";
 import { localStore } from "@/lib/local-store";
+import { recordMcpWrite } from "@/lib/mcp-writes";
 import { reentry } from "@/lib/wide-events";
 
 /**
@@ -47,10 +48,12 @@ import { reentry } from "@/lib/wide-events";
  * item or a subitem is created there. Every check runs before the create,
  * so a refusal creates nothing: the plugin creates items, the connection
  * gives agents "Read and write", and its Create work items choice is on.
- * The new item then refreshes into the backlog at once. A step after the
- * create that failed comes back as `missing`, with the item's reference,
- * so the agent fixes it rather than creating the item again. There is no
- * delete.
+ * Ajour keeps the new item's source id, so full syncs keep it whatever the
+ * spec rules say (spec #1067, ADR 0036), and its creation for Activity,
+ * both before the refresh that brings it into the backlog at once. A step
+ * after the create that failed comes back as `missing`, with the item's
+ * reference, so the agent fixes it rather than creating the item again.
+ * There is no delete.
  */
 
 type ConnectionGroup = PluginsOverview["connectionGroups"][number];
@@ -73,8 +76,7 @@ const LOCAL_ONLY_FIELDS = [
 
 /** Whether `create_work_item`'s input creates the item in a tracker. */
 export function createsInTracker(rawInput: unknown) {
-  const source = (rawInput as { source?: unknown } | null)?.source;
-  return source !== undefined && source !== null;
+  return isTrackerCreate("create_work_item", rawInput);
 }
 
 /** The backlog connections the overview lists, with their plugins. */
@@ -93,6 +95,30 @@ const labelsOf = (places: readonly CreatePlace[]) =>
   places.map(({ connection }) => connection.label).join(", ");
 
 /**
+ * The connection `named` names: by its id, else by its name when only one
+ * has it. Two connections may share a name, so then the agent passes the
+ * id, as an item's reference does (`domain/agents/item-references.ts`).
+ */
+function namedPlace(places: readonly CreatePlace[], named: string) {
+  const byId = places.find(({ connection }) => connection.id === named.trim());
+  if (byId) return byId;
+  const byName = places.filter(({ connection }) =>
+    sameName(connection.label, named),
+  );
+  if (byName.length === 1) return byName[0]!;
+  if (byName.length > 1) {
+    throw new AgentToolRefusal(
+      `Several connections are named "${named}": ${byName.map(({ connection }) => connection.id).join(", ")}. Pass the id of the one to create it on.`,
+    );
+  }
+  throw new AgentToolRefusal(
+    places.length > 0
+      ? `No backlog connection is named "${named}". Name one of: ${labelsOf(places)}.`
+      : `No backlog connection is named "${named}": Ajour has none.`,
+  );
+}
+
+/**
  * The connection a top-level create goes on: the one named, else the one
  * whose items are in the source project, else the one connection whose
  * plugin creates items.
@@ -103,18 +129,7 @@ function placeForProject(
   named: string | undefined,
 ): CreatePlace {
   const places = backlogPlaces(overview);
-  if (named !== undefined) {
-    const place = places.find(
-      ({ connection }) =>
-        connection.id === named.trim() || sameName(connection.label, named),
-    );
-    if (place) return place;
-    throw new AgentToolRefusal(
-      places.length > 0
-        ? `No backlog connection is named "${named}". Name one of: ${labelsOf(places)}.`
-        : `No backlog connection is named "${named}": Ajour has none.`,
-    );
-  }
+  if (named !== undefined) return namedPlace(places, named);
   const items = localStore.snapshot().workItems;
   const holding = places.filter(({ group, connection }) =>
     items.some(
@@ -143,6 +158,34 @@ function placeForProject(
     places.length > 0
       ? `None of Ajour's backlog connections can create items from Ajour (${labelsOf(places)}).`
       : "Ajour has no backlog connection to create the item in.",
+  );
+}
+
+/**
+ * The source project as the tracker spells it, which the connection's
+ * per-project profiles are kept under: from its synced items, else from a
+ * project the user gave its own profiles, else as the agent wrote it.
+ * GitHub reads `acme/api` as `Acme/API`, but an override stored as
+ * `Acme/API` would miss the agent's spelling.
+ */
+function canonicalProject({ group, connection }: CreatePlace, project: string) {
+  const fromItem = localStore
+    .snapshot()
+    .workItems.find(
+      (item) =>
+        item.source === group.plugin.id &&
+        item.sourceConnectionId === connection.id &&
+        sameName(item.sourceProjectName, project),
+    )?.sourceProjectName;
+  if (fromItem) return fromItem;
+  const settings = localStore.snapshot().processProfiles;
+  const projects =
+    settings && Object.hasOwn(settings, connection.id)
+      ? settings[connection.id]!.projects
+      : undefined;
+  return (
+    Object.keys(projects ?? {}).find((name) => sameName(name, project)) ??
+    project.trim()
   );
 }
 
@@ -292,16 +335,18 @@ async function findParent(reference: string, connection: string | undefined) {
 }
 
 /**
- * Whether a failed create surely created nothing: the local API refused it
- * before the plugin ran, or the plugin refused it, which the contract has
- * it do only before the create. A lost answer, a timeout or a crash may
- * come after the create.
+ * Whether a failed create surely created nothing: the local API says so
+ * (`created: "no"`: the plugin refused before the create, or the tracker
+ * answered it with errors), or refused it before the plugin ran, answering
+ * 4xx with no word on it. `created: "unknown"` (a lost answer, a 5xx, a
+ * timeout, a crash, or access turned off while the create ran) and a
+ * request whose answer never came may follow the create.
  */
 function createdNothing(error: unknown) {
-  return (
-    error instanceof AppApiError &&
-    (error.status < 500 || error.payload?.created === "no")
-  );
+  if (!(error instanceof AppApiError)) return false;
+  const created = error.payload?.created;
+  if (created !== undefined) return created === "no";
+  return error.status < 500;
 }
 
 /** Brings the new item into the backlog: the item, or why it isn't there. */
@@ -392,7 +437,8 @@ export async function runCreateInTracker(
   requireCreateAccess(place);
   const { group, connection } = place;
   const tracker = group.plugin.displayName;
-  const sourceProject = parent?.sourceProjectName ?? ask.project!;
+  const sourceProject =
+    parent?.sourceProjectName ?? canonicalProject(place, ask.project!);
 
   const { process } = await readAgentProcess("always");
   const plan = process.reading.createPlanOf({
@@ -434,6 +480,19 @@ export async function runCreateInTracker(
 
   const reference = created.externalId ?? created.url ?? created.sourceId;
   const missing = created.missing ?? [];
+  // Kept before the refresh, so a failed one loses neither: full syncs keep
+  // the item, and Activity names the agent on it once a sync brings it in.
+  asAgent(() =>
+    localStore.keepAgentCreatedSourceId(connection.id, created.sourceId),
+  );
+  recordMcpWrite({
+    pluginId: group.plugin.id,
+    connectionId: connection.id,
+    sourceId: created.sourceId,
+    changes: ["created"],
+    client: clientName,
+    at: Date.now(),
+  });
   const { item, notIn } = await refreshCreated(place, created, asAgent);
   const trackerWrite = trackerWriteOf(tracker, reference, missing, notIn);
   const noun =
@@ -464,7 +523,6 @@ export async function runCreateInTracker(
       undoSubject: noun,
     };
   }
-  recordTrackerWrite(item, ["created"], clientName);
   const after = await readAgentProcess("withSettings");
   const current =
     after.state.workItems.find((candidate) => candidate._id === item._id) ??

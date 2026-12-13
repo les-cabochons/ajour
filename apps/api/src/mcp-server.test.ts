@@ -1708,6 +1708,38 @@ describe("MCP endpoint", () => {
     );
   });
 
+  it("warns that a tracker create may have happened when the window doesn't answer in time (#1091)", async () => {
+    const { baseUrl } = await startTestApi({ mcpBridgeTimeoutMs: 100 });
+    const { token } = await enableMcpWithClient(baseUrl);
+    await openFakeRenderer(baseUrl, () => undefined);
+    const agent = await connectAgent(baseUrl, token);
+
+    const spec = await agent.callTool({
+      name: "create_spec",
+      arguments: { in: "acme/api", title: "PDF export", description: "" },
+    });
+    const item = await agent.callTool({
+      name: "create_work_item",
+      arguments: {
+        title: "Render it",
+        parentWorkItemId: "acme/api#1",
+        source: true,
+      },
+    });
+    const local = await agent.callTool({
+      name: "create_work_item",
+      arguments: { title: "Ask design" },
+    });
+
+    expect(resultText(spec)).toBe(
+      'Ajour did not answer in time. Ajour may have created it in its tracker: look for "PDF export" there before you create it again.',
+    );
+    expect(resultText(item)).toBe(
+      'Ajour did not answer in time. Ajour may have created it in its tracker: look for "Render it" there before you create it again.',
+    );
+    expect(resultText(local)).toBe("Ajour did not answer in time.");
+  });
+
   it("times out when the window does not answer", async () => {
     const { baseUrl, logged } = await startTestApi({ mcpBridgeTimeoutMs: 100 });
     const { token } = await enableMcpWithClient(baseUrl);

@@ -193,12 +193,18 @@ export type SpecTreeRule = z.infer<typeof specTreeRuleSchema>;
 
 const specTreeRulesSchema = z.array(specTreeRuleSchema).max(50);
 
+/** The most created items a full sync sends: the connection's newest. */
+export const SPEC_TREES_CREATED_MAX = 500;
+
 /**
  * The specs whose whole trees a full sync brings into the backlog, from the
  * process profiles the connection turns on (ADR 0036). An item is a spec
  * when any rule of its source project matches it: `projects` gives a source
  * project its own rules, and an empty list there turns spec trees off for
- * it; every other project follows `rules`.
+ * it; every other project follows `rules`. `created` names the items an
+ * agent created on the connection through Ajour's MCP server (#1091): each
+ * is in scope with its tree whatever the rules say, while its project's
+ * rules are on, so a spec just created stays before it has an item.
  */
 export const backlogSpecTreesSchema = z.object({
   rules: specTreeRulesSchema,
@@ -208,6 +214,10 @@ export const backlogSpecTreesSchema = z.object({
       (projects) => Object.keys(projects).length <= 200,
       "Spec trees name at most 200 source projects.",
     )
+    .optional(),
+  created: z
+    .array(z.string().trim().min(1).max(400))
+    .max(SPEC_TREES_CREATED_MAX)
     .optional(),
 });
 export type BacklogSpecTrees = z.infer<typeof backlogSpecTreesSchema>;

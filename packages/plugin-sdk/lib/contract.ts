@@ -231,6 +231,8 @@ export type PluginManifest = {
             prompt: string;
             id: string;
             tools: (
+              | "create_spec"
+              | "create_work_item"
               | "find_entries"
               | "get_last_saved_entry"
               | "get_running_timer"
@@ -259,8 +261,6 @@ export type PluginManifest = {
               | "discard_timer"
               | "continue_entry"
               | "undo"
-              | "create_work_item"
-              | "create_spec"
               | "edit_work_item"
               | "move_work_item"
               | "settle_work_item"
@@ -881,6 +881,7 @@ export type BacklogSpecTrees = {
         ({ itemTypes: string[] } | { labels: string[] } | { treeTop: true })[]
       >
     | undefined;
+  created?: string[] | undefined;
 };
 
 export type SettleStatesRequest = { sourceId: string };
@@ -979,7 +980,9 @@ export type ItemActivityResult = {
 
 /** Needs `connector.createItem` and a connection access choice listing
 `createItem`. Throw when nothing was created; once the item exists, answer
-its `sourceId` and name each later step that failed in `missing`. */
+its `sourceId` and name each later step that failed in `missing`. When the
+create may have happened but no answer confirmed it, throw an error with
+`mayHaveStarted: true`, so Ajour tells the agent to look first. */
 export type CreateItemRequest = {
   title: string;
   sourceProject: string;

@@ -59,8 +59,12 @@ export type BacklogCreateItemRequest = z.infer<
 export const backlogCreateItemResultSchema = z.object({
   /** The new item's `sourceId`, as the plugin's sync names it. */
   sourceId: z.string().trim().min(1).max(400),
-  /** Its id as the tracker shows it, such as `acme/api#12` or `4123`. */
-  externalId: z.string().trim().min(1).max(120).optional(),
+  /**
+   * Its id as the tracker shows it, such as `acme/api#12` or `4123`, whole:
+   * up to 400 characters, as a sync's request takes it to refresh the item.
+   * GitHub's `owner/repo#n` can pass 140 characters.
+   */
+  externalId: z.string().trim().min(1).max(400).optional(),
   /** Its page in the tracker. */
   url: z.string().url().max(2_000).optional(),
   /**

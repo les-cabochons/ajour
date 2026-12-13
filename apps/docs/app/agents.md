@@ -77,7 +77,7 @@ An agent can create a spec, and the items under it, in your tracker, as the conn
 
 The agent can say who has it, an agent, you or nobody, and Ajour writes the process's change with it. A create goes to the tracker at once, with no Undo, and the new item joins your backlog. Its Activity shows it created by the agent, such as **Claude Code via Ajour MCP**. Ajour never deletes an item from your tracker.
 
-Creating is off until you turn on **Create work items** on the connection, in **Settings › Plugins**, beside **Read and write** agent access. Until then, Ajour refuses and creates nothing. It also refuses, creating nothing, when no process is on for a spec, or when the tracker lacks a label or type the process needs. When a step after the create fails, such as linking the parent, the agent hears what's missing and which item it created, so it fixes that rather than creating the item again.
+Creating is off until you turn on **Create work items** on the connection, in **Settings › Plugins**, beside **Read and write** agent access. Until then, Ajour refuses and creates nothing. It also refuses, creating nothing, when no process is on for a spec, or when the tracker lacks a label or type the process needs. When a step after the create fails, such as linking the parent, the agent hears what's missing and which item it created, so it fixes that rather than creating the item again. When Ajour can't tell whether the tracker created it, such as when the connection drops during the create, the agent hears so, and to look for it before creating it again. A new item stays in your backlog through the next syncs, even a spec with nothing under it yet.
 
 ### Comments
 

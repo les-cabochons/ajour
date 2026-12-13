@@ -121,6 +121,7 @@ import {
   type BacklogSyncResult,
 } from "@ajour/shared";
 import { newDescriptionConflicts } from "@/domain/backlog/description-sync";
+import { agentCreatedOf } from "@/domain/backlog/agent-created-items";
 import {
   processConnectionsOf,
   readProcess,
@@ -2029,6 +2030,7 @@ export async function deletePluginConnection(
       localStore.removeConnectionProjectSource(pluginId, connectionId);
       localStore.removeConnectionTimeSync(connectionId);
       localStore.setProcessSettings(connectionId, undefined);
+      localStore.removeConnectionAgentCreated(connectionId);
       removeConnectionSourceItems(pluginId, connectionId);
       describeConnectionDelete(
         before,
@@ -2425,11 +2427,15 @@ async function specTreesOf(
 ) {
   const overview = getCachedPluginsOverview() ?? (await getPluginsOverview());
   const plugin = overview.plugins.find((entry) => entry.id === pluginId);
-  return specTreeScopeOf({
-    connectionId,
-    available: plugin?.capabilities.connector?.processProfiles ?? [],
-    settings,
-  });
+  return specTreeScopeOf(
+    {
+      connectionId,
+      available: plugin?.capabilities.connector?.processProfiles ?? [],
+      settings,
+    },
+    // Read after the await, so a create kept meanwhile goes too.
+    agentCreatedOf(localStore.snapshot().agentCreatedSourceIds, connectionId),
+  );
 }
 
 async function runBacklogSync(

@@ -8,6 +8,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import {
   dataToolOutputSchemas,
+  isTrackerCreate,
   logToolInputSchemas,
   logToolOutputSchemas,
   readToolInputSchemas,
@@ -721,6 +722,16 @@ function structuredResult(value: Record<string, unknown>): ToolResult {
   };
 }
 
+/**
+ * What a tracker create that timed out tells the agent (#1091): the window
+ * may still have created it, since the create goes at once and its answer
+ * came too late, so the agent looks before creating it again.
+ */
+function mayHaveCreated(input: unknown) {
+  const title = (input as { title?: unknown } | null)?.title;
+  return `Ajour may have created it in its tracker: look for ${typeof title === "string" ? `"${title}"` : "it"} there before you create it again.`;
+}
+
 function errorResult(message: string): ToolResult {
   return { content: [{ type: "text", text: message }], isError: true };
 }
@@ -833,7 +844,11 @@ function forwardToRenderer(
           : { reason: "bridge_unavailable" },
       );
       context.sessions.recordError(error.message, client);
-      return errorResult(error.message);
+      return errorResult(
+        error.reason === "timeout" && isTrackerCreate(tool, input)
+          ? `${error.message} ${mayHaveCreated(input)}`
+          : error.message,
+      );
     }
     call?.unit.set({ agent_tool: { bridge_ms: Date.now() - startedAt } });
     if (!result.ok) {

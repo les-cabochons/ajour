@@ -859,6 +859,32 @@ function readSyncedItems(
  * a plugin that fetches them, never with a check: a check lists only the
  * user's changed items and archives nothing, so it can't remove a tree.
  */
+/**
+ * Whether a failed create may have made the item (#1091). "no" when the
+ * create never reached the plugin's code (the host or the connection's
+ * access refused it before the plugin started), or when the plugin threw a
+ * plain error, which its contract keeps for a create that made nothing.
+ * "unknown" when the plugin's error says `mayHaveStarted` (the hint a
+ * hand-off start uses too), and for a timeout, a crash, a cancel (such as
+ * access turned off while the create ran) or a result Ajour can't read.
+ */
+function createdBy(error: unknown): "no" | "unknown" {
+  if (
+    error instanceof PluginOperationRefused ||
+    error instanceof ConnectionAccessOff
+  ) {
+    return "no";
+  }
+  if (
+    error instanceof PluginOperationFailure &&
+    error.reason === "plugin_error"
+  ) {
+    const hint = error.handoffRefusal;
+    return hint && "mayHaveStarted" in hint ? "unknown" : "no";
+  }
+  return "unknown";
+}
+
 function syncOptionsOf(
   plugin: PluginManifest,
   payload: BacklogSyncRequest,
@@ -5830,9 +5856,11 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
      * Creates an item in the tracker for an agent (#1091). Only agents
      * create, so the connection's Agent access must be Read and write, and
      * its Create work items choice on: a create is refused, never held,
-     * since a held change belongs to an item that exists. A plugin that
-     * declares no choice gating `createItem` can't create at all, so the
-     * user always decides.
+     * since a held change belongs to an item that exists. Both are checked
+     * again at the plugin's admission, so a change saved meanwhile stops it.
+     * A plugin that declares no choice gating `createItem` can't create at
+     * all, so the user always decides. A failed create says whether the
+     * tracker may have made the item (`created`).
      */
     itemCreate: async (context) => {
       const target = await backlogTarget(
@@ -5859,18 +5887,24 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         },
       });
       // Read as stored now, never as the overview had it (ADR 0004).
-      const stored = await storage.getConnection(
-        target.pluginId,
-        target.connection.id,
-      );
-      if (
-        !stored ||
-        !agentAccessAllows(connectionAgentAccess(stored), "readWrite")
-      ) {
+      const agentRefusal = `The user hasn't allowed agents to create items on the "${target.connection.label}" connection.`;
+      const readStored = async () => {
+        const current = await storage.getConnection(
+          target.pluginId,
+          target.connection.id,
+        );
+        return current &&
+          agentAccessAllows(connectionAgentAccess(current), "readWrite")
+          ? current
+          : undefined;
+      };
+      const refuseAgent = () => {
         unit.refuse("agent_access");
-        writeJson(response, 403, {
-          error: `The user hasn't allowed agents to create items on the "${target.connection.label}" connection.`,
-        });
+        writeJson(response, 403, { error: agentRefusal });
+      };
+      const stored = await readStored();
+      if (!stored) {
+        refuseAgent();
         return;
       }
       if (
@@ -5897,13 +5931,31 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       ) {
         return;
       }
+      // Checked again at the plugin's admission, after the host's own
+      // waits: the user may have set Read, or turned Create work items off.
+      let refusedAtAdmission = false;
+      const admit = async (manifest: PluginManifest) => {
+        const admitted = target.call.admit(manifest);
+        const current = await readStored();
+        if (!current) {
+          refusedAtAdmission = true;
+          throw new PluginOperationRefused(agentRefusal, "agent_access");
+        }
+        const refusal = connectionAccessRefusal(
+          target.plugin,
+          current,
+          CREATE_ITEM_OPERATION,
+        );
+        if (refusal) throw refusal;
+        return admitted;
+      };
       try {
         const result = backlogCreateItemResultSchema.parse(
           await pluginManager.createItem(
             target.pluginId,
             pluginConnection(target.connection),
             createRequest,
-            target.call.admit,
+            admit,
           ),
         );
         unit.set({
@@ -5911,19 +5963,17 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         });
         writeJson(response, 200, result);
       } catch (error) {
-        // The plugin's own error comes before the create, as its contract
-        // asks. A timeout, a crash or a result Ajour can't read may come
-        // after it, so the agent looks before creating it again.
-        const refused =
-          error instanceof PluginOperationFailure &&
-          error.reason === "plugin_error";
+        if (refusedAtAdmission) {
+          refuseAgent();
+          return;
+        }
         await failPluginCall(
           response,
           unit,
           error,
           target.call,
           target.connection,
-          { created: refused ? "no" : "unknown" },
+          { created: createdBy(error) },
         );
       }
     },
@@ -7831,7 +7881,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     /** More of the answer, such as whether a create made anything. */
     extra: Record<string, unknown> = {},
   ) {
-    if (answerAccessOff(response, unit, error)) return;
+    if (answerAccessOff(response, unit, error, extra)) return;
     const credentials = await failedCall(
       storage,
       unit,
@@ -8037,17 +8087,18 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
 
   /**
    * Answers a call the connection's access stopped at its gate or while it
-   * ran, as `refuseAccessOff` does. True when it did.
+   * ran, as `refuseAccessOff` does, with `extra`. True when it did.
    */
   function answerAccessOff(
     response: ServerResponse,
     unit: Parameters<typeof recordPluginFailure>[0],
     error: unknown,
+    extra: Record<string, unknown> = {},
   ) {
     const answer = accessOffAnswer(error);
     if (!answer) return false;
     recordPluginFailure(unit, error);
-    writeJson(response, 403, answer);
+    writeJson(response, 403, { ...answer, ...extra });
     return true;
   }
 

@@ -1477,11 +1477,13 @@ function specTreeRule({ spec }: ProcessProfile): SpecTreeRule {
 /**
  * The spec trees a full sync of the connection asks its plugin for (ADR
  * 0036): the spec rules of the profiles on, the connection's and each
- * source project's own, once each in the user's order. Undefined while no
- * profile is on, so the sync stays the user's own items.
+ * source project's own, once each in the user's order, and the items agents
+ * created on it (`created`, #1091), which stay whatever the rules say.
+ * Undefined while no profile is on, so the sync stays the user's own items.
  */
 export function specTreeScopeOf(
   connection: ProcessConnection,
+  created: readonly string[] = [],
 ): BacklogSpecTrees | undefined {
   const process = readProcess({ connections: [connection] });
   if (!process.isOn(connection.connectionId)) return undefined;
@@ -1510,6 +1512,7 @@ export function specTreeScopeOf(
           ),
         }
       : {}),
+    ...(created.length > 0 ? { created: [...created] } : {}),
   };
 }
 
