@@ -11,6 +11,7 @@ import {
   freshFirstCommentPage,
   keepFirstCommentPage,
   lastFirstCommentPage,
+  subscribeForgottenCommentPages,
 } from "@/features/backlog/comment-threads";
 import {
   getCachedPluginsOverview,
@@ -18,7 +19,12 @@ import {
   subscribePluginsOverview,
 } from "@/lib/app-api";
 import type { Handoff } from "@ajour/shared/handoffs";
+import {
+  subscribeCommentDeletes,
+  waitingCommentDeletes,
+} from "@/lib/comment-deletes";
 import { useHandoffs } from "@/lib/handoffs";
+import { subscribeHeldComments } from "@/lib/held-edits";
 import { useNow } from "@/lib/use-now";
 
 /**
@@ -56,11 +62,41 @@ function changed() {
   listeners.forEach((listener) => listener());
 }
 
+/** While any list shows: what drops a page, or hides or shows a comment. */
+let stopWatching: (() => void) | undefined;
+
 function subscribe(listener: () => void) {
   listeners.add(listener);
+  if (!stopWatching) {
+    const stops = [
+      subscribeForgottenCommentPages(changed),
+      subscribeCommentDeletes(changed),
+      subscribeHeldComments(changed),
+    ];
+    stopWatching = () => stops.forEach((stop) => stop());
+  }
   return () => {
     listeners.delete(listener);
+    if (listeners.size === 0) {
+      stopWatching?.();
+      stopWatching = undefined;
+    }
   };
+}
+
+const deletedKey = (threadKey: string, commentId: string) =>
+  `${threadKey}\n${commentId}`;
+
+/**
+ * The comments waiting for their delete, in its Undo window, on its way or
+ * held, which never give a reason: the tracker still returns them.
+ */
+function waitingDeleteKeys() {
+  return new Set(
+    waitingCommentDeletes().map((comment) =>
+      deletedKey(commentThreadKey(comment), comment.commentId),
+    ),
+  );
 }
 
 const getVersion = () => version;
@@ -187,14 +223,18 @@ function useNeedYouComments(
   }, [items, overview, minute, since, current]);
   return useMemo(() => {
     void current;
+    const deleted = waitingDeleteKeys();
     return (item: LocalWorkItem) => {
       const source = commentSourceOf(item, overview);
-      return source
-        ? pageSince(
-            lastFirstCommentPage(commentThreadKey(source)),
-            since[item._id],
-          )?.result.comments
-        : undefined;
+      if (!source) return undefined;
+      const key = commentThreadKey(source);
+      const comments = pageSince(lastFirstCommentPage(key), since[item._id])
+        ?.result.comments;
+      return deleted.size > 0 && comments
+        ? comments.filter(
+            (comment) => !deleted.has(deletedKey(key, comment.id)),
+          )
+        : comments;
     };
   }, [current, overview, since]);
 }

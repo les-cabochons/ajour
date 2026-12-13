@@ -8,7 +8,10 @@ import {
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { RiArrowDownSLine as ChevronDown } from "@remixicon/react";
 import { TooltipButton } from "@/components/tooltip-button";
-import { WITH_YOU_FILTER } from "@/domain/backlog/backlog-view";
+import {
+  WITH_YOU_FILTER,
+  orderBacklogItems,
+} from "@/domain/backlog/backlog-view";
 import { orderByWait, waitLabel } from "@/domain/backlog/needs-you";
 import type { SidebarMatcher } from "@/domain/backlog/sidebar-filter";
 import { getParentWorkItem } from "@/domain/backlog/work-item-hierarchy";
@@ -117,8 +120,9 @@ const NeedsYouRow = memo(function NeedsYouRow({
  * items with the user, longest waiting first, each with how long it has
  * waited. The chevron folds it; the heading applies the With: You filter
  * to Backlog. Shown while `matcher` accepts any. It reads only the items,
- * the process and the handoffs, so a store write that changes none of them
- * renders nothing, and it is memoized against the sidebar's own renders.
+ * the ordering, the process and the handoffs, so a store write that changes
+ * none of them renders nothing, and it is memoized against the sidebar's
+ * own renders.
  */
 export const SidebarNeedsYou = memo(function SidebarNeedsYou({
   pathname,
@@ -135,14 +139,19 @@ export const SidebarNeedsYou = memo(function SidebarNeedsYou({
   const navigate = useNavigate();
   const router = useRouter();
   const [shown, setShown] = useState(PAGE_SIZE);
-  const listed = useMemo(
-    () =>
-      orderByWait(
-        items.filter((item) => matcher.workItem(item)),
-        (id) => since[id],
-      ),
-    [items, matcher, since],
-  );
+  const sortMode = useLocalStateField("backlogSortMode");
+  const workItems = useLocalStateField("workItems");
+  // Equal waits, as from one pass, keep Backlog's ordering, as the page
+  // its heading opens lists them.
+  const listed = useMemo(() => {
+    const shown = items.filter((item) => matcher.workItem(item));
+    return shown.length > 1
+      ? orderByWait(
+          orderBacklogItems(shown, workItems, sortMode),
+          (id) => since[id],
+        )
+      : shown;
+  }, [items, matcher, since, workItems, sortMode]);
   const open = useCallback(
     (item: LocalWorkItem) =>
       void navigate({

@@ -1,7 +1,7 @@
 import { showErrorToast } from "@/components/ui/toast";
 import { deleteItemComment } from "@/lib/app-api";
 import { createDeviceQueue } from "@/lib/device-queue";
-import { heldCommentDeleteIds, holdRefusedComment } from "@/lib/held-edits";
+import { heldCommentEdits, holdRefusedComment } from "@/lib/held-edits";
 import { wideEvents } from "@/lib/wide-events";
 
 /**
@@ -53,15 +53,52 @@ const sameComment = (left: CommentRef, right: CommentRef) =>
   left.sourceId === right.sourceId &&
   left.commentId === right.commentId;
 
+/** The deletes on their way to the source tool, out of the queue already. */
+const sending: CommentRef[] = [];
+
+type DeleteListener = (deleted: CommentRef | undefined) => void;
+const listeners = new Set<DeleteListener>();
+
 /**
- * The thread's comments that wait to be deleted, so it keeps them hidden:
- * those in their Undo window, and those whose delete is held for review.
+ * Tells the listeners which comments wait now, and with `deleted`, that the
+ * source tool deleted that comment, so a page read before holds it still.
  */
+function changed(deleted?: CommentRef) {
+  for (const listener of listeners) listener(deleted);
+}
+
+/**
+ * Calls `listener` when the comments waiting to be deleted change, and with
+ * the comment, once the source tool deleted it.
+ */
+export function subscribeCommentDeletes(listener: DeleteListener) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/**
+ * Every comment that waits to be deleted, so no one shows it: those in their
+ * Undo window, those on their way, and those whose delete is held for
+ * review.
+ */
+export function waitingCommentDeletes(): CommentRef[] {
+  return [
+    ...read(),
+    ...sending,
+    ...heldCommentEdits().flatMap((entry) =>
+      entry.kind === "commentDelete" ? [entry] : [],
+    ),
+  ];
+}
+
+/** The thread's comments that wait to be deleted, so it keeps them hidden. */
 export function pendingCommentDeleteIds(
   thread: Pick<CommentRef, "pluginId" | "connectionId" | "sourceId">,
 ) {
-  return new Set([
-    ...read()
+  return new Set(
+    waitingCommentDeletes()
       .filter(
         (entry) =>
           entry.pluginId === thread.pluginId &&
@@ -69,17 +106,18 @@ export function pendingCommentDeleteIds(
           entry.sourceId === thread.sourceId,
       )
       .map((entry) => entry.commentId),
-    ...heldCommentDeleteIds(thread),
-  ]);
+  );
 }
 
 export function queueCommentDelete(entry: PendingCommentDelete) {
   write([...read().filter((pending) => !sameComment(pending, entry)), entry]);
+  changed();
 }
 
 /** Undo: the comment stays and nothing is sent. */
 export function cancelCommentDelete(comment: CommentRef) {
   write(read().filter((entry) => !sameComment(entry, comment)));
+  changed();
 }
 
 /** The deletes waiting now, which the launch flush sends. */
@@ -114,26 +152,37 @@ export function sendCommentDelete(
         connection: { id: entry.connectionId },
         comment: { queued_ms: Math.max(0, Date.now() - entry.at) },
       });
+      // It stays hidden while it goes, as it was in the queue.
+      const ref: CommentRef = {
+        pluginId: entry.pluginId,
+        connectionId: entry.connectionId,
+        sourceId: entry.sourceId,
+        commentId: entry.commentId,
+      };
+      sending.push(ref);
       write(entries.filter((pending) => !sameComment(pending, comment)));
+      const sent = () => sending.splice(sending.indexOf(ref), 1);
       try {
         await deleteItemComment(entry.pluginId, entry.connectionId, {
           sourceId: entry.sourceId,
           commentId: entry.commentId,
         });
+        sent();
+        changed(ref);
         return "sent";
       } catch (error) {
-        if (
-          !holdRefusedComment(error, {
-            kind: "commentDelete",
-            itemId: entry.itemId,
-            pluginId: entry.pluginId,
-            connectionId: entry.connectionId,
-            sourceId: entry.sourceId,
-            commentId: entry.commentId,
-          })
-        ) {
-          throw error;
-        }
+        // A held delete keeps it hidden from here; a refused one shows it.
+        const held = holdRefusedComment(error, {
+          kind: "commentDelete",
+          itemId: entry.itemId,
+          pluginId: entry.pluginId,
+          connectionId: entry.connectionId,
+          sourceId: entry.sourceId,
+          commentId: entry.commentId,
+        });
+        sent();
+        changed();
+        if (!held) throw error;
         job.refuse("access_off");
         return "held";
       }

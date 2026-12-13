@@ -8,6 +8,7 @@ import type {
 import type { ProcessReading } from "@/domain/backlog/process-profiles";
 import type { Handoff } from "@ajour/shared/handoffs";
 import type { LocalWorkItem } from "@/domain/local-state";
+import { installDomShims } from "@/test-support/dom";
 
 /**
  * Needs you's reasons (#1081): comment reads only for the rows that still
@@ -20,6 +21,8 @@ type Read = {
   resolve: (result: BacklogListItemCommentsResult) => void;
 };
 const reads: Read[] = [];
+/** The deletes sent to the tracker, each answered by the test. */
+const deletes: { commentId: string; resolve: () => void }[] = [];
 
 const plugin = {
   id: "github",
@@ -45,6 +48,14 @@ vi.mock("@/lib/app-api", async (importOriginal) => ({
   ) =>
     new Promise<BacklogListItemCommentsResult>((resolve) => {
       reads.push({ sourceId: request.sourceId, resolve });
+    }),
+  deleteItemComment: (
+    _pluginId: string,
+    _connectionId: string,
+    request: { commentId: string },
+  ) =>
+    new Promise<void>((resolve) => {
+      deletes.push({ commentId: request.commentId, resolve });
     }),
 }));
 
@@ -101,11 +112,29 @@ const page = (body: string): BacklogListItemCommentsResult =>
 
 async function load() {
   vi.resetModules();
-  const [{ useNeedYouReasonLines }, handoffs] = await Promise.all([
+  const [
+    { useNeedYouReasonLines },
+    handoffs,
+    commentDeletes,
+    heldEdits,
+    review,
+    threads,
+  ] = await Promise.all([
     import("./needs-you-reasons"),
     import("@/lib/handoffs"),
+    import("@/lib/comment-deletes"),
+    import("@/lib/held-edits"),
+    import("./held-edit-review"),
+    import("./comment-threads"),
   ]);
-  return { useNeedYouReasonLines, handoffs };
+  return {
+    useNeedYouReasonLines,
+    handoffs,
+    commentDeletes,
+    heldEdits,
+    review,
+    threads,
+  };
 }
 
 type Props = {
@@ -115,6 +144,9 @@ type Props = {
 
 beforeEach(() => {
   reads.length = 0;
+  deletes.length = 0;
+  installDomShims();
+  window.localStorage.clear();
 });
 afterEach(cleanup);
 
@@ -187,6 +219,102 @@ describe("Needs you's comment reads", () => {
     expect(result.current(asked)).toBeUndefined();
     await waitFor(() => expect(reads.length).toBe(2));
     await act(async () => reads[1]!.resolve(page("Needs you: Letter?")));
+    expect(result.current(asked)).toBe("Letter?");
+  });
+});
+
+describe("a deleted comment", () => {
+  const asked = item("1");
+  const comment = {
+    pluginId: "github",
+    connectionId: "github-1",
+    sourceId: "1",
+    commentId: "Needs you: A4?",
+  };
+
+  async function shownReason() {
+    const loaded = await load();
+    const hook = renderHook(() =>
+      loaded.useNeedYouReasonLines(process, [asked], true, {}),
+    );
+    await waitFor(() => expect(reads.length).toBe(1));
+    await act(async () => reads[0]!.resolve(page("Needs you: A4?")));
+    expect(hook.result.current(asked)).toBe("A4?");
+    return { ...loaded, result: hook.result };
+  }
+
+  it("gives no reason while its delete waits, and reads again once it is deleted", async () => {
+    const { commentDeletes, threads, result } = await shownReason();
+
+    act(() =>
+      commentDeletes.queueCommentDelete({
+        ...comment,
+        itemId: asked._id,
+        at: Date.now(),
+      }),
+    );
+    expect(result.current(asked)).toBeUndefined();
+
+    // Out of the queue and on its way, it still gives no reason.
+    let sent!: Promise<unknown>;
+    act(() => {
+      sent = commentDeletes.sendCommentDelete(comment);
+    });
+    await waitFor(() => expect(deletes.length).toBe(1));
+    // Another thread's change renders the rows meanwhile.
+    act(() => threads.forgetFirstCommentPage("another thread"));
+    expect(result.current(asked)).toBeUndefined();
+
+    // Deleted: the page that held it is dropped and read again.
+    await act(async () => {
+      deletes[0]!.resolve();
+      await sent;
+    });
+    await waitFor(() => expect(reads.length).toBe(2));
+    await act(async () => reads[1]!.resolve(page("Needs you: Letter?")));
+    expect(result.current(asked)).toBe("Letter?");
+  });
+
+  it("comes back when its delete is undone", async () => {
+    const { commentDeletes, result } = await shownReason();
+    act(() =>
+      commentDeletes.queueCommentDelete({
+        ...comment,
+        itemId: asked._id,
+        at: Date.now(),
+      }),
+    );
+    expect(result.current(asked)).toBeUndefined();
+
+    act(() => commentDeletes.cancelCommentDelete(comment));
+    expect(result.current(asked)).toBe("A4?");
+  });
+
+  it("gives no reason while its delete is held, and reads again once Sync review sends it", async () => {
+    const { heldEdits, review, result } = await shownReason();
+
+    let held!: ReturnType<typeof heldEdits.holdCommentEdit>;
+    act(() => {
+      held = heldEdits.holdCommentEdit({
+        kind: "commentDelete",
+        itemId: asked._id,
+        ...comment,
+      });
+    });
+    expect(result.current(asked)).toBeUndefined();
+
+    let sent!: Promise<void>;
+    act(() => {
+      sent = review.sendHeldEdit(held);
+    });
+    await waitFor(() => expect(deletes.length).toBe(1));
+    const readsBefore = reads.length;
+    await act(async () => {
+      deletes[0]!.resolve();
+      await sent;
+    });
+    await waitFor(() => expect(reads.length).toBe(readsBefore + 1));
+    await act(async () => reads.at(-1)!.resolve(page("Needs you: Letter?")));
     expect(result.current(asked)).toBe("Letter?");
   });
 });

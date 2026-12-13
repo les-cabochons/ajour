@@ -11,6 +11,7 @@ import {
   postItemComment,
   searchItemPeople,
 } from "@/lib/app-api";
+import { subscribeCommentDeletes } from "@/lib/comment-deletes";
 import { holdRefusedComment } from "@/lib/held-edits";
 
 type ThreadRef = Pick<CommentSource, "pluginId" | "connectionId" | "sourceId">;
@@ -50,13 +51,23 @@ export type FirstCommentPage = {
 // The text of each thread's newest page, held in memory only (ADR 0008):
 // the item page's thread and Needs you's reasons share it.
 const firstPages = new Map<string, FirstCommentPage>();
-// A comment posted from elsewhere makes the item's cached page stale, and
-// so does any load that began before it, mounted or not.
+// A comment posted, edited or deleted makes the item's cached page stale,
+// and so does any load that began before it, mounted or not.
 const pageGenerations = new Map<string, number>();
-listeners.add((threadKey) => {
-  firstPages.delete(threadKey);
-  pageGenerations.set(threadKey, (pageGenerations.get(threadKey) ?? 0) + 1);
+const forgetListeners = new Set<() => void>();
+listeners.add((threadKey) => forgetFirstCommentPage(threadKey));
+// The source tool deleted it: a page read before may hold it still.
+subscribeCommentDeletes((deleted) => {
+  if (deleted) forgetFirstCommentPage(commentThreadKey(deleted));
 });
+
+/** Calls `listener` whenever a thread's cached page is dropped. */
+export function subscribeForgottenCommentPages(listener: () => void) {
+  forgetListeners.add(listener);
+  return () => {
+    forgetListeners.delete(listener);
+  };
+}
 
 /** A thread's newest page while it is fresh. */
 export function freshFirstCommentPage(
@@ -101,9 +112,14 @@ export function keepFirstCommentPage(
   firstPages.set(threadKey, { at: startedAt, result });
 }
 
-/** Drops a thread's cached page after an edit or a delete. */
+/**
+ * Drops a thread's cached page after a post, an edit or a delete, and any
+ * load that began before, which may hold the old text.
+ */
 export function forgetFirstCommentPage(threadKey: string) {
   firstPages.delete(threadKey);
+  pageGenerations.set(threadKey, firstCommentPageGeneration(threadKey) + 1);
+  for (const listener of forgetListeners) listener();
 }
 
 const ref = (source: ThreadRef): ThreadRef => ({

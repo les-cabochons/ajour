@@ -378,3 +378,45 @@ describe("With: You's reasons", () => {
     await waitFor(() => expect(commentReads().length).toBeGreaterThan(0));
   });
 });
+
+it("lists equal waits in the sidebar's section in the order Backlog lists them", async () => {
+  localStore.setProcessSettings("github-1", {
+    profileIds: ["matt-pocock-skills"],
+  });
+  const footer = itemTitled("Write the footer");
+  const paper = itemTitled("Pick the paper size");
+  // One pass saw both, so they waited as long: the ordering decides.
+  localStore.reorderWorkItems([footer._id, paper._id]);
+  localStore.setBacklogSortMode("title");
+  recordNeedsYou([], 0);
+  recordNeedsYou([footer._id, paper._id], 1_000);
+  updateBacklogView({ filters: [WITH_YOU_FILTER] });
+  const matcher = createSidebarMatcher({ query: "" }, []);
+  const Shell = ({ children }: { children: ReactNode }) => (
+    <ShortcutProvider>
+      <SidebarNeedsYou pathname="/backlog" matcher={matcher} />
+      {children}
+    </ShortcutProvider>
+  );
+  try {
+    await renderRoutes({
+      shell: Shell,
+      routes: { "/backlog": BacklogPage },
+      path: "/backlog",
+    });
+    await waitFor(() =>
+      expect(listedTitles()).toEqual([
+        "Pick the paper size",
+        "Write the footer",
+      ]),
+    );
+    const sectionTitles = [
+      ...document.querySelectorAll("[data-needs-you-item-id] [data-row-title]"),
+    ].map((title) => title.textContent);
+    expect(sectionTitles).toEqual(listedTitles());
+  } finally {
+    localStore.reorderWorkItems([paper._id, footer._id]);
+    localStore.setBacklogSortMode("custom");
+    recordNeedsYou([], 0);
+  }
+});

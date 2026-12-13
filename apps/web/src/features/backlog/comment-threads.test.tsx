@@ -7,6 +7,7 @@ import { BacklogItemComments } from "@/features/backlog/backlog-item-comments";
 import {
   commentThreadKey,
   firstCommentPageGeneration,
+  forgetFirstCommentPage,
   keepFirstCommentPage,
   lastFirstCommentPage,
 } from "@/features/backlog/comment-threads";
@@ -53,6 +54,18 @@ describe("a thread's newest page", () => {
       at: 2_000,
       result: page("Needs you: Letter?"),
     });
+  });
+
+  it("never keeps a load that began before the page was forgotten", () => {
+    const key = commentThreadKey(nextSource());
+    const generation = firstCommentPageGeneration(key);
+    const startedAt = Date.now();
+
+    // The user edits the comment while the load is out.
+    forgetFirstCommentPage(key);
+    keepFirstCommentPage(key, generation, page("Needs you: A4?"), startedAt);
+
+    expect(lastFirstCommentPage(key)).toBeUndefined();
   });
 
   it("is dated by when the item page's load began", async () => {
