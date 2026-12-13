@@ -1495,8 +1495,7 @@ export const catalog = defineCatalog({
     /**
      * An item an agent created in its tracker through Ajour's MCP server
      * (#1091): what the create carried and how many steps after it failed,
-     * never its title, labels or people. The renderer's hop adds Ajour's
-     * item ID once the item is in the backlog.
+     * never its title, labels or people.
      */
     "backlog.create_in_source": {
       kinds: ["command", "request", "plugin_operation"],
@@ -1504,7 +1503,6 @@ export const catalog = defineCatalog({
       fields: {
         ...requestFields,
         ...pluginOperationFields,
-        backlog_item: { id: operational() },
         create_in_source: {
           type_sent: operational<boolean>(),
           parent_sent: operational<boolean>(),

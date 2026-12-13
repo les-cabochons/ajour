@@ -32,6 +32,7 @@ import { readAgentProcess } from "@/features/agents/agent-process";
 import { recordTrackerWrite } from "@/features/agents/agent-tracker-writes";
 import type { AgentWriteOutcome } from "@/features/agents/agent-write-tools";
 import {
+  AppApiError,
   createBacklogItemInSource,
   fetchPluginsOverview,
   syncBacklogConnection,
@@ -235,10 +236,10 @@ function readAsk(tool: CreateTool, rawInput: unknown): CreateAsk {
     };
   }
   const input = writeToolInputSchemas.create_work_item.parse(rawInput);
-  for (const [field, tool] of LOCAL_ONLY_FIELDS) {
+  for (const [field, editTool] of LOCAL_ONLY_FIELDS) {
     if (input[field] !== undefined) {
       throw new AgentToolRefusal(
-        `With source, Ajour creates the item in its tracker from its title, description, parent, with and type. Set ${field} with ${tool} once it's created.`,
+        `With source, Ajour creates the item in its tracker from its title, description, parent, with and type. Set ${field} with ${editTool} once it's created.`,
       );
     }
   }
@@ -288,6 +289,19 @@ async function findParent(reference: string, connection: string | undefined) {
     );
   }
   return parent;
+}
+
+/**
+ * Whether a failed create surely created nothing: the local API refused it
+ * before the plugin ran, or the plugin refused it, which the contract has
+ * it do only before the create. A lost answer, a timeout or a crash may
+ * come after the create.
+ */
+function createdNothing(error: unknown) {
+  return (
+    error instanceof AppApiError &&
+    (error.status < 500 || error.payload?.created === "no")
+  );
 }
 
 /** Brings the new item into the backlog: the item, or why it isn't there. */
@@ -410,8 +424,11 @@ export async function runCreateInTracker(
       createBacklogItemInSource(group.plugin.id, connection.id, request),
     );
   } catch (error) {
+    const reason = errorMessage(error).replace(/[.\s]+$/, "");
     throw new AgentToolRefusal(
-      `${tracker} didn't create it: ${errorMessage(error)}`,
+      createdNothing(error)
+        ? `${tracker} didn't create it: ${reason}.`
+        : `Ajour couldn't tell whether ${tracker} created it: ${reason}. Look for "${ask.title}" in ${sourceProject} before you create it again.`,
     );
   }
 

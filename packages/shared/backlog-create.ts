@@ -11,8 +11,8 @@ import { z } from "zod";
 
 /**
  * Declared as `capabilities.connector.createItem`. Having the key means the
- * plugin exports `createItem`; later additions, such as Azure DevOps area
- * and iteration paths, add keys here.
+ * plugin exports `createItem`, gated by one of its `connectionAccess`
+ * choices that lists the operation, such as GitHub's Create work items.
  */
 export const backlogCreateItemCapabilitySchema = z.object({});
 export type BacklogCreateItemCapability = z.infer<
@@ -21,15 +21,6 @@ export type BacklogCreateItemCapability = z.infer<
 
 /** The plugin operation that creates an item. */
 export const CREATE_ITEM_OPERATION = "createItem";
-
-/**
- * The connection access choice that lets agents create items, off by
- * default. A plugin that creates declares it in its manifest, listing
- * `createItem`; Ajour refuses every create of a plugin that declares none.
- * When it's off, a create is refused, never held: a held change belongs to
- * an item that exists.
- */
-export const CREATE_WORK_ITEMS_ACCESS = "createWorkItems";
 
 /** The longest description a create sends, as `edit_work_item` keeps it. */
 export const BACKLOG_CREATE_DESCRIPTION_MAX = 10_000;

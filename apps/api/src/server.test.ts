@@ -3486,6 +3486,7 @@ describe("backlog create item route", () => {
     "}",
     "export async function createItem(connection, request) {",
     "  if (request.title === 'Fail') throw new Error('No such project.');",
+    "  if (request.title === 'Garbled') return { externalId: 7 };",
     "  return {",
     "    sourceId: 'NEW-' + request.sourceProject,",
     "    externalId: 'NEW-1',",
@@ -3635,14 +3636,21 @@ describe("backlog create item route", () => {
     });
   });
 
-  it("rejects a malformed request, and reports a failed create as a gateway error", async () => {
+  it("rejects a malformed request, and reports a failed create as a gateway error that says whether it created anything", async () => {
     const { create, save } = await createServer();
     expect((await save("readWrite", ["createWorkItems"])).status).toBe(200);
 
     expect((await create({ sourceProject: "PAY" })).status).toBe(400);
     await expect(
       create({ sourceProject: "PAY", title: "Fail" }),
-    ).resolves.toEqual({ status: 502, body: { error: "No such project." } });
+    ).resolves.toEqual({
+      status: 502,
+      body: { error: "No such project.", created: "no" },
+    });
+    // A result Ajour can't read may come after the issue was created.
+    await expect(
+      create({ sourceProject: "PAY", title: "Garbled" }),
+    ).resolves.toMatchObject({ status: 502, body: { created: "unknown" } });
   });
 });
 

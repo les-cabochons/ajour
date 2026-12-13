@@ -1421,6 +1421,8 @@ function startClientUnit<Client extends AppApiClientFunction>(
  */
 const SENT_ONCE: ReadonlySet<AppApiClientFunction> = new Set([
   "claimMcpBridgeCall",
+  // A create sent again after a lost answer would create a duplicate (#1091).
+  "createBacklogItemInSource",
 ]);
 
 async function appApiRequest<Client extends AppApiClientFunction, T>(

@@ -518,8 +518,9 @@ export const pluginCapabilitiesObjectSchema = z.object({
       /**
        * `createItem`: creates an item in the tracker for an agent, through
        * Ajour's MCP server (#1091). Ajour runs it only on a connection whose
-       * Create work items access choice is on, which the plugin declares
-       * (`CREATE_WORK_ITEMS_ACCESS`), and with Read and write agent access.
+       * access choice that lists `createItem` is on, such as GitHub's Create
+       * work items, and with Read and write agent access. Off, a create is
+       * refused, never held: a held change belongs to an item that exists.
        */
       createItem: backlogCreateItemCapabilitySchema.optional(),
     })

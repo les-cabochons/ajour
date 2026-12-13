@@ -3,6 +3,7 @@ import {
   backlogCommentBodySchema,
   backlogReactionSchema,
 } from "./backlog-comments.ts";
+import { BACKLOG_CREATE_DESCRIPTION_MAX } from "./backlog-create.ts";
 import {
   processStateBucketSchema,
   processWithSchema,
@@ -517,7 +518,7 @@ export const writeToolInputSchemas = {
    */
   create_work_item: z.object({
     title: z.string().trim().min(1).max(500),
-    description: z.string().max(10_000).optional(),
+    description: z.string().max(BACKLOG_CREATE_DESCRIPTION_MAX).optional(),
     projectId: z.string().optional(),
     taskId: z.string().optional(),
     priority: priorityInputSchema.optional(),
@@ -553,7 +554,7 @@ export const writeToolInputSchemas = {
     connection: connectionReferenceSchema.optional(),
     title: z.string().trim().min(1).max(500),
     /** Markdown. */
-    description: z.string().max(10_000),
+    description: z.string().max(BACKLOG_CREATE_DESCRIPTION_MAX),
     with: createWithSchema.optional(),
     process: z
       .string()

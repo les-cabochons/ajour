@@ -5911,12 +5911,19 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         });
         writeJson(response, 200, result);
       } catch (error) {
+        // The plugin's own error comes before the create, as its contract
+        // asks. A timeout, a crash or a result Ajour can't read may come
+        // after it, so the agent looks before creating it again.
+        const refused =
+          error instanceof PluginOperationFailure &&
+          error.reason === "plugin_error";
         await failPluginCall(
           response,
           unit,
           error,
           target.call,
           target.connection,
+          { created: refused ? "no" : "unknown" },
         );
       }
     },
@@ -7821,6 +7828,8 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
     error: unknown,
     call: ReturnType<typeof admittedCall>,
     connection: OperationConnection,
+    /** More of the answer, such as whether a create made anything. */
+    extra: Record<string, unknown> = {},
   ) {
     if (answerAccessOff(response, unit, error)) return;
     const credentials = await failedCall(
@@ -7831,7 +7840,10 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       connection,
     );
     // The message reaches the user, and a description's is stored with the item.
-    writeJson(response, 502, { error: credentials.errorMessage(error) });
+    writeJson(response, 502, {
+      error: credentials.errorMessage(error),
+      ...extra,
+    });
   }
 
   /**

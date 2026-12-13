@@ -6849,6 +6849,62 @@ describe("an agent's creates in a tracker (#1091)", () => {
     ]);
   });
 
+  it("says nothing was created when the plugin refused, and to look first when Ajour can't tell", async () => {
+    const { call } = await setupGitHub();
+    const { AppApiError } = await import("@/lib/app-api");
+    createBacklogItemInSource.mockRejectedValueOnce(
+      new AppApiError(
+        'acme/api has no label "ready-for-agent".',
+        502,
+        undefined,
+        {
+          created: "no",
+        },
+      ),
+    );
+    createBacklogItemInSource.mockRejectedValueOnce(
+      new AppApiError("GitHub timed out.", 502, undefined, {
+        created: "unknown",
+      }),
+    );
+    createBacklogItemInSource.mockRejectedValueOnce(
+      new Error(
+        "Internal app API unavailable. Restart the app. socket hang up",
+      ),
+    );
+    const spec = { in: "acme/api", title: "PDF export", description: "" };
+
+    await expect(call("create_spec", spec)).resolves.toMatchObject({
+      ok: false,
+      error:
+        'GitHub didn\'t create it: acme/api has no label "ready-for-agent".',
+    });
+    await expect(call("create_spec", spec)).resolves.toMatchObject({
+      ok: false,
+      error:
+        'Ajour couldn\'t tell whether GitHub created it: GitHub timed out. Look for "PDF export" in acme/api before you create it again.',
+    });
+    await expect(call("create_spec", spec)).resolves.toMatchObject({
+      ok: false,
+      error: expect.stringMatching(
+        /^Ajour couldn't tell whether GitHub created it: .*Look for "PDF export" in acme\/api/,
+      ),
+    });
+    expect(syncBacklogConnection).not.toHaveBeenCalled();
+  });
+
+  it("refuses with, type or connection on an item only in Ajour", async () => {
+    const { call } = await setupGitHub();
+
+    await expect(
+      call("create_work_item", { title: "Ask design", with: "agent" }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error:
+        "with applies to an item created in a tracker: give source too, or leave out with for an item only in Ajour.",
+    });
+  });
+
   it("without source, creates the item only in Ajour, under a parent named by its tracker's reference", async () => {
     const { call, find } = await setupGitHub();
 
