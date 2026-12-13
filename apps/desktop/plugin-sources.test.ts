@@ -63,7 +63,7 @@ import azureDevOpsSpecTreesManifest from "./fixtures/ajour-plugins-azure-devops-
 // own `buildSource`, and that commit's plugin.json.
 import azureDevOpsViewerEntry from "./fixtures/ajour-plugins-azure-devops-viewer-assignee-entry.json";
 import azureDevOpsViewerManifest from "./fixtures/ajour-plugins-azure-devops-viewer-assignee-plugin.json";
-// The GitHub and Azure DevOps entries built from ajour-plugins commit 9896d67
+// The GitHub and Azure DevOps entries built from ajour-plugins commit c2c59a9
 // (GitHub 0.27.0, Azure DevOps 2.28.0, blocking links, ajour#1080) by its own
 // `buildSource`, and that commit's plugin.json files.
 import gitHubBlockersEntry from "./fixtures/ajour-plugins-github-blockers-entry.json";

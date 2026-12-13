@@ -121,9 +121,9 @@ describe("blocking order", () => {
     expect(ids(order?.start)).toEqual(["2"]);
     expect(ids(order?.done)).toEqual(["1", "3"]);
     const reading = process.blockingOf(order!.start[0]!);
-    expect(reading).toMatchObject({ tier: "start", level: 0, waitsOn: 0 });
+    expect(reading).toMatchObject({ tier: "start", level: 0 });
     expect(reading?.blockers).toEqual([
-      expect.objectContaining({ sourceId: "1", done: true, inSpec: true }),
+      expect.objectContaining({ sourceId: "1", done: true }),
     ]);
   });
 
@@ -150,13 +150,11 @@ describe("blocking order", () => {
     const waiting = process.blockingOrderOf(spec)!.last[0]!;
     expect(process.blockingOf(waiting)).toMatchObject({
       tier: "last",
-      waitsOn: 1,
       blockers: [
         expect.objectContaining({
           sourceId: "900",
           item: elsewhere,
           done: false,
-          inSpec: false,
         }),
       ],
     });
@@ -193,7 +191,6 @@ describe("blocking order", () => {
         sourceId: "801",
         sourceItem: sourceItems[1],
         done: false,
-        inSpec: false,
       }),
     ]);
   });
@@ -209,8 +206,7 @@ describe("blocking order", () => {
     const process = read(items);
     const waiting = process.blockingOrderOf(spec)!.last[0]!;
     expect(process.blockingOf(waiting)).toMatchObject({
-      waitsOn: 1,
-      blockers: [{ sourceId: "404", done: undefined, inSpec: false }],
+      blockers: [{ sourceId: "404", done: undefined }],
     });
   });
 
@@ -282,8 +278,12 @@ describe("blocking order", () => {
     });
     expect(process.blockingOf(items[4]!)).toMatchObject({
       tier: "last",
-      blockers: [expect.objectContaining({ sourceId: "10", inSpec: true })],
+      blockers: [expect.objectContaining({ sourceId: "10", done: false })],
     });
+    // The Items tab lists them under their item in that order.
+    expect(ids(process.subitemsInOrderOf(items[0]!))).toEqual(["11", "10"]);
+    expect(ids(process.subitemsInOrderOf(items[1]!))).toEqual(["20"]);
+    expect(process.subitemsInOrderOf(spec)).toEqual([]);
   });
 
   it("reads no order outside a spec, nor while no profile is on", () => {

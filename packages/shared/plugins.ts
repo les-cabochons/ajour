@@ -89,7 +89,7 @@ export type BacklogLabelsCapability = z.infer<
 
 /**
  * `connector.blockers`: each synced item's blocking links (Azure DevOps
- * Dependency links, GitHub issue dependencies), as the source ids of the
+ * Predecessor links, GitHub issue dependencies), as the source ids of the
  * items that block it, within the same connection. Later contract additions
  * (blocker writes) add keys here.
  */

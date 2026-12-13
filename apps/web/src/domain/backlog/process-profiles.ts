@@ -84,14 +84,17 @@ function assigneeFactOf(
  * Done or dropped: by the profile's bucket for the item's source state,
  * else archived, as a sync archives an item its source calls done.
  */
+/** Whether a bucket holds nothing more to do: done, or dropped. */
+function isFinished(bucket: ProcessStateBucket | undefined) {
+  return bucket === "done" || bucket === "dropped";
+}
+
 function isDoneUnder(profile: ProcessProfile, item: LocalWorkItem) {
   const bucket =
     item.sourceStatusLabel !== undefined
       ? profile.stateBuckets?.[item.sourceStatusLabel]
       : undefined;
-  return bucket !== undefined
-    ? bucket === "done" || bucket === "dropped"
-    : item.status === "archived";
+  return bucket !== undefined ? isFinished(bucket) : item.status === "archived";
 }
 
 /** A source project's own list, or undefined when it follows the connection's. */
@@ -202,8 +205,6 @@ export interface BlockerReading {
    * sync returned it: it might be open, so the item waits on it.
    */
   done: boolean | undefined;
-  /** Whether it is a backlog item of the same spec. */
-  inSpec: boolean;
 }
 
 /** An item's place in its spec's blocking order, among its siblings. */
@@ -217,8 +218,6 @@ export interface BlockingReading {
   level?: number;
   /** Every blocker, done ones included, in the tracker's order. */
   blockers: BlockerReading[];
-  /** How many of its blockers are open, or can't be told. */
-  waitsOn: number;
   /**
    * Whether it is in a cycle of open items that block each other, which
    * the tracker's links allow. Such items wait, after their other blockers.
@@ -292,6 +291,13 @@ export interface ProcessReading {
    * for an item that isn't a spec. Items gone from the sync are left out.
    */
   blockingOrderOf(spec: LocalWorkItem): BlockingOrder | undefined;
+  /**
+   * An item's subitems in its spec in blocking order: Start, Then by level,
+   * Last, then the done ones, ties in the order of the stored items. Empty
+   * for a spec (see blockingOrderOf) and outside every spec. A spec inside
+   * the spec heads its own order and is not among them.
+   */
+  subitemsInOrderOf(item: LocalWorkItem): readonly LocalWorkItem[];
 }
 
 const NONE: readonly ProcessProfile[] = [];
@@ -721,8 +727,7 @@ export function readProcess(input: {
       return {
         sourceId,
         item: blocker,
-        done: bucket === "done" || bucket === "dropped",
-        inSpec: place?.spec.spec === spec.spec && place.depth > 0,
+        done: isFinished(bucket),
       };
     }
     const sourceItem = sourceByIdentity!.get(key);
@@ -730,14 +735,12 @@ export function readProcess(input: {
       sourceId,
       ...(sourceItem ? { sourceItem } : {}),
       done: sourceItem?.stateDone,
-      inSpec: false,
     };
   }
 
   /** Whether an item stands among the done ones: done or dropped. */
   function isDoneInSpec(spec: ProcessSpec, item: LocalWorkItem) {
-    const bucket = bucketOf(spec.profile, item);
-    return bucket === "done" || bucket === "dropped";
+    return isFinished(bucketOf(spec.profile, item));
   }
 
   /** Each item's children in its spec, gone ones left out, in stored order. */
@@ -776,12 +779,7 @@ export function readProcess(input: {
         .map((id) => readBlocker(item, spec, id));
       blockersOf.set(item, blockers);
       if (isDoneInSpec(spec, item)) {
-        blockings.set(item, {
-          tier: "done",
-          blockers,
-          waitsOn: blockers.filter((b) => b.done !== true).length,
-          cycle: false,
-        });
+        blockings.set(item, { tier: "done", blockers, cycle: false });
       } else {
         open.push(item);
       }
@@ -891,7 +889,6 @@ export function readProcess(input: {
         tier: level === 0 ? "start" : level === deepest ? "last" : "then",
         level,
         blockers,
-        waitsOn: blockers.filter((blocker) => blocker.done !== true).length,
         cycle: cycles.has(component),
       });
     }
@@ -910,32 +907,42 @@ export function readProcess(input: {
     return blockings.get(item);
   }
 
+  /** One parent's children by tier, Then by level, ties in stored order. */
+  function orderUnder(parent: LocalWorkItem): BlockingOrder {
+    const children = siblingsUnder(parent);
+    const position = new Map(children.map((item, at) => [item, at]));
+    const byLevel = (left: LocalWorkItem, right: LocalWorkItem) =>
+      (blockingOf(left)?.level ?? 0) - (blockingOf(right)?.level ?? 0) ||
+      position.get(left)! - position.get(right)!;
+    const order: BlockingOrder = { start: [], then: [], last: [], done: [] };
+    for (const item of children) {
+      const reading = blockingOf(item);
+      if (reading) order[reading.tier].push(item);
+    }
+    order.then.sort(byLevel);
+    return order;
+  }
+
   const orders = new Map<LocalWorkItem, BlockingOrder | null>();
   function blockingOrderOf(spec: LocalWorkItem): BlockingOrder | undefined {
     const cached = orders.get(spec);
     if (cached !== undefined) return cached ?? undefined;
-    const place = placeOf(spec);
-    let order: BlockingOrder | null = null;
-    if (place?.depth === 0) {
-      const children = siblingsUnder(spec);
-      const position = new Map(children.map((item, at) => [item, at]));
-      const byLevel = (left: LocalWorkItem, right: LocalWorkItem) =>
-        (blockingOf(left)?.level ?? 0) - (blockingOf(right)?.level ?? 0) ||
-        position.get(left)! - position.get(right)!;
-      order = { start: [], then: [], last: [], done: [] };
-      for (const item of children) {
-        const reading = blockingOf(item);
-        if (reading) order[reading.tier].push(item);
-      }
-      order.then.sort(byLevel);
-    }
+    const order = placeOf(spec)?.depth === 0 ? orderUnder(spec) : null;
     orders.set(spec, order);
     return order ?? undefined;
+  }
+
+  function subitemsInOrderOf(item: LocalWorkItem): readonly LocalWorkItem[] {
+    const place = placeOf(item);
+    if (!place || place.depth === 0) return NO_ITEMS;
+    const { start, then, last, done } = orderUnder(item);
+    return [...start, ...then, ...last, ...done];
   }
 
   return {
     blockingOf,
     blockingOrderOf,
+    subitemsInOrderOf,
     withOf,
     needYouCount(item) {
       return placeOf(item) ? (needYouCounts().get(item) ?? 0) : 0;
@@ -1805,7 +1812,7 @@ function applyWithChange(
   const bucket = profile.stateBuckets?.[change.state];
   const done =
     bucket !== undefined
-      ? bucket === "done" || bucket === "dropped"
+      ? isFinished(bucket)
       : (stateDone?.(change.state) ?? item.done);
   return { ...item, labels, assignee, state: change.state, done };
 }

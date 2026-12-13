@@ -953,7 +953,7 @@ export interface LocalWorkItem {
   labels?: BacklogLabel[];
   /**
    * The source ids of the items that block this one in its source (Azure
-   * DevOps Dependency links, GitHub issue dependencies), in the same
+   * DevOps Predecessor links, GitHub issue dependencies), in the same
    * connection, from a plugin with `connector.blockers`: empty when nothing
    * blocks it, absent when the plugin never said. They follow the source; a
    * sync that didn't read them keeps them. The process reading turns them

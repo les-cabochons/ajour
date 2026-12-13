@@ -564,6 +564,7 @@ const NO_PROCESS: ProcessReading = {
   stateBucketOf: () => undefined,
   blockingOf: () => undefined,
   blockingOrderOf: () => undefined,
+  subitemsInOrderOf: () => [],
 };
 
 const NO_DEPTHS: ReadonlyMap<string, number> = new Map();

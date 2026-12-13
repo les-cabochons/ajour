@@ -8,7 +8,6 @@ import type {
   BlockingReading,
   ProcessReading,
 } from "@/domain/backlog/process-profiles";
-import { getWorkItemHierarchy } from "@/domain/backlog/work-item-hierarchy";
 import type { LocalWorkflowState, LocalWorkItem } from "@/domain/local-state";
 import { NeedYouCount, withSentence } from "@/features/backlog/backlog-with";
 import { cn } from "@/lib/utils";
@@ -52,7 +51,7 @@ function blockerName(blocker: BlockerReading) {
  * that are open, or that no sync returned. Done blockers hold nothing and
  * go unsaid.
  */
-export function waitsOnText(reading: BlockingReading | undefined) {
+function waitsOnText(reading: BlockingReading | undefined) {
   const waiting = (reading?.blockers ?? []).filter(
     (blocker) => blocker.done !== true,
   );
@@ -136,13 +135,11 @@ function SpecItemRow({
 export function BacklogSpecItems({
   spec,
   process,
-  workItems,
   workflowStates,
   from,
 }: {
   spec: LocalWorkItem;
   process: ProcessReading;
-  workItems: readonly LocalWorkItem[];
   workflowStates: readonly LocalWorkflowState[];
   from?: string;
 }) {
@@ -154,22 +151,6 @@ export function BacklogSpecItems({
       </p>
     );
   }
-  const hierarchy = getWorkItemHierarchy(workItems);
-  const stored = new Map(workItems.map((item, index) => [item, index]));
-  const rank = (item: LocalWorkItem) => {
-    const reading = process.blockingOf(item);
-    return reading?.tier === "done" ? Infinity : (reading?.level ?? 0);
-  };
-  /** An item's subitems in blocking order, then as stored. */
-  const subitemsOf = (item: LocalWorkItem) =>
-    hierarchy
-      .subitemsOf(item)
-      .filter((subitem) => !subitem.archivedByMissingSync)
-      .sort(
-        (left, right) =>
-          rank(left) - rank(right) ||
-          (stored.get(left) ?? 0) - (stored.get(right) ?? 0),
-      );
   const rows = (
     item: LocalWorkItem,
     depth: number,
@@ -186,7 +167,9 @@ export function BacklogSpecItems({
           workflowStates={workflowStates}
           from={from}
         />
-        {subitemsOf(item).map((subitem) => rows(subitem, depth + 1, seen))}
+        {process
+          .subitemsInOrderOf(item)
+          .map((subitem) => rows(subitem, depth + 1, seen))}
       </Fragment>
     );
   };

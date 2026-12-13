@@ -107,6 +107,9 @@ import {
  * The page itself is the focused object, so E settles, B snoozes and Enter
  * renames as soon as it opens.
  */
+/** The tabs of a spec's page. */
+type SpecTab = "overview" | "items";
+
 export function BacklogItemPage({ itemId }: { itemId: string }) {
   const state = useLocalState();
   const sourceItems = useSourceItems();
@@ -138,7 +141,7 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
   const cards = useBacklogItemCards();
   const handoffMarks = useHandoffMarks();
   const { process } = useProcessReading(state, handoffMarks);
-  const [specTab, setSpecTab] = useState<"overview" | "items">("overview");
+  const [specTab, setSpecTab] = useState<SpecTab>("overview");
   const handoffs = useItemHandoffs(
     itemId,
     workItem?.projectId,
@@ -437,6 +440,20 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
         </span>
       </>
     );
+  // The description and comments: a spec's Overview tab, any other item's
+  // main column.
+  const overview = (
+    <>
+      <DescriptionSection item={item} readOnly={readOnly} />
+      {commentSource ? (
+        <BacklogItemComments
+          itemId={item._id}
+          source={commentSource}
+          prepareOpenNext={prepareOpenNext}
+        />
+      ) : null}
+    </>
+  );
 
   return (
     <div className="backlog-page-stack">
@@ -587,9 +604,7 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
               {isSpec ? (
                 <Tabs
                   value={specTab}
-                  onValueChange={(value) =>
-                    setSpecTab(value as "overview" | "items")
-                  }
+                  onValueChange={(value) => setSpecTab(value as SpecTab)}
                   className="min-w-0"
                 >
                   <WatchesBacklog />
@@ -611,36 +626,19 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
                     value="overview"
                     className="mt-3 flex min-w-0 flex-col"
                   >
-                    <DescriptionSection item={item} readOnly={readOnly} />
-                    {commentSource ? (
-                      <BacklogItemComments
-                        itemId={item._id}
-                        source={commentSource}
-                        prepareOpenNext={prepareOpenNext}
-                      />
-                    ) : null}
+                    {overview}
                   </TabsContent>
                   <TabsContent value="items" className="mt-3 min-w-0">
                     <BacklogSpecItems
                       spec={item}
                       process={process}
-                      workItems={state.workItems}
                       workflowStates={state.workflowStates}
                       from={from}
                     />
                   </TabsContent>
                 </Tabs>
               ) : (
-                <div className="flex min-w-0 flex-col">
-                  <DescriptionSection item={item} readOnly={readOnly} />
-                  {commentSource ? (
-                    <BacklogItemComments
-                      itemId={item._id}
-                      source={commentSource}
-                      prepareOpenNext={prepareOpenNext}
-                    />
-                  ) : null}
-                </div>
+                <div className="flex min-w-0 flex-col">{overview}</div>
               )}
             </div>
             <div className="backlog-item-side-cards">

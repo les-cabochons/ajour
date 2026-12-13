@@ -86,12 +86,7 @@ async function renderTab() {
   await renderRoutes({
     routes: {
       "/": () => (
-        <BacklogSpecItems
-          spec={spec}
-          process={process}
-          workItems={items}
-          workflowStates={[]}
-        />
+        <BacklogSpecItems spec={spec} process={process} workflowStates={[]} />
       ),
       "/backlog/$itemId": () => <p>Item page</p>,
     },
@@ -156,12 +151,7 @@ describe("a spec's Items tab", () => {
     await renderRoutes({
       routes: {
         "/": () => (
-          <BacklogSpecItems
-            spec={spec}
-            process={process}
-            workItems={[spec]}
-            workflowStates={[]}
-          />
+          <BacklogSpecItems spec={spec} process={process} workflowStates={[]} />
         ),
       },
     });
