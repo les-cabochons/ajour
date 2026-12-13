@@ -63,14 +63,21 @@ import azureDevOpsSpecTreesManifest from "./fixtures/ajour-plugins-azure-devops-
 // own `buildSource`, and that commit's plugin.json.
 import azureDevOpsViewerEntry from "./fixtures/ajour-plugins-azure-devops-viewer-assignee-entry.json";
 import azureDevOpsViewerManifest from "./fixtures/ajour-plugins-azure-devops-viewer-assignee-plugin.json";
-// The GitHub and Azure DevOps entries built from ajour-plugins commit 7685a31
+// The GitHub and Azure DevOps entries built from ajour-plugins commit 1bdefe8
+// (GitHub 0.27.0, Azure DevOps 2.28.0, blocking links, ajour#1080) by its own
+// `buildSource`, and that commit's plugin.json files.
+import gitHubBlockersEntry from "./fixtures/ajour-plugins-github-blockers-entry.json";
+import gitHubBlockersManifest from "./fixtures/ajour-plugins-github-blockers-plugin.json";
+import azureDevOpsBlockersEntry from "./fixtures/ajour-plugins-azure-devops-blockers-entry.json";
+import azureDevOpsBlockersManifest from "./fixtures/ajour-plugins-azure-devops-blockers-plugin.json";
+
+// The GitHub and Azure DevOps entries built from ajour-plugins commit 969bd07
 // (GitHub 0.28.0, Azure DevOps 2.29.0: label writes and GitHub assignees,
 // ajour#1082) by its own `buildSource`, and that commit's plugin.json files.
 import gitHubLabelWritesEntry from "./fixtures/ajour-plugins-github-label-writes-entry.json";
 import gitHubLabelWritesManifest from "./fixtures/ajour-plugins-github-label-writes-plugin.json";
 import azureDevOpsLabelWritesEntry from "./fixtures/ajour-plugins-azure-devops-label-writes-entry.json";
 import azureDevOpsLabelWritesManifest from "./fixtures/ajour-plugins-azure-devops-label-writes-plugin.json";
-
 const require = createRequire(import.meta.url);
 const sources = require("./electron/plugin-sources.cjs") as {
   BLOCKED_TRUST_STATES: Set<string>;
@@ -713,6 +720,61 @@ describe("ajour.json", () => {
       specTrees: {},
     });
   });
+
+  it("keeps the GitHub and Azure DevOps entries that send blocking links (#1080)", () => {
+    for (const skipInvalidPlugins of [false, true]) {
+      const parsed = sources.parseSourceManifest(
+        bytesOf({
+          schemaVersion: 1,
+          name: "Ajour official plugins",
+          plugins: [gitHubBlockersEntry, azureDevOpsBlockersEntry],
+        }),
+        { skipInvalidPlugins },
+      );
+      expect(parsed.skippedPluginIds).toEqual([]);
+      expect(parsed.plugins).toEqual([
+        expect.objectContaining({
+          id: "github",
+          version: "0.27.0",
+          capabilities: ["connector", "codeHost"],
+          features: ["work-item-sync", "pull-requests", "process-profiles"],
+        }),
+        expect.objectContaining({
+          id: "azure_devops",
+          version: "2.28.0",
+          capabilities: ["connector", "codeHost"],
+          features: ["work-item-sync", "estimate-update", "pull-requests"],
+        }),
+      ]);
+    }
+  });
+
+  it.each([
+    [gitHubBlockersEntry, gitHubBlockersManifest],
+    [azureDevOpsBlockersEntry, azureDevOpsBlockersManifest],
+  ])(
+    "installs %#: the plugin that sends blocking links keeps the flag (#1080)",
+    async (entry, manifest) => {
+      // ajour.json doesn't list connector flags: they are in plugin.json,
+      // which the installer reads.
+      expect(manifest).toMatchObject({ id: entry.id, version: entry.version });
+      const root = await mkdtemp(path.join(os.tmpdir(), "ajour-blockers-"));
+      temporaryDirectories.push(root);
+      const installed = await installPluginArchive({
+        archiveBytes: sources.createPluginArchive([
+          { path: "plugin.json", bytes: bytesOf(manifest) },
+          // A stand-in: the installer only checks that the entrypoint is there.
+          { path: manifest.entrypoint, bytes: Buffer.from("export {};\n") },
+        ]),
+        archiveFilename: `${entry.id}-${entry.version}.ajour-connector`,
+        installRoot: path.join(root, "plugins"),
+      });
+      expect(installed.manifest.capabilities.connector).toMatchObject({
+        blockers: {},
+        specTrees: {},
+      });
+    },
+  );
 
   it("keeps the entries whose settle writes labels, and GitHub's that assigns (#1082)", () => {
     // `labels.write` and `assign` are connector flags in plugin.json: the

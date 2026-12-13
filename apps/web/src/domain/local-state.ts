@@ -958,6 +958,15 @@ export interface LocalWorkItem {
    */
   labels?: BacklogLabel[];
   /**
+   * The source ids of the items that block this one in its source (Azure
+   * DevOps Predecessor links, GitHub issue dependencies), in the same
+   * connection, from a plugin with `connector.blockers`: empty when nothing
+   * blocks it, absent when the plugin never said. They follow the source; a
+   * sync that didn't read them keeps them. The process reading turns them
+   * into blocking order (#1080).
+   */
+  blockedBy?: string[];
+  /**
    * A settle's change waiting to be written to the source tool. It is sent when
    * the Undo toast closes, or at the next launch. See ADR 0001.
    */

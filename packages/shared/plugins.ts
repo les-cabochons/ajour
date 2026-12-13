@@ -96,6 +96,21 @@ export type BacklogLabelsCapability = z.infer<
 >;
 
 /**
+ * `connector.blockers`: each synced item's blocking links (Azure DevOps
+ * Predecessor links, GitHub issue dependencies), as the source ids of the
+ * items that block it, within the same connection. Later contract additions
+ * (blocker writes) add keys here.
+ */
+export const backlogBlockersCapabilitySchema = z.object({});
+export type BacklogBlockersCapability = z.infer<
+  typeof backlogBlockersCapabilitySchema
+>;
+/** The items that block an item, by source id. */
+export const backlogBlockedBySchema = z
+  .array(z.string().trim().min(1).max(400))
+  .max(100);
+
+/**
  * `connector.changedSince`: `syncConnection` can list only the items that
  * changed after a time (`syncOptions.changedSince`), for Ajour's quick
  * checks between full syncs. Later options add keys here.
@@ -468,6 +483,12 @@ export const pluginCapabilitiesObjectSchema = z.object({
        * tags). An item without `labels` from such a plugin has none.
        */
       labels: backlogLabelsCapabilitySchema.optional(),
+      /**
+       * Blocking links: the items that block each synced item, by source
+       * id. An item without `blockedBy` from such a plugin keeps the links
+       * Ajour has; any other plugin's are dropped.
+       */
+      blockers: backlogBlockersCapabilitySchema.optional(),
       /**
        * Changed since: `syncConnection` lists only the items changed after
        * `syncOptions.changedSince`, so Ajour can check often between full
@@ -1613,6 +1634,14 @@ export const backlogImportCandidateInputSchema = z.object({
    * a plugin without `labels` has none.
    */
   labels: backlogLabelsSchema.optional(),
+  /**
+   * The source ids of the items that block this one, in the same
+   * connection, from a plugin with `connector.blockers`: `[]` when nothing
+   * blocks it. Left out when the plugin didn't read them this sync: Ajour
+   * keeps the links it has. An item from a plugin without `blockers` has
+   * none.
+   */
+  blockedBy: backlogBlockedBySchema.optional(),
   priority: backlogPriorityLevelSchema.optional(),
   originalEstimateHours: z.number().finite().nonnegative().optional(),
   remainingEstimateHours: z.number().finite().nonnegative().optional(),

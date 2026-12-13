@@ -21,15 +21,14 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { Figure, FigureRow } from "@/components/ui/value";
+import { Figure, FigureRow, Value } from "@/components/ui/value";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   getBacklogItemActions,
   type BacklogItemActionId,
 } from "@/domain/actions/object-actions";
 import { isBacklogItemSnoozed } from "@/domain/backlog/backlog-item-lifecycle";
-import {
-  getDirectChildWorkItems,
-} from "@/domain/backlog/work-item-hierarchy";
+import { getDirectChildWorkItems } from "@/domain/backlog/work-item-hierarchy";
 import { getLocalProjectDisplayName } from "@/domain/local-state";
 import { formatClockDuration } from "@/domain/time/duration";
 import { settleOpensDialog } from "@/features/backlog/settle-dialog";
@@ -77,6 +76,14 @@ import {
   TimeEntriesCard,
 } from "@/features/backlog/backlog-item-side-cards";
 import { HandoffButton } from "@/features/backlog/handoff-button";
+import {
+  BacklogSpecItems,
+  specItemCount,
+} from "@/features/backlog/backlog-spec-items";
+import { SPEC_PROGRESS_WORDS } from "@/features/backlog/backlog-spec-group";
+import { useProcessReading } from "@/features/backlog/use-process-reading";
+import { useWatchBacklog } from "@/lib/backlog-watch";
+import { useHandoffMarks } from "@/lib/handoffs";
 import { useItemHandoffs } from "@/features/backlog/use-item-handoffs";
 import { useBacklogItemRefreshOnOpen } from "@/features/backlog/use-backlog-refresh-on-open";
 import { getHandoffItemKeys } from "@/domain/handoffs/handoffs";
@@ -93,10 +100,16 @@ import {
  * the estimate figures and progress, then the description beside the
  * properties card and the folding Subitems and Time entries cards.
  * Every field edits in place, so the page has no editor panel and no "…" menu.
+ * A spec's page (#1080) leads with its Spec progress, and the description
+ * shares the main column with the Items tab: its items as Start / Then /
+ * Last.
  *
  * The page itself is the focused object, so E settles, B snoozes and Enter
  * renames as soon as it opens.
  */
+/** The tabs of a spec's page. */
+type SpecTab = "overview" | "items";
+
 export function BacklogItemPage({ itemId }: { itemId: string }) {
   const state = useLocalState();
   const sourceItems = useSourceItems();
@@ -126,6 +139,9 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
   const workItem = state.workItems.find((item) => item._id === itemId);
   const commentSource = useCommentSource(workItem);
   const cards = useBacklogItemCards();
+  const handoffMarks = useHandoffMarks();
+  const { process } = useProcessReading(state, handoffMarks);
+  const [specTab, setSpecTab] = useState<SpecTab>("overview");
   const handoffs = useItemHandoffs(
     itemId,
     workItem?.projectId,
@@ -164,6 +180,7 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
       visitedItemRef.current = itemId;
       setEditingTitle(false);
       setAddingSubitem(false);
+      setSpecTab("overview");
     }
     focusRef.current?.focus({ preventScroll: true });
   }, [itemId]);
@@ -222,6 +239,8 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
   }
 
   const item = workItem;
+  const isSpec = process.levelOf(item) === "spec";
+  const specProgress = isSpec ? process.specProgressOf(item) : undefined;
   const isSnoozed = isBacklogItemSnoozed(item, now);
   // An archived item is read-only until Restore, like its Edit action.
   const readOnly = item.status === "archived";
@@ -421,6 +440,20 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
         </span>
       </>
     );
+  // The description and comments: a spec's Overview tab, any other item's
+  // main column.
+  const overview = (
+    <>
+      <DescriptionSection item={item} readOnly={readOnly} />
+      {commentSource ? (
+        <BacklogItemComments
+          itemId={item._id}
+          source={commentSource}
+          prepareOpenNext={prepareOpenNext}
+        />
+      ) : null}
+    </>
+  );
 
   return (
     <div className="backlog-page-stack">
@@ -511,6 +544,18 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
                   clock and not part of the bar, sits beside it behind a
                   hairline (council rounds 11 and 12). */}
               <FigureRow className="items-end">
+                {/* A spec leads with its Spec progress, the page's one 28px
+                    number; Remaining then reads as the others do. Lifted as
+                    Logged is, so its value shares the estimates' baseline. */}
+                {specProgress ? (
+                  <Figure
+                    label={`Spec progress · ${SPEC_PROGRESS_WORDS[specProgress.progress]}`}
+                    size="figure"
+                    className="mb-[13px]"
+                  >
+                    {specProgress.done} of {specProgress.total}
+                  </Figure>
+                ) : null}
                 <div className="flex w-fit max-w-full flex-col gap-2.5">
                   {/* Remaining leads, first and the page's one 28px
                       number: it is what the dock shows as "43m left"
@@ -524,7 +569,8 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
                         field={figure.key}
                         label={figure.label}
                         size={
-                          figure.key === "remainingEstimateHours"
+                          figure.key === "remainingEstimateHours" &&
+                          !specProgress
                             ? "figure"
                             : undefined
                         }
@@ -555,16 +601,45 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
                   {formatClockDuration(loggedMs)}
                 </Figure>
               </FigureRow>
-              <div className="flex min-w-0 flex-col">
-                <DescriptionSection item={item} readOnly={readOnly} />
-                {commentSource ? (
-                  <BacklogItemComments
-                    itemId={item._id}
-                    source={commentSource}
-                    prepareOpenNext={prepareOpenNext}
-                  />
-                ) : null}
-              </div>
+              {isSpec ? (
+                <Tabs
+                  value={specTab}
+                  onValueChange={(value) => setSpecTab(value as SpecTab)}
+                  className="min-w-0"
+                >
+                  <WatchesBacklog />
+                  <TabsList
+                    variant="line"
+                    className="h-auto w-full justify-start gap-4 rounded-none border-b border-border bg-transparent p-0"
+                  >
+                    <TabsTrigger value="overview" className="flex-none px-0">
+                      Overview
+                    </TabsTrigger>
+                    <TabsTrigger value="items" className="flex-none px-0">
+                      Items{" "}
+                      <Value tone="muted">
+                        {specItemCount(process.blockingOrderOf(item))}
+                      </Value>
+                    </TabsTrigger>
+                  </TabsList>
+                  <TabsContent
+                    value="overview"
+                    className="mt-3 flex min-w-0 flex-col"
+                  >
+                    {overview}
+                  </TabsContent>
+                  <TabsContent value="items" className="mt-3 min-w-0">
+                    <BacklogSpecItems
+                      spec={item}
+                      process={process}
+                      workflowStates={state.workflowStates}
+                      from={from}
+                    />
+                  </TabsContent>
+                </Tabs>
+              ) : (
+                <div className="flex min-w-0 flex-col">{overview}</div>
+              )}
             </div>
             <div className="backlog-item-side-cards">
               <section
@@ -642,4 +717,10 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
       </div>
     </div>
   );
+}
+
+/** A spec page shows backlog items, so it keeps them fresh (#1073). */
+function WatchesBacklog() {
+  useWatchBacklog();
+  return null;
 }

@@ -997,8 +997,8 @@ describe("backlog settle routes", () => {
     "export async function syncConnection(connection, workItems) {",
     "  return {",
     "    items: [",
-    "      { ...item('OPEN-1', 'In Progress', false), assignee: { id: 'ana@acme.test', displayName: 'Ana Silva' }, labels: [{ name: 'bug', color: 'd73a4a' }] },",
-    "      item('OPEN-2', 'To Do', false),",
+    "      { ...item('OPEN-1', 'In Progress', false), assignee: { id: 'ana@acme.test', displayName: 'Ana Silva' }, labels: [{ name: 'bug', color: 'd73a4a' }], blockedBy: ['OPEN-2', 'ELSEWHERE-9'] },",
+    "      { ...item('OPEN-2', 'To Do', false), blockedBy: [] },",
     "      { ...item('DONE-1', 'Done', true), assignee: { id: 'ana@acme.test', displayName: 'Ana Silva' }, labels: [{ name: 'ready-for-agent' }] },",
     "      item('DONE-2', 'Done', true),",
     "    ]",
@@ -1045,6 +1045,7 @@ describe("backlog settle routes", () => {
     settle: boolean;
     assign?: boolean;
     labels?: { write?: boolean };
+    blockers?: Record<string, never>;
     title?: { write?: boolean };
   }) {
     const root = await mkdtemp(path.join(os.tmpdir(), "ajour-settle-api-"));
@@ -1361,6 +1362,41 @@ describe("backlog settle routes", () => {
       if (!labels) {
         for (const item of [...items, ...doneItems])
           expect(item).not.toHaveProperty("labels");
+      }
+    },
+  );
+
+  it.each([true, false])(
+    "staged items carry the blocking links the plugin read, only with blockers=%s (#1080)",
+    async (blockers) => {
+      const { server, connectionId } = await createServer({
+        settle: true,
+        ...(blockers ? { blockers: {} } : {}),
+      });
+      const synced = await dispatchJsonRequest(server, {
+        method: "POST",
+        path: `/api/plugins/jira/connections/${connectionId}/sync`,
+        body: JSON.stringify({ trigger: "manual", workItems: [] }),
+      });
+      expect(synced.status).toBe(200);
+      const staged = await dispatchJsonRequest(server, {
+        method: "GET",
+        path: "/api/backlog/imports",
+      });
+      const { items } = staged.body as {
+        items: { sourceId: string; blockedBy?: unknown }[];
+      };
+      const pairs = items
+        .map((item) => [item.sourceId, item.blockedBy] as const)
+        .sort(([left], [right]) => left.localeCompare(right));
+      // Links stay as sent, even to an item the sync doesn't return: the
+      // web reads those as blockers it can't see.
+      expect(pairs).toEqual([
+        ["OPEN-1", blockers ? ["OPEN-2", "ELSEWHERE-9"] : undefined],
+        ["OPEN-2", blockers ? [] : undefined],
+      ]);
+      if (!blockers) {
+        for (const item of items) expect(item).not.toHaveProperty("blockedBy");
       }
     },
   );

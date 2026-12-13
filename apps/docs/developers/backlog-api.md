@@ -289,6 +289,17 @@ An item is a spec when any rule of its source project (its `projectName`) matche
 
 Without the flag, Ajour sends no `specTrees`, and the user's own items stay the sync's scope whatever profiles are on.
 
+## Blocking links
+
+Declare `capabilities.connector.blockers` (`{}`) when your tool records that one item blocks another, such as GitHub issue dependencies or Azure DevOps Predecessor links. Ajour orders a spec's items by them: an item no other item in its spec blocks comes first (**Start**), the items that wait the longest come last (**Last**), and the others sit between (**Then**).
+
+- **What to send.** Each candidate's `blockedBy`: the `sourceId`s of the items that block it, in the same connection, up to 100. Send `[]` for an item nothing blocks.
+- **When.** Read the links in a full sync or a one-item refresh that carries `syncOptions.specTrees`. Leave `blockedBy` out of a check (`changedSince`) and of a sync without `specTrees`: Ajour then keeps the links it has.
+- **Blockers outside the sync.** Send a blocker your sync doesn't return as a context item, with its `stateDone`, so Ajour knows whether it still blocks. Ajour counts a blocker it can't find as one that still blocks.
+- **Cost.** Read the links with the items, in the same batched requests. The GitHub plugin asks each issue for its first 20 blockers in the search query and reads the rest of a longer list 20 issues per request; the Azure DevOps plugin reads relations with the work items and fetches the missing predecessors 200 at a time.
+
+Without the flag, Ajour drops any `blockedBy` you send, and a spec's items keep the list's order.
+
 ## listItemActivity
 
 Declare `capabilities.connector.activity` (`{}`) to list an item's activity in the backlog peek: its creation and its state and assignee changes. Ajour asks when the peek opens, with the item's `sourceId` and a `limit` of up to 100, and never stores the answer. See [ADR 0008](https://github.com/les-cabochons/ajour/blob/main/docs/adr/0008-backlog-comments-are-fetched-and-written-at-once.md).
@@ -485,6 +496,8 @@ export interface BacklogImportCandidateInput {
   assignee?: BacklogPerson | null;
   /** With `connector.labels`. Up to 100. See Labels. */
   labels?: { name: string; color?: string }[];
+  /** With `connector.blockers`. Up to 100 source ids. See Blocking links. */
+  blockedBy?: string[];
   priority?: BacklogPriorityLevel;
   /** Hours, 0 or more. */
   originalEstimateHours?: number;

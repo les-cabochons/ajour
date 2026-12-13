@@ -118,6 +118,9 @@ function createSyncedWorkItem(
       ? { otherAssignees: workItem.otherAssignees }
       : {}),
     ...(workItem.labels !== undefined ? { labels: workItem.labels } : {}),
+    ...(workItem.blockedBy !== undefined
+      ? { blockedBy: workItem.blockedBy }
+      : {}),
     keepWhenMissingFromSync: false,
     archivedByMissingSync: false,
     createdAt: workItem.pushedAt,
@@ -290,6 +293,9 @@ function mergeSyncedWorkItem(
       landedSince(existingWorkItem, sinceGeneration)
         ? existingWorkItem.labels
         : nextImportedState.labels,
+    // Blocking links follow the source too, but a sync that didn't read
+    // them (a check) leaves them out, and the item keeps the ones it has.
+    blockedBy: nextImportedState.blockedBy ?? existingWorkItem.blockedBy,
     keepWhenMissingFromSync: existingWorkItem.keepWhenMissingFromSync ?? false,
     status: existingWorkItem.archivedByMissingSync
       ? "active"

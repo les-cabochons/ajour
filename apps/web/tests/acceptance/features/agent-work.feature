@@ -53,3 +53,14 @@ Feature: Agent work in Backlog
     When I undo with the toast button
     Then the spec "Agent work in Backlog" reads "Open in Example" and "Done 1 of 1"
     And the spec "Agent work in Backlog" is open in "To do"
+
+  Scenario: A spec's items follow their blocking order, and the spec's page lists them as Start, Then and Last
+    Given the connection turns on the Wayfinder and Matt Pocock skills profiles
+    And the spec "Invoice export to PDF" also holds "Email the invoice", which "Export one invoice" blocks
+    When I open the Backlog grouped by spec
+    Then the spec "Invoice export to PDF" lists "Export one invoice, Pick the paper size, Email the invoice"
+    When I open the page of the spec "Invoice export to PDF"
+    Then the page leads with "Spec progress · Not started" over "0 of 2"
+    When I open the spec's Items tab
+    Then the Items tab lists "Export one invoice, Pick the paper size" under "Start"
+    And the Items tab lists "Email the invoice" under "Last", waiting on "Export one invoice"
