@@ -719,7 +719,8 @@ export const agentSpecRowSchema = z.object({
 
 /**
  * What get_work_item adds from the process profiles (#1084). `noProcess`
- * says, as the Backlog page does, that no profile is on for the item.
+ * says, as the Backlog page does, that no profile is on for the item;
+ * `pluginsUnread` that Ajour couldn't tell.
  */
 const agentWorkItemProcessShape = {
   spec: z
@@ -734,6 +735,11 @@ const agentWorkItemProcessShape = {
   needYou: z.number().optional(),
   blocking: agentBlockingSchema.optional(),
   noProcess: z.string().optional(),
+  /**
+   * Set instead of the fields above when Ajour couldn't read the plugins in
+   * time, so it can't tell which process profiles are on: try again.
+   */
+  pluginsUnread: z.string().optional(),
 };
 
 /** One side of a change: the entry as it is now, or as it was committed. */
@@ -885,10 +891,15 @@ const readToolOutputSchemas = {
     specs: z.array(agentSpecSchema),
     /** Every spec, across pages. */
     total: z.number(),
-    /** Pass it back as `cursor` for the next page. */
+    /** Pass it back as `cursor` for the next page; opaque. */
     nextCursor: z.string().optional(),
     /** Set when no process profile is on, so no item is a spec. */
     noProcess: z.string().optional(),
+    /**
+     * Set, with no specs, when Ajour couldn't read the plugins in time to
+     * tell which process profiles are on: try again.
+     */
+    pluginsUnread: z.string().optional(),
   }),
   get_spec: z.object({
     spec: agentSpecSchema,
@@ -902,9 +913,10 @@ const readToolOutputSchemas = {
     nextCursor: z.string().optional(),
     /**
      * Specs inside this spec's tree, which head their own: call get_spec.
-     * At most MAX_SPECS_INSIDE.
+     * At most MAX_SPECS_INSIDE; `specsInsideCount` counts them all.
      */
     specsInside: z.array(z.object(agentSpecRefShape)),
+    specsInsideCount: z.number(),
   }),
   list_work_item_comments: z.object({
     /** Oldest first: the newest `limit` comments before the cursor. */

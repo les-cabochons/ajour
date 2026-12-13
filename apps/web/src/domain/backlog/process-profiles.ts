@@ -1116,6 +1116,22 @@ export function anyProcessOn(
 }
 
 /**
+ * Whether the settings turn on a plugin's profile anywhere, in a
+ * connection's list or a source project's. Without the plugins overview the
+ * reading doesn't hold that profile, so it would read it as off: only the
+ * copies, kept in the settings, read without the plugins.
+ */
+export function settingsNameShippedProfile(
+  settings: Readonly<Record<string, ProcessSettings>> | undefined,
+) {
+  return Object.values(settings ?? {}).some((own) =>
+    [own.profileIds, ...Object.values(own.projects ?? {})].some((ids) =>
+      ids.some((id) => !isCopyId(id)),
+    ),
+  );
+}
+
+/**
  * The source projects of a connection's synced items, which can each
  * follow their own list, sorted by name.
  */

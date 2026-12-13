@@ -54,7 +54,7 @@ When a process is on for a connection, in the connection's **Process** section o
 - `get_spec` gives one spec's items in blocking order, Start, Then and Last, each followed by its subitems, with its source state, who it's with, what blocks it, and how many items under it need you.
 - `get_work_item` adds an item's spec, who it's with and what blocks it.
 
-They give at most 200 specs or items at a time, and the agent asks for the next ones. With no process on, they say so, as Backlog does: **Turn on a process for this connection**.
+They give at most 200 specs or items at a time, and the agent asks for the next ones; when the list changes in between, the agent starts again from the first. With no process on, they say so, as Backlog does: **Turn on a process for this connection**. When Ajour can't read your plugins in time, they say so and the agent tries again, rather than read a process you turned on as off.
 
 ### Comments
 

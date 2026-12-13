@@ -36,6 +36,12 @@ export interface AgentProcess {
   offers: readonly ProcessOffer[] | undefined;
   /** Whether any connection turns any profile on. */
   anyOn: boolean;
+  /**
+   * Whether the settings turn on a plugin's profile Ajour couldn't read the
+   * plugins for in time: the reading would hold the copies alone, so the
+   * reads give no partial answer.
+   */
+  pluginsUnread: boolean;
 }
 
 type AgentSpec = DataToolOutput<"list_specs">["specs"][number];
@@ -43,11 +49,13 @@ type AgentSpecRow = DataToolOutput<"get_spec">["rows"][number];
 type AgentBlocking = NonNullable<AgentSpecRow["blocking"]>;
 type WorkItemProcessFields = Pick<
   DataToolOutput<"get_work_item">,
-  "spec" | "with" | "needYou" | "blocking" | "noProcess"
+  "spec" | "with" | "needYou" | "blocking" | "noProcess" | "pluginsUnread"
 >;
 
 const TURN_ON_PROCESS =
   "Turn on a process for this connection: no process profile is on, so Ajour reads no specs.";
+const PLUGINS_UNREAD =
+  "Ajour couldn't read the plugins in time, so it can't tell which process profiles are on: try again in a moment.";
 const NO_PROFILE_SHIPPED =
   "None of your connections ships a process profile yet, so Ajour reads no specs.";
 
@@ -189,9 +197,45 @@ function toAgentBlocking(reading: BlockingReading): AgentBlocking {
   };
 }
 
+/** A short fingerprint of ids in their order: FNV-1a, 32 bits. */
+function fingerprintOf(ids: readonly string[]) {
+  let hash = 0x811c9dc5;
+  const add = (code: number) => {
+    hash = Math.imul(hash ^ code, 0x01000193);
+  };
+  for (const id of ids) {
+    for (let at = 0; at < id.length; at += 1) add(id.charCodeAt(at));
+    add(0);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+/** An opaque cursor: the list's fingerprint and where the next page starts. */
+function encodeCursor(fingerprint: string, start: number) {
+  return btoa(`${fingerprint}:${start}`)
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
+}
+
+/** Where the cursor's page starts, or undefined when it isn't this list's. */
+function decodeCursor(cursor: string, fingerprint: string, length: number) {
+  let decoded: string;
+  try {
+    decoded = atob(cursor.replaceAll("-", "+").replaceAll("_", "/"));
+  } catch {
+    return undefined;
+  }
+  const [print, startText] = decoded.split(":");
+  const start = Number(startText);
+  if (print !== fingerprint || !Number.isInteger(start)) return undefined;
+  return start > 0 && start < length ? start : undefined;
+}
+
 /**
- * A page of `list` after the item `cursor` names, and the cursor of the
- * next page. A cursor the list no longer holds refuses: the list changed.
+ * A page of `list` from where `cursor` says, and the cursor of the next
+ * page. The cursor holds a fingerprint of the list's ids in order: once the
+ * list changes, it refuses, so a page never skips or repeats an entry.
  */
 function pageAfter<T>(
   list: readonly T[],
@@ -200,21 +244,24 @@ function pageAfter<T>(
   limit: number,
   tool: string,
 ) {
+  const fingerprint = fingerprintOf(list.map(idOf));
   let start = 0;
   if (cursor !== undefined) {
-    const at = list.findIndex((entry) => idOf(entry) === cursor);
-    if (at < 0) {
+    const at = decodeCursor(cursor, fingerprint, list.length);
+    if (at === undefined) {
       throw new AgentToolRefusal(
         `The list changed since that cursor: call ${tool} again without \`cursor\`.`,
       );
     }
-    start = at + 1;
+    start = at;
   }
   const page = list.slice(start, start + limit);
-  const last = page.at(-1);
+  const next = start + limit;
   return {
     page,
-    ...(last && start + limit < list.length ? { nextCursor: idOf(last) } : {}),
+    ...(next < list.length
+      ? { nextCursor: encodeCursor(fingerprint, next) }
+      : {}),
   };
 }
 
@@ -232,6 +279,9 @@ export function listSpecsForAgent(
   process: AgentProcess,
   input: ReadToolInput<"list_specs">,
 ): DataToolOutput<"list_specs"> {
+  if (process.pluginsUnread) {
+    return { specs: [], total: 0, pluginsUnread: PLUGINS_UNREAD };
+  }
   if (!process.anyOn) {
     return {
       specs: [],
@@ -279,6 +329,7 @@ export function getSpecForAgent(
   input: Pick<ReadToolInput<"get_spec">, "limit" | "cursor">,
 ): DataToolOutput<"get_spec"> {
   const item = findWorkItemOrRefuse(state, workItemId);
+  if (process.pluginsUnread) throw new AgentToolRefusal(PLUGINS_UNREAD);
   const { reading } = process;
   const spec = reading.specOf(item);
   if (!spec) throw new AgentToolRefusal(noSpecReason(process, item));
@@ -300,9 +351,7 @@ export function getSpecForAgent(
   const hierarchy = getWorkItemHierarchy(state.workItems);
   const specsInside = [spec.spec, ...tree.map((entry) => entry.item)]
     .flatMap((node) => hierarchy.subitemsOf(node))
-    .filter((child) => child !== spec.spec && isListedSpec(reading, child))
-    .slice(0, MAX_SPECS_INSIDE)
-    .map((child) => specRefOf(reading.specOf(child)!));
+    .filter((child) => child !== spec.spec && isListedSpec(reading, child));
 
   const { page, nextCursor } = pageAfter(
     tree,
@@ -330,19 +379,24 @@ export function getSpecForAgent(
     }),
     total: tree.length,
     ...(nextCursor ? { nextCursor } : {}),
-    specsInside,
+    specsInside: specsInside
+      .slice(0, MAX_SPECS_INSIDE)
+      .map((child) => specRefOf(reading.specOf(child)!)),
+    specsInsideCount: specsInside.length,
   };
 }
 
 /**
  * What get_work_item adds: the item's spec and level, its With, its
  * "n need you" and its blockers; or, when its connection offers a process
- * and none is on, the Backlog page's words for that.
+ * and none is on, the Backlog page's words for that. Nothing but a notice
+ * while Ajour couldn't read the plugins a turned-on profile comes from.
  */
 export function workItemProcessFields(
   process: AgentProcess,
   item: LocalWorkItem,
 ): WorkItemProcessFields {
+  if (process.pluginsUnread) return { pluginsUnread: PLUGINS_UNREAD };
   const { reading } = process;
   const spec = reading.specOf(item);
   if (!spec) {

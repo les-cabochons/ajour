@@ -7,6 +7,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { processProfileSchema } from "@ajour/shared";
 import { dataToolOutputSchemas } from "@ajour/shared/agent-tools";
 import { deckDraftCommentResultSchema } from "@ajour/shared/deck";
 import type { AjourEvent } from "@ajour/wide-events/catalog.ts";
@@ -5032,7 +5033,7 @@ describe("agents read specs (#1084)", () => {
   });
 
   it("pages the specs with a cursor", async () => {
-    const { call } = await setupSpecs();
+    const { call, idOf } = await setupSpecs();
 
     const first = (await call("list_specs", { limit: 1 })) as {
       output: { specs: { title: string }[]; nextCursor?: string };
@@ -5041,6 +5042,7 @@ describe("agents read specs (#1084)", () => {
       "Invoice export",
     ]);
     expect(first.output.nextCursor).toEqual(expect.any(String));
+    expect(first.output.nextCursor).not.toContain(idOf("Invoice export"));
 
     const second = (await call("list_specs", {
       limit: 1,
@@ -5145,6 +5147,7 @@ describe("agents read specs (#1084)", () => {
       output: {
         rows: { title: string }[];
         specsInside: Record<string, unknown>[];
+        specsInsideCount: number;
       };
     };
 
@@ -5162,6 +5165,7 @@ describe("agents read specs (#1084)", () => {
         profile: "Feature → PBI → Task",
       },
     ]);
+    expect(result.output.specsInsideCount).toBe(1);
   });
 
   it("reads With from a live handoff first", async () => {
@@ -5213,6 +5217,112 @@ describe("agents read specs (#1084)", () => {
     expect(result.output.noProcess).toContain("a connection's Process section");
   });
 
+  /** A copy of the shipped profile, under its own id. */
+  function copyOfProfile(id: string) {
+    const base = processProfileSchema.parse(featurePbiTask);
+    return {
+      from: base.id,
+      base,
+      profile: { ...base, id, name: "My features" },
+    };
+  }
+
+  const PLUGINS_UNREAD = "couldn't read the plugins in time";
+
+  it("says it couldn't read the plugins in time instead of reading a shipped profile as off", async () => {
+    const { call } = await setupSpecs();
+    getCachedPluginsOverview.mockReturnValue(undefined);
+    getPluginsOverview.mockResolvedValue(undefined);
+
+    const result = await call("list_specs", {});
+
+    expect(getPluginsOverview).toHaveBeenCalled();
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        specs: [],
+        total: 0,
+        pluginsUnread: expect.stringContaining(PLUGINS_UNREAD),
+      },
+    });
+    const output = (result as { output: Record<string, unknown> }).output;
+    expect(output.pluginsUnread).toContain("try again");
+    expect(output).not.toHaveProperty("noProcess");
+  });
+
+  it("gives no partial list when a copy is on beside a shipped profile it couldn't read", async () => {
+    const { call, localStore } = await setupSpecs();
+    localStore.setProcessSettings("ado-1", {
+      profileIds: ["copy:mine", "feature-pbi-task"],
+      copies: [copyOfProfile("copy:mine")],
+    });
+    getCachedPluginsOverview.mockReturnValue(undefined);
+    getPluginsOverview.mockResolvedValue(undefined);
+
+    const result = await call("list_specs", {});
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        specs: [],
+        total: 0,
+        pluginsUnread: expect.stringContaining(PLUGINS_UNREAD),
+      },
+    });
+  });
+
+  it("reads the specs from the copies alone without the plugins", async () => {
+    const { call, localStore } = await setupSpecs({ turnOn: false });
+    localStore.setProcessSettings("ado-1", {
+      profileIds: ["copy:mine"],
+      copies: [copyOfProfile("copy:mine")],
+    });
+    getCachedPluginsOverview.mockReturnValue(undefined);
+    getPluginsOverview.mockResolvedValue(undefined);
+
+    const result = await call("list_specs", {});
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: { total: 2, specs: [{ profile: "My features" }, {}] },
+    });
+    expect(
+      (result as { output: Record<string, unknown> }).output,
+    ).not.toHaveProperty("pluginsUnread");
+  });
+
+  it("refuses get_spec while it couldn't read the plugins", async () => {
+    const { call } = await setupSpecs();
+    getCachedPluginsOverview.mockReturnValue(undefined);
+    getPluginsOverview.mockResolvedValue(undefined);
+
+    const result = await call("get_spec", { item: "AB#100" });
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: expect.stringContaining(PLUGINS_UNREAD),
+    });
+  });
+
+  it("doesn't claim in get_work_item that no process is on while it couldn't read the plugins", async () => {
+    const { call } = await setupSpecs();
+    getCachedPluginsOverview.mockReturnValue(undefined);
+    getPluginsOverview.mockResolvedValue(undefined);
+
+    const result = await call("get_work_item", { item: "AB#102" });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        title: "Email export",
+        pluginsUnread: expect.stringContaining(PLUGINS_UNREAD),
+      },
+    });
+    const output = (result as { output: Record<string, unknown> }).output;
+    expect(output).not.toHaveProperty("noProcess");
+    expect(output).not.toHaveProperty("spec");
+  });
+
   it("reads a plain item without waiting for the plugins", async () => {
     const { call } = await setupSpecs({ turnOn: false });
     getCachedPluginsOverview.mockReturnValue(undefined);
@@ -5255,6 +5365,49 @@ describe("agents read specs (#1084)", () => {
 
     expect(second.output.rows.map((row) => row.title)).toEqual(["Old export"]);
     expect(second.output.nextCursor).toBeUndefined();
+  });
+
+  it("refuses a list_specs cursor once the list changed, though its spec is still there", async () => {
+    const { call, localStore } = await setupSpecs();
+    const first = (await call("list_specs", { limit: 1 })) as {
+      output: { nextCursor?: string };
+    };
+    localStore.importSyncedWorkItems([
+      adoItem("400", "Refunds", "Feature", "New"),
+    ]);
+
+    const result = await call("list_specs", {
+      limit: 1,
+      cursor: first.output.nextCursor,
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("call list_specs again without `cursor`"),
+    });
+  });
+
+  it("refuses a get_spec cursor once the spec's order changed", async () => {
+    const { call, localStore } = await setupSpecs();
+    const first = (await call("get_spec", { item: "AB#100", limit: 2 })) as {
+      output: { nextCursor?: string };
+    };
+    localStore.importSyncedWorkItems([
+      adoItem("105", "Zip export", "Product Backlog Item", "New", {
+        parentSourceId: "100",
+      }),
+    ]);
+
+    const result = await call("get_spec", {
+      item: "AB#100",
+      limit: 2,
+      cursor: first.output.nextCursor,
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("call get_spec again without `cursor`"),
+    });
   });
 
   it("refuses a cursor the list no longer holds", async () => {

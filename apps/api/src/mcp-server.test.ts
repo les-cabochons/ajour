@@ -1276,6 +1276,7 @@ describe("MCP endpoint", () => {
         ],
         total: 1,
         specsInside: [],
+        specsInsideCount: 0,
       },
       get_work_item: {
         workItemId: "w102",
@@ -1336,6 +1337,41 @@ describe("MCP endpoint", () => {
     expect(
       await agent.callTool({ name: "list_specs", arguments: {} }),
     ).toMatchObject({ structuredContent: { specs: [], noProcess } });
+  });
+
+  it("says when Ajour couldn't read the plugins in time, in list_specs and get_work_item (#1084)", async () => {
+    const { baseUrl } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl);
+    const pluginsUnread =
+      "Ajour couldn't read the plugins in time, so it can't tell which process profiles are on: try again in a moment.";
+    const outputs: Record<string, unknown> = {
+      list_specs: { specs: [], total: 0, pluginsUnread },
+      get_work_item: {
+        workItemId: "w102",
+        title: "Email export",
+        status: "active",
+        priority: null,
+        source: "azure_devops",
+        subitems: [],
+        pluginsUnread,
+      },
+    };
+    await openFakeRenderer(baseUrl, (call) => ({
+      requestId: call.requestId,
+      ok: true,
+      output: outputs[call.tool],
+    }));
+    const agent = await connectAgent(baseUrl, token);
+
+    expect(
+      await agent.callTool({ name: "list_specs", arguments: {} }),
+    ).toMatchObject({ structuredContent: { specs: [], pluginsUnread } });
+    expect(
+      await agent.callTool({
+        name: "get_work_item",
+        arguments: { item: "AB#102" },
+      }),
+    ).toMatchObject({ structuredContent: { pluginsUnread } });
   });
 
   it("refuses a page of more than 200 specs before the window runs it", async () => {

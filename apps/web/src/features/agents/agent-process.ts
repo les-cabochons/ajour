@@ -4,6 +4,7 @@ import {
   anyProcessOn,
   processConnectionsOf,
   readProcess,
+  settingsNameShippedProfile,
 } from "@/domain/backlog/process-profiles";
 import type { LocalAppState } from "@/domain/local-state";
 import { getCachedPluginsOverview, getPluginsOverview } from "@/lib/app-api";
@@ -21,7 +22,8 @@ export const PROCESS_OVERVIEW_DEADLINE_MS = 2_000;
 /**
  * The plugins overview the window holds, else the local API's within the
  * deadline when `ask`. Undefined past it or on a failure: copies still read
- * from the settings, and the offers are unknown.
+ * from the settings, the offers are unknown, and a plugin's profile the
+ * settings turn on can't be read (`pluginsUnread`).
  */
 async function overviewFor(ask: boolean): Promise<PluginsOverview | undefined> {
   const cached = getCachedPluginsOverview();
@@ -67,6 +69,8 @@ export async function readAgentProcess(
       // Without the overview, Ajour can't tell which connections ship one.
       offers: overview ? offers : undefined,
       anyOn: anyProcessOn(connections, reading),
+      pluginsUnread:
+        !overview && settingsNameShippedProfile(state.processProfiles),
     },
   };
 }
