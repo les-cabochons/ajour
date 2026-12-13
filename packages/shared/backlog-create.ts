@@ -51,6 +51,16 @@ export const backlogCreateItemRequestSchema = z.object({
   assignee: z.string().trim().min(1).max(400).optional(),
   /** A source state to create it in. Absent: the tracker's first state. */
   state: z.string().trim().min(1).max(120).optional(),
+  /**
+   * The items that block it, by `sourceId` in the same connection, linked
+   * right after the create (#1093). Only sent to a plugin with
+   * `connector.blockers.write`. A link that fails is named in `missing`.
+   */
+  blockedBy: z
+    .array(z.string().trim().min(1).max(400))
+    .min(1)
+    .max(100)
+    .optional(),
 });
 export type BacklogCreateItemRequest = z.infer<
   typeof backlogCreateItemRequestSchema
@@ -72,6 +82,12 @@ export const backlogCreateItemResultSchema = z.object({
    * such as the sub-issue link and why. Absent or empty: nothing is missing.
    */
   missing: z.array(z.string().trim().min(1).max(500)).max(10).optional(),
+  /**
+   * With a `parentSourceId`: whether the item is under it, false when the
+   * link failed or wasn't confirmed (#1093). Ajour then keeps the item as a
+   * tree top. Absent: Ajour takes any `missing` step as the parent link.
+   */
+  parentLinked: z.boolean().optional(),
 });
 export type BacklogCreateItemResult = z.infer<
   typeof backlogCreateItemResultSchema

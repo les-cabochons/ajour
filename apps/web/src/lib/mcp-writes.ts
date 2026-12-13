@@ -26,7 +26,8 @@ export type McpWriteChange =
   | "comment"
   | "description"
   | "title"
-  | "labels";
+  | "labels"
+  | "blockers";
 
 const CHANGES: readonly McpWriteChange[] = [
   "state",
@@ -36,6 +37,7 @@ const CHANGES: readonly McpWriteChange[] = [
   "description",
   "title",
   "labels",
+  "blockers",
   "created",
 ];
 

@@ -294,8 +294,15 @@ function mergeSyncedWorkItem(
         ? existingWorkItem.labels
         : nextImportedState.labels,
     // Blocking links follow the source too, but a sync that didn't read
-    // them (a check) leaves them out, and the item keeps the ones it has.
-    blockedBy: nextImportedState.blockedBy ?? existingWorkItem.blockedBy,
+    // them (a check) leaves them out, and the item keeps the ones it has,
+    // as it does while an agent's blocker write (#1093) still has to land,
+    // or landed after this sync started.
+    blockedBy:
+      existingWorkItem.pendingSourceWrite?.addBlockedBy?.length ||
+      existingWorkItem.pendingSourceWrite?.removeBlockedBy?.length ||
+      landedSince(existingWorkItem, sinceGeneration)
+        ? existingWorkItem.blockedBy
+        : (nextImportedState.blockedBy ?? existingWorkItem.blockedBy),
     keepWhenMissingFromSync: existingWorkItem.keepWhenMissingFromSync ?? false,
     status: existingWorkItem.archivedByMissingSync
       ? "active"

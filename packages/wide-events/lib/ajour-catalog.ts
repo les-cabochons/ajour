@@ -1463,6 +1463,8 @@ export const catalog = defineCatalog({
           title_sent: operational<boolean>(),
           /** Whether the write adds or removes labels. Never which. */
           labels_sent: operational<boolean>(),
+          /** Whether the write links or unlinks blockers. Never which. */
+          blockers_sent: operational<boolean>(),
           /** In the renderer: from the end of the Undo window until the send. */
           delay_ms: operational<number>(),
           /** In the renderer: `deferred` waits for the Undo window, `superseded` for a newer write. */
@@ -1510,6 +1512,8 @@ export const catalog = defineCatalog({
           assignee_sent: operational<boolean>(),
           state_sent: operational<boolean>(),
           description_length: operational<number>(),
+          /** How many blockers the create links (#1093). Never which. */
+          blocker_count: operational<number>(),
           missing_count: operational<number>(),
         },
       },

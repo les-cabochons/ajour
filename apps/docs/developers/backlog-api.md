@@ -200,13 +200,15 @@ Return the states an item can move to, for the settle dialog. Ajour passes the i
 
 ## writeSettle
 
-Ajour sends only what changed: `state`, `priority`, `assignee`, `title`, `addLabels` and `removeLabels`, or several of them. Write them, then return the item's values in the tool after the write. Ajour stores them as the item's source values.
+Ajour sends only what changed: `state`, `priority`, `assignee`, `title`, `addLabels`, `removeLabels`, `addBlockedBy` and `removeBlockedBy`, or several of them. Write them, then return the item's values in the tool after the write. Ajour stores them as the item's source values.
 
 With `connector.assign`, `assignee` is the id of a person from your sync or `searchAssignees`, and `null` unassigns the item. See [Assignees](#assignees).
 
 With `connector.title.write`, `title` is the item's new title. See [Titles](#titles).
 
 With `connector.labels.write`, `addLabels` and `removeLabels` are label names. See [Labels](#labels).
+
+With `connector.blockers.write`, `addBlockedBy` and `removeBlockedBy` are blockers' source ids. See [Blocking links](#blocking-links).
 
 If your tool gives the change an id, such as a revision number, return it as `revision`, and return the same `revision` on the changes of [`listItemActivity`](#listitemactivity) that the write made. Ajour marks an agent's write in Activity only when its answer has a `revision`: without one, the answer doesn't say your tool changed anything, as when it was asked to close an issue the user had already closed, so Ajour can't tell the agent's change from the user's.
 
@@ -303,6 +305,14 @@ Declare `capabilities.connector.blockers` (`{}`) when your tool records that one
 
 Without the flag, Ajour drops any `blockedBy` you send, and a spec's items keep the list's order.
 
+Declare `blockers` with `write: true` when agents may change the links. Only agents do, through `set_blockers` and `create_work_item`'s `blocked_by` on Ajour's MCP server; the flag needs `connector.settle`.
+
+- **`writeSettle`.** `addBlockedBy` and `removeBlockedBy` are the source ids of blockers to link and unlink, at most 100 each, never the same one in both and never the item itself. Ajour sends only items of the same connection, but `removeBlockedBy` can name a blocker your sync sent that Ajour never synced. A blocker already linked, or one to remove that isn't, writes nothing. Look every blocker up before you write anything, and throw when one can't be linked, such as an issue GitHub can't find or a work item of another organization. Blockers can come alone or with the other settle values.
+- **Access.** Ajour counts blocking links as edits: the write waits for Sync review while your `connectionAccess` choice that lists `writeSettle` is off, as Azure DevOps' **Edit work items** does.
+- **`createItem`.** With `createItem` too, the create request can carry `blockedBy`. Link them after the item exists, and name a link that fails in `missing`. Since a create can't wait for Sync review, Ajour refuses a create with `blockedBy` while the choice that lists `writeSettle` is off.
+- **Syncs.** While a blocker write waits, and after it lands until a sync that started later, Ajour keeps the blockers it shows rather than the ones a sync sends.
+- **Without the flag,** Ajour sends no blockers, and the API refuses a settle or a create with them: "This plugin does not write blocking links."
+
 ## listItemActivity
 
 Declare `capabilities.connector.activity` (`{}`) to list an item's activity in the backlog peek: its creation and its state and assignee changes. Ajour asks when the peek opens, with the item's `sourceId` and a `limit` of up to 100, and never stores the answer. See [ADR 0008](https://github.com/les-cabochons/ajour/blob/main/docs/adr/0008-backlog-comments-are-fetched-and-written-at-once.md).
@@ -319,11 +329,12 @@ Declare `capabilities.connector.activity` (`{}`) to list an item's activity in t
 Declare `capabilities.connector.createItem` (`{}`) to let an agent create specs and items in your tool through Ajour's MCP server, with `create_spec` and `create_work_item` with `source`. Ajour never creates an item for the user. Plugin API 4 only.
 
 - Declare a `connectionAccess` choice that lists `createItem` in its `operations`, off by default (`always: false`), such as GitHub's **Create work items**. Ajour refuses every create for a plugin without one, and calls `createItem` only while the connection has the choice on and gives agents **Read and write**. When your create goes through an endpoint the sync uses too, such as a GraphQL endpoint, the broker can't hold it back by the endpoint: check `connection.access` in `createItem` as well.
-- The request has the `sourceProject` (as your sync's `projectName`), the `title`, and, when they apply, a Markdown `description`, the `itemType`, the `parentSourceId` of the item it goes under, the `labels` by name, the `assignee` by the id your people use, and a `state`. Ajour fills the type and labels from the process profile's `createAs` for the level, and the labels, assignee and state from its With change.
+- The request has the `sourceProject` (as your sync's `projectName`), the `title`, and, when they apply, a Markdown `description`, the `itemType`, the `parentSourceId` of the item it goes under, the `labels` by name, the `assignee` by the id your people use, a `state`, and with `connector.blockers.write` the `blockedBy` source ids to link after the create (see [Blocking links](#blocking-links)). Ajour fills the type and labels from the process profile's `createAs` for the level, and the labels, assignee and state from its With change.
 - Look up everything first, and refuse with a reason, creating nothing, when your tool lacks a label, type, person or parent, or when the project is outside the connection. A plain error means nothing was created: Ajour tells the agent so. When the create may have happened but no answer confirmed it, such as a dropped connection or a 5xx answer to the create, throw an error with `mayHaveStarted: true`. Ajour then tells the agent it can't tell, and to look before creating it again, as it does after a timeout, a crash or a result it can't read. Ajour never sends a create twice.
 - Ajour keeps the `sourceId` of each item you create, and sends it in every full sync's [`specTrees.created`](#spec-trees) while a process profile is on, so the item stays in the backlog.
 - Return the new item's `sourceId`, the one your sync gives it, its `externalId` and `url`. Ajour refreshes it into the backlog at once by `sourceId`.
-- A step after the create that fails, such as linking the parent, must not fail the call: return the item with `missing`, up to 10 sentences, one per step. Ajour gives them to the agent, who fixes them rather than creating the item again.
+- A step after the create that fails, such as linking the parent or a blocker, must not fail the call: return the item with `missing`, up to 10 sentences, one per step. Ajour gives them to the agent, who fixes them rather than creating the item again.
+- With a `parentSourceId`, return `parentLinked`: `false` when the link to the parent failed or wasn't confirmed, `true` otherwise. Ajour keeps an item whose parent link failed as a tree top. Without it, Ajour takes any `missing` step as the parent link.
 - There is no delete.
 
 ## describeItemTypes

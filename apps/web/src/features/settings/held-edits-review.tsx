@@ -60,13 +60,38 @@ function heldEditLabel(edit: HeldEdit) {
   }
 }
 
+/**
+ * The blockers a held write links or unlinks, by their titles in Ajour, or
+ * their source ids when Ajour doesn't hold them.
+ */
+function blockerNames(
+  item: LocalWorkItem | undefined,
+  sourceIds: readonly string[],
+  workItems: readonly LocalWorkItem[],
+) {
+  return sourceIds
+    .map(
+      (sourceId) =>
+        workItems.find(
+          (candidate) =>
+            candidate.source === item?.source &&
+            candidate.sourceConnectionId === item?.sourceConnectionId &&
+            candidate.sourceId === sourceId,
+        )?.title ?? sourceId,
+    )
+    .map((name) => `"${name}"`)
+    .join(", ");
+}
+
 /** The change itself, as it would be sent. */
 function HeldEditDetail({
   edit,
   item,
+  workItems,
 }: {
   edit: HeldEdit;
   item: LocalWorkItem | undefined;
+  workItems: readonly LocalWorkItem[];
 }) {
   const sourceName = item?.sourceConnectionLabel ?? "the source";
   switch (edit.kind) {
@@ -86,6 +111,12 @@ function HeldEditDetail({
           : undefined,
         write?.removeLabels?.length
           ? `Removes ${write.removeLabels.join(", ")}`
+          : undefined,
+        write?.addBlockedBy?.length
+          ? `Blocked by ${blockerNames(item, write.addBlockedBy, workItems)}`
+          : undefined,
+        write?.removeBlockedBy?.length
+          ? `No longer blocked by ${blockerNames(item, write.removeBlockedBy, workItems)}`
           : undefined,
       ].filter(Boolean);
       return (
@@ -319,7 +350,11 @@ export function HeldEditsReview({
                       )}
                       <Badge className="bg-muted">{heldEditLabel(edit)}</Badge>
                     </div>
-                    <HeldEditDetail edit={edit} item={item} />
+                    <HeldEditDetail
+                      edit={edit}
+                      item={item}
+                      workItems={workItems}
+                    />
                   </div>
                   <div className="flex shrink-0 flex-wrap gap-2">
                     <Button

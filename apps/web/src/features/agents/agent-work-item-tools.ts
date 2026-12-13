@@ -408,6 +408,11 @@ export async function runWorkItemWriteTool(
   switch (tool) {
     case "create_work_item": {
       const input = writeToolInputSchemas.create_work_item.parse(rawInput);
+      if (input.blocked_by !== undefined) {
+        throw new AgentToolRefusal(
+          "blocked_by links items in a tracker: give source to create it there, or leave out blocked_by.",
+        );
+      }
       const trackerOnly = (["with", "type", "connection"] as const).find(
         (field) => input[field] !== undefined,
       );

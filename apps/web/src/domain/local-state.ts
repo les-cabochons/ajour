@@ -1036,6 +1036,13 @@ export interface LocalPendingSourceWrite {
   addLabels?: string[];
   removeLabels?: string[];
   /**
+   * Blockers an agent links and unlinks by source id, in the same
+   * connection, written by a plugin with `connector.blockers.write`
+   * (#1093). The item's other links stay as the source has them.
+   */
+  addBlockedBy?: string[];
+  removeBlockedBy?: string[];
+  /**
    * When the connection refused the write because editing work items was
    * off. A held write stays, with the item as the user left it, and goes
    * only once the user approves it in Sync review.
@@ -1069,6 +1076,8 @@ export interface LocalPendingSourceWrite {
     title?: string;
     /** The item's labels, put back when a write that changes them fails. */
     labels?: BacklogLabel[];
+    /** The item's blockers, put back when a write that changes them fails. */
+    blockedBy?: string[];
     /** Set by a move, which a failed write undoes. */
     workflowStateId?: string;
     importedWorkflowStateId?: string;

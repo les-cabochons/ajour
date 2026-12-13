@@ -12,6 +12,7 @@ import {
   accessChoiceOfOperation,
   connectionAccessAllows,
 } from "@ajour/shared/connection-access";
+import { resolveBlockers } from "@/features/agents/agent-blockers";
 import {
   isTrackerCreate,
   writeToolInputSchemas,
@@ -244,6 +245,43 @@ function requireCreateAccess({ group, connection }: CreatePlace) {
   }
 }
 
+/**
+ * The source ids of the items that block the new one, in its connection
+ * (#1093). Blocking links count under Edit work items: a create can't be
+ * held for Sync review, so with that choice off one that links is refused,
+ * as the local API refuses it.
+ */
+async function blockersOfCreate(
+  { group, connection }: CreatePlace,
+  references: readonly string[],
+): Promise<string[]> {
+  const tracker = group.plugin.displayName;
+  if (!group.plugin.capabilities.connector?.blockers?.write) {
+    throw new AgentToolRefusal(
+      `${tracker} can't write blocking links, so leave out blocked_by.`,
+    );
+  }
+  if (!connectionAccessAllows(group, connection, "writeSettle")) {
+    const choice = accessChoiceOfOperation(
+      group.connectionAccess ?? [],
+      "writeSettle",
+    );
+    throw new AgentToolRefusal(
+      `Editing work items is off on the "${connection.label}" connection, and blocking links count as edits, so Ajour created nothing in ${tracker}. Create it without blocked_by and link it later with set_blockers, which Ajour holds for the user's Sync review, or ask the user to turn on "${choice?.label ?? "Edit work items"}" on it in Ajour's Settings, under Plugins.`,
+    );
+  }
+  const blockers = await resolveBlockers(
+    {
+      pluginId: group.plugin.id,
+      connectionId: connection.id,
+      connectionLabel: connection.label,
+      tracker,
+    },
+    references,
+  );
+  return blockers.map((blocker) => blocker.sourceId);
+}
+
 /** The plugin settings, read now from the local API (ADR 0004). */
 async function readOverview() {
   try {
@@ -266,6 +304,8 @@ interface CreateAsk {
   with?: ProcessCreateRequest["with"];
   process?: string;
   type?: string;
+  /** References to the items that block it (#1093). */
+  blockedBy?: readonly string[];
 }
 
 function readAsk(tool: CreateTool, rawInput: unknown): CreateAsk {
@@ -310,6 +350,7 @@ function readAsk(tool: CreateTool, rawInput: unknown): CreateAsk {
     connection: input.connection,
     with: input.with,
     type: input.type,
+    ...(input.blocked_by ? { blockedBy: input.blocked_by } : {}),
   };
 }
 
@@ -465,6 +506,9 @@ export async function runCreateInTracker(
     ...(ask.type ? { type: ask.type } : {}),
   });
   if (plan.kind === "refused") throw new AgentToolRefusal(plan.reason);
+  const blockedBy = ask.blockedBy
+    ? await blockersOfCreate(place, ask.blockedBy)
+    : [];
 
   const request: BacklogCreateItemRequest = {
     sourceProject,
@@ -475,6 +519,7 @@ export async function runCreateInTracker(
     ...(plan.labels.length > 0 ? { labels: plan.labels } : {}),
     ...(plan.assignee ? { assignee: plan.assignee.id } : {}),
     ...(plan.state ? { state: plan.state } : {}),
+    ...(blockedBy.length > 0 ? { blockedBy } : {}),
   };
   let created: BacklogCreateItemResult;
   try {
@@ -543,9 +588,11 @@ export async function runCreateInTracker(
     // keep a tree top while its profile applies, and Activity names the
     // agent once a sync brings the item in. An item under a parent isn't
     // kept, unless its link failed: it comes with its parent's tree when the
-    // parent is in one, and otherwise follows the usual rules.
+    // parent is in one, and otherwise follows the usual rules. Without
+    // `parentLinked`, from a plugin older than blocking links, any missing
+    // step is the parent link.
     let unkept: string | undefined;
-    const top = !parent || missing.length > 0;
+    const top = !parent || !(created.parentLinked ?? missing.length === 0);
     if (top && plan.profile) {
       const profileId = profileOriginOf(
         localStore.snapshot().processProfiles?.[connection.id],

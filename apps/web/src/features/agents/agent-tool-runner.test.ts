@@ -6410,6 +6410,190 @@ describe("agents change who has an item (#1085)", () => {
       });
     });
   });
+
+  describe("set_blockers (#1093)", () => {
+    const url = (sourceId: string) =>
+      `https://dev.azure.com/contoso/Billing/_workitems/edit/${sourceId}`;
+
+    /** The items of setupItems, with "Export CSV" blocked by "Loose" and an item Ajour doesn't hold (999). */
+    async function setupBlockers(
+      built = overview("readWrite", { blockers: { write: true } }),
+    ) {
+      const context = await setupItems({ built });
+      context.localStore.importSyncedWorkItems([
+        adoItem("101", "Export CSV", "Product Backlog Item", {
+          parentSourceId: "100",
+          labels: [{ name: "ready-for-agent" }, { name: "billing" }],
+          assignee: ana,
+          blockedBy: ["103", "999"],
+        }),
+        adoItem("201", "Elsewhere", "Product Backlog Item", {
+          connectionId: "ado-2",
+          connectionLabel: "Other connection",
+        }),
+      ]);
+      return context;
+    }
+
+    it("links and unlinks blockers at once, by any item reference, and says what blocks the item now", async () => {
+      const { call, idOf, find } = await setupBlockers();
+
+      expect(
+        await call("set_blockers", {
+          item: idOf("Export CSV"),
+          add: [url("102")],
+          remove: [idOf("Loose"), "999"],
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          blockedBy: [
+            {
+              reference: "102",
+              workItemId: idOf("Spike"),
+              title: "Spike",
+              sourceUrl: url("102"),
+            },
+          ],
+          trackerWrite: { outcome: "written" },
+          undoToken: null,
+        },
+        activity: { action: "Changed what blocks a backlog item" },
+      });
+      expect(writeBacklogSettle).toHaveBeenCalledExactlyOnceWith(
+        "azure_devops",
+        "ado-1",
+        {
+          sourceId: "101",
+          addBlockedBy: ["102"],
+          removeBlockedBy: ["103", "999"],
+        },
+      );
+      expect(find("Export CSV").blockedBy).toEqual(["102"]);
+      expect(showUndoToast).not.toHaveBeenCalled();
+      const { mcpWritesOf } = await import("@/lib/mcp-writes");
+      expect(mcpWritesOf(idOf("Export CSV"))).toEqual([
+        expect.objectContaining({ changes: ["blockers"] }),
+      ]);
+    });
+
+    it("holds the links when editing work items is off, and says the tracker is unchanged", async () => {
+      const { call, idOf, find } = await setupBlockers();
+      const { AppApiError } = await import("@/lib/app-api");
+      writeBacklogSettle.mockRejectedValue(
+        new AppApiError("Editing work items is off.", 403, "editWorkItems"),
+      );
+
+      expect(
+        await call("set_blockers", {
+          item: idOf("Export CSV"),
+          add: [idOf("Spike")],
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          trackerWrite: {
+            outcome: "held",
+            message: expect.stringContaining("Azure DevOps is unchanged"),
+          },
+        },
+      });
+      expect(find("Export CSV").pendingSourceWrite).toMatchObject({
+        addBlockedBy: ["102"],
+        heldAt: expect.any(Number),
+      });
+    });
+
+    it("refuses a blocker on another connection, changing nothing", async () => {
+      const { call, idOf, find } = await setupBlockers();
+      const before = find("Export CSV");
+
+      expect(
+        await call("set_blockers", {
+          item: idOf("Export CSV"),
+          add: [idOf("Spike"), idOf("Elsewhere")],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          'Blocking links stay within one connection: "Elsewhere" is on "Other connection", and the item is on "Main connection".',
+      });
+      expect(find("Export CSV")).toEqual(before);
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [{}, "Name at least one blocker to add or remove."],
+      [{ add: ["self"] }, "An item can't block itself."],
+      [
+        { add: ["spike"], remove: ["spike"] },
+        `A blocker can't be both added and removed: "Spike".`,
+      ],
+    ])("refuses %j", async (input, error) => {
+      const { call, idOf } = await setupBlockers();
+      const named = (refs: string[] | undefined) =>
+        refs?.map((ref) =>
+          ref === "self" ? idOf("Export CSV") : idOf("Spike"),
+        );
+
+      expect(
+        await call("set_blockers", {
+          item: idOf("Export CSV"),
+          ...("add" in input ? { add: named(input.add) } : {}),
+          ...("remove" in input ? { remove: named(input.remove) } : {}),
+        }),
+      ).toMatchObject({ ok: false, error });
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+    });
+
+    it("refuses without Read and write agent access, changing nothing", async () => {
+      const { call, idOf, find } = await setupBlockers();
+      fetchPluginsOverview.mockResolvedValue(
+        overview("read", { blockers: { write: true } }),
+      );
+      const before = find("Export CSV");
+
+      expect(
+        await call("set_blockers", {
+          item: idOf("Export CSV"),
+          add: [idOf("Spike")],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(
+          "The user hasn't allowed agents to write to Azure DevOps",
+        ),
+      });
+      expect(find("Export CSV")).toEqual(before);
+    });
+
+    it("refuses on a plugin that doesn't write blocking links, and on a manual item", async () => {
+      const { call, idOf, localStore } = await setupBlockers(
+        overview("readWrite", { blockers: {} }),
+      );
+      expect(
+        await call("set_blockers", {
+          item: idOf("Export CSV"),
+          add: [idOf("Spike")],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: "Azure DevOps can't write blocking links.",
+      });
+
+      localStore.addWorkItem({ title: "Mine" });
+      expect(
+        await call("set_blockers", {
+          item: idOf("Mine"),
+          add: [idOf("Spike")],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "This item is only in Ajour, so it has no tracker to write blocking links to.",
+      });
+    });
+  });
 });
 
 describe("an agent's creates in a tracker (#1091)", () => {
@@ -6423,6 +6607,13 @@ describe("an agent's creates in a tracker (#1091)", () => {
     always: false,
     operations: ["createItem"],
   };
+  const editWorkItems = {
+    id: "editWorkItems",
+    label: "Edit work items",
+    tokenScope: "Issues (Read and write)",
+    always: false,
+    operations: ["writeSettle"],
+  };
 
   /**
    * A GitHub connection "Work" whose plugin creates items and ships its two
@@ -6432,10 +6623,15 @@ describe("an agent's creates in a tracker (#1091)", () => {
     agentAccess = "readWrite",
     create = true,
     capability = true,
+    connector = {},
+    edit,
   }: {
     agentAccess?: "none" | "read" | "readWrite";
     create?: boolean;
     capability?: boolean;
+    connector?: Record<string, unknown>;
+    /** An Edit work items choice gating settle writes, on or off. */
+    edit?: boolean;
   } = {}) {
     const plugin = {
       id: "github",
@@ -6452,6 +6648,7 @@ describe("an agent's creates in a tracker (#1091)", () => {
           description: { write: true, maxLength: 65536 },
           processProfiles: [mattPocock, wayfinder],
           ...(capability ? { createItem: {} } : {}),
+          ...connector,
         },
       },
       connectionFields: [],
@@ -6463,7 +6660,10 @@ describe("an agent's creates in a tracker (#1091)", () => {
         {
           plugin,
           enabled: true,
-          connectionAccess: [createWorkItems],
+          connectionAccess: [
+            createWorkItems,
+            ...(edit === undefined ? [] : [editWorkItems]),
+          ],
           connections: [
             {
               id: "gh-1",
@@ -6478,7 +6678,10 @@ describe("an agent's creates in a tracker (#1091)", () => {
               configSummary: {},
               editableValues: {},
               agentAccess,
-              access: create ? ["createWorkItems"] : [],
+              access: [
+                ...(create ? ["createWorkItems"] : []),
+                ...(edit ? ["editWorkItems"] : []),
+              ],
               backlogViewerAssignee: me,
             },
           ],
@@ -7169,6 +7372,170 @@ describe("an agent's creates in a tracker (#1091)", () => {
     ).resolves.toMatchObject({
       ok: false,
       error: 'No backlog connection is named "Home". Name one of: Work.',
+    });
+  });
+
+  describe("blocked_by (#1093)", () => {
+    const writesBlockers = { blockers: { write: true } };
+
+    it("links blockers in the same create, by any item reference", async () => {
+      const { call, find } = await setupGitHub({
+        built: gitHubOverview({ connector: writesBlockers }),
+      });
+
+      const result = await call("create_work_item", {
+        title: "Render the PDF",
+        parentWorkItemId: "acme/api#1",
+        source: true,
+        blocked_by: ["acme/api#2", find("Invoice export")!._id],
+      });
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: { trackerWrite: { outcome: "written" } },
+      });
+      expect(createBacklogItemInSource).toHaveBeenCalledExactlyOnceWith(
+        "github",
+        "gh-1",
+        expect.objectContaining({
+          parentSourceId: issueUrl(1),
+          blockedBy: [issueUrl(2), issueUrl(1)],
+        }),
+      );
+    });
+
+    it("says a blocking link that failed after the create is missing, never to create it again", async () => {
+      const { call } = await setupGitHub({
+        built: gitHubOverview({ connector: writesBlockers }),
+        created: {
+          missing: ["It isn't blocked by acme/api#2: GitHub refused the link."],
+        },
+      });
+
+      expect(
+        await call("create_work_item", {
+          title: "Render the PDF",
+          parentWorkItemId: "acme/api#1",
+          source: true,
+          blocked_by: ["acme/api#2"],
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          trackerWrite: { outcome: "partial" },
+          missing: ["It isn't blocked by acme/api#2: GitHub refused the link."],
+        },
+      });
+    });
+
+    it("keeps an item under its parent out of the tree tops when only a blocking link failed", async () => {
+      const blockerFailed = (parentLinked: boolean) =>
+        setupGitHub({
+          built: gitHubOverview({ connector: writesBlockers }),
+          created: {
+            missing: [
+              "It isn't blocked by acme/api#2: GitHub refused the link.",
+            ],
+            parentLinked,
+          },
+        });
+      const ask = {
+        title: "Render the PDF",
+        parentWorkItemId: "acme/api#1",
+        source: true,
+        blocked_by: ["acme/api#2"],
+      };
+
+      const linked = await blockerFailed(true);
+      await linked.call("create_work_item", ask);
+      expect(
+        linked.localStore.snapshot().agentCreatedSourceIds,
+      ).toBeUndefined();
+
+      const unlinked = await blockerFailed(false);
+      await unlinked.call("create_work_item", ask);
+      expect(
+        unlinked.localStore.snapshot().agentCreatedSourceIds?.["gh-1"],
+      ).toHaveLength(1);
+    });
+
+    it("refuses before the create: a plugin that doesn't write links, Edit work items off, another connection, or an item only in Ajour", async () => {
+      const ask = (blockedBy: string[]) => ({
+        title: "Render the PDF",
+        parentWorkItemId: "acme/api#1",
+        source: true,
+        blocked_by: blockedBy,
+      });
+
+      const readsOnly = await setupGitHub();
+      expect(
+        await readsOnly.call("create_work_item", ask(["acme/api#2"])),
+      ).toMatchObject({
+        ok: false,
+        error: "GitHub can't write blocking links, so leave out blocked_by.",
+      });
+
+      const editOff = await setupGitHub({
+        built: gitHubOverview({ connector: writesBlockers, edit: false }),
+      });
+      expect(
+        await editOff.call("create_work_item", ask(["acme/api#2"])),
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(
+          'Editing work items is off on the "Work" connection, and blocking links count as edits',
+        ),
+      });
+
+      const elsewhere = await setupGitHub({
+        built: gitHubOverview({ connector: writesBlockers }),
+      });
+      elsewhere.localStore.importSyncedWorkItems([
+        {
+          ...issue(9, "Other repo's issue"),
+          connectionId: "gh-2",
+          connectionLabel: "Personal",
+          id: "connector-gh2-9",
+          sourceId: "https://github.com/me/side/issues/9",
+          sourceUrl: "https://github.com/me/side/issues/9",
+          externalId: "me/side#9",
+        },
+      ]);
+      expect(
+        await elsewhere.call(
+          "create_work_item",
+          ask([elsewhere.find("Other repo's issue")!._id]),
+        ),
+      ).toMatchObject({
+        ok: false,
+        error: `Blocking links stay within one connection: "Other repo's issue" is on "Personal", and the item is on "Work".`,
+      });
+      elsewhere.localStore.addWorkItem({ title: "Mine" });
+      expect(
+        await elsewhere.call(
+          "create_work_item",
+          ask([elsewhere.find("Mine")!._id]),
+        ),
+      ).toMatchObject({
+        ok: false,
+        error: `"Mine" is only in Ajour, so it can't block an item in GitHub.`,
+      });
+      expect(createBacklogItemInSource).not.toHaveBeenCalled();
+    });
+
+    it("refuses blocked_by on an item only in Ajour", async () => {
+      const { call } = await setupGitHub();
+
+      expect(
+        await call("create_work_item", {
+          title: "Local",
+          blocked_by: ["acme/api#2"],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "blocked_by links items in a tracker: give source to create it there, or leave out blocked_by.",
+      });
     });
   });
 });

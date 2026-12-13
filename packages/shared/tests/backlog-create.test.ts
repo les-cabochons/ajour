@@ -79,6 +79,8 @@ describe("the create item contract", () => {
       missing: [
         "The sub-issue link to acme/api#1: GitHub refused it: too many sub-issues.",
       ],
+      // Whether it is under its parent, apart from other steps such as blocking links (#1093).
+      parentLinked: false,
     };
     expect(backlogCreateItemResultSchema.parse(answer)).toEqual(answer);
     expect(() =>

@@ -63,10 +63,11 @@ With a process on, an agent can hand an item to you, take it, or leave it with n
 - `set_work_item_with` puts an item with an agent, with you, or with nobody, by writing what the item's process says: its labels or tags, its state, its assignee. When it hands an item to you, the agent gives its reason, and Ajour posts it as a comment that starts with the process's marker, such as **Needs you: Which paper sizes do you want?** That's the reason Needs you shows.
 - `assign_work_item` assigns a person, you, or no one.
 - `set_work_item_labels` adds and removes labels, or tags in Azure DevOps.
+- `set_blockers` adds and removes the items that block it: issue dependencies in GitHub, Predecessor links in Azure DevOps. A blocker must be on the same connection as the item.
 
 They go to the tracker at once, with no Undo, like the agent's other changes to synced items, and need **Read and write** on the item's connection. When the connection's **Edit work items** is off, the change and the reason wait for you in [Sync review](/plugins/sync-review), and the agent hears that the tracker is unchanged.
 
-Ajour refuses, with the reason, rather than leave the item half done: when the item is done in Ajour or isn't in a spec, when no process is on, when the plugin can't write labels or assignees or post comments, or when the process's own rules would leave the item with someone else, such as a research item that stays an agent's whoever claims it.
+Ajour refuses, with the reason, rather than leave the item half done: when the item is done in Ajour or isn't in a spec, when no process is on, when the plugin can't write labels, assignees or blocking links or post comments, or when the process's own rules would leave the item with someone else, such as a research item that stays an agent's whoever claims it.
 
 ### Creating specs and items
 
@@ -77,7 +78,7 @@ An agent can create a spec, and the items under it, in your tracker, as the conn
 
 The agent can say who has it, an agent, you or nobody, and Ajour writes the process's change with it. A create goes to the tracker at once, with no Undo, and the new item joins your backlog. Its Activity shows it created by the agent, such as **Claude Code via Ajour MCP**. Ajour never deletes an item from your tracker.
 
-Creating is off until you turn on **Create work items** on the connection, in **Settings › Plugins**, beside **Read and write** agent access. Until then, Ajour refuses and creates nothing. It also refuses, creating nothing, when no process is on for a spec, or when the tracker lacks a label or type the process needs. When a step after the create fails, such as linking the parent, the agent hears what's missing and which item it created, so it fixes that rather than creating the item again. When Ajour can't tell whether the tracker created it, such as when the connection drops during the create, the agent hears so, and to look for it before creating it again. A new item stays in your backlog through the next syncs, even a spec with nothing under it yet.
+Creating is off until you turn on **Create work items** on the connection, in **Settings › Plugins**, beside **Read and write** agent access. Until then, Ajour refuses and creates nothing. It also refuses, creating nothing, when no process is on for a spec, or when the tracker lacks a label or type the process needs. The agent can also name the items that block the new one, linked right after the create; since blocking links count as edits, that needs **Edit work items** on too. When a step after the create fails, such as linking the parent or a blocker, the agent hears what's missing and which item it created, so it fixes that rather than creating the item again. When Ajour can't tell whether the tracker created it, such as when the connection drops during the create, the agent hears so, and to look for it before creating it again. A new item stays in your backlog through the next syncs, even a spec with nothing under it yet.
 
 ### Comments
 

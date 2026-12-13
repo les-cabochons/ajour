@@ -167,6 +167,9 @@ function changesOf(item: LocalWorkItem): McpWriteChange[] {
     ...(write.addLabels?.length || write.removeLabels?.length
       ? (["labels"] as const)
       : []),
+    ...(write.addBlockedBy?.length || write.removeBlockedBy?.length
+      ? (["blockers"] as const)
+      : []),
   ];
 }
 

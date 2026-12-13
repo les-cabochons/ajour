@@ -941,6 +941,102 @@ describe("an agent writing who has an item to its source (#1085)", () => {
   });
 });
 
+describe("an agent writing blocking links to its source (#1093)", () => {
+  const state = () =>
+    createState({
+      workItems: [
+        synced("a", { blockedBy: ["b"] }),
+        synced("b"),
+        synced("c"),
+        synced("unread"),
+      ],
+    });
+
+  it("shows the links at once and keeps a pending write of what differs", () => {
+    const next = writeBacklogItemToSource(
+      state(),
+      "a",
+      { addBlockedBy: ["c", "b"], removeBlockedBy: ["b"] },
+      1_000,
+    );
+
+    expect(find(next, "a")).toMatchObject({
+      blockedBy: ["c"],
+      pendingSourceWrite: {
+        readyAt: 9_000,
+        addBlockedBy: ["c"],
+        removeBlockedBy: ["b"],
+        previous: { blockedBy: ["b"] },
+      },
+    });
+  });
+
+  it("changes nothing when the source already has the links", () => {
+    const before = state();
+    const next = writeBacklogItemToSource(
+      before,
+      "a",
+      { addBlockedBy: ["b"], removeBlockedBy: ["c"] },
+      1_000,
+    );
+
+    expect(find(next, "a")).toEqual(find(before, "a"));
+  });
+
+  it("writes every link asked of an item whose links Ajour never read", () => {
+    const next = writeBacklogItemToSource(
+      state(),
+      "unread",
+      { addBlockedBy: ["b"], removeBlockedBy: ["c"] },
+      1_000,
+    );
+
+    expect(find(next, "unread")?.blockedBy).toBeUndefined();
+    expect(find(next, "unread")?.pendingSourceWrite).toMatchObject({
+      addBlockedBy: ["b"],
+      removeBlockedBy: ["c"],
+    });
+  });
+
+  it("joins a later change, and a failed write puts the links back", () => {
+    const first = writeBacklogItemToSource(
+      state(),
+      "a",
+      { addBlockedBy: ["c"] },
+      1_000,
+    );
+    const joined = writeBacklogItemToSource(
+      first,
+      "a",
+      { removeBlockedBy: ["c", "b"] },
+      2_000,
+    );
+
+    expect(find(joined, "a")).toMatchObject({
+      blockedBy: [],
+      pendingSourceWrite: {
+        removeBlockedBy: ["b"],
+        previous: { blockedBy: ["b"] },
+      },
+    });
+    expect(find(joined, "a")?.pendingSourceWrite?.addBlockedBy).toBeUndefined();
+    expect(find(failSourceWrite(joined, "a"), "a")?.blockedBy).toEqual(["b"]);
+  });
+
+  it("finishes the write once the source has the links", () => {
+    const written = writeBacklogItemToSource(
+      state(),
+      "a",
+      { addBlockedBy: ["c"] },
+      1_000,
+    );
+
+    expect(
+      find(completeSourceWrite(written, "a", written.workItems), "a"),
+    ).toMatchObject({ blockedBy: ["b", "c"], pendingSourceWrite: undefined });
+  });
+});
+
 describe("renaming a synced item in its source (#1094)", () => {
   const state = () =>
     createState({

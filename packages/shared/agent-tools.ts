@@ -407,6 +407,13 @@ const createTypeSchema = z
   .describe(
     "The tracker's item type, in place of the one its process profile gives, such as Bug.",
   );
+/**
+ * The items that block another, as work item tools name an item: Ajour's
+ * id, or its tracker's reference or URL (#1093).
+ */
+const blockerReferencesSchema = z
+  .array(z.string().trim().min(1).max(2_000))
+  .max(100);
 
 /** Input schemas of the write tools, by MCP tool name. */
 export const writeToolInputSchemas = {
@@ -553,6 +560,12 @@ export const writeToolInputSchemas = {
     connection: connectionReferenceSchema.optional(),
     with: createWithSchema.optional(),
     type: createTypeSchema.optional(),
+    blocked_by: blockerReferencesSchema
+      .min(1)
+      .optional()
+      .describe(
+        "With source, the items that block the new one, linked in the same create: Ajour's workItemIds or their tracker references, on the same connection.",
+      ),
   }),
   /**
    * Creates a spec in a tracker at once, with no Undo (#1091), as its
@@ -638,6 +651,15 @@ export const writeToolInputSchemas = {
     ...workItemReferenceShape,
     add: z.array(labelNameSchema).max(100).default([]),
     remove: z.array(labelNameSchema).max(100).default([]),
+  }),
+  /**
+   * Links and unlinks the items that block this one in its tracker
+   * (#1093): at least one, on the same connection.
+   */
+  set_blockers: z.object({
+    ...workItemReferenceShape,
+    add: blockerReferencesSchema.default([]),
+    remove: blockerReferencesSchema.default([]),
   }),
   unsettle_work_item: workItemReferenceInput,
   snooze_work_item: z.object({
@@ -1263,6 +1285,10 @@ export const writeToolResultSchemas = {
   set_work_item_with: agentWithWriteResultSchema,
   assign_work_item: agentWithWriteResultSchema,
   set_work_item_labels: agentWithWriteResultSchema,
+  set_blockers: agentWithWriteResultSchema.extend({
+    /** The items that block it now, in the tracker's order. */
+    blockedBy: z.array(agentBlockerSchema.omit({ done: true })).optional(),
+  }),
   unsettle_work_item: agentWorkItemSchema,
   snooze_work_item: agentWorkItemSchema,
   unsnooze_work_item: agentWorkItemSchema,

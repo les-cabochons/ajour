@@ -99,10 +99,13 @@ export type BacklogLabelsCapability = z.infer<
 /**
  * `connector.blockers`: each synced item's blocking links (Azure DevOps
  * Predecessor links, GitHub issue dependencies), as the source ids of the
- * items that block it, within the same connection. Later contract additions
- * (blocker writes) add keys here.
+ * items that block it, within the same connection. With `write` (#1093),
+ * the settle write also takes `addBlockedBy` and `removeBlockedBy`, and a
+ * create takes `blockedBy`.
  */
-export const backlogBlockersCapabilitySchema = z.object({});
+export const backlogBlockersCapabilitySchema = z.object({
+  write: z.boolean().optional(),
+});
 export type BacklogBlockersCapability = z.infer<
   typeof backlogBlockersCapabilitySchema
 >;
@@ -110,6 +113,9 @@ export type BacklogBlockersCapability = z.infer<
 export const backlogBlockedBySchema = z
   .array(z.string().trim().min(1).max(400))
   .max(100);
+
+/** Blockers a write adds or removes, by source id: 1 to 100 of them. */
+export const backlogBlockerWriteSchema = backlogBlockedBySchema.min(1);
 
 /**
  * `connector.changedSince`: `syncConnection` can list only the items that
@@ -1822,7 +1828,10 @@ export type BacklogItemTypesResult = z.infer<
  * sent to a plugin with `connector.title.write`, is the item's new title.
  * `addLabels` and `removeLabels`, only sent to a plugin with
  * `connector.labels.write`, name the labels to add and remove; the item's
- * other labels stay as the source has them.
+ * other labels stay as the source has them. `addBlockedBy` and
+ * `removeBlockedBy`, only sent to a plugin with `connector.blockers.write`,
+ * name by source id, in the same connection, the items that block it to
+ * link and unlink (#1093); its other links stay.
  */
 export const backlogSettleWriteRequestSchema = z
   .object({
@@ -1833,6 +1842,8 @@ export const backlogSettleWriteRequestSchema = z
     title: z.string().trim().min(1).max(BACKLOG_TITLE_MAX_LENGTH).optional(),
     addLabels: backlogLabelNamesSchema.optional(),
     removeLabels: backlogLabelNamesSchema.optional(),
+    addBlockedBy: backlogBlockerWriteSchema.optional(),
+    removeBlockedBy: backlogBlockerWriteSchema.optional(),
   })
   .refine(
     (request) =>
@@ -1841,13 +1852,26 @@ export const backlogSettleWriteRequestSchema = z
       request.assignee !== undefined ||
       request.title !== undefined ||
       request.addLabels !== undefined ||
-      request.removeLabels !== undefined,
-    "A settle write needs a state, a priority, an assignee, a title or labels.",
+      request.removeLabels !== undefined ||
+      request.addBlockedBy !== undefined ||
+      request.removeBlockedBy !== undefined,
+    "A settle write needs a state, a priority, an assignee, a title, labels or blockers.",
   )
   .refine(
     (request) =>
       !request.addLabels?.some((name) => request.removeLabels?.includes(name)),
     "A settle write can't add and remove the same label.",
+  )
+  .refine(
+    (request) =>
+      !request.addBlockedBy?.some((id) =>
+        request.removeBlockedBy?.includes(id),
+      ),
+    "A settle write can't add and remove the same blocker.",
+  )
+  .refine(
+    (request) => !request.addBlockedBy?.includes(request.sourceId),
+    "An item can't block itself.",
   );
 export type BacklogSettleWriteRequest = z.infer<
   typeof backlogSettleWriteRequestSchema

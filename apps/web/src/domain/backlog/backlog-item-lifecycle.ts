@@ -98,6 +98,7 @@ function keptMarks(
     assignee?: boolean;
     title?: boolean;
     labels?: boolean;
+    blockers?: boolean;
   },
 ): Pick<
   LocalPendingSourceWrite,
@@ -109,7 +110,8 @@ function keptMarks(
     (pending.priority !== undefined && !sets.priority) ||
     (pending.assignee !== undefined && !sets.assignee) ||
     (pending.title !== undefined && !sets.title) ||
-    (writesLabels(pending) && !sets.labels);
+    (writesLabels(pending) && !sets.labels) ||
+    (writesBlockers(pending) && !sets.blockers);
   return {
     ...(pending.heldAt !== undefined && carriesHeldValue
       ? { heldAt: pending.heldAt }
@@ -164,6 +166,7 @@ function withMoveSourceWrite(
       ...withWrittenAssignee(workItem.pendingSourceWrite?.assignee),
       ...withWrittenTitle(workItem.pendingSourceWrite?.title),
       ...withWrittenLabels(workItem.pendingSourceWrite),
+      ...withWrittenBlockers(workItem.pendingSourceWrite),
       ...keptMarks(workItem.pendingSourceWrite, { state: true }),
       previous: workItem.pendingSourceWrite?.previous ?? {
         sourceStatusKey: workItem.sourceStatusKey,
@@ -321,6 +324,7 @@ export function renameBacklogItemInSource(
         ...withWrittenAssignee(pending?.assignee),
         title,
         ...withWrittenLabels(pending),
+        ...withWrittenBlockers(pending),
         // A held write stays held while it carries another held value.
         ...keptMarks(pending, { title: true }),
         previous: {
@@ -409,6 +413,7 @@ function withPriorityWrite(
       assignee: pending?.assignee,
       title: pending?.title,
       ...withWrittenLabels(pending),
+      ...withWrittenBlockers(pending),
     })
   ) {
     return { ...shown, pendingSourceWrite: undefined };
@@ -426,6 +431,7 @@ function withPriorityWrite(
       ...withWrittenAssignee(pending?.assignee),
       ...withWrittenTitle(pending?.title),
       ...withWrittenLabels(pending),
+      ...withWrittenBlockers(pending),
       // A held state stays held: the user approves it in Sync review.
       ...keptMarks(pending, { priority: true }),
       previous: pending?.previous ?? {
@@ -894,6 +900,9 @@ export interface BacklogSettleChange {
   /** Labels to add and remove by name, as a hand-back does (#1082). */
   addLabels?: readonly string[];
   removeLabels?: readonly string[];
+  /** Blockers to link and unlink by source id, as an agent does (#1093). */
+  addBlockedBy?: readonly string[];
+  removeBlockedBy?: readonly string[];
 }
 
 /** A write's assignee, when it has one: null unassigns. */
@@ -907,7 +916,14 @@ function withWrittenAssignee(
 function writesAnything(
   write: Pick<
     LocalPendingSourceWrite,
-    "state" | "priority" | "assignee" | "title" | "addLabels" | "removeLabels"
+    | "state"
+    | "priority"
+    | "assignee"
+    | "title"
+    | "addLabels"
+    | "removeLabels"
+    | "addBlockedBy"
+    | "removeBlockedBy"
   >,
 ) {
   return (
@@ -915,8 +931,76 @@ function writesAnything(
     write.priority !== undefined ||
     write.assignee !== undefined ||
     write.title !== undefined ||
-    writesLabels(write)
+    writesLabels(write) ||
+    writesBlockers(write)
   );
+}
+
+type BlockerWrite = Pick<
+  LocalPendingSourceWrite,
+  "addBlockedBy" | "removeBlockedBy"
+>;
+
+/** Whether a write links or unlinks any blocker. */
+function writesBlockers(write: BlockerWrite) {
+  return Boolean(write.addBlockedBy?.length || write.removeBlockedBy?.length);
+}
+
+/** A write's blocker changes, when it has any. */
+function withWrittenBlockers(write: BlockerWrite | undefined): BlockerWrite {
+  return {
+    ...(write?.addBlockedBy?.length
+      ? { addBlockedBy: write.addBlockedBy }
+      : {}),
+    ...(write?.removeBlockedBy?.length
+      ? { removeBlockedBy: write.removeBlockedBy }
+      : {}),
+  };
+}
+
+/**
+ * The blockers a change links and unlinks that differ from the item's, and
+ * the links the item shows once they are written. An item whose links
+ * aren't known writes every id given and shows none.
+ */
+function blockerChangeOf(
+  workItem: LocalWorkItem,
+  change: Pick<BacklogSettleChange, "addBlockedBy" | "removeBlockedBy">,
+) {
+  const known = workItem.blockedBy;
+  const add = [...new Set(change.addBlockedBy ?? [])].filter(
+    (id) => !known?.includes(id),
+  );
+  const remove = [...new Set(change.removeBlockedBy ?? [])].filter(
+    (id) => (known === undefined || known.includes(id)) && !add.includes(id),
+  );
+  if (add.length === 0 && remove.length === 0) return undefined;
+  const shown = known && [
+    ...known.filter((id) => !remove.includes(id)),
+    ...add,
+  ];
+  return { add, remove, shown };
+}
+
+/**
+ * Joins a change's blockers to those a waiting write still has to send, as
+ * labels join: a link the change takes back drops from the write.
+ */
+function joinBlockerWrites(
+  pending: BlockerWrite | undefined,
+  add: readonly string[],
+  remove: readonly string[],
+): BlockerWrite {
+  const joined = joinLists(
+    pending?.addBlockedBy ?? [],
+    pending?.removeBlockedBy ?? [],
+    add,
+    remove,
+  );
+  return withWrittenBlockers({
+    addBlockedBy: joined.add,
+    removeBlockedBy: joined.remove,
+  });
 }
 
 /** Whether a write adds or removes any label. */
@@ -975,22 +1059,45 @@ function joinLabelWrites(
   add: readonly string[],
   remove: readonly string[],
 ): Pick<LocalPendingSourceWrite, "addLabels" | "removeLabels"> {
-  const pendingAdd = pending?.addLabels ?? [];
-  const pendingRemove = pending?.removeLabels ?? [];
+  const joined = joinLists(
+    pending?.addLabels ?? [],
+    pending?.removeLabels ?? [],
+    add,
+    remove,
+  );
   return withWrittenLabels({
-    addLabels: [
-      ...pendingAdd.filter((name) => !remove.includes(name)),
-      ...add.filter(
-        (name) => !pendingRemove.includes(name) && !pendingAdd.includes(name),
-      ),
-    ],
-    removeLabels: [
-      ...pendingRemove.filter((name) => !add.includes(name)),
-      ...remove.filter(
-        (name) => !pendingAdd.includes(name) && !pendingRemove.includes(name),
-      ),
-    ],
+    addLabels: joined.add,
+    removeLabels: joined.remove,
   });
+}
+
+/**
+ * Joins what a change adds to and removes from a list to what a waiting
+ * write still has to: a value the change takes back drops from the write
+ * instead of being written both ways.
+ */
+function joinLists(
+  pendingAdd: readonly string[],
+  pendingRemove: readonly string[],
+  add: readonly string[],
+  remove: readonly string[],
+) {
+  return {
+    add: [
+      ...pendingAdd.filter((value) => !remove.includes(value)),
+      ...add.filter(
+        (value) =>
+          !pendingRemove.includes(value) && !pendingAdd.includes(value),
+      ),
+    ],
+    remove: [
+      ...pendingRemove.filter((value) => !add.includes(value)),
+      ...remove.filter(
+        (value) =>
+          !pendingAdd.includes(value) && !pendingRemove.includes(value),
+      ),
+    ],
+  };
 }
 
 /** Two label lists name the same labels in the same order. */
@@ -1045,6 +1152,8 @@ interface SettleSourceChange {
   assignee?: BacklogPerson | null;
   /** The labels the item shows once its label changes are written. */
   labels?: BacklogLabel[];
+  /** The blockers the item shows once its blocker changes are written. */
+  blockedBy?: string[];
   /** Undefined when the source already has every value. */
   write?: Omit<LocalPendingSourceWrite, "readyAt">;
 }
@@ -1091,19 +1200,25 @@ function getSourceWrite(
       ? change.assignee
       : undefined;
   const labelChange = labelChangeOf(workItem, change);
+  const blockerChange = blockerChangeOf(workItem, change);
   if (
     state === undefined &&
     priority === undefined &&
     assignee === undefined &&
-    labelChange === undefined
+    labelChange === undefined &&
+    blockerChange === undefined
   )
     return undefined;
   const labels = labelChange?.shown;
+  const blockedBy = blockerChange?.shown;
 
   const pending = workItem.pendingSourceWrite;
   const writtenLabels = labelChange
     ? joinLabelWrites(pending, labelChange.add, labelChange.remove)
     : withWrittenLabels(pending);
+  const writtenBlockers = blockerChange
+    ? joinBlockerWrites(pending, blockerChange.add, blockerChange.remove)
+    : withWrittenBlockers(pending);
   const writtenState = state ?? pending?.state;
   const writtenPriority =
     priority === undefined
@@ -1117,9 +1232,10 @@ function getSourceWrite(
       assignee: writtenAssignee,
       title: pending?.title,
       ...writtenLabels,
+      ...writtenBlockers,
     })
   ) {
-    return { state, priority, labels };
+    return { state, priority, labels, blockedBy };
   }
 
   if (pending) {
@@ -1131,23 +1247,29 @@ function getSourceWrite(
       ...(labelChange && !writesLabels(pending)
         ? { labels: workItem.labels }
         : {}),
+      ...(blockerChange && !writesBlockers(pending)
+        ? { blockedBy: workItem.blockedBy }
+        : {}),
     };
     return {
       state,
       priority,
       assignee,
       labels,
+      blockedBy,
       write: {
         state: writtenState,
         priority: writtenPriority,
         ...withWrittenAssignee(writtenAssignee),
         ...withWrittenTitle(pending.title),
         ...writtenLabels,
+        ...writtenBlockers,
         ...keptMarks(pending, {
           state: state !== undefined,
           priority: priority !== undefined,
           assignee: assignee !== undefined,
           labels: labelChange !== undefined,
+          blockers: blockerChange !== undefined,
         }),
         // A failed state write puts the item back in the state it left.
         previous:
@@ -1168,11 +1290,13 @@ function getSourceWrite(
     priority,
     assignee,
     labels,
+    blockedBy,
     write: {
       state,
       priority: writtenPriority,
       ...withWrittenAssignee(assignee),
       ...writtenLabels,
+      ...writtenBlockers,
       previous: {
         sourceStatusKey: workItem.sourceStatusKey,
         sourceStatusLabel: workItem.sourceStatusLabel,
@@ -1180,6 +1304,7 @@ function getSourceWrite(
         priority: workItem.priority,
         ...(assignee !== undefined ? assigneesOf(workItem) : {}),
         ...(labelChange ? { labels: workItem.labels } : {}),
+        ...(blockerChange ? { blockedBy: workItem.blockedBy } : {}),
         ...(state !== undefined
           ? {
               workflowStateId: workItem.workflowStateId,
@@ -1345,7 +1470,12 @@ export function writeBacklogItemToSource(
   workItemId: string,
   change: Pick<
     BacklogSettleChange,
-    "state" | "assignee" | "addLabels" | "removeLabels"
+    | "state"
+    | "assignee"
+    | "addLabels"
+    | "removeLabels"
+    | "addBlockedBy"
+    | "removeBlockedBy"
   >,
   now: number,
 ): LocalAppState {
@@ -1378,7 +1508,7 @@ export function writeBacklogItemToSource(
  */
 function withSourceWrite(
   workItem: LocalWorkItem,
-  { state, priority, assignee, labels }: SettleSourceChange,
+  { state, priority, assignee, labels, blockedBy }: SettleSourceChange,
   sourceWrite: LocalPendingSourceWrite | undefined,
 ): LocalWorkItem {
   const followsImportedPriority =
@@ -1400,6 +1530,7 @@ function withSourceWrite(
       : {}),
     ...(assignee !== undefined ? assignedAfterWrite(workItem, assignee) : {}),
     ...(labels !== undefined ? { labels } : {}),
+    ...(blockedBy !== undefined ? { blockedBy } : {}),
   };
 }
 
@@ -1419,6 +1550,8 @@ export function hasSameSourceWriteRequest(
     left?.title === right?.title &&
     sameNames(left?.addLabels, right?.addLabels) &&
     sameNames(left?.removeLabels, right?.removeLabels) &&
+    sameNames(left?.addBlockedBy, right?.addBlockedBy) &&
+    sameNames(left?.removeBlockedBy, right?.removeBlockedBy) &&
     left?.readyAt === right?.readyAt
   );
 }
@@ -1612,6 +1745,7 @@ export function completeSourceWrite(
           assignee: sent.assignee,
           title: sent.title,
           labels: sent.labels,
+          blockedBy: sent.blockedBy,
           workflowStateId,
           importedWorkflowStateId: sent.importedWorkflowStateId,
           lifecycle,
@@ -1728,6 +1862,9 @@ export function failSourceWrite(
       : {}),
     ...(writesLabels(sourceWrite)
       ? { labels: sourceWrite.previous.labels }
+      : {}),
+    ...(writesBlockers(sourceWrite)
+      ? { blockedBy: sourceWrite.previous.blockedBy }
       : {}),
   }));
   const returned =

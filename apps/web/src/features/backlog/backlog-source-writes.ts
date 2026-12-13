@@ -185,6 +185,9 @@ function sendSourceWrite(
           labels_sent: Boolean(
             write.addLabels?.length || write.removeLabels?.length,
           ),
+          blockers_sent: Boolean(
+            write.addBlockedBy?.length || write.removeBlockedBy?.length,
+          ),
         },
       });
       const delay = (write.readyAt ?? 0) - Date.now();
@@ -234,6 +237,13 @@ function sendSourceWrite(
             ...(write.addLabels?.length ? { addLabels: write.addLabels } : {}),
             ...(write.removeLabels?.length
               ? { removeLabels: write.removeLabels }
+              : {}),
+            // By source id: the item's other links stay as the source has them.
+            ...(write.addBlockedBy?.length
+              ? { addBlockedBy: write.addBlockedBy }
+              : {}),
+            ...(write.removeBlockedBy?.length
+              ? { removeBlockedBy: write.removeBlockedBy }
               : {}),
           },
         );
