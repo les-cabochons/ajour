@@ -78,6 +78,30 @@ export type BacklogCreateItemRequest = z.infer<
   typeof backlogCreateItemRequestSchema
 >;
 
+/**
+ * Why Ajour refuses a create's `area` or `iteration`, creating nothing: the
+ * plugin doesn't place items by them (#1092), so the item would land
+ * somewhere the agent didn't ask. Undefined when the create may go. The
+ * MCP runner and the local API both ask it.
+ */
+export function placementRefusalOf(
+  plugin: {
+    displayName: string;
+    capabilities: {
+      connector?: { createItem?: BacklogCreateItemCapability } | undefined;
+    };
+  },
+  request: Pick<BacklogCreateItemRequest, "area" | "iteration">,
+): string | undefined {
+  if (request.area === undefined && request.iteration === undefined) {
+    return undefined;
+  }
+  if (plugin.capabilities.connector?.createItem?.areaAndIteration) {
+    return undefined;
+  }
+  return `${plugin.displayName} doesn't place items by area or iteration. Leave out area and iteration.`;
+}
+
 export const backlogCreateItemResultSchema = z.object({
   /** The new item's `sourceId`, as the plugin's sync names it. */
   sourceId: z.string().trim().min(1).max(400),

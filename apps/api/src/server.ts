@@ -268,6 +268,7 @@ import {
   CREATE_ITEM_OPERATION,
   backlogCreateItemRequestSchema,
   backlogCreateItemResultSchema,
+  placementRefusalOf,
 } from "../../../packages/shared/backlog-create.ts";
 import {
   catalog,
@@ -5859,8 +5860,9 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
      * since a held change belongs to an item that exists. Both are checked
      * again at the plugin's admission, so a change saved meanwhile stops it.
      * A plugin that declares no choice gating `createItem` can't create at
-     * all, so the user always decides. A failed create says whether the
-     * tracker may have made the item (`created`).
+     * all, so the user always decides. `area` and `iteration` go only to a
+     * plugin that places items by them (#1092). A failed create says whether
+     * the tracker may have made the item (`created`).
      */
     itemCreate: async (context) => {
       const target = await backlogTarget(
@@ -5888,18 +5890,10 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           iteration_sent: createRequest.iteration !== undefined,
         },
       });
-      // Only a plugin that places items by area and iteration gets them
-      // (#1092): another would create the item somewhere it wasn't asked.
-      if (
-        (createRequest.area !== undefined ||
-          createRequest.iteration !== undefined) &&
-        !target.plugin.capabilities.connector?.createItem?.areaAndIteration
-      ) {
+      const unplaceable = placementRefusalOf(target.plugin, createRequest);
+      if (unplaceable) {
         unit.refuse("not_supported");
-        writeJson(response, 409, {
-          error:
-            "This plugin doesn't place items by area or iteration. Leave out area and iteration.",
-        });
+        writeJson(response, 409, { error: unplaceable });
         return;
       }
       // Read as stored now, never as the overview had it (ADR 0004).

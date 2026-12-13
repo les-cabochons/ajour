@@ -3643,7 +3643,7 @@ describe("backlog create item route", () => {
         status: 409,
         body: {
           error:
-            "This plugin doesn't place items by area or iteration. Leave out area and iteration.",
+            "Jira doesn't place items by area or iteration. Leave out area and iteration.",
         },
       });
     }

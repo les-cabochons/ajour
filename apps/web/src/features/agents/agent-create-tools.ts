@@ -3,6 +3,7 @@ import {
   connectionAgentAccess,
   CREATE_ITEM_OPERATION,
   isCapabilityActive,
+  placementRefusalOf,
   pluginHasBacklog,
   type BacklogCreateItemRequest,
   type BacklogCreateItemResult,
@@ -244,18 +245,6 @@ function requireCreateAccess({ group, connection }: CreatePlace) {
   }
 }
 
-/**
- * Refuses `area` and `iteration` on a tracker whose plugin doesn't place
- * items by them, such as GitHub's (#1092).
- */
-function requirePlacement({ group }: CreatePlace, ask: CreateAsk) {
-  if (ask.area === undefined && ask.iteration === undefined) return;
-  if (group.plugin.capabilities.connector?.createItem?.areaAndIteration) return;
-  throw new AgentToolRefusal(
-    `${group.plugin.displayName} doesn't place items by area or iteration. Leave out area and iteration.`,
-  );
-}
-
 /** The plugin settings, read now from the local API (ADR 0004). */
 async function readOverview() {
   try {
@@ -464,7 +453,8 @@ export async function runCreateInTracker(
     ? placeOfParent(overview, parent)
     : placeForProject(overview, ask.project!, ask.connection);
   requireCreateAccess(place);
-  requirePlacement(place, ask);
+  const unplaceable = placementRefusalOf(place.group.plugin, ask);
+  if (unplaceable) throw new AgentToolRefusal(unplaceable);
   const { group, connection } = place;
   const tracker = group.plugin.displayName;
   const sourceProject =
