@@ -104,6 +104,32 @@ Given(
 );
 
 Given(
+  "the connection turns on the Azure DevOps {string} profile, with {string} a Feature and {string} tagged {string}",
+  async ({ page }, name: string, spec: string, item: string, label: string) => {
+    expect(name).toBe("Feature → PBI → Task");
+    await page.addInitScript(
+      ({ spec, item, label }) => {
+        if (sessionStorage.getItem("agent-work-feature-pbi-task")) return;
+        sessionStorage.setItem("agent-work-feature-pbi-task", "true");
+        const state = JSON.parse(localStorage.getItem("ajour.local-state.v2")!);
+        state.processProfiles = {
+          fixture: { profileIds: ["feature-pbi-task"] },
+        };
+        for (const workItem of state.workItems) {
+          if (workItem.title === spec) workItem.sourceWorkItemType = "Feature";
+          if (workItem.title === item) {
+            workItem.sourceWorkItemType = "Product Backlog Item";
+            workItem.labels = [{ name: label }];
+          }
+        }
+        localStorage.setItem("ajour.local-state.v2", JSON.stringify(state));
+      },
+      { spec, item, label },
+    );
+  },
+);
+
+Given(
   "the spec {string} also holds {string} with {string} below it",
   async ({ page }, spec: string, item: string, subitem: string) => {
     await page.addInitScript(
@@ -466,6 +492,16 @@ Then(
     );
   },
 );
+
+When("I peek at {string}", async ({ page }, title: string) => {
+  await row(page, title).locator(".backlog-item-title").first().click();
+  const peek = page.getByRole("complementary", { name: "Backlog item peek" });
+  // A click selects the row; Space opens its peek when another shows.
+  if (!(await peek.getByText(title, { exact: true }).count())) {
+    await row(page, title).first().press("Space");
+  }
+  await expect(peek.getByText(title, { exact: true }).first()).toBeVisible();
+});
 
 Then("{string} has no With", async ({ page }, title: string) => {
   await expect(row(page, title).locator(".backlog-item-with")).toBeEmpty();

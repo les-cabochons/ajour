@@ -1149,10 +1149,10 @@ describe("MCP endpoint", () => {
     const agent = await connectAgent(baseUrl, token);
 
     const { tools } = await agent.listTools();
-    // 43 data, session and log tools, Deck's eight for a client the user
+    // 46 data, session and log tools, Deck's eight for a client the user
     // created (#981, #982, #988), and the four the API answers itself
     // (#1023, #1024).
-    expect(tools).toHaveLength(55);
+    expect(tools).toHaveLength(58);
     expect(tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         "list_pull_requests",
@@ -1175,6 +1175,9 @@ describe("MCP endpoint", () => {
         "post_work_item_comment",
         "list_specs",
         "get_spec",
+        "set_work_item_with",
+        "assign_work_item",
+        "set_work_item_labels",
       ]),
     );
     expect(tools.map((tool) => tool.name)).not.toContain("get_submit_lines");
@@ -1320,6 +1323,124 @@ describe("MCP endpoint", () => {
       ["get_spec", { item: "AB#100", cursor: "w101", limit: 100 }],
       ["get_work_item", { item: "AB#102" }],
     ]);
+  });
+
+  it("forwards the writes that change who has an item, and checks their answers (#1085)", async () => {
+    const { baseUrl } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl, "Claude Code");
+    const calls: BridgeToolCall[] = [];
+    const item = {
+      workItemId: "w101",
+      title: "Export CSV",
+      status: "active",
+      priority: null,
+      source: "azure_devops",
+      externalId: "101",
+      undoToken: null,
+    };
+    const outputs: Record<string, unknown> = {
+      set_work_item_with: {
+        ...item,
+        labels: ["billing", "ready-for-human"],
+        assignees: [{ id: "me", name: "Alex" }],
+        with: { with: "you", by: "rules" },
+        trackerWrite: {
+          outcome: "held",
+          message:
+            'Held for Sync review, with the comment: editing work items is off on the "Work" connection, so Azure DevOps is unchanged.',
+        },
+      },
+      assign_work_item: {
+        ...item,
+        assignees: [],
+        with: { with: "agent", by: "rules" },
+        trackerWrite: {
+          outcome: "written",
+          message: "Written to Azure DevOps.",
+        },
+      },
+      set_work_item_labels: {
+        ...item,
+        labels: ["billing"],
+        trackerWrite: {
+          outcome: "written",
+          message: "Written to Azure DevOps.",
+        },
+      },
+    };
+    await openFakeRenderer(baseUrl, (call) => {
+      calls.push(call);
+      return {
+        requestId: call.requestId,
+        ok: true,
+        output: outputs[call.tool],
+      };
+    });
+    const agent = await connectAgent(baseUrl, token);
+
+    for (const [name, args] of [
+      [
+        "set_work_item_with",
+        { item: "AB#101", with: "you", reason: "Which format?" },
+      ],
+      ["assign_work_item", { item: "AB#101", person: null }],
+      ["set_work_item_labels", { item: "AB#101", remove: ["ready-for-agent"] }],
+    ] as const) {
+      const result = await agent.callTool({ name, arguments: args });
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toEqual(outputs[name]);
+    }
+    expect(calls.map((call) => [call.tool, call.input])).toEqual([
+      [
+        "set_work_item_with",
+        { item: "AB#101", with: "you", reason: "Which format?" },
+      ],
+      ["assign_work_item", { item: "AB#101", person: null }],
+      [
+        "set_work_item_labels",
+        { item: "AB#101", add: [], remove: ["ready-for-agent"] },
+      ],
+    ]);
+  });
+
+  it("gives the agent the window's refusal of a write the plugin can't make (#1085)", async () => {
+    const { baseUrl } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl);
+    await openFakeRenderer(baseUrl, (call) => ({
+      requestId: call.requestId,
+      ok: false,
+      error: "Azure DevOps can't write labels.",
+    }));
+    const agent = await connectAgent(baseUrl, token);
+
+    expect(
+      await agent.callTool({
+        name: "set_work_item_labels",
+        arguments: { item: "AB#101", add: ["bug"] },
+      }),
+    ).toMatchObject({
+      isError: true,
+      content: [{ type: "text", text: "Azure DevOps can't write labels." }],
+    });
+  });
+
+  it("refuses a with other than agent, you or nobody before the window runs it (#1085)", async () => {
+    const { baseUrl } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl);
+    const calls: BridgeToolCall[] = [];
+    await openFakeRenderer(baseUrl, (call) => {
+      calls.push(call);
+      return { requestId: call.requestId, ok: true, output: {} };
+    });
+    const agent = await connectAgent(baseUrl, token);
+
+    const result = await agent.callTool({
+      name: "set_work_item_with",
+      arguments: { item: "AB#101", with: "someoneElse" },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(calls).toEqual([]);
   });
 
   it("says when no process profile is on in list_specs's answer (#1084)", async () => {

@@ -370,6 +370,8 @@ const workItemReferenceInput = z.object(workItemReferenceShape);
 const commentBodySchema = backlogCommentBodySchema;
 /** A state name in the item's source, such as "In QA". */
 const sourceStateInputSchema = z.string().trim().min(1).max(120);
+/** A label or tag name, as its tracker shows it. */
+const labelNameSchema = z.string().trim().min(1).max(400);
 
 /** Input schemas of the write tools, by MCP tool name. */
 export const writeToolInputSchemas = {
@@ -521,6 +523,38 @@ export const writeToolInputSchemas = {
   post_work_item_comment: z.object({
     ...workItemReferenceShape,
     body: commentBodySchema,
+  }),
+  /**
+   * Puts the item with an agent, the user or nobody, by writing what its
+   * spec's process profile says to (#1085). Needs a profile on and Read
+   * and write on the item's connection. `with: "you"` needs a `reason`,
+   * and only it takes one.
+   */
+  set_work_item_with: z.object({
+    ...workItemReferenceShape,
+    with: z.enum(["agent", "you", "nobody"]),
+    /**
+     * Why the user has it, posted as a comment that starts with the
+     * profile's reason marker, such as "Needs you:".
+     */
+    reason: commentBodySchema.optional(),
+  }),
+  /**
+   * Assigns the item in its tracker (#1085): `person` is a person's id, email
+   * or name as the tracker knows them, "me" for the user, or null for no one.
+   */
+  assign_work_item: z.object({
+    ...workItemReferenceShape,
+    person: z.string().trim().min(1).max(400).nullable(),
+  }),
+  /**
+   * Adds and removes the item's labels in its tracker, by name (#1085): at
+   * least one, and never the same name both ways.
+   */
+  set_work_item_labels: z.object({
+    ...workItemReferenceShape,
+    add: z.array(labelNameSchema).max(100).default([]),
+    remove: z.array(labelNameSchema).max(100).default([]),
   }),
   unsettle_work_item: workItemReferenceInput,
   snooze_work_item: z.object({
@@ -718,6 +752,17 @@ export const agentSpecRowSchema = z.object({
 });
 
 /**
+ * A synced item's labels and assignees as its tracker has them, for the
+ * writes that change them (#1085). Each is absent when the item's plugin
+ * doesn't send it; an empty list is none.
+ */
+export const agentTrackerFieldsShape = {
+  labels: z.array(z.string()).optional(),
+  /** The one Ajour shows first, then the others. */
+  assignees: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
+};
+
+/**
  * What get_work_item adds from the process profiles (#1084). `noProcess`
  * says, as the Backlog page does, that no profile is on for the item;
  * `pluginsUnread` that Ajour couldn't tell.
@@ -878,6 +923,7 @@ const readToolOutputSchemas = {
   list_work_items: z.object({ workItems: z.array(agentWorkItemSchema) }),
   get_work_item: agentWorkItemSchema.extend({
     description: z.string().optional(),
+    ...agentTrackerFieldsShape,
     subitems: z.array(
       z.object({
         workItemId: z.string(),
@@ -1029,6 +1075,18 @@ export const trackerWriteSchema = z.object({
 export type TrackerWrite = z.infer<typeof trackerWriteSchema>;
 
 /**
+ * What the tools that change who has an item return (#1085): the item after
+ * the write, with who has it now (`with`), and where the write and the
+ * reason's comment went (`trackerWrite`). No `trackerWrite` when the tracker
+ * already had every value and no reason went.
+ */
+const agentWithWriteResultSchema = agentWorkItemSchema.extend({
+  ...agentTrackerFieldsShape,
+  with: agentWithSchema.optional(),
+  trackerWrite: trackerWriteSchema.optional(),
+});
+
+/**
  * What each write tool returns, by MCP tool name, before Ajour adds the
  * write's `undoToken`.
  */
@@ -1103,6 +1161,9 @@ export const writeToolResultSchemas = {
     sourceUrl: agentWorkItemSchema.shape.sourceUrl,
     trackerWrite: trackerWriteSchema,
   }),
+  set_work_item_with: agentWithWriteResultSchema,
+  assign_work_item: agentWithWriteResultSchema,
+  set_work_item_labels: agentWithWriteResultSchema,
   unsettle_work_item: agentWorkItemSchema,
   snooze_work_item: agentWorkItemSchema,
   unsnooze_work_item: agentWorkItemSchema,

@@ -2,6 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import { viewLink } from "../../fixtures/sidebar";
 import { commentsOverview } from "../../fixtures/backlog-comments";
 import { createBdd } from "playwright-bdd";
+import azureDevOpsPlugin from "../../../../desktop/fixtures/ajour-plugins-azure-devops-process-profiles-plugin.json" with { type: "json" };
 
 const { Given, When, Then } = createBdd();
 const apiUrl = "http://127.0.0.1:8787";
@@ -809,5 +810,142 @@ Then(
         ),
       ).toBe(true);
     }
+  },
+);
+
+/**
+ * Who has an item (#1085): the agent-work spec tree under the Azure DevOps
+ * plugin's "Feature → PBI → Task" profile, as it ships, whose `you` change
+ * tags the item and assigns it to the user.
+ */
+const shippedProfiles = azureDevOpsPlugin.capabilities.connector
+  .processProfiles as unknown[];
+
+let withSettleWrites: Record<string, unknown>[] = [];
+let withComments: string[] = [];
+
+Given(
+  "MCP is on and {string} puts the spec's item {string} with you, asking {string}",
+  async ({ page }, clientName: string, title: string, reason: string) => {
+    // The agent-work spec tree names each item issue-<its source id>.
+    const ids: Record<string, string | undefined> = {
+      "Export one invoice": "issue-2",
+    };
+    const itemId = ids[title];
+    if (!itemId) throw new Error(`No item "${title}" in the spec tree.`);
+    mcp = await mockMcp(page, {
+      bridgeEvents: [
+        {
+          event: "tool-call",
+          data: {
+            requestId: "call-1",
+            tool: "set_work_item_with",
+            input: { item: itemId, with: "you", reason },
+            client: { id: "client-1", name: clientName },
+          },
+        },
+      ],
+    });
+    // Registered last, so it answers instead of the MCP mock's empty overview.
+    await page.route(`${apiUrl}/api/plugins`, (route) =>
+      route.fulfill({
+        json: {
+          ...commentsOverview,
+          connectionGroups: commentsOverview.connectionGroups.map((group) => ({
+            ...group,
+            plugin: {
+              ...group.plugin,
+              capabilities: {
+                ...group.plugin.capabilities,
+                connector: {
+                  ...group.plugin.capabilities.connector,
+                  settle: true,
+                  assign: true,
+                  labels: { write: true },
+                  activity: {},
+                  processProfiles: shippedProfiles,
+                },
+              },
+            },
+            connections: group.connections.map((connection) => ({
+              ...connection,
+              agentAccess: "readWrite",
+              backlogViewerAssignee: { id: "me", displayName: "Alex" },
+            })),
+          })),
+        },
+        headers: cors,
+      }),
+    );
+    withSettleWrites = [];
+    await page.route(
+      `${apiUrl}/api/plugins/example/connections/fixture/settle`,
+      async (route) => {
+        withSettleWrites.push(route.request().postDataJSON());
+        await route.fulfill({ json: { revision: "2" }, headers: cors });
+      },
+    );
+    withComments = [];
+    await page.route(
+      `${apiUrl}/api/backlog-comments/example/connections/fixture/postItemComment?agent=1`,
+      async (route) => {
+        const { body } = route.request().postDataJSON() as { body: string };
+        withComments.push(body);
+        await route.fulfill({
+          json: {
+            comment: {
+              id: "c1",
+              author: { id: "me", displayName: "Alex" },
+              body,
+              createdAt: new Date().toISOString(),
+            },
+          },
+          headers: cors,
+        });
+      },
+    );
+  },
+);
+
+Then(
+  "the source was asked to tag the item {string} and assign it to me",
+  async ({}, label: string) => {
+    await expect
+      .poll(() => withSettleWrites)
+      .toEqual([
+        {
+          sourceId: "2",
+          addLabels: [label],
+          removeLabels: ["ready-for-agent"],
+          assignee: "me",
+        },
+      ]);
+  },
+);
+
+Then("the tracker received the comment {string}", async ({}, body: string) => {
+  await expect.poll(() => withComments).toEqual([body]);
+});
+
+Then(
+  "the bridge received the item with you, written to the tracker with the comment",
+  async () => {
+    await expect
+      .poll(() => mcp.postedResults[0])
+      .toMatchObject({
+        requestId: "call-1",
+        ok: true,
+        output: {
+          workItemId: "issue-2",
+          undoToken: null,
+          labels: ["ready-for-human"],
+          assignees: [{ id: "me", name: "Alex" }],
+          with: { with: "you", by: "rules" },
+          trackerWrite: {
+            outcome: "written",
+            message: "Written to Example, with the comment.",
+          },
+        },
+      });
   },
 );

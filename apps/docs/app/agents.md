@@ -56,6 +56,18 @@ When a process is on for a connection, in the connection's **Process** section o
 
 They give at most 200 specs or items at a time, and the agent asks for the next ones; when the list changes in between, the agent starts again from the first. With no process on, they say so, as Backlog does: **Turn on a process for this connection**. When Ajour can't read your plugins in time, they say so and the agent tries again, rather than read a process you turned on as off.
 
+### Who has an item
+
+With a process on, an agent can hand an item to you, take it, or leave it with no one, without knowing the tracker's convention:
+
+- `set_work_item_with` puts an item with an agent, with you, or with nobody, by writing what the item's process says: its labels or tags, its state, its assignee. When it hands an item to you, the agent gives its reason, and Ajour posts it as a comment that starts with the process's marker, such as **Needs you: Which paper sizes do you want?** That's the reason Needs you shows.
+- `assign_work_item` assigns a person, you, or no one.
+- `set_work_item_labels` adds and removes labels, or tags in Azure DevOps.
+
+They go to the tracker at once, with no Undo, like the agent's other changes to synced items, and need **Read and write** on the item's connection. When the connection's **Edit work items** is off, the change and the reason wait for you in [Sync review](/plugins/sync-review), and the agent hears that the tracker is unchanged.
+
+Ajour refuses, with the reason, rather than leave the item half done: when the item is done in Ajour or isn't in a spec, when no process is on, when the plugin can't write labels or assignees or post comments, or when the process's own rules would leave the item with someone else, such as a research item that stays an agent's whoever claims it.
+
 ### Comments
 
 A synced item's [comments](/backlog/comments) are other people's words, often a client's, so agents get none of them until you allow it. Set **Agent access** on each connection, in **Settings › Plugins**:
@@ -68,7 +80,7 @@ The connection's row shows **Agents read comments** or **Agents read and write c
 
 ### Changes to synced items
 
-An agent's change that reaches a synced item's source, such as moving or settling it, or changing its priority or title, needs **Read and write** on the item's connection too. **None** and **Read** refuse it, with the reason, and nothing changes in Ajour or the source. With **Read and write**, the connection's **Edit work items** decides whether the change goes to the source at once or waits for you in [Sync review](/plugins/sync-review). The connection's row then also says **change items**, such as **Agents read and write comments and descriptions, and change items**.
+An agent's change that reaches a synced item's source, such as moving or settling it, changing its priority, title, labels or assignee, or putting it with someone, needs **Read and write** on the item's connection too. **None** and **Read** refuse it, with the reason, and nothing changes in Ajour or the source. With **Read and write**, the connection's **Edit work items** decides whether the change goes to the source at once or waits for you in [Sync review](/plugins/sync-review). The connection's row then also says **change items**, such as **Agents read and write comments and descriptions, and change items**.
 
 ### Synced descriptions
 

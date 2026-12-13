@@ -50,7 +50,7 @@ import { reentry, wideEvents } from "@/lib/wide-events";
  * older Ajour queued behind their Undo toast still go at the next launch.
  */
 
-const errorMessage = (error: unknown) =>
+export const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : "Unknown error";
 
 /**
