@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import { viewLink } from "../../fixtures/sidebar";
 import { commentsOverview } from "../../fixtures/backlog-comments";
 import { createBdd } from "playwright-bdd";
-import azureDevOpsPlugin from "../../../../desktop/fixtures/ajour-plugins-azure-devops-process-profiles-plugin.json";
+import azureDevOpsPlugin from "../../../../desktop/fixtures/ajour-plugins-azure-devops-process-profiles-plugin.json" with { type: "json" };
 
 const { Given, When, Then } = createBdd();
 const apiUrl = "http://127.0.0.1:8787";
