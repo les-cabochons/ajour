@@ -99,12 +99,10 @@ export type AjourLogFields = Readonly<
  * Why a request has no answer: `refused` when the manifest or the
  * connection's access doesn't allow it, `limit` when it is too large or too
  * frequent, `timeout`, or `network` when the service couldn't be reached.
- * `refused` comes before the broker sends the request, or after the
- * service answered with a redirect the broker won't follow. `limit` can
- * also come after the broker sent the request, when it drops an answer too
- * large or one it couldn't check for secrets, and so can `timeout` and
- * `network`: after a write, any of these three may mean the service made the
- * change.
+ * Each of the four can also come after the broker sent the request:
+ * `refused` for an answer from an address it won't take or a redirect it
+ * won't follow, `limit` for an answer too large or one it couldn't check for
+ * secrets. So after a write, no code proves the service made no change.
  */
 export type AjourRequestErrorCode = "refused" | "limit" | "timeout" | "network";
 
@@ -297,11 +295,14 @@ export type PluginModule = {
   /**
    * Creates an item in the tracker for an agent, for `connector.createItem`
    * (#1091). Ajour calls it only when the connection's access choice that
-   * lists `createItem` is on. Throw when nothing was created; once the item
-   * exists, answer it and name the later steps that failed in `missing`.
-   * When the create may have happened but no answer confirmed it, such as a
-   * dropped connection or a 5xx, throw an error with `mayHaveStarted: true`:
-   * Ajour then tells the agent to look before creating it again.
+   * lists `createItem` is on. Once the item exists, answer it and name the
+   * later steps that failed in `missing`. Throw a plain error only when
+   * nothing was created: the tracker itself refused the create, or the
+   * plugin refused before sending it. Any other failure may follow a create
+   * that happened, such as an error from `ajour.http` whatever its code, a
+   * redirect, a 5xx or an answer that doesn't name the item: throw an error
+   * with `mayHaveStarted: true`, and Ajour tells the agent to look before
+   * creating it again.
    */
   createItem?: (
     connection: PluginConnection,
