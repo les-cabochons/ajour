@@ -1,17 +1,11 @@
 import { memo, useMemo } from "react";
 import { Link } from "@tanstack/react-router";
 import { Value } from "@/components/ui/value";
-import { needYouReasonLine, orderByWait } from "@/domain/backlog/needs-you";
+import { orderByWait, waitLabel } from "@/domain/backlog/needs-you";
 import type { ProcessReading } from "@/domain/backlog/process-profiles";
 import type { LocalWorkItem } from "@/domain/local-state";
-import { formatWaitingAge } from "@/domain/time/duration";
 import { FoldingCard } from "@/features/backlog/backlog-item-side-cards";
-import {
-  useHandoffPullRequests,
-  useNeedYouComments,
-} from "@/features/backlog/needs-you-reasons";
-
-const NO_ITEMS: readonly LocalWorkItem[] = [];
+import { useNeedYouReasonLines } from "@/features/backlog/needs-you-reasons";
 
 /**
  * One row of the card, memoized on plain values: a store write that leaves
@@ -90,15 +84,8 @@ export function NeedsYouCard({
       ),
     [process, spec, since],
   );
-  const asking = useMemo(
-    () =>
-      open
-        ? items.filter((item) => process.reasonOf(item) === undefined)
-        : NO_ITEMS,
-    [open, items, process],
-  );
-  const commentsOf = useNeedYouComments(asking);
-  const pullRequestOf = useHandoffPullRequests(open);
+  // Comments are read only while the card is open (ADR 0008).
+  const reasonLineOf = useNeedYouReasonLines(process, items, open);
   const count = items.length;
   const summary = (
     <p className="text-xs text-muted-foreground">
@@ -120,26 +107,16 @@ export function NeedsYouCard({
         summary
       ) : (
         <div className="backlog-item-rows">
-          {items.map((item) => {
-            const waited = since[item._id];
-            return (
-              <NeedsYouCardRow
-                key={item._id}
-                itemId={item._id}
-                title={item.title}
-                reason={needYouReasonLine(
-                  process.reasonOf(item, commentsOf(item)),
-                  pullRequestOf.get(item._id),
-                )}
-                age={
-                  waited === undefined
-                    ? undefined
-                    : formatWaitingAge(waited, now)
-                }
-                from={from}
-              />
-            );
-          })}
+          {items.map((item) => (
+            <NeedsYouCardRow
+              key={item._id}
+              itemId={item._id}
+              title={item.title}
+              reason={reasonLineOf(item)}
+              age={waitLabel(since[item._id], now)}
+              from={from}
+            />
+          ))}
         </div>
       )}
     </FoldingCard>

@@ -1,10 +1,10 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { RiArrowDownSLine as ChevronDown } from "@remixicon/react";
-import { orderByWait } from "@/domain/backlog/needs-you";
+import { WITH_YOU_FILTER } from "@/domain/backlog/backlog-view";
+import { orderByWait, waitLabel } from "@/domain/backlog/needs-you";
 import type { SidebarMatcher } from "@/domain/backlog/sidebar-filter";
 import type { LocalWorkItem } from "@/domain/local-state";
-import { formatWaitingAge } from "@/domain/time/duration";
 import { getBacklogItemOriginFor } from "@/features/backlog/backlog-item-search";
 import { useNeedsYou } from "@/features/backlog/use-process-reading";
 import {
@@ -15,21 +15,17 @@ import {
 import { updateBacklogView } from "@/lib/backlog-view-settings";
 import { useWatchBacklog } from "@/lib/backlog-watch";
 import { useLocalStateField } from "@/lib/local-hooks";
-import { updateSidebarLayout, useSidebarLayout } from "@/lib/sidebar-layout";
+import {
+  updateSidebarLayout,
+  useSidebarLayoutField,
+} from "@/lib/sidebar-layout";
 import { openModifiedSourceClick } from "@/lib/source-navigation";
 import { useNow } from "@/lib/use-now";
 
 /** Rows shown before "Show more", as in Settled. */
 const PAGE_SIZE = 20;
 
-/** The With: You filter, as the heading applies it to Backlog. */
-export const WITH_YOU_FILTER = [{ field: "with" as const, value: "you" }];
-
 type IconData = ReturnType<typeof useWorkItemIconData>;
-
-function ageOf(since: number | undefined, now: number) {
-  return since === undefined ? undefined : formatWaitingAge(since, now);
-}
 
 /** Rows on screen keep their items fresh, at the 1-minute tier (#1073). */
 function WatchesBacklog() {
@@ -103,7 +99,7 @@ export const SidebarNeedsYou = memo(function SidebarNeedsYou({
   matcher: SidebarMatcher;
 }) {
   const { items, since } = useNeedsYou();
-  const layout = useSidebarLayout();
+  const expanded = useSidebarLayoutField("needsYouOpen");
   const now = useNow(60_000);
   const projects = useLocalStateField("projects");
   const iconData = useWorkItemIconData(projects);
@@ -118,8 +114,8 @@ export const SidebarNeedsYou = memo(function SidebarNeedsYou({
       ),
     [items, matcher, since],
   );
-  const open = useMemo(
-    () => (item: LocalWorkItem) =>
+  const open = useCallback(
+    (item: LocalWorkItem) =>
       void navigate({
         to: "/backlog/$itemId",
         params: { itemId: item._id },
@@ -128,7 +124,6 @@ export const SidebarNeedsYou = memo(function SidebarNeedsYou({
     [navigate, router],
   );
   if (listed.length === 0) return null;
-  const expanded = layout.needsYouOpen;
 
   return (
     <section
@@ -155,7 +150,7 @@ export const SidebarNeedsYou = memo(function SidebarNeedsYou({
           className="flex min-w-0 items-center gap-1 rounded-sm outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
           title="Show the items with you in Backlog, longest waiting first"
           onClick={() => {
-            updateBacklogView({ filters: WITH_YOU_FILTER });
+            updateBacklogView({ filters: [WITH_YOU_FILTER] });
             void navigate({ to: "/backlog" });
           }}
         >
@@ -170,7 +165,7 @@ export const SidebarNeedsYou = memo(function SidebarNeedsYou({
             <NeedsYouRow
               key={item._id}
               item={item}
-              age={ageOf(since[item._id], now)}
+              age={waitLabel(since[item._id], now)}
               selected={pathname === `/backlog/${item._id}`}
               iconData={iconData}
               onOpen={open}

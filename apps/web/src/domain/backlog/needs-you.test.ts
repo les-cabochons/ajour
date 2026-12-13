@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { formatWaitingAge } from "@/domain/time/duration";
 import {
   needYouReasonLine,
+  needYouRowLine,
   nextWaitingSince,
   orderByWait,
 } from "@/domain/backlog/needs-you";
@@ -79,5 +80,24 @@ describe("the line that says why", () => {
 
   it("is nothing while the reason isn't known", () => {
     expect(needYouReasonLine(undefined)).toBeUndefined();
+  });
+});
+
+describe("a With: You row's second line", () => {
+  const now = Date.parse("2026-12-12T12:00:00Z");
+
+  it("says why, then how long the item has waited", () => {
+    expect(needYouRowLine("A4 or Letter?", now - 2 * 24 * HOUR, now)).toBe(
+      "A4 or Letter? · 2d",
+    );
+  });
+
+  it("says how long it has waited while the reason loads, so the row keeps its height", () => {
+    expect(needYouRowLine(undefined, now - 3 * HOUR, now)).toBe("3h");
+  });
+
+  it("is the reason alone for a wait this device never saw start", () => {
+    expect(needYouRowLine("Review", undefined, now)).toBe("Review");
+    expect(needYouRowLine(undefined, undefined, now)).toBeUndefined();
   });
 });

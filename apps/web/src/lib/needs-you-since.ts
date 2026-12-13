@@ -46,13 +46,15 @@ function hearOtherWindows() {
   });
 }
 
-function getWaitingSince(): WaitingSince {
+/** When each item with the user started waiting, outside React. */
+export function getWaitingSince(): WaitingSince {
   hearOtherWindows();
   since ??= readStored();
   return since;
 }
 
-function subscribe(listener: () => void) {
+/** Calls `listener` whenever the waits change, here or in another window. */
+export function subscribeWaitingSince(listener: () => void) {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -61,7 +63,11 @@ function subscribe(listener: () => void) {
 
 /** When each item with the user started waiting, by work item id. */
 export function useWaitingSince(): WaitingSince {
-  return useSyncExternalStore(subscribe, getWaitingSince, getWaitingSince);
+  return useSyncExternalStore(
+    subscribeWaitingSince,
+    getWaitingSince,
+    getWaitingSince,
+  );
 }
 
 /**

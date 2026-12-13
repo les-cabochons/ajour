@@ -613,20 +613,25 @@ Given("{string} is with me too, In review", async ({ page }, title: string) => {
 });
 
 Given(
-  "{string} has waited since yesterday",
-  async ({ page }, title: string) => {
-    await page.addInitScript((title) => {
-      if (sessionStorage.getItem("agent-work-waited")) return;
-      sessionStorage.setItem("agent-work-waited", "true");
-      const state = JSON.parse(localStorage.getItem("ajour.local-state.v2")!);
-      const item = state.workItems.find(
-        (workItem: { title: string }) => workItem.title === title,
-      );
-      localStorage.setItem(
-        "ajour.needs-you-since",
-        JSON.stringify({ [item._id]: Date.now() - 26 * 3_600_000 }),
-      );
-    }, title);
+  "{string} has waited {int} day(s)",
+  async ({ page }, title: string, days: number) => {
+    await page.addInitScript(
+      ({ title, days }) => {
+        const seeded = `agent-work-waited:${title}`;
+        if (sessionStorage.getItem(seeded)) return;
+        sessionStorage.setItem(seeded, "true");
+        const state = JSON.parse(localStorage.getItem("ajour.local-state.v2")!);
+        const item = state.workItems.find(
+          (workItem: { title: string }) => workItem.title === title,
+        );
+        const since = JSON.parse(
+          localStorage.getItem("ajour.needs-you-since") ?? "{}",
+        );
+        since[item._id] = Date.now() - (days * 24 + 2) * 3_600_000;
+        localStorage.setItem("ajour.needs-you-since", JSON.stringify(since));
+      },
+      { title, days },
+    );
   },
 );
 

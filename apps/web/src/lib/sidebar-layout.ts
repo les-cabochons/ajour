@@ -168,6 +168,24 @@ export function toggleSidebarDensity() {
   });
 }
 
+function subscribeLayout(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** One field of the layout, so a width drag renders no reader of another. */
+export function useSidebarLayoutField<Key extends keyof SidebarLayout>(
+  key: Key,
+): SidebarLayout[Key] {
+  return useSyncExternalStore(
+    subscribeLayout,
+    () => getLayout()[key],
+    () => DEFAULT_LAYOUT[key],
+  );
+}
+
 export function useSidebarLayout() {
   return useSyncExternalStore(
     (listener) => {

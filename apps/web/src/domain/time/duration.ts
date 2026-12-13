@@ -44,10 +44,6 @@ export function formatChangedClockDurations(
 }
 
 /**
- * Formats a duration in short form for tight spaces: "4h", "4h30", "4h05" or
- * "45m". Rounds to the minute like `formatClockDuration`.
- */
-/**
  * How long something has waited, as a list row says it: "Just now", "3h",
  * "2d", in whole hours, then whole days.
  */
@@ -60,6 +56,10 @@ export function formatWaitingAge(since: number, now: number): string {
       : "Just now";
 }
 
+/**
+ * Formats a duration in short form for tight spaces: "4h", "4h30", "4h05" or
+ * "45m". Rounds to the minute like `formatClockDuration`.
+ */
 export function formatCompactDuration(durationMs: number): string {
   const { hours, minutes } = getRoundedDurationParts(durationMs);
   if (hours === 0) return `${minutes}m`;

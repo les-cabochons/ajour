@@ -69,15 +69,16 @@ Feature: Agent work in Backlog
     Given the connection turns on the Wayfinder and Matt Pocock skills profiles
     And the profiles mark reasons with "Needs you:" and count "In review" as a review
     And "Export one invoice" is with me too, In review
-    And "Pick the paper size" has waited since yesterday
+    And "Pick the paper size" has waited 1 day
+    And "Export one invoice" has waited 2 days
     And the tracker's newest comment on "Pick the paper size" reads "Needs you: A4 or Letter?"
     When I open the Time page
-    Then the sidebar's Needs you lists "Pick the paper size" waiting "1d", then "Export one invoice"
+    Then the sidebar's Needs you lists "Export one invoice" waiting "2d", then "Pick the paper size"
     When I click the sidebar's Needs you heading
     Then the Backlog filters to With: You
-    And the Backlog lists "Pick the paper size, Export one invoice"
-    And the row "Pick the paper size" says "A4 or Letter?" on its second line
-    And the row "Export one invoice" says "Review" on its second line
+    And the Backlog lists "Export one invoice, Pick the paper size"
+    And the row "Pick the paper size" says "A4 or Letter? · 1d" on its second line
+    And the row "Export one invoice" says "Review · 2d" on its second line
     When "Pick the paper size" goes back to the agent in another window
     Then the sidebar's Needs you lists only "Export one invoice"
     And the Backlog lists "Export one invoice"

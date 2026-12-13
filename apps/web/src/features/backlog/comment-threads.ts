@@ -68,6 +68,16 @@ export function freshFirstCommentPage(
     : undefined;
 }
 
+/**
+ * A thread's newest page however old, until a newer load replaces it, for
+ * a line that keeps showing while it refreshes.
+ */
+export function lastFirstCommentPage(
+  threadKey: string,
+): FirstCommentPage | undefined {
+  return firstPages.get(threadKey);
+}
+
 /** Counts the posts that made a thread's page stale, for a load to compare. */
 export function firstCommentPageGeneration(threadKey: string) {
   return pageGenerations.get(threadKey) ?? 0;

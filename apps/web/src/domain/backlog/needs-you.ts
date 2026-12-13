@@ -1,4 +1,5 @@
 import type { NeedYouReason } from "@/domain/backlog/process-profiles";
+import { formatWaitingAge } from "@/domain/time/duration";
 
 /**
  * How Needs you reads (#1081): how long each item has waited, longest
@@ -70,4 +71,26 @@ export function needYouReasonLine(
   if (pullRequestUrl === undefined) return "Review";
   const reference = pullRequestReference(pullRequestUrl);
   return reference ? `Review · PR ${reference}` : "Review · PR";
+}
+
+/** How long an item has waited, "2d", or nothing for a wait never seen. */
+export function waitLabel(
+  since: number | undefined,
+  now: number,
+): string | undefined {
+  return since === undefined ? undefined : formatWaitingAge(since, now);
+}
+
+/**
+ * A With: You row's second line: why the item waits on the user, then how
+ * long, "A4 or Letter? · 2d". The wait shows alone while the reason loads,
+ * so the row keeps its height when it comes.
+ */
+export function needYouRowLine(
+  reason: string | undefined,
+  since: number | undefined,
+  now: number,
+): string | undefined {
+  const parts = [reason, waitLabel(since, now)].filter(Boolean);
+  return parts.length > 0 ? parts.join(" · ") : undefined;
 }

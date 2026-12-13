@@ -79,13 +79,17 @@ export function BacklogDisplay({
   view,
   ordering,
   narrow,
+  byWait = false,
   className,
 }: {
   view: BacklogViewPreferences;
   ordering: BacklogSortMode;
   narrow: boolean;
+  /** With: You is on: the list is one list, longest waiting first. */
+  byWait?: boolean;
   className?: string;
 }) {
+  const listByWait = byWait && (narrow || view.layout === "list");
   return (
     <Popover>
       <PopoverTrigger render={<Button variant="ghost" className={className} />}>
@@ -103,26 +107,32 @@ export function BacklogDisplay({
           </Option>
         )}
         <Option label="Grouping">
-          <OptionSelect<BacklogViewPreferences["grouping"]>
-            label="Grouping"
-            value={getShownBacklogGrouping(
-              view.grouping,
-              !narrow && view.layout === "board",
-            )}
-            onChange={(grouping) => updateBacklogView({ grouping })}
-            options={[
-              { value: "state", label: "Workflow state" },
-              { value: "priority", label: "Priority" },
-              { value: "project", label: "Project" },
-              // The board has no Spec columns: Swimlanes: Spec is later.
-              ...(narrow || view.layout === "list"
-                ? [
-                    { value: "spec" as const, label: "Spec" },
-                    { value: "none" as const, label: "None" },
-                  ]
-                : []),
-            ]}
-          />
+          {listByWait ? (
+            <span className="text-sm text-muted-foreground">
+              None while With: You is on
+            </span>
+          ) : (
+            <OptionSelect<BacklogViewPreferences["grouping"]>
+              label="Grouping"
+              value={getShownBacklogGrouping(
+                view.grouping,
+                !narrow && view.layout === "board",
+              )}
+              onChange={(grouping) => updateBacklogView({ grouping })}
+              options={[
+                { value: "state", label: "Workflow state" },
+                { value: "priority", label: "Priority" },
+                { value: "project", label: "Project" },
+                // The board has no Spec columns: Swimlanes: Spec is later.
+                ...(narrow || view.layout === "list"
+                  ? [
+                      { value: "spec" as const, label: "Spec" },
+                      { value: "none" as const, label: "None" },
+                    ]
+                  : []),
+              ]}
+            />
+          )}
         </Option>
         {!narrow && view.layout === "board" && view.grouping !== "project" && (
           <Option label="Swimlanes">

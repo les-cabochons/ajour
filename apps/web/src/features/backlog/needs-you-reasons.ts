@@ -1,12 +1,15 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { BacklogComment } from "@ajour/shared";
 import { commentSourceOf, type CommentSource } from "@/domain/backlog/comments";
+import { needYouReasonLine } from "@/domain/backlog/needs-you";
+import type { ProcessReading } from "@/domain/backlog/process-profiles";
 import type { LocalWorkItem } from "@/domain/local-state";
 import {
   commentThreadKey,
   firstCommentPageGeneration,
   freshFirstCommentPage,
   keepFirstCommentPage,
+  lastFirstCommentPage,
 } from "@/features/backlog/comment-threads";
 import {
   getCachedPluginsOverview,
@@ -14,6 +17,7 @@ import {
   subscribePluginsOverview,
 } from "@/lib/app-api";
 import { useHandoffs } from "@/lib/handoffs";
+import { useNow } from "@/lib/use-now";
 
 /**
  * The newest comments of the items with the user, for Needs you's reasons
@@ -89,10 +93,12 @@ function want(item: LocalWorkItem, source: CommentSource) {
 
 /**
  * The newest comments of each of `items`, once fetched: undefined while
- * they load, and for an item whose plugin has no comments. Pass only the
- * items with the user whose reason needs their comments, as they show.
+ * they load, and for an item whose plugin has no comments. A page past its
+ * few minutes keeps showing while a fresh one loads, asked for each minute
+ * the rows show. Pass only the items with the user whose reason needs
+ * their comments, as they show.
  */
-export function useNeedYouComments(
+function useNeedYouComments(
   items: readonly LocalWorkItem[],
 ): (item: LocalWorkItem) => readonly BacklogComment[] | undefined {
   const overview = useSyncExternalStore(
@@ -101,6 +107,8 @@ export function useNeedYouComments(
     getCachedPluginsOverview,
   );
   const current = useSyncExternalStore(subscribe, getVersion, getVersion);
+  // Each minute asks again for the pages that went stale meanwhile.
+  const minute = useNow(60_000);
   useEffect(() => {
     let queued = false;
     for (const item of items.slice(0, MAX_ITEMS)) {
@@ -111,16 +119,47 @@ export function useNeedYouComments(
       queued ||= queue.length > before;
     }
     if (queued) pump();
-  }, [items, overview]);
+  }, [items, overview, minute]);
   return useMemo(() => {
     void current;
     return (item: LocalWorkItem) => {
       const source = commentSourceOf(item, overview);
       return source
-        ? freshFirstCommentPage(commentThreadKey(source))?.result.comments
+        ? lastFirstCommentPage(commentThreadKey(source))?.result.comments
         : undefined;
     };
   }, [current, overview]);
+}
+
+const NO_ITEMS: readonly LocalWorkItem[] = [];
+
+/**
+ * Each row's reason line while `enabled`: the agent's marked comment, read
+ * only for `items` whose reason needs comments, or the review's line with
+ * its pull request.
+ */
+export function useNeedYouReasonLines(
+  process: ProcessReading,
+  items: readonly LocalWorkItem[],
+  enabled: boolean,
+): (item: LocalWorkItem) => string | undefined {
+  const asking = useMemo(
+    () =>
+      enabled
+        ? items.filter((item) => process.reasonOf(item) === undefined)
+        : NO_ITEMS,
+    [enabled, items, process],
+  );
+  const commentsOf = useNeedYouComments(asking);
+  const pullRequestOf = useHandoffPullRequests(enabled);
+  return useCallback(
+    (item: LocalWorkItem) =>
+      needYouReasonLine(
+        process.reasonOf(item, commentsOf(item)),
+        pullRequestOf.get(item._id),
+      ),
+    [process, commentsOf, pullRequestOf],
+  );
 }
 
 const NO_PULL_REQUESTS: ReadonlyMap<string, string> = new Map();
@@ -129,9 +168,7 @@ const NO_PULL_REQUESTS: ReadonlyMap<string, string> = new Map();
  * The pull request each item's newest handoff opened, by work item id, for
  * a review's line ("Review · PR !211"). Empty while `enabled` is false.
  */
-export function useHandoffPullRequests(
-  enabled: boolean,
-): ReadonlyMap<string, string> {
+function useHandoffPullRequests(enabled: boolean): ReadonlyMap<string, string> {
   const records = useHandoffs();
   return useMemo(() => {
     if (!enabled) return NO_PULL_REQUESTS;

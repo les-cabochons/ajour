@@ -39,6 +39,13 @@ it.each(["settledShelfOpen", "doneShelfOpen"] as const)(
     ).toBe(true);
   },
 );
+it("keeps a With filter", () => {
+  expect(
+    parseBacklogViewPreferences(
+      JSON.stringify({ filters: [{ field: "with", value: "you" }] }),
+    ).filters,
+  ).toEqual([{ field: "with", value: "you" }]);
+});
 it("keeps Group: Spec", () => {
   expect(
     parseBacklogViewPreferences(JSON.stringify({ grouping: "spec" })).grouping,

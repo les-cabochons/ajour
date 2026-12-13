@@ -61,10 +61,16 @@ export const DEFAULT_BACKLOG_VIEW_SETTINGS: BacklogViewSettings = {
  * The grouping the page shows: the board has no None or Spec columns, so it
  * groups by state instead.
  */
+/**
+ * The grouping the page shows. The board has no None or Spec columns, and
+ * the list under With: You (`byWait`) is one list, longest waiting first.
+ */
 export function getShownBacklogGrouping(
   grouping: BacklogGrouping,
   board: boolean,
+  byWait = false,
 ): BacklogGrouping {
+  if (byWait && !board) return "none";
   return board && (grouping === "none" || grouping === "spec")
     ? "state"
     : grouping;
@@ -128,9 +134,14 @@ export interface BacklogViewContext {
  * with You alone. The list then orders by wait, longest first, and rows
  * show why.
  */
+/** The With: You filter, as the sidebar's Needs you heading applies it. */
+export const WITH_YOU_FILTER: BacklogFilter = { field: "with", value: "you" };
+
 export function filtersWithYou(filters: readonly BacklogFilter[]) {
   const withValues = filters.filter((filter) => filter.field === "with");
-  return withValues.length === 1 && withValues[0]!.value === "you";
+  return (
+    withValues.length === 1 && withValues[0]!.value === WITH_YOU_FILTER.value
+  );
 }
 
 function hasEstimate(workItem: LocalWorkItem) {

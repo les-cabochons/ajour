@@ -83,11 +83,8 @@ import {
   useRecordNeedsYou,
 } from "@/features/backlog/use-process-reading";
 import { useWaitingSince } from "@/lib/needs-you-since";
-import {
-  useHandoffPullRequests,
-  useNeedYouComments,
-} from "@/features/backlog/needs-you-reasons";
-import { needYouReasonLine, orderByWait } from "@/domain/backlog/needs-you";
+import { useNeedYouReasonLines } from "@/features/backlog/needs-you-reasons";
+import { needYouRowLine, orderByWait } from "@/domain/backlog/needs-you";
 import { useHandoffMarks } from "@/lib/handoffs";
 import { useWatchBacklog } from "@/lib/backlog-watch";
 import { moveBacklogItemWithUndo } from "@/features/backlog/backlog-item-moves";
@@ -199,12 +196,16 @@ export function BacklogPage() {
   const editorRef = useRef<BacklogItemEditorFormHandle>(null);
   const draft = useRef<BacklogTaskEditorFields | null>(null);
   const board = !narrow && view.layout === "board";
-  const grouping = getShownBacklogGrouping(view.grouping, board);
   const {
     process,
     offers: processOffers,
     anyOn: processOn,
   } = useProcessReading(state, handoffMarks);
+  // Needs you (#1081): the With: You filter, as the sidebar's heading
+  // applies it, lists by wait, longest first, in one list, and rows show
+  // why and how long.
+  const withYou = processOn && filtersWithYou(view.filters);
+  const grouping = getShownBacklogGrouping(view.grouping, board, withYou);
   // Group: Spec reads specs from turned-on profiles; with none on, the list
   // says so and links to each connection's Process section.
   const processOff = grouping === "spec" && !processOn;
@@ -216,10 +217,7 @@ export function BacklogPage() {
     () => createWorkItemSearch(query, state.projects),
     [query, state.projects],
   );
-  // Needs you (#1081): the With: You filter, as the sidebar's heading
-  // applies it, orders by wait, longest first, and rows show why.
   const since = useWaitingSince();
-  const withYou = processOn && filtersWithYou(view.filters);
   // Waits matter only to that order: other views ignore their changes.
   const waitingSince = withYou ? since : undefined;
   useRecordNeedsYou(process, withYou);
@@ -258,18 +256,14 @@ export function BacklogPage() {
     () => (withYou ? new Set(process.needsYou()) : undefined),
     [withYou, process],
   );
-  const askingReasons = useMemo(
+  const needingRows = useMemo(
     () =>
       needingYou
-        ? shelf.grouped.filter(
-            (item) =>
-              needingYou.has(item) && process.reasonOf(item) === undefined,
-          )
+        ? shelf.grouped.filter((item) => needingYou.has(item))
         : NO_ITEMS,
-    [needingYou, shelf.grouped, process],
+    [needingYou, shelf.grouped],
   );
-  const commentsOf = useNeedYouComments(askingReasons);
-  const pullRequestOf = useHandoffPullRequests(withYou);
+  const reasonLineOf = useNeedYouReasonLines(process, needingRows, withYou);
   // The Done shelf stays while anything is archived, even with nothing done
   // in the window, so View archive stays in reach. The state board's done
   // columns carry View archive instead, and None hides the shelf.
@@ -1037,10 +1031,7 @@ export function BacklogPage() {
           needYou={showsWith ? process.needYouCount(item) : 0}
           reasonLine={
             needingYou?.has(item) && !asCard
-              ? needYouReasonLine(
-                  process.reasonOf(item, commentsOf(item)),
-                  pullRequestOf.get(item._id),
-                )
+              ? needYouRowLine(reasonLineOf(item), since[item._id], now)
               : undefined
           }
           board={asCard}
@@ -1108,6 +1099,7 @@ export function BacklogPage() {
                   view={view}
                   ordering={state.backlogSortMode}
                   narrow={narrow}
+                  byWait={withYou}
                 />
               </>
             }
@@ -1121,6 +1113,7 @@ export function BacklogPage() {
               view={view}
               ordering={state.backlogSortMode}
               narrow={narrow}
+              byWait={withYou}
               className="backlog-narrow-display"
             />
             <div className="backlog-workspace-status">

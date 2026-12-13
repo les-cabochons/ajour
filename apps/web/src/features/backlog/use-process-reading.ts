@@ -117,14 +117,13 @@ export function useProcessReading(
 
 /**
  * Needs you (#1081): the items with the user, and when each started
- * waiting, for the sidebar's section, Backlog's With: You filter and the
- * spec page's card. It reads only the work items, the process settings,
- * the workflow and the handoffs, so a store write that changes none of them
- * renders nothing. Recording the waits writes only when an item comes or
- * goes.
+ * waiting, for the sidebar's section, which records the waits. It reads
+ * only the work items, the process settings, the workflow and the
+ * handoffs, so a store write that changes none of them renders nothing,
+ * and shares the reading Backlog and the spec page build from the same
+ * fields.
  */
 export function useNeedsYou(): {
-  process: ProcessReading;
   items: readonly LocalWorkItem[];
   since: Readonly<Record<string, number>>;
 } {
@@ -139,7 +138,7 @@ export function useNeedsYou(): {
   const items = process.needsYou();
   const since = useWaitingSince();
   useRecordNeedsYou(process);
-  return { process, items, since };
+  return { items, since };
 }
 
 /**
