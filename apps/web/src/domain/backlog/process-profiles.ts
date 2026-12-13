@@ -188,6 +188,14 @@ export type ProcessHandBack =
   | { kind: "handBack"; change: ProcessHandBackChange }
   | { kind: "refused"; reason: string };
 
+/**
+ * What putting an item with agent, you or nobody writes (#1085), only what
+ * would change, or why it can't be put there.
+ */
+export type ProcessWithWrite =
+  | { kind: "write"; change: ProcessHandBackChange }
+  | { kind: "refused"; reason: string };
+
 /** What the settle itself changes, which a hand-back never overrides. */
 export interface ProcessSettleChoice {
   state?: { name: string; done: boolean };
@@ -371,6 +379,19 @@ export interface ProcessReading {
     item: LocalWorkItem,
     settle?: ProcessSettleChoice,
   ): ProcessHandBack | undefined;
+  /**
+   * What to write to the tracker to put the item with `target` (#1085):
+   * its spec's profile's change for it, only what would change. Refused,
+   * with a reason, for an item in no spec, a profile with no such change,
+   * a plugin that can't write what it needs, an assignee Ajour can't name,
+   * or when the profile's rules wouldn't then put the item with `target`.
+   * Settle's hand-back is the agent change, with the settle laid over it.
+   */
+  withChangeOf(
+    item: LocalWorkItem,
+    target: ProcessWithTarget,
+    settle?: ProcessSettleChoice,
+  ): ProcessWithWrite;
   /**
    * An item's place in blocking order among its siblings, the items with
    * the same parent in its spec: a spec's items among themselves, each
@@ -781,13 +802,38 @@ export function readProcess(input: {
     settle: ProcessSettleChoice = {},
   ): ProcessHandBack | undefined {
     if (withOf(item)?.with !== "you") return undefined;
-    const { profile } = placeOf(item)!.spec;
-    const change = profile.withChanges?.agent;
-    if (!change) return undefined;
+    if (!placeOf(item)!.spec.profile.withChanges?.agent) return undefined;
+    const plan = withChangeOf(item, "agent", settle);
+    return plan.kind === "write"
+      ? { kind: "handBack", change: plan.change }
+      : plan;
+  }
+
+  function withChangeOf(
+    item: LocalWorkItem,
+    target: ProcessWithTarget,
+    settle: ProcessSettleChoice = {},
+  ): ProcessWithWrite {
+    const place = placeOf(item);
+    if (!place) {
+      return {
+        kind: "refused",
+        reason:
+          "This item is in no spec, so no process profile says who has it.",
+      };
+    }
+    const { profile } = place.spec;
+    const change = profile.withChanges?.[target];
+    if (!change) {
+      return {
+        kind: "refused",
+        reason: `${profile.name} doesn't say how to put an item with ${WITH_WORDS[target]}.`,
+      };
+    }
     const connection = connections.get(item.sourceConnectionId ?? "");
     const tool = connection?.toolName ?? "This connection's plugin";
     const writes = connection?.writes;
-    const refused = (reason: string): ProcessHandBack => ({
+    const refused = (reason: string): ProcessWithWrite => ({
       kind: "refused",
       reason,
     });
@@ -872,7 +918,7 @@ export function readProcess(input: {
     const plan = planWithChange(
       {
         ...profile,
-        withChanges: { ...profile.withChanges!, agent: profileChange },
+        withChanges: { ...profile.withChanges!, [target]: profileChange },
       },
       {
         ...facts,
@@ -884,7 +930,7 @@ export function readProcess(input: {
                 connection,
               ),
       },
-      "agent",
+      target,
       stateDone,
     );
 
@@ -907,7 +953,7 @@ export function readProcess(input: {
     }
 
     if (plan.kind === "refused") return plan;
-    return { kind: "handBack", change: written };
+    return { kind: "write", change: written };
   }
 
   let byIdentity: Map<string, LocalWorkItem> | undefined;
@@ -1178,6 +1224,7 @@ export function readProcess(input: {
     subitemsInOrderOf,
     withOf,
     handBackOf,
+    withChangeOf,
     needYouCount(item) {
       return placeOf(item) ? (needYouCounts().get(item) ?? 0) : 0;
     },

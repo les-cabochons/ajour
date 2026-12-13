@@ -28,6 +28,15 @@ Feature: Agents through MCP
     And the bridge received the title "Login works on mobile", written to the tracker
     And no Undo toast showed
 
+  Scenario: An agent puts a spec's item with you, and its reason goes to the tracker at once
+    Given MCP is on and "Claude Code" puts the spec's item "Export one invoice" with you, asking "Which paper sizes?"
+    When I open the Backlog grouped by spec
+    Then the source was asked to add the label "ready-for-human" to the item
+    And the tracker received the comment "Needs you: Which paper sizes?"
+    And the bridge received the item with you, written to the tracker with the comment
+    And "Export one invoice" is with "You"
+    And no Undo toast showed
+
   Scenario: An agent can't read comments the user didn't allow
     Given MCP is on and "Claude Code" reads the comments of a synced item whose connection allows "none"
     When I open the app

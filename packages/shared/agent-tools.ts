@@ -370,6 +370,8 @@ const workItemReferenceInput = z.object(workItemReferenceShape);
 const commentBodySchema = backlogCommentBodySchema;
 /** A state name in the item's source, such as "In QA". */
 const sourceStateInputSchema = z.string().trim().min(1).max(120);
+/** A label or tag name, as its tracker shows it. */
+const labelNameSchema = z.string().trim().min(1).max(400);
 
 /** Input schemas of the write tools, by MCP tool name. */
 export const writeToolInputSchemas = {
@@ -521,6 +523,43 @@ export const writeToolInputSchemas = {
   post_work_item_comment: z.object({
     ...workItemReferenceShape,
     body: commentBodySchema,
+  }),
+  /**
+   * Puts the item with an agent, the user or nobody, by writing what its
+   * spec's process profile says to (#1085). Needs a profile on and Read
+   * and write on the item's connection. `reason` goes with `you` only.
+   */
+  /**
+   * Puts the item with an agent, the user or nobody, by writing what its
+   * spec's process profile says to (#1085). Needs a profile on and Read
+   * and write on the item's connection. `with: "you"` needs a `reason`,
+   * and only it takes one.
+   */
+  set_work_item_with: z.object({
+    ...workItemReferenceShape,
+    with: z.enum(["agent", "you", "nobody"]),
+    /**
+     * Why the user has it, posted as a comment that starts with the
+     * profile's reason marker, such as "Needs you:".
+     */
+    reason: commentBodySchema.optional(),
+  }),
+  /**
+   * Assigns the item in its tracker (#1085): `person` is a person's id, email
+   * or name as the tracker knows them, "me" for the user, or null for no one.
+   */
+  assign_work_item: z.object({
+    ...workItemReferenceShape,
+    person: z.string().trim().min(1).max(400).nullable(),
+  }),
+  /**
+   * Adds and removes the item's labels in its tracker, by name (#1085): at
+   * least one, and never the same name both ways.
+   */
+  set_work_item_labels: z.object({
+    ...workItemReferenceShape,
+    add: z.array(labelNameSchema).max(100).default([]),
+    remove: z.array(labelNameSchema).max(100).default([]),
   }),
   unsettle_work_item: workItemReferenceInput,
   snooze_work_item: z.object({
@@ -718,6 +757,17 @@ export const agentSpecRowSchema = z.object({
 });
 
 /**
+ * A synced item's labels and assignees as its tracker has them, for the
+ * writes that change them (#1085). Each is absent when the item's plugin
+ * doesn't send it; an empty list is none.
+ */
+export const agentTrackerFieldsShape = {
+  labels: z.array(z.string()).optional(),
+  /** The one Ajour shows first, then the others. */
+  assignees: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
+};
+
+/**
  * What get_work_item adds from the process profiles (#1084). `noProcess`
  * says, as the Backlog page does, that no profile is on for the item;
  * `pluginsUnread` that Ajour couldn't tell.
@@ -878,6 +928,7 @@ const readToolOutputSchemas = {
   list_work_items: z.object({ workItems: z.array(agentWorkItemSchema) }),
   get_work_item: agentWorkItemSchema.extend({
     description: z.string().optional(),
+    ...agentTrackerFieldsShape,
     subitems: z.array(
       z.object({
         workItemId: z.string(),
@@ -1102,6 +1153,26 @@ export const writeToolResultSchemas = {
     externalId: agentWorkItemSchema.shape.externalId,
     sourceUrl: agentWorkItemSchema.shape.sourceUrl,
     trackerWrite: trackerWriteSchema,
+  }),
+  /**
+   * The item after the write, with who has it now (`with`), and where the
+   * write and the reason's comment went (`trackerWrite`). No `trackerWrite`
+   * when the item already had what the profile writes and no reason went.
+   */
+  set_work_item_with: agentWorkItemSchema.extend({
+    ...agentTrackerFieldsShape,
+    with: agentWithSchema.optional(),
+    trackerWrite: trackerWriteSchema.optional(),
+  }),
+  assign_work_item: agentWorkItemSchema.extend({
+    ...agentTrackerFieldsShape,
+    with: agentWithSchema.optional(),
+    trackerWrite: trackerWriteSchema.optional(),
+  }),
+  set_work_item_labels: agentWorkItemSchema.extend({
+    ...agentTrackerFieldsShape,
+    with: agentWithSchema.optional(),
+    trackerWrite: trackerWriteSchema.optional(),
   }),
   unsettle_work_item: agentWorkItemSchema,
   snooze_work_item: agentWorkItemSchema,

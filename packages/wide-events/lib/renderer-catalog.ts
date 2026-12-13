@@ -677,6 +677,11 @@ export const rendererEvents = {
   }),
   "backlog_item.open": command(backlogItem),
   "backlog_item.change_source_state": command(backlogItem),
+  /**
+   * Labels, an assignee or a source state written to an item's source
+   * without a settle, as an agent's change of who has it (#1085).
+   */
+  "backlog_item.write_to_source": command(backlogItem),
   /** Refused when the timelog names what a project source archived (#637). */
   "backlog_item.apply_timelog": command(backlogItem, {
     reasons: ["archived_by_source"],

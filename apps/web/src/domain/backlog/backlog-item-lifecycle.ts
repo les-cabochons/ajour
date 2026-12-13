@@ -1331,6 +1331,48 @@ export function settleBacklogItem(
 }
 
 /**
+ * Writes labels, an assignee or a source state to a synced item's source
+ * without settling it, as an agent's change of who has the item does
+ * (#1085). The item shows the new values at once, and keeps a pending
+ * write of what differs, ready after the Undo window like any other write
+ * (an agent's goes at once: `readySourceWritesNow`). A new source state
+ * takes its mapping as the imported workflow state; the item stays in its
+ * workflow state until a sync or the user moves it. Nothing changes for a
+ * manual or archived item, or when the source already has every value.
+ */
+export function writeBacklogItemToSource(
+  state: LocalAppState,
+  workItemId: string,
+  change: Pick<
+    BacklogSettleChange,
+    "state" | "assignee" | "addLabels" | "removeLabels"
+  >,
+  now: number,
+): LocalAppState {
+  return updateOne(state, workItemId, (workItem) => {
+    if (workItem.status === "archived") return workItem;
+    const sourceChange = getSourceWrite(workItem, change);
+    if (!sourceChange?.write) return workItem;
+    const written = withSourceWrite(workItem, sourceChange, {
+      ...sourceChange.write,
+      readyAt: now + UNDO_WINDOW_MS,
+    });
+    return sourceChange.state === undefined
+      ? written
+      : {
+          ...written,
+          importedWorkflowStateId: findMappedWorkflowStateId(
+            state.workflowStateMappings,
+            workItem.source,
+            workItem.sourceConnectionId,
+            normalizeSourceStatusKey(sourceChange.state),
+            workItem.sourceProjectName,
+          ),
+        };
+  });
+}
+
+/**
  * Shows the settle's state and level on the item at once, with the write
  * left to send, or none when the source already has them.
  */

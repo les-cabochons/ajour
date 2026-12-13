@@ -563,6 +563,10 @@ const NO_PROCESS: ProcessReading = {
   specProgressOf: () => undefined,
   stateBucketOf: () => undefined,
   handBackOf: () => undefined,
+  withChangeOf: () => ({
+    kind: "refused",
+    reason: "This item is in no spec, so no process profile says who has it.",
+  }),
   blockingOf: () => undefined,
   blockingOrderOf: () => undefined,
   subitemsInOrderOf: () => [],

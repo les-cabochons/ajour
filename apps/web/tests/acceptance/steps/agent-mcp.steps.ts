@@ -811,3 +811,187 @@ Then(
     }
   },
 );
+
+/** Who has an item (#1085): a spec tree under the Matt Pocock skills profile. */
+const skillsProfile = {
+  id: "matt-pocock-skills",
+  name: "Matt Pocock skills",
+  spec: { treeTop: true },
+  with: [
+    { when: { labels: ["ready-for-human"] }, with: "you" },
+    { when: { labels: ["ready-for-agent"] }, with: "agent" },
+  ],
+  withChanges: {
+    you: {
+      addLabels: ["ready-for-human"],
+      removeLabels: ["ready-for-agent"],
+    },
+    agent: {
+      addLabels: ["ready-for-agent"],
+      removeLabels: ["ready-for-human"],
+    },
+    nobody: { removeLabels: ["ready-for-agent", "ready-for-human"] },
+  },
+  reasonMarker: "Needs you:",
+};
+
+let withSettleWrites: Record<string, unknown>[] = [];
+let withComments: string[] = [];
+
+Given(
+  "MCP is on and {string} puts the spec's item {string} with you, asking {string}",
+  async ({ page }, clientName: string, title: string, reason: string) => {
+    await page.addInitScript((title) => {
+      if (sessionStorage.getItem("agent-with-fixture")) return;
+      localStorage.clear();
+      sessionStorage.setItem("agent-with-fixture", "true");
+      const issue = (
+        sourceId: string,
+        itemTitle: string,
+        extra: Record<string, unknown> = {},
+      ) => ({
+        _id: `issue-${sourceId}`,
+        title: itemTitle,
+        status: "active",
+        source: "example",
+        sourceConnectionId: "fixture",
+        sourceConnectionLabel: "Work",
+        sourceId,
+        sourceExternalId: sourceId,
+        sourceProjectName: "acme/site",
+        sourceStatusKey: "open",
+        sourceStatusLabel: "Open",
+        workflowStateId: "todo",
+        labels: [],
+        createdAt: 1,
+        ...extra,
+      });
+      localStorage.setItem(
+        "ajour.local-state.v2",
+        JSON.stringify({
+          workflowStates: [
+            { _id: "todo", name: "To do", color: "#64748b", createdAt: 1 },
+          ],
+          projects: [],
+          workItems: [
+            issue("1", "Invoice export to PDF"),
+            issue("2", title, {
+              parentSourceId: "1",
+              labels: [{ name: "ready-for-agent" }],
+            }),
+          ],
+          processProfiles: { fixture: { profileIds: ["matt-pocock-skills"] } },
+        }),
+      );
+    }, title);
+    mcp = await mockMcp(page, {
+      bridgeEvents: [
+        {
+          event: "tool-call",
+          data: {
+            requestId: "call-1",
+            tool: "set_work_item_with",
+            input: { item: "issue-2", with: "you", reason },
+            client: { id: "client-1", name: clientName },
+          },
+        },
+      ],
+    });
+    // Registered last, so it answers instead of the MCP mock's empty overview.
+    await page.route(`${apiUrl}/api/plugins`, (route) =>
+      route.fulfill({
+        json: {
+          ...commentsOverview,
+          connectionGroups: commentsOverview.connectionGroups.map((group) => ({
+            ...group,
+            plugin: {
+              ...group.plugin,
+              capabilities: {
+                ...group.plugin.capabilities,
+                connector: {
+                  ...group.plugin.capabilities.connector,
+                  settle: true,
+                  labels: { write: true },
+                  processProfiles: [skillsProfile],
+                },
+              },
+            },
+            connections: group.connections.map((connection) => ({
+              ...connection,
+              agentAccess: "readWrite",
+            })),
+          })),
+        },
+        headers: cors,
+      }),
+    );
+    withSettleWrites = [];
+    await page.route(
+      `${apiUrl}/api/plugins/example/connections/fixture/settle`,
+      async (route) => {
+        withSettleWrites.push(route.request().postDataJSON());
+        await route.fulfill({ json: { revision: "2" }, headers: cors });
+      },
+    );
+    withComments = [];
+    await page.route(
+      `${apiUrl}/api/backlog-comments/example/connections/fixture/postItemComment?agent=1`,
+      async (route) => {
+        const { body } = route.request().postDataJSON() as { body: string };
+        withComments.push(body);
+        await route.fulfill({
+          json: {
+            comment: {
+              id: "c1",
+              author: { id: "me", displayName: "Alex" },
+              body,
+              createdAt: new Date().toISOString(),
+            },
+          },
+          headers: cors,
+        });
+      },
+    );
+  },
+);
+
+Then(
+  "the source was asked to add the label {string} to the item",
+  async ({}, label: string) => {
+    await expect
+      .poll(() => withSettleWrites)
+      .toEqual([
+        {
+          sourceId: "2",
+          addLabels: [label],
+          removeLabels: ["ready-for-agent"],
+        },
+      ]);
+  },
+);
+
+Then("the tracker received the comment {string}", async ({}, body: string) => {
+  await expect.poll(() => withComments).toEqual([body]);
+});
+
+Then(
+  "the bridge received the item with you, written to the tracker with the comment",
+  async () => {
+    await expect
+      .poll(() => mcp.postedResults[0])
+      .toMatchObject({
+        requestId: "call-1",
+        ok: true,
+        output: {
+          workItemId: "issue-2",
+          undoToken: null,
+          labels: ["ready-for-human"],
+          with: { with: "you", by: "rules" },
+          trackerWrite: {
+            outcome: "written",
+            message: "Written to Example, with the comment.",
+          },
+        },
+      });
+  },
+);

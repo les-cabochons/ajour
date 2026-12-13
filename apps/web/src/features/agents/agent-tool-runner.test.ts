@@ -32,6 +32,7 @@ const {
   getCachedPluginsOverview,
   getPluginsOverview,
   syncBacklogConnection,
+  searchBacklogAssignees,
 } = vi.hoisted(() => ({
   offerUndo: vi.fn(),
   canWriteToSource: vi.fn((_item: { title: string }) => false),
@@ -49,6 +50,7 @@ const {
   getCachedPluginsOverview: vi.fn(),
   getPluginsOverview: vi.fn(),
   syncBacklogConnection: vi.fn(),
+  searchBacklogAssignees: vi.fn(),
 }));
 vi.mock("@/features/feedback/undo-toast", () => ({ offerUndo }));
 /**
@@ -79,6 +81,7 @@ vi.mock("@/lib/app-api", async (importOriginal) => ({
   getCachedPluginsOverview,
   getPluginsOverview,
   syncBacklogConnection,
+  searchBacklogAssignees,
 }));
 vi.mock("@/components/ui/toast", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -5511,6 +5514,704 @@ describe("agents read specs (#1084)", () => {
     expect(result.output.blocking.blockers[0]).toEqual({
       reference: "500",
       done: null,
+    });
+  });
+});
+
+describe("agents change who has an item (#1085)", () => {
+  const featurePbiTask = {
+    id: "feature-pbi-task",
+    name: "Feature → PBI → Task",
+    spec: { itemTypes: ["Feature"], showAs: "Feature" },
+    levels: { subitemTypes: ["Task"] },
+    with: [
+      { when: { done: true }, with: "nobody" },
+      // Research is an agent's, whoever claims it, as in Wayfinder.
+      { when: { labels: ["research"] }, with: "agent" },
+      { when: { labels: ["ready-for-human"] }, with: "you" },
+      { when: { labels: ["ready-for-agent"] }, with: "agent" },
+      {
+        when: { itemTypes: ["Task"], assignee: "me", done: false },
+        with: "you",
+      },
+    ],
+    withChanges: {
+      you: {
+        addLabels: ["ready-for-human"],
+        removeLabels: ["ready-for-agent"],
+        assignee: "me",
+      },
+      agent: {
+        addLabels: ["ready-for-agent"],
+        removeLabels: ["ready-for-human"],
+        assignee: "unchanged",
+      },
+      nobody: {
+        removeLabels: ["ready-for-agent", "ready-for-human"],
+        assignee: "unassigned",
+      },
+    },
+    reasonMarker: "Needs you:",
+    stateBuckets: { New: "notStarted", Active: "inProgress", Done: "done" },
+  };
+
+  /**
+   * The overview with the Azure DevOps plugin shipping the profile, writing
+   * labels and assignees, with `access` for agents on its connection.
+   */
+  function overview(
+    access: "none" | "read" | "readWrite" = "readWrite",
+    connector: Record<string, unknown> = {},
+  ) {
+    const built = pluginsOverview(access, {
+      processProfiles: [featurePbiTask],
+      labels: { write: true },
+      assign: true,
+      ...connector,
+    });
+    Object.assign(built.connectionGroups[0]!.connections[0]!, {
+      backlogViewerAssignee: me,
+    });
+    return built;
+  }
+
+  function useOverview(built: ReturnType<typeof overview>) {
+    getCachedPluginsOverview.mockReturnValue(built);
+    fetchPluginsOverview.mockResolvedValue(built);
+  }
+
+  const adoItem = (
+    sourceId: string,
+    title: string,
+    workItemType: string,
+    extra: Record<string, unknown> = {},
+  ) => ({
+    id: `connector-${sourceId}`,
+    source: "azure_devops",
+    connectionId: "ado-1",
+    connectionLabel: "Main connection",
+    tenantLabel: "Contoso",
+    sourceId,
+    externalId: sourceId,
+    sourceUrl: `https://dev.azure.com/contoso/Billing/_workitems/edit/${sourceId}`,
+    title,
+    projectName: "Billing",
+    workItemType,
+    state: "Active",
+    selected: true,
+    pushedAt: 1,
+    labels: [],
+    assignee: null,
+    ...extra,
+  });
+
+  /**
+   * A Feature "Invoice export" with a PBI "Export CSV" tagged
+   * ready-for-agent and a PBI "Spike" tagged research; a lone PBI "Loose".
+   */
+  async function setupItems({
+    turnOn = true,
+    built = overview(),
+  }: { turnOn?: boolean; built?: ReturnType<typeof overview> } = {}) {
+    useOverview(built);
+    const context = await setup();
+    context.localStore.importSyncedWorkItems([
+      adoItem("100", "Invoice export", "Feature"),
+      adoItem("101", "Export CSV", "Product Backlog Item", {
+        parentSourceId: "100",
+        labels: [{ name: "ready-for-agent" }, { name: "billing" }],
+        assignee: ana,
+      }),
+      adoItem("102", "Spike", "Product Backlog Item", {
+        parentSourceId: "100",
+        labels: [{ name: "research" }],
+      }),
+      adoItem("103", "Loose", "Product Backlog Item"),
+    ]);
+    canWriteToSource.mockReturnValue(true);
+    if (turnOn) {
+      context.localStore.setProcessSettings("ado-1", {
+        profileIds: ["feature-pbi-task"],
+      });
+    }
+    const idOf = (title: string) =>
+      context.localStore
+        .snapshot()
+        .workItems.find((item) => item.title === title)!._id;
+    const find = (title: string) =>
+      context.localStore
+        .snapshot()
+        .workItems.find((item) => item.title === title)!;
+    return { ...context, idOf, find };
+  }
+
+  beforeEach(() => {
+    writeBacklogSettle.mockReset();
+    writeBacklogSettle.mockResolvedValue({ revision: "8" });
+    postItemComment.mockReset();
+    postItemComment.mockImplementation(
+      async (
+        _plugin: string,
+        _connection: string,
+        request: { body: string },
+      ) => ({
+        comment: {
+          id: "c1",
+          author: me,
+          body: request.body,
+          createdAt: "2026-12-12T10:00:00Z",
+        },
+      }),
+    );
+    searchBacklogAssignees.mockReset();
+    searchBacklogAssignees.mockResolvedValue({ people: [] });
+    showUndoToast.mockClear();
+  });
+
+  describe("set_work_item_with", () => {
+    it("puts the item with the user as the profile says, at once, and posts the marked reason", async () => {
+      const { call, idOf, find } = await setupItems();
+
+      const result = await call("set_work_item_with", {
+        item: idOf("Export CSV"),
+        with: "you",
+        reason: "Which format do you want?",
+      });
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: {
+          workItemId: idOf("Export CSV"),
+          undoToken: null,
+          with: { with: "you", by: "rules" },
+          labels: ["billing", "ready-for-human"],
+          assignees: [{ id: "me", name: "Alex" }],
+          trackerWrite: {
+            outcome: "written",
+            message: "Written to Azure DevOps, with the comment.",
+          },
+        },
+        activity: {
+          action: "Put a backlog item with you",
+          objectId: idOf("Export CSV"),
+        },
+      });
+      expect(writeBacklogSettle).toHaveBeenCalledExactlyOnceWith(
+        "azure_devops",
+        "ado-1",
+        {
+          sourceId: "101",
+          addLabels: ["ready-for-human"],
+          removeLabels: ["ready-for-agent"],
+          assignee: "me",
+        },
+      );
+      expect(postItemComment).toHaveBeenCalledExactlyOnceWith(
+        "azure_devops",
+        "ado-1",
+        { sourceId: "101", body: "Needs you: Which format do you want?" },
+        { agent: true },
+      );
+      expect(find("Export CSV").pendingSourceWrite).toBeUndefined();
+      expect(offerUndo).not.toHaveBeenCalled();
+      expect(showUndoToast).not.toHaveBeenCalled();
+      const { mcpWritesOf } = await import("@/lib/mcp-writes");
+      expect(mcpWritesOf(idOf("Export CSV"))).toEqual([
+        expect.objectContaining({ changes: ["comment"] }),
+        expect.objectContaining({
+          changes: ["assignee", "labels"],
+          client: "Claude Code",
+        }),
+      ]);
+    });
+
+    it("folds its writes into the tool call's one event, as the agent's", async () => {
+      const { idOf, sink } = await setupItems();
+      sink.events.length = 0;
+      const { wideEvents } = await import("@/lib/wide-events");
+      const { runAgentToolCall } =
+        await import("@/features/agents/agent-tool-runner");
+
+      // The process read and the access check await before the writes.
+      await wideEvents.run(
+        "agent_tool.call",
+        { kind: "job", trigger: "agent" },
+        (unit) =>
+          runAgentToolCall(
+            {
+              requestId: "r1",
+              tool: "set_work_item_with",
+              input: { item: idOf("Export CSV"), with: "nobody" },
+              client,
+            },
+            unit,
+          ),
+      );
+
+      expect(sink.events).toContainEqual(
+        expect.objectContaining({
+          name: "agent_tool.call",
+          trigger: "agent",
+          outcome: "ok",
+          agent_tool: { undo_offered: false },
+          steps: ["backlog_item.write_to_source", "backlog_item.write_at_once"],
+        }),
+      );
+    });
+
+    it("keeps a reason that already starts with the marker as written", async () => {
+      const { call, idOf } = await setupItems();
+
+      await call("set_work_item_with", {
+        item: idOf("Export CSV"),
+        with: "you",
+        reason: "Needs you: pick a format",
+      });
+
+      expect(postItemComment).toHaveBeenCalledWith(
+        "azure_devops",
+        "ado-1",
+        { sourceId: "101", body: "Needs you: pick a format" },
+        { agent: true },
+      );
+    });
+
+    it("puts the item with nobody or an agent, writing only what changes", async () => {
+      const { call, idOf, find } = await setupItems();
+
+      expect(
+        await call("set_work_item_with", {
+          item: idOf("Export CSV"),
+          with: "nobody",
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          with: { with: "nobody", by: "rules" },
+          trackerWrite: { outcome: "written" },
+        },
+      });
+      expect(writeBacklogSettle).toHaveBeenLastCalledWith(
+        "azure_devops",
+        "ado-1",
+        { sourceId: "101", removeLabels: ["ready-for-agent"], assignee: null },
+      );
+      expect(find("Export CSV").assignee).toBeNull();
+
+      expect(
+        await call("set_work_item_with", {
+          item: idOf("Export CSV"),
+          with: "agent",
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: { with: { with: "agent", by: "rules" } },
+      });
+      expect(writeBacklogSettle).toHaveBeenLastCalledWith(
+        "azure_devops",
+        "ado-1",
+        { sourceId: "101", addLabels: ["ready-for-agent"] },
+      );
+      expect(postItemComment).not.toHaveBeenCalled();
+    });
+
+    it("writes nothing for an item already with whom it asks", async () => {
+      const { call, idOf } = await setupItems();
+
+      const result = await call("set_work_item_with", {
+        item: idOf("Export CSV"),
+        with: "agent",
+      });
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: { with: { with: "agent" } },
+      });
+      expect(
+        (result as { output: Record<string, unknown> }).output.trackerWrite,
+      ).toBeUndefined();
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+    });
+
+    it("holds the write and the reason when editing work items is off, and says the tracker is unchanged", async () => {
+      const { call, idOf, find } = await setupItems();
+      const { AppApiError } = await import("@/lib/app-api");
+      writeBacklogSettle.mockRejectedValue(
+        new AppApiError("Editing work items is off.", 403, "editWorkItems"),
+      );
+
+      const result = await call("set_work_item_with", {
+        item: idOf("Export CSV"),
+        with: "you",
+        reason: "Which format?",
+      });
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: {
+          trackerWrite: {
+            outcome: "held",
+            message:
+              'Held for Sync review, with the comment: editing work items is off on the "Main connection" connection, so Azure DevOps is unchanged.',
+          },
+        },
+      });
+      expect(postItemComment).not.toHaveBeenCalled();
+      expect(find("Export CSV").pendingSourceWrite).toMatchObject({
+        addLabels: ["ready-for-human"],
+        heldAt: expect.any(Number),
+      });
+    });
+
+    it.each([
+      [
+        "with you and no reason",
+        { with: "you" },
+        "Give a reason with you: the user reads it in Needs you, so they know what you ask.",
+      ],
+      [
+        "a reason with an agent",
+        { with: "agent", reason: "Go" },
+        "A reason goes with you only. Post anything else with post_work_item_comment.",
+      ],
+    ])("refuses %s, changing nothing", async (_case, input, error) => {
+      const { call, idOf } = await setupItems();
+
+      expect(
+        await call("set_work_item_with", {
+          item: idOf("Export CSV"),
+          ...input,
+        }),
+      ).toEqual({ requestId: expect.any(String), ok: false, error });
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+    });
+
+    it("refuses when the profile's rules would leave the item with someone else", async () => {
+      const { call, idOf } = await setupItems();
+
+      expect(
+        await call("set_work_item_with", {
+          item: idOf("Spike"),
+          with: "you",
+          reason: "Look",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "Feature → PBI → Task can't put this item with you: its rules would leave it with an agent.",
+      });
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+      expect(postItemComment).not.toHaveBeenCalled();
+    });
+
+    it("refuses with no profile on, outside every spec, and while the plugins can't be read", async () => {
+      const off = await setupItems({ turnOn: false });
+      expect(
+        await off.call("set_work_item_with", {
+          item: off.idOf("Export CSV"),
+          with: "agent",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("Turn on a process for this connection"),
+      });
+
+      const on = await setupItems();
+      expect(
+        await on.call("set_work_item_with", {
+          item: on.idOf("Loose"),
+          with: "agent",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "This item is in no spec, so no process profile says who has it.",
+      });
+
+      getCachedPluginsOverview.mockReturnValue(null);
+      expect(
+        await on.call("set_work_item_with", {
+          item: on.idOf("Export CSV"),
+          with: "nobody",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(
+          "Ajour couldn't read the plugins in time",
+        ),
+      });
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+    });
+
+    it("refuses what the plugin can't write, and a reason where it has no comments", async () => {
+      const noLabels = await setupItems({
+        built: overview("readWrite", { labels: {} }),
+      });
+      expect(
+        await noLabels.call("set_work_item_with", {
+          item: noLabels.idOf("Export CSV"),
+          with: "nobody",
+        }),
+      ).toMatchObject({ ok: false, error: "Azure DevOps can't write labels." });
+
+      const noComments = await setupItems({
+        built: overview("readWrite", { comments: undefined }),
+      });
+      expect(
+        await noComments.call("set_work_item_with", {
+          item: noComments.idOf("Export CSV"),
+          with: "you",
+          reason: "Look",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "Azure DevOps doesn't take comments from Ajour, so Ajour can't post your reason. Ask the user in your reply instead.",
+      });
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+    });
+
+    it("refuses without Read and write agent access, changing nothing", async () => {
+      const { call, idOf, find } = await setupItems();
+      fetchPluginsOverview.mockResolvedValue(overview("read"));
+      const before = find("Export CSV");
+
+      expect(
+        await call("set_work_item_with", {
+          item: idOf("Export CSV"),
+          with: "nobody",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(
+          "The user hasn't allowed agents to write to Azure DevOps",
+        ),
+      });
+      expect(find("Export CSV")).toEqual(before);
+    });
+  });
+
+  describe("assign_work_item", () => {
+    it("assigns the user with me, at once", async () => {
+      const { call, idOf } = await setupItems();
+
+      expect(
+        await call("assign_work_item", { item: idOf("Spike"), person: "me" }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          undoToken: null,
+          assignees: [{ id: "me", name: "Alex" }],
+          trackerWrite: { outcome: "written" },
+        },
+        activity: { action: "Assigned a backlog item" },
+      });
+      expect(writeBacklogSettle).toHaveBeenCalledExactlyOnceWith(
+        "azure_devops",
+        "ado-1",
+        { sourceId: "102", assignee: "me" },
+      );
+    });
+
+    it("finds a person by name among those the tracker can assign", async () => {
+      const { call, idOf } = await setupItems();
+      const sam = { id: "sam@contoso.com", displayName: "Sam Lee" };
+      searchBacklogAssignees.mockResolvedValue({ people: [sam, ana] });
+
+      expect(
+        await call("assign_work_item", {
+          item: idOf("Spike"),
+          person: "sam lee",
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: { assignees: [{ id: "sam@contoso.com", name: "Sam Lee" }] },
+      });
+      expect(searchBacklogAssignees).toHaveBeenCalledWith(
+        "azure_devops",
+        "ado-1",
+        { sourceId: "102", query: "sam lee", limit: 20 },
+      );
+      expect(writeBacklogSettle).toHaveBeenCalledWith("azure_devops", "ado-1", {
+        sourceId: "102",
+        assignee: "sam@contoso.com",
+      });
+    });
+
+    it("refuses a person it can't name exactly, offering whom it found", async () => {
+      const { call, idOf } = await setupItems();
+      searchBacklogAssignees.mockResolvedValue({
+        people: [
+          { id: "sam1", displayName: "Sam Lee" },
+          { id: "sam2", displayName: "Sam Leroy" },
+        ],
+      });
+
+      expect(
+        await call("assign_work_item", { item: idOf("Spike"), person: "Sam" }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          'No one Azure DevOps can assign is exactly "Sam". Call again with one of: Sam Lee (sam1), Sam Leroy (sam2).',
+      });
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+    });
+
+    it("unassigns with null, and says who has the item now", async () => {
+      const { call, idOf, find } = await setupItems();
+
+      expect(
+        await call("assign_work_item", {
+          item: idOf("Export CSV"),
+          person: null,
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          assignees: [],
+          with: { with: "agent", by: "rules" },
+          trackerWrite: { outcome: "written" },
+        },
+      });
+      expect(find("Export CSV").assignee).toBeNull();
+    });
+
+    it("refuses on a plugin that doesn't write assignees", async () => {
+      const { call, idOf } = await setupItems({
+        built: overview("readWrite", { assign: undefined }),
+      });
+
+      expect(
+        await call("assign_work_item", { item: idOf("Spike"), person: "me" }),
+      ).toMatchObject({
+        ok: false,
+        error: "Azure DevOps can't write assignees.",
+      });
+    });
+
+    it("holds the assignee when editing work items is off, and says the tracker is unchanged", async () => {
+      const { call, idOf } = await setupItems();
+      const { AppApiError } = await import("@/lib/app-api");
+      writeBacklogSettle.mockRejectedValue(
+        new AppApiError("Editing work items is off.", 403, "editWorkItems"),
+      );
+
+      expect(
+        await call("assign_work_item", { item: idOf("Spike"), person: "me" }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          trackerWrite: {
+            outcome: "held",
+            message: expect.stringContaining("Azure DevOps is unchanged"),
+          },
+        },
+      });
+    });
+  });
+
+  describe("set_work_item_labels", () => {
+    it("adds and removes labels at once, and says who has the item now", async () => {
+      const { call, idOf } = await setupItems();
+
+      expect(
+        await call("set_work_item_labels", {
+          item: idOf("Export CSV"),
+          add: ["ready-for-human"],
+          remove: ["ready-for-agent"],
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          labels: ["billing", "ready-for-human"],
+          with: { with: "you", by: "rules" },
+          trackerWrite: { outcome: "written" },
+        },
+        activity: { action: "Changed a backlog item's labels" },
+      });
+      expect(writeBacklogSettle).toHaveBeenCalledExactlyOnceWith(
+        "azure_devops",
+        "ado-1",
+        {
+          sourceId: "101",
+          addLabels: ["ready-for-human"],
+          removeLabels: ["ready-for-agent"],
+        },
+      );
+    });
+
+    it("works with no process profile on", async () => {
+      const { call, idOf } = await setupItems({ turnOn: false });
+
+      const result = await call("set_work_item_labels", {
+        item: idOf("Loose"),
+        add: ["bug"],
+      });
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: { labels: ["bug"], trackerWrite: { outcome: "written" } },
+      });
+      expect(
+        (result as { output: Record<string, unknown> }).output.with,
+      ).toBeUndefined();
+    });
+
+    it("writes nothing for labels the item already has or lacks", async () => {
+      const { call, idOf } = await setupItems();
+
+      const result = await call("set_work_item_labels", {
+        item: idOf("Export CSV"),
+        add: ["billing"],
+        remove: ["urgent"],
+      });
+
+      expect(result).toMatchObject({ ok: true });
+      expect(
+        (result as { output: Record<string, unknown> }).output.trackerWrite,
+      ).toBeUndefined();
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [{}, "Name at least one label to add or remove."],
+      [
+        { add: ["bug"], remove: ["bug"] },
+        "A label can't be both added and removed: bug.",
+      ],
+    ])("refuses %j", async (input, error) => {
+      const { call, idOf } = await setupItems();
+
+      expect(
+        await call("set_work_item_labels", {
+          item: idOf("Export CSV"),
+          ...input,
+        }),
+      ).toMatchObject({ ok: false, error });
+    });
+
+    it("refuses on a plugin that doesn't write labels, and on a manual item", async () => {
+      const { call, idOf, localStore } = await setupItems({
+        built: overview("readWrite", { labels: {} }),
+      });
+      expect(
+        await call("set_work_item_labels", {
+          item: idOf("Export CSV"),
+          add: ["bug"],
+        }),
+      ).toMatchObject({ ok: false, error: "Azure DevOps can't write labels." });
+
+      localStore.addWorkItem({ title: "Mine" });
+      expect(
+        await call("set_work_item_labels", {
+          item: idOf("Mine"),
+          add: ["bug"],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "This item is only in Ajour, so it has no tracker to write labels to.",
+      });
     });
   });
 });

@@ -164,6 +164,7 @@ import {
   type CloseSubitemsOptions,
   type MoveBacklogItemOptions,
   changeBacklogItemSourceState as applyChangeBacklogItemSourceState,
+  writeBacklogItemToSource as applyWriteBacklogItemToSource,
   patchBacklogItem as applyPatchBacklogItem,
 } from "@/domain/backlog/backlog-item-lifecycle";
 import {
@@ -3643,6 +3644,24 @@ const store = {
       ),
     );
   },
+  /**
+   * Writes labels, an assignee or a source state to a synced item's source
+   * without settling it, as an agent's change of who has it does (#1085).
+   * It keeps no Undo: an agent's tracker write goes at once (ADR 0034).
+   * Returns whether the item now has a write to send.
+   */
+  writeWorkItemToSource(
+    workItemId: string,
+    change: Parameters<typeof applyWriteBacklogItemToSource>[2],
+  ) {
+    updateState((state) =>
+      applyWriteBacklogItemToSource(state, workItemId, change, Date.now()),
+    );
+    return Boolean(
+      readState().workItems.find((item) => item._id === workItemId)
+        ?.pendingSourceWrite,
+    );
+  },
   /** The settle's write reached the source. */
   completeSourceWrite(
     workItemId: string,
@@ -4247,6 +4266,7 @@ function backlogItemCommand<
     | "backlog_item.apply_timelog"
     | "backlog_item.restore"
     | "backlog_item.change_source_state"
+    | "backlog_item.write_to_source"
     | "backlog_item.complete_source_write"
     | "backlog_item.fail_source_write"
     | "backlog_item.send_source_write"
@@ -4808,6 +4828,10 @@ export const STORE_COMMANDS = {
   changeWorkItemSourceState: backlogItemCommand(
     "backlog_item.change_source_state",
   ),
+  writeWorkItemToSource: {
+    ...backlogItemCommand("backlog_item.write_to_source"),
+    trigger: "agent",
+  },
   completeSourceWrite: {
     ...backlogItemCommand("backlog_item.complete_source_write"),
     trigger: "system",
