@@ -214,7 +214,7 @@ describe("the Azure DevOps plugin's Feature → PBI → Task profile", () => {
     expect(process.needYouCount(feature)).toBe(2);
   });
 
-  it("counts Spec progress by the Scrum states, PBIs only", () => {
+  it("counts Spec progress by the PBIs' states, not the Tasks'", () => {
     const { feature, items } = exampleTree();
     // Committed is in progress, New not started, Done done, Removed dropped.
     expect(read(items).specProgressOf(feature)).toEqual({
@@ -224,10 +224,11 @@ describe("the Azure DevOps plugin's Feature → PBI → Task profile", () => {
       disagrees: false,
     });
     // A Feature left in New disagrees, and In Progress is the move.
-    const leftNew = items.map((item) =>
-      item === feature ? { ...feature, sourceStatusLabel: "New" } : item,
+    const leftNew = { ...feature, sourceStatusLabel: "New" };
+    const withLeftNew = items.map((item) =>
+      item === feature ? leftNew : item,
     );
-    expect(read(leftNew).specProgressOf(leftNew[1]!)).toMatchObject({
+    expect(read(withLeftNew).specProgressOf(leftNew)).toMatchObject({
       progress: "inProgress",
       disagrees: true,
       moveTo: "In Progress",
@@ -260,19 +261,50 @@ describe("the Azure DevOps plugin's Feature → PBI → Task profile", () => {
     });
   });
 
+  it("shows a spec in review when every remaining PBI is Resolved", () => {
+    const feature = workItem("100", "Feature", { sourceStatusLabel: "Active" });
+    const pbi = (sourceId: string, sourceStatusLabel: string) =>
+      workItem(sourceId, "Product Backlog Item", {
+        parentSourceId: "100",
+        sourceStatusLabel,
+      });
+    const items = [
+      feature,
+      pbi("101", "Resolved"),
+      pbi("102", "Resolved"),
+      { ...pbi("103", "Closed"), status: "archived" as const },
+    ];
+    expect(read(items).specProgressOf(feature)).toEqual({
+      progress: "inReview",
+      done: 1,
+      total: 3,
+      disagrees: true,
+      moveTo: "Resolved",
+    });
+  });
+
   it("buckets the Scrum states and leaves the others to their state category", () => {
     const process = read(exampleTree().items);
     const ref = { sourceConnectionId: "ado-1", sourceProjectName: "Garden" };
     const bucket = (state: string) => process.stateBucketOf(ref, state)?.bucket;
     expect(
-      ["New", "Approved", "Committed", "In Progress", "Done", "Removed"].map(
-        bucket,
-      ),
+      [
+        "New",
+        "Approved",
+        "Committed",
+        "In Progress",
+        "Resolved",
+        "Done",
+        "Closed",
+        "Removed",
+      ].map(bucket),
     ).toEqual([
       "notStarted",
       "notStarted",
       "inProgress",
       "inProgress",
+      "inReview",
+      "done",
       "done",
       "dropped",
     ]);

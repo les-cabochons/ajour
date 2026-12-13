@@ -78,7 +78,7 @@ import gitHubLabelWritesEntry from "./fixtures/ajour-plugins-github-label-writes
 import gitHubLabelWritesManifest from "./fixtures/ajour-plugins-github-label-writes-plugin.json";
 import azureDevOpsLabelWritesEntry from "./fixtures/ajour-plugins-azure-devops-label-writes-entry.json";
 import azureDevOpsLabelWritesManifest from "./fixtures/ajour-plugins-azure-devops-label-writes-plugin.json";
-// The Azure DevOps entry built from ajour-plugins commit 8a87ddf (Azure DevOps
+// The Azure DevOps entry built from ajour-plugins commit 8b0482d (Azure DevOps
 // 2.30.0: the Feature → PBI → Task process profile, ajour#1090) by its own
 // `buildSource`, and that commit's plugin.json.
 import azureDevOpsProfilesEntry from "./fixtures/ajour-plugins-azure-devops-process-profiles-entry.json";
