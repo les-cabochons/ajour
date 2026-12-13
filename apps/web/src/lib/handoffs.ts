@@ -109,13 +109,8 @@ function subscribeMarks(listener: () => void) {
   };
 }
 const getMarks = () => marks;
-/** The live handoff marks now, for a reading made outside React. */
-export const readHandoffMarks = getMarks;
-
 /** Every backlog row's handoff mark now, for a reader outside React. */
-export function readHandoffMarks(): ReadonlyMap<string, HandoffMark> {
-  return marks;
-}
+export const readHandoffMarks = getMarks;
 
 /**
  * Whether an agent handoff is Working, for the backlog sync's 5-minute tier
