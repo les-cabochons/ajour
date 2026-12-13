@@ -88,7 +88,7 @@ import azureDevOpsProfilesManifest from "./fixtures/ajour-plugins-azure-devops-p
 // `buildSource`, and that commit's plugin.json.
 import gitHubCreateItemsEntry from "./fixtures/ajour-plugins-github-create-items-entry.json";
 import gitHubCreateItemsManifest from "./fixtures/ajour-plugins-github-create-items-plugin.json";
-// The Azure DevOps entry built from ajour-plugins commit 3192315 (Azure
+// The Azure DevOps entry built from ajour-plugins commit 87b1846 (Azure
 // DevOps 2.31.0: agents create work items behind Create work items, with an
 // area and an iteration, ajour#1092) by its own `buildSource`, and that
 // commit's plugin.json.
