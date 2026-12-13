@@ -1606,6 +1606,24 @@
   /* A spec page's Items tab (#1080): two-line rows, the title and the
      need-you count, then the source state, With and what it waits on, which
      wrap rather than overflow in a narrow column. */
+  .backlog-spec-items {
+    container-type: inline-size;
+  }
+
+  /* In a column under 20rem, such as the page beside its properties at
+     800px, "n need you" shows its icon and number, as list rows do under
+     56rem: its words would take the title's room. */
+  @container (width < 20rem) {
+    .backlog-spec-items-row .backlog-need-you-words {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+  }
+
   .backlog-spec-items-row {
     display: flex;
     flex-direction: column;
