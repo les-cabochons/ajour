@@ -18,6 +18,7 @@ import { getSectionPathname } from "@/features/backlog/backlog-item-search";
 import { requestNewBacklogItem } from "@/features/backlog/new-backlog-item-dialog";
 import { SidebarHeaderActions } from "@/features/layout/sidebar-header-actions";
 import { SidebarBacklogList } from "@/features/layout/sidebar-backlog-list";
+import { SidebarNeedsYou } from "@/features/layout/sidebar-needs-you";
 import {
   SidebarPullRequests,
   useSidebarPullRequests,
@@ -286,6 +287,7 @@ export function AppNavigationSidebar({
 
       <SidebarContent>
         <SidebarBacklogList pathname={pathname} matcher={matcher}>
+          <SidebarNeedsYou pathname={pathname} matcher={matcher} />
           <SidebarPullRequests
             pathname={pathname}
             matcher={matcher}

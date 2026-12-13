@@ -90,9 +90,13 @@ export type BacklogFilterField =
   | "connection"
   | "type"
   | "hasEstimate"
-  | "running";
+  | "running"
+  | "with";
 
-/** One filter chip. Values are ids, "1" to "4" or "" for priority, and "yes" or "no" for flags. */
+/**
+ * One filter chip. Values are ids, "1" to "4" or "" for priority, "yes" or
+ * "no" for flags, and you, agent, someoneElse or nobody for With.
+ */
 export interface BacklogFilter {
   field: BacklogFilterField;
   value: string;
@@ -111,6 +115,22 @@ export interface BacklogViewContext {
   now: number;
   /** The item the running entry is on, if any. */
   runningWorkItemId?: string;
+  /**
+   * Who has each item, from the process reading, for the With filter.
+   * Without it, or for an item outside every spec, With matches nothing.
+   */
+  withOf?: (workItem: LocalWorkItem) => string | undefined;
+}
+
+/**
+ * Whether the filters ask for exactly the items with the user, as the
+ * sidebar's Needs you heading applies them (#1081): the With filter is on
+ * with You alone. The list then orders by wait, longest first, and rows
+ * show why.
+ */
+export function filtersWithYou(filters: readonly BacklogFilter[]) {
+  const withValues = filters.filter((filter) => filter.field === "with");
+  return withValues.length === 1 && withValues[0]!.value === "you";
 }
 
 function hasEstimate(workItem: LocalWorkItem) {
@@ -167,6 +187,8 @@ function matchesFilter(
         (workItem._id === context.runningWorkItemId) ===
         (filter.value === "yes")
       );
+    case "with":
+      return context.withOf?.(workItem) === filter.value;
   }
 }
 
@@ -560,6 +582,8 @@ const NO_PROCESS: ProcessReading = {
   depthOf: () => undefined,
   withOf: () => undefined,
   needYouCount: () => 0,
+  needsYou: () => [],
+  reasonOf: () => undefined,
   specProgressOf: () => undefined,
   stateBucketOf: () => undefined,
   blockingOf: () => undefined,

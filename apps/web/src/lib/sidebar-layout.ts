@@ -23,6 +23,7 @@ export interface SidebarLayout {
   /** The width the user dragged to. Missing means the density's default. */
   width?: number;
   pullRequestsOpen: boolean;
+  needsYouOpen: boolean;
   snoozedOpen: boolean;
   settledOpen: boolean;
   /** The project the work list is filtered to. Missing means all projects. */
@@ -47,6 +48,7 @@ const DEFAULT_LAYOUT: SidebarLayout = {
   grouping: "list",
   collapsedProjects: [],
   pullRequestsOpen: true,
+  needsYouOpen: true,
   snoozedOpen: false,
   settledOpen: false,
 };
@@ -80,6 +82,7 @@ export function parseSidebarLayout(value: string | null): SidebarLayout {
           ? clampSidebarWidth(parsed.width)
           : undefined,
       pullRequestsOpen: parsed.pullRequestsOpen !== false,
+      needsYouOpen: parsed.needsYouOpen !== false,
       snoozedOpen: parsed.snoozedOpen === true,
       settledOpen: parsed.settledOpen === true,
       projectId:

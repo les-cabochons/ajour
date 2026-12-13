@@ -64,3 +64,28 @@ Feature: Agent work in Backlog
     When I open the spec's Items tab
     Then the Items tab lists "Export one invoice, Pick the paper size" under "Start"
     And the Items tab lists "Email the invoice" under "Last", waiting on "Export one invoice"
+
+  Scenario: The sidebar's Needs you lists what is with me, and its heading filters Backlog to With: You with each reason
+    Given the connection turns on the Wayfinder and Matt Pocock skills profiles
+    And the profiles mark reasons with "Needs you:" and count "In review" as a review
+    And "Export one invoice" is with me too, In review
+    And "Pick the paper size" has waited since yesterday
+    And the tracker's newest comment on "Pick the paper size" reads "Needs you: A4 or Letter?"
+    When I open the Time page
+    Then the sidebar's Needs you lists "Pick the paper size" waiting "1d", then "Export one invoice"
+    When I click the sidebar's Needs you heading
+    Then the Backlog filters to With: You
+    And the Backlog lists "Pick the paper size, Export one invoice"
+    And the row "Pick the paper size" says "A4 or Letter?" on its second line
+    And the row "Export one invoice" says "Review" on its second line
+    When "Pick the paper size" goes back to the agent in another window
+    Then the sidebar's Needs you lists only "Export one invoice"
+    And the Backlog lists "Export one invoice"
+
+  Scenario: A spec's page shows what in it needs me
+    Given the connection turns on the Wayfinder and Matt Pocock skills profiles
+    And the profiles mark reasons with "Needs you:" and count "In review" as a review
+    And the tracker's newest comment on "Pick the paper size" reads "Needs you: A4 or Letter?"
+    When I open the Backlog grouped by spec
+    And I open the page of the spec "Invoice export to PDF"
+    Then the spec's Needs you card lists "Pick the paper size" with "A4 or Letter?"

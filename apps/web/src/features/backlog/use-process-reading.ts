@@ -1,17 +1,73 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
+import type { PluginsOverview } from "@ajour/shared";
 import {
   processConnectionsOf,
   readProcess,
+  type ProcessConnection,
   type ProcessOffer,
   type ProcessReading,
 } from "@/domain/backlog/process-profiles";
 import type { HandoffMark } from "@/domain/handoffs/handoffs";
-import type { LocalAppState } from "@/domain/local-state";
+import type { LocalAppState, LocalWorkItem } from "@/domain/local-state";
 import {
   getCachedPluginsOverview,
   subscribePluginsOverview,
 } from "@/lib/app-api";
+import { useHandoffMarks } from "@/lib/handoffs";
+import { useLocalStateField } from "@/lib/local-hooks";
+import { recordNeedsYou, useWaitingSince } from "@/lib/needs-you-since";
 import { useSourceItems } from "@/lib/source-items";
+import type { SourceItem } from "@/domain/backlog/source-items";
+
+type ConnectionsInput = [
+  PluginsOverview | null | undefined,
+  LocalAppState["processProfiles"],
+];
+type ReadingInput = [
+  readonly ProcessConnection[],
+  readonly LocalWorkItem[],
+  LocalAppState["workflowStates"],
+  ReadonlyMap<string, HandoffMark>,
+  readonly SourceItem[],
+];
+
+/**
+ * The last connections and reading, shared by every caller with the same
+ * inputs: the page and the sidebar's Needs you section read one reading
+ * per store write, and each item's With is worked out once for both.
+ */
+let lastConnections:
+  | { input: ConnectionsInput; value: ReturnType<typeof processConnectionsOf> }
+  | undefined;
+let lastReading: { input: ReadingInput; value: ProcessReading } | undefined;
+
+function sameInput(left: readonly unknown[], right: readonly unknown[]) {
+  return left.every((value, index) => value === right[index]);
+}
+
+function sharedConnections(...input: ConnectionsInput) {
+  if (!lastConnections || !sameInput(lastConnections.input, input)) {
+    lastConnections = { input, value: processConnectionsOf(...input) };
+  }
+  return lastConnections.value;
+}
+
+function sharedReading(...input: ReadingInput) {
+  if (!lastReading || !sameInput(lastReading.input, input)) {
+    const [connections, items, workflowStates, handoffs, sourceItems] = input;
+    lastReading = {
+      input,
+      value: readProcess({
+        connections,
+        items,
+        workflowStates,
+        handoffs,
+        sourceItems,
+      }),
+    };
+  }
+  return lastReading.value;
+}
 
 /**
  * The process reading of the stored items (`readProcess`), kept current with
@@ -40,20 +96,16 @@ export function useProcessReading(
     getCachedPluginsOverview,
   );
   const sourceItems = useSourceItems();
-  const { connections, offers } = useMemo(
-    () => processConnectionsOf(overview, state.processProfiles),
-    [overview, state.processProfiles],
+  const { connections, offers } = sharedConnections(
+    overview,
+    state.processProfiles,
   );
-  const process = useMemo(
-    () =>
-      readProcess({
-        connections,
-        items: state.workItems,
-        workflowStates: state.workflowStates,
-        handoffs,
-        sourceItems,
-      }),
-    [connections, state.workItems, state.workflowStates, handoffs, sourceItems],
+  const process = sharedReading(
+    connections,
+    state.workItems,
+    state.workflowStates,
+    handoffs,
+    sourceItems,
   );
   const anyOn = useMemo(
     () =>
@@ -61,4 +113,51 @@ export function useProcessReading(
     [connections, process],
   );
   return { process, offers, anyOn };
+}
+
+/**
+ * Needs you (#1081): the items with the user, and when each started
+ * waiting, for the sidebar's section, Backlog's With: You filter and the
+ * spec page's card. It reads only the work items, the process settings,
+ * the workflow and the handoffs, so a store write that changes none of them
+ * renders nothing. Recording the waits writes only when an item comes or
+ * goes.
+ */
+export function useNeedsYou(): {
+  process: ProcessReading;
+  items: readonly LocalWorkItem[];
+  since: Readonly<Record<string, number>>;
+} {
+  const workItems = useLocalStateField("workItems");
+  const processProfiles = useLocalStateField("processProfiles");
+  const workflowStates = useLocalStateField("workflowStates");
+  const handoffs = useHandoffMarks();
+  const { process } = useProcessReading(
+    { workItems, processProfiles, workflowStates },
+    handoffs,
+  );
+  const items = process.needsYou();
+  const since = useWaitingSince();
+  useRecordNeedsYou(process);
+  return { process, items, since };
+}
+
+/**
+ * Records when each item with the user started waiting while `enabled`:
+ * the sidebar's section does it, and Backlog's With: You view too, for the
+ * narrow view and a hidden sidebar, which have no section.
+ */
+export function useRecordNeedsYou(process: ProcessReading, enabled = true) {
+  // Until the plugins say which profiles they ship, nothing reads as with
+  // the user; recording then would forget every wait at each start.
+  const overviewKnown =
+    useSyncExternalStore(
+      subscribePluginsOverview,
+      getCachedPluginsOverview,
+      getCachedPluginsOverview,
+    ) != null;
+  const items = enabled && overviewKnown ? process.needsYou() : undefined;
+  useEffect(() => {
+    if (items) recordNeedsYou(items.map((item) => item._id));
+  }, [items]);
 }

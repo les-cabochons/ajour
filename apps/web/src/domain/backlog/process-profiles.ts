@@ -238,6 +238,20 @@ export interface BlockingOrder {
   done: LocalWorkItem[];
 }
 
+/** A tracker comment, as much as a reason needs. */
+export interface NeedYouComment {
+  body: string;
+  /** ISO 8601. */
+  createdAt: string;
+}
+
+/**
+ * Why an item needs the user: a review it sits in, or what the agent asked
+ * in its marked comment, and when.
+ */
+export type NeedYouReason =
+  { kind: "review" } | { kind: "asked"; text: string; at: string };
+
 export interface ProcessReading {
   /** Whether the connection turns any profile on, for any source project. */
   isOn(connectionId: string): boolean;
@@ -268,6 +282,25 @@ export interface ProcessReading {
    * With doesn't count.
    */
   needYouCount(item: LocalWorkItem): number;
+  /**
+   * The items with the user, Needs you (#1081): open synced items in a
+   * spec whose With is You, a spec included, in the order of the stored
+   * items. An item leaves as soon as its With changes. Empty while no
+   * profile is on.
+   */
+  needsYou(): readonly LocalWorkItem[];
+  /**
+   * Why an item needs the user: Review while it sits in a review state,
+   * else the newest of `comments` that starts with its profile's reason
+   * marker, the text after the marker as written, its spacing folded to
+   * one line. Undefined for an item that doesn't need the user, and while
+   * no marked comment is known: pass the comments the tracker returned,
+   * fetched only for items with the user (ADR 0008).
+   */
+  reasonOf(
+    item: LocalWorkItem,
+    comments?: readonly NeedYouComment[],
+  ): NeedYouReason | undefined;
   /**
    * A spec's Spec progress; undefined for an item that isn't a spec and for
    * a spec with no backlog items.
@@ -583,6 +616,22 @@ export function readProcess(input: {
   }
 
   /**
+   * Whether the item needs the user: in a spec, With You, and still open.
+   * A done, dropped or archived item waits on no one, whatever its With,
+   * nor does a manual one, which has no With.
+   */
+  function waitsOnYou(item: LocalWorkItem) {
+    if (item.status === "archived" || item.source === "manual") return false;
+    const place = placeOf(item);
+    return (
+      place !== null &&
+      withOf(item)?.with === "you" &&
+      !isDoneUnder(place.spec.profile, item)
+    );
+  }
+  let needingYou: readonly LocalWorkItem[] | undefined;
+
+  /**
    * Open items with the user under each item in a spec, up to the spec, in
    * one pass over the items: deepest first, each adds its own and what is
    * under it to its parent while the parent is in the same spec, so a spec
@@ -606,11 +655,7 @@ export function readProcess(input: {
         const { spec } = placeOf(item)!;
         const parent = hierarchyOf().parentOf(item);
         if (!parent || placeOf(parent)?.spec !== spec) continue;
-        const waits =
-          item.status !== "archived" &&
-          item.source !== "manual" &&
-          withOf(item)?.with === "you" &&
-          !isDoneUnder(spec.profile, item);
+        const waits = waitsOnYou(item);
         const under = needYou.get(item) ?? 0;
         const total = under + (waits ? 1 : 0);
         if (total > 0) needYou.set(parent, (needYou.get(parent) ?? 0) + total);
@@ -957,11 +1002,43 @@ export function readProcess(input: {
     return [...start, ...then, ...last, ...done];
   }
 
+  function reasonOf(
+    item: LocalWorkItem,
+    comments?: readonly NeedYouComment[],
+  ): NeedYouReason | undefined {
+    if (!waitsOnYou(item)) return undefined;
+    const { profile } = placeOf(item)!.spec;
+    if (bucketOf(profile, item) === "inReview") return { kind: "review" };
+    const marker = profile.reasonMarker;
+    if (!marker || !comments) return undefined;
+    let newest: { text: string; at: string; time: number } | undefined;
+    for (const comment of comments) {
+      const body = comment.body.trimStart();
+      if (!body.startsWith(marker)) continue;
+      const text = body.slice(marker.length).replace(/\s+/g, " ").trim();
+      if (!text) continue;
+      const time = Date.parse(comment.createdAt);
+      // Comments come oldest first, so a tie or an unreadable time goes to
+      // the later one.
+      if (!newest || !(time < newest.time)) {
+        newest = { text, at: comment.createdAt, time };
+      }
+    }
+    return newest
+      ? { kind: "asked", text: newest.text, at: newest.at }
+      : undefined;
+  }
+
   return {
     blockingOf,
     blockingOrderOf,
     subitemsInOrderOf,
     withOf,
+    needsYou() {
+      needingYou ??= anyOn ? items.filter(waitsOnYou) : NO_ITEMS;
+      return needingYou;
+    },
+    reasonOf,
     needYouCount(item) {
       return placeOf(item) ? (needYouCounts().get(item) ?? 0) : 0;
     },

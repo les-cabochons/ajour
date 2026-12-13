@@ -5,12 +5,13 @@ import {
 } from "@/lib/backlog-item-cards";
 
 describe("parseBacklogItemCards", () => {
-  it("starts with Time entries closed, Subitems unchosen and the source section and Handoffs open", () => {
+  it("starts with Time entries closed, Subitems unchosen and the source section, Handoffs and Needs you open", () => {
     expect(parseBacklogItemCards(null)).toEqual({
       subitemsOpen: undefined,
       timeEntriesOpen: false,
       sourceOpen: true,
       handoffsOpen: true,
+      needsYouOpen: true,
     });
   });
 
@@ -22,21 +23,27 @@ describe("parseBacklogItemCards", () => {
       timeEntriesOpen: false,
       sourceOpen: true,
       handoffsOpen: true,
+      needsYouOpen: true,
     });
     expect(parseBacklogItemCards('{"subitemsOpen":false}')).toEqual({
       subitemsOpen: false,
       timeEntriesOpen: false,
       sourceOpen: true,
       handoffsOpen: true,
+      needsYouOpen: true,
     });
     expect(parseBacklogItemCards('{"sourceOpen":false}')).toEqual({
       subitemsOpen: undefined,
       timeEntriesOpen: false,
       sourceOpen: false,
       handoffsOpen: true,
+      needsYouOpen: true,
     });
     expect(parseBacklogItemCards('{"handoffsOpen":false}')).toMatchObject({
       handoffsOpen: false,
+    });
+    expect(parseBacklogItemCards('{"needsYouOpen":false}')).toMatchObject({
+      needsYouOpen: false,
     });
   });
 
@@ -46,6 +53,7 @@ describe("parseBacklogItemCards", () => {
       timeEntriesOpen: false,
       sourceOpen: true,
       handoffsOpen: true,
+      needsYouOpen: true,
     });
     for (const broken of ["not json", "null", "[true]", '"open"']) {
       expect(parseBacklogItemCards(broken)).toEqual({
@@ -53,6 +61,7 @@ describe("parseBacklogItemCards", () => {
         timeEntriesOpen: false,
         sourceOpen: true,
         handoffsOpen: true,
+        needsYouOpen: true,
       });
     }
   });

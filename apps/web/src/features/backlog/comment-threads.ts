@@ -1,4 +1,7 @@
-import type { BacklogComment } from "@ajour/shared";
+import type {
+  BacklogComment,
+  BacklogListItemCommentsResult,
+} from "@ajour/shared";
 import {
   itemPeopleMatching,
   type CommentSource,
@@ -34,6 +37,59 @@ export function subscribePostedComments(listener: PostedListener) {
   return () => {
     listeners.delete(listener);
   };
+}
+
+/** How long the newest page stays in memory, so a quick return doesn't refetch. */
+const FIRST_PAGE_CACHE_MS = 5 * 60_000;
+
+/** The newest page of a thread, and when it was fetched. */
+export type FirstCommentPage = {
+  at: number;
+  result: BacklogListItemCommentsResult;
+};
+// The text of each thread's newest page, held in memory only (ADR 0008):
+// the item page's thread and Needs you's reasons share it.
+const firstPages = new Map<string, FirstCommentPage>();
+// A comment posted from elsewhere makes the item's cached page stale, and
+// so does any load that began before it, mounted or not.
+const pageGenerations = new Map<string, number>();
+listeners.add((threadKey) => {
+  firstPages.delete(threadKey);
+  pageGenerations.set(threadKey, (pageGenerations.get(threadKey) ?? 0) + 1);
+});
+
+/** A thread's newest page while it is fresh. */
+export function freshFirstCommentPage(
+  threadKey: string,
+): FirstCommentPage | undefined {
+  const cached = firstPages.get(threadKey);
+  return cached && Date.now() - cached.at < FIRST_PAGE_CACHE_MS
+    ? cached
+    : undefined;
+}
+
+/** Counts the posts that made a thread's page stale, for a load to compare. */
+export function firstCommentPageGeneration(threadKey: string) {
+  return pageGenerations.get(threadKey) ?? 0;
+}
+
+/**
+ * Keeps a loaded newest page, unless a comment was posted since the load
+ * began (`generation`), which the page may not hold.
+ */
+export function keepFirstCommentPage(
+  threadKey: string,
+  generation: number,
+  result: BacklogListItemCommentsResult,
+) {
+  if (firstCommentPageGeneration(threadKey) === generation) {
+    firstPages.set(threadKey, { at: Date.now(), result });
+  }
+}
+
+/** Drops a thread's cached page after an edit or a delete. */
+export function forgetFirstCommentPage(threadKey: string) {
+  firstPages.delete(threadKey);
 }
 
 const ref = (source: ThreadRef): ThreadRef => ({

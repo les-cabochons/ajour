@@ -9,7 +9,6 @@ import {
 import type {
   BacklogComment,
   BacklogCommentsCapability,
-  BacklogListItemCommentsResult,
   BacklogPerson,
   BacklogReaction,
 } from "@ajour/shared";
@@ -81,6 +80,11 @@ import {
   postThreadComment,
   saveThreadCommentEdit,
   subscribePostedComments,
+  firstCommentPageGeneration,
+  forgetFirstCommentPage,
+  freshFirstCommentPage,
+  keepFirstCommentPage,
+  type FirstCommentPage,
 } from "@/features/backlog/comment-threads";
 import {
   getSavedCommentOutcome,
@@ -97,8 +101,6 @@ import type { LocalWorkItem } from "@/domain/local-state";
 export const FIRST_COMMENT_PAGE = 5;
 /** How many more each "Show earlier comments" loads. */
 export const EARLIER_COMMENT_PAGE = 20;
-/** How long the newest page stays in memory, so a quick return doesn't refetch. */
-const CACHE_MS = 5 * 60_000;
 
 const reactionEmoji: Record<BacklogReaction, string> = {
   like: "👍",
@@ -124,18 +126,6 @@ const reactionNames: Record<BacklogReaction, string> = {
 
 const commentActionClassName =
   "comment-action hover:bg-foreground/10 aria-expanded:bg-foreground/20 active:bg-foreground/20 dark:hover:bg-foreground/10 dark:aria-expanded:bg-foreground/20 dark:active:bg-foreground/20";
-
-/** The newest page of a thread, and when it was fetched. */
-type FirstPage = { at: number; result: BacklogListItemCommentsResult };
-// The text of the newest page, held in memory only (ADR 0008).
-const firstPages = new Map<string, FirstPage>();
-// A comment posted from elsewhere makes the item's cached page stale, and
-// so does any load that began before it, mounted or not.
-const pageGenerations = new Map<string, number>();
-subscribePostedComments((threadKey) => {
-  firstPages.delete(threadKey);
-  pageGenerations.set(threadKey, (pageGenerations.get(threadKey) ?? 0) + 1);
-});
 
 /** The thread with a posted comment at its end, once. */
 function withPostedComment(thread: Thread, comment: BacklogComment): Thread {
@@ -195,8 +185,8 @@ export function BacklogItemComments({
 }) {
   const key = commentThreadKey(source);
   const [thread, setThread] = useState<Thread>(() => {
-    const cached = firstPages.get(key);
-    return cached && Date.now() - cached.at < CACHE_MS
+    const cached = freshFirstCommentPage(key);
+    return cached
       ? { kind: "ready", ...cached.result, loadingEarlier: false }
       : { kind: "loading" };
   });
@@ -214,7 +204,7 @@ export function BacklogItemComments({
   const loadFirstPage = useCallback(async () => {
     const current = sourceRef.current;
     const loadKey = commentThreadKey(current);
-    const generation = pageGenerations.get(loadKey) ?? 0;
+    const generation = firstCommentPageGeneration(loadKey);
     postedDuringLoad.current = { key: loadKey, comments: [] };
     try {
       const page = await listItemComments(
@@ -227,9 +217,7 @@ export function BacklogItemComments({
         postedDuringLoad.current.key === loadKey
           ? withPostedComments(page, postedDuringLoad.current.comments)
           : page;
-      if ((pageGenerations.get(loadKey) ?? 0) === generation) {
-        firstPages.set(loadKey, { at: Date.now(), result });
-      }
+      keepFirstCommentPage(loadKey, generation, result);
       setThread({ kind: "ready", ...result, loadingEarlier: false });
     } catch (error) {
       setThread(
@@ -248,10 +236,10 @@ export function BacklogItemComments({
 
   // The cached page this thread last reported a hit for. StrictMode runs the
   // effect below twice on mount, and the second run must not report it again.
-  const reportedHit = useRef<FirstPage | undefined>(undefined);
+  const reportedHit = useRef<FirstCommentPage | undefined>(undefined);
   useEffect(() => {
-    const cached = firstPages.get(key);
-    if (cached && Date.now() - cached.at < CACHE_MS) {
+    const cached = freshFirstCommentPage(key);
+    if (cached) {
       // No request follows, so the hit is its own event.
       if (reportedHit.current !== cached) {
         reportedHit.current = cached;
@@ -329,7 +317,7 @@ export function BacklogItemComments({
     commentId: string,
     change: (comment: BacklogComment) => BacklogComment,
   ) => {
-    firstPages.delete(key);
+    forgetFirstCommentPage(key);
     setThread((current) =>
       current.kind === "ready"
         ? {
@@ -366,7 +354,7 @@ export function BacklogItemComments({
     };
     queueCommentDelete({ ...ref, itemId, at: Date.now() });
     setHidden((current) => new Set(current).add(comment.id));
-    firstPages.delete(key);
+    forgetFirstCommentPage(key);
     let undone = false;
     showUndoToast({
       title: "Comment deleted",
@@ -448,7 +436,7 @@ export function BacklogItemComments({
 
   // A posted comment joins the thread; the cached page is stale now.
   const appendComment = (comment: BacklogComment) => {
-    firstPages.delete(key);
+    forgetFirstCommentPage(key);
     setThread((current) => withPostedComment(current, comment));
   };
 

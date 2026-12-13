@@ -93,7 +93,7 @@ function formatEntryDay(localDate: string) {
  * A card under the properties on the item page. The header opens and closes
  * it, and its + adds a row. A closed card shows `summary` instead of its rows.
  */
-function FoldingCard({
+export function FoldingCard({
   label,
   trailing,
   open,
@@ -107,7 +107,8 @@ function FoldingCard({
   trailing?: ReactNode;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  addLabel: string;
+  /** The + button's name; a card without `onAdd` has none. */
+  addLabel?: string;
   /** Missing on a read-only item. */
   onAdd?: (button: HTMLElement) => void;
   summary: ReactNode;
@@ -153,7 +154,7 @@ function FoldingCard({
         </h2>
         {onAdd ? (
           <TooltipButton
-            label={addLabel}
+            label={addLabel ?? "Add"}
             render={
               <Button
                 variant="ghost"
