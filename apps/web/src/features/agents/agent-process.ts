@@ -1,6 +1,7 @@
 import type { PluginsOverview } from "@ajour/shared";
 import type { AgentProcess } from "@/domain/agents/agent-spec-reads";
 import {
+  anyProcessOn,
   processConnectionsOf,
   readProcess,
 } from "@/domain/backlog/process-profiles";
@@ -9,6 +10,7 @@ import { getCachedPluginsOverview, getPluginsOverview } from "@/lib/app-api";
 import { readHandoffMarks } from "@/lib/handoffs";
 import { localStore } from "@/lib/local-store";
 import { getSourceItems } from "@/lib/source-items";
+import { withinDeadline } from "@/lib/within-deadline";
 
 /**
  * How long a spec read waits for the plugins overview when the window has
@@ -17,28 +19,14 @@ import { getSourceItems } from "@/lib/source-items";
 export const PROCESS_OVERVIEW_DEADLINE_MS = 2_000;
 
 /**
- * The plugins overview the window holds; when it holds none and the user
- * keeps process settings, the local API's, within the deadline. Undefined
- * past it or on a failure: copies still read from the settings.
+ * The plugins overview the window holds, else the local API's within the
+ * deadline when `ask`. Undefined past it or on a failure: copies still read
+ * from the settings, and the offers are unknown.
  */
-async function overviewFor(
-  state: Pick<LocalAppState, "processProfiles">,
-): Promise<PluginsOverview | undefined> {
+async function overviewFor(ask: boolean): Promise<PluginsOverview | undefined> {
   const cached = getCachedPluginsOverview();
-  if (cached) return cached;
-  if (Object.keys(state.processProfiles ?? {}).length === 0) return undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), PROCESS_OVERVIEW_DEADLINE_MS);
-  });
-  try {
-    return await Promise.race([
-      getPluginsOverview().catch(() => undefined),
-      deadline,
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
+  if (cached || !ask) return cached ?? undefined;
+  return withinDeadline(getPluginsOverview(), PROCESS_OVERVIEW_DEADLINE_MS);
 }
 
 /**
@@ -47,12 +35,19 @@ async function overviewFor(
  * plugins' shipped profiles, the user's process settings, the live handoff
  * marks and the source items, read once per call. `state` is the store
  * the reading read, taken after the overview arrives, for the tool to shape.
+ *
+ * Without a cached overview, `list_specs` and `get_spec` wait for one
+ * (`always`); `get_work_item` waits only when the user keeps process
+ * settings, so a plain item read never waits on the plugins.
  */
-export async function readAgentProcess(): Promise<{
-  state: LocalAppState;
-  process: AgentProcess;
-}> {
-  const overview = await overviewFor(localStore.snapshot());
+export async function readAgentProcess(
+  waitForOverview: "always" | "withSettings",
+): Promise<{ state: LocalAppState; process: AgentProcess }> {
+  const hasSettings =
+    Object.keys(localStore.snapshot().processProfiles ?? {}).length > 0;
+  const overview = await overviewFor(
+    waitForOverview === "always" || hasSettings,
+  );
   const state = localStore.snapshot();
   const { connections, offers } = processConnectionsOf(
     overview,
@@ -69,10 +64,9 @@ export async function readAgentProcess(): Promise<{
     state,
     process: {
       reading,
-      offers,
-      anyOn: connections.some((connection) =>
-        reading.isOn(connection.connectionId),
-      ),
+      // Without the overview, Ajour can't tell which connections ship one.
+      offers: overview ? offers : undefined,
+      anyOn: anyProcessOn(connections, reading),
     },
   };
 }

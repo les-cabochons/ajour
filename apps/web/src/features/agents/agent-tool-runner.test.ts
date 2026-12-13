@@ -29,6 +29,7 @@ const {
   listPropertyPlugins,
   writeBacklogSettle,
   getCachedPluginsOverview,
+  getPluginsOverview,
   syncBacklogConnection,
 } = vi.hoisted(() => ({
   offerUndo: vi.fn(),
@@ -45,6 +46,7 @@ const {
   listPropertyPlugins: vi.fn(),
   writeBacklogSettle: vi.fn(),
   getCachedPluginsOverview: vi.fn(),
+  getPluginsOverview: vi.fn(),
   syncBacklogConnection: vi.fn(),
 }));
 vi.mock("@/features/feedback/undo-toast", () => ({ offerUndo }));
@@ -74,6 +76,7 @@ vi.mock("@/lib/app-api", async (importOriginal) => ({
   writeBacklogDescription,
   writeBacklogSettle,
   getCachedPluginsOverview,
+  getPluginsOverview,
   syncBacklogConnection,
 }));
 vi.mock("@/components/ui/toast", async (importOriginal) => ({
@@ -196,6 +199,10 @@ beforeEach(() => {
   writeBacklogSettle.mockReset();
   writeBacklogSettle.mockResolvedValue({});
   getCachedPluginsOverview.mockReset();
+  // The local API isn't running: a read that asks it for the plugins waits
+  // for nothing.
+  getPluginsOverview.mockReset();
+  getPluginsOverview.mockRejectedValue(new Error("Ajour isn't running."));
   // Agents may write to the synced item's tracker unless a test says not.
   fetchPluginsOverview.mockReset();
   fetchPluginsOverview.mockResolvedValue(pluginsOverview("readWrite"));
@@ -5155,6 +5162,71 @@ describe("agents read specs (#1084)", () => {
         profile: "Feature → PBI → Task",
       },
     ]);
+  });
+
+  it("reads With from a live handoff first", async () => {
+    const { call } = await setupSpecs();
+    const { localStore } = await import("@/lib/local-store");
+    const { setHandoffs } = await import("@/lib/handoffs");
+    const workItemId = localStore
+      .snapshot()
+      .workItems.find((item) => item.title === "Write parser")!._id;
+    setHandoffs([
+      { id: "h1", workItemId, state: "working", paused: false } as never,
+    ]);
+
+    const result = await call("get_work_item", { item: "AB#103" });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: { with: { with: "agent", by: "handoff" } },
+    });
+  });
+
+  it("asks the local API for the plugins when the window has none yet", async () => {
+    const { call } = await setupSpecs({ turnOn: false });
+    getCachedPluginsOverview.mockReturnValue(undefined);
+    getPluginsOverview.mockResolvedValue(overviewWithProfile());
+
+    const result = await call("list_specs", {});
+
+    expect(getPluginsOverview).toHaveBeenCalled();
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        noProcess: expect.stringContaining("Process for Contoso boards"),
+      },
+    });
+  });
+
+  it("doesn't claim no connection ships a profile when it can't read the plugins", async () => {
+    const { call } = await setupSpecs({ turnOn: false });
+    getCachedPluginsOverview.mockReturnValue(undefined);
+
+    const result = (await call("list_specs", {})) as {
+      output: { noProcess: string };
+    };
+
+    expect(result.output.noProcess).toContain(
+      "Turn on a process for this connection",
+    );
+    expect(result.output.noProcess).toContain("a connection's Process section");
+  });
+
+  it("reads a plain item without waiting for the plugins", async () => {
+    const { call } = await setupSpecs({ turnOn: false });
+    getCachedPluginsOverview.mockReturnValue(undefined);
+
+    const result = await call("get_work_item", { item: "AB#102" });
+
+    expect(getPluginsOverview).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      ok: true,
+      output: { title: "Email export" },
+    });
+    expect(
+      (result as { output: Record<string, unknown> }).output,
+    ).not.toHaveProperty("noProcess");
   });
 
   it("reads the spec of an item in it", async () => {

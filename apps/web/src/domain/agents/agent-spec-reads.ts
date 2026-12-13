@@ -1,5 +1,6 @@
 import {
   MAX_LISTED_BLOCKERS,
+  MAX_SPECS_INSIDE,
   type AgentWith,
   type DataToolOutput,
   type ReadToolInput,
@@ -28,8 +29,11 @@ import {
 /** The process reading of the stored items, and what the Backlog page offers. */
 export interface AgentProcess {
   reading: ProcessReading;
-  /** The connections whose plugin ships any profile. */
-  offers: readonly ProcessOffer[];
+  /**
+   * The connections whose plugin ships any profile; undefined when Ajour
+   * couldn't read the plugins, so it can't tell.
+   */
+  offers: readonly ProcessOffer[] | undefined;
   /** Whether any connection turns any profile on. */
   anyOn: boolean;
 }
@@ -42,32 +46,39 @@ type WorkItemProcessFields = Pick<
   "spec" | "with" | "needYou" | "blocking" | "noProcess"
 >;
 
-/** The most specs inside a spec that get_spec names. */
-const MAX_SPECS_INSIDE = 50;
-
-/**
- * The Backlog page's "Turn on a process for this connection", for the
- * connections in `offers`; undefined when none ships a profile.
- */
-function turnOnProcessNotice(offers: readonly ProcessOffer[]) {
-  if (offers.length === 0) return undefined;
-  const places = offers
-    .map((offer) => `Process for ${offer.connectionLabel}`)
-    .join(", ");
-  return `Turn on a process for this connection: no process profile is on, so Ajour reads no specs. The user turns one on in Ajour's Settings › Plugins, under ${places}.`;
-}
-
+const TURN_ON_PROCESS =
+  "Turn on a process for this connection: no process profile is on, so Ajour reads no specs.";
 const NO_PROFILE_SHIPPED =
   "None of your connections ships a process profile yet, so Ajour reads no specs.";
 
-/** Why an item's connection reads no spec, while it offers a profile. */
+/**
+ * The Backlog page's "Turn on a process for this connection", naming the
+ * Process section of each connection in `offers`, or any connection's when
+ * Ajour couldn't read the plugins; "none ships" when no connection does.
+ */
+function noProcessNotice(offers: readonly ProcessOffer[] | undefined) {
+  if (!offers) {
+    return `${TURN_ON_PROCESS} The user turns one on in Ajour's Settings › Plugins, in a connection's Process section.`;
+  }
+  if (offers.length === 0) return NO_PROFILE_SHIPPED;
+  const places = offers
+    .map((offer) => `Process for ${offer.connectionLabel}`)
+    .join(", ");
+  return `${TURN_ON_PROCESS} The user turns one on in Ajour's Settings › Plugins, under ${places}.`;
+}
+
+/**
+ * Why a synced item's connection reads no spec: it ships a profile and
+ * turns none on. Undefined when it is on, ships none, or Ajour can't tell.
+ */
 function noProcessFor(process: AgentProcess, item: LocalWorkItem) {
   const connectionId = item.sourceConnectionId;
   if (item.source === "manual" || !connectionId) return undefined;
   if (process.reading.isOn(connectionId)) return undefined;
-  return turnOnProcessNotice(
-    process.offers.filter((offer) => offer.connectionId === connectionId),
+  const offers = process.offers?.filter(
+    (offer) => offer.connectionId === connectionId,
   );
+  return offers?.length ? noProcessNotice(offers) : undefined;
 }
 
 function workflowStateName(state: LocalAppState, item: LocalWorkItem) {
@@ -225,7 +236,7 @@ export function listSpecsForAgent(
     return {
       specs: [],
       total: 0,
-      noProcess: turnOnProcessNotice(process.offers) ?? NO_PROFILE_SHIPPED,
+      noProcess: noProcessNotice(process.offers),
     };
   }
   const { reading } = process;
@@ -248,9 +259,7 @@ export function listSpecsForAgent(
 
 /** Why get_spec has no spec for the item. */
 function noSpecReason(process: AgentProcess, item: LocalWorkItem) {
-  if (!process.anyOn) {
-    return turnOnProcessNotice(process.offers) ?? NO_PROFILE_SHIPPED;
-  }
+  if (!process.anyOn) return noProcessNotice(process.offers);
   return (
     noProcessFor(process, item) ??
     `"${item.title}" is in no spec: no process profile that is on reads it as a spec or puts it under one. Call list_specs for the specs.`

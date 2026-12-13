@@ -292,6 +292,8 @@ export const MAX_SPECS_PER_PAGE = 200;
 export const MAX_SPEC_ROWS_PER_PAGE = 200;
 /** The most blockers a read lists for one item; `blockerCount` has them all. */
 export const MAX_LISTED_BLOCKERS = 20;
+/** The most specs inside a spec's tree that get_spec names. */
+export const MAX_SPECS_INSIDE = 50;
 
 /** Input schemas of the read tools, by MCP tool name. */
 export const readToolInputSchemas = {
@@ -898,7 +900,10 @@ const readToolOutputSchemas = {
     /** Every row, across pages. */
     total: z.number(),
     nextCursor: z.string().optional(),
-    /** Specs inside this spec's tree, which head their own: call get_spec. */
+    /**
+     * Specs inside this spec's tree, which head their own: call get_spec.
+     * At most MAX_SPECS_INSIDE.
+     */
     specsInside: z.array(z.object(agentSpecRefShape)),
   }),
   list_work_item_comments: z.object({

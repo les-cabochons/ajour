@@ -1105,6 +1105,16 @@ export function processConnectionsOf(
   return { connections, offers };
 }
 
+/** Whether any of the connections turns any profile on in the reading. */
+export function anyProcessOn(
+  connections: readonly ProcessConnection[],
+  reading: Pick<ProcessReading, "isOn">,
+) {
+  return connections.some((connection) =>
+    reading.isOn(connection.connectionId),
+  );
+}
+
 /**
  * The source projects of a connection's synced items, which can each
  * follow their own list, sorted by name.

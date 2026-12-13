@@ -1,5 +1,6 @@
 import { useMemo, useSyncExternalStore } from "react";
 import {
+  anyProcessOn,
   processConnectionsOf,
   readProcess,
   type ProcessOffer,
@@ -56,8 +57,7 @@ export function useProcessReading(
     [connections, state.workItems, state.workflowStates, handoffs, sourceItems],
   );
   const anyOn = useMemo(
-    () =>
-      connections.some((connection) => process.isOn(connection.connectionId)),
+    () => anyProcessOn(connections, process),
     [connections, process],
   );
   return { process, offers, anyOn };
