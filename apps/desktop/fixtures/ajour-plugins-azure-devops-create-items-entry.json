@@ -22,7 +22,7 @@
   },
   "website": "https://github.com/les-cabochons/ajour-plugins/tree/main/plugins/azure-devops#readme",
   "status": "available",
-  "commit": "adb5ced7bc5b95ff0cfc883129c9c7ef393b36f3",
+  "commit": "9e3b249453eca4fded9f7b81888225daa408bb3b",
   "path": "plugins/azure-devops",
   "files": [
     {
@@ -47,8 +47,8 @@
     },
     {
       "path": "src/azure-devops.ts",
-      "sha256": "fb74eb6df08de804a08b21911897ab7fa26bdf5f295bbb519f4736f0e76b90ac",
-      "size": 83812
+      "sha256": "ddc787b3b1144e4ac365f67466f921892e41b65d0d2f4744d58c7914fddaa701",
+      "size": 84145
     },
     {
       "path": "src/comments.ts",
@@ -62,8 +62,8 @@
     },
     {
       "path": "src/create.ts",
-      "sha256": "3ee356009f19e5d3d4e639e7d676af3e1189f3fe73afbd7acef8313f6ae0a8e0",
-      "size": 11559
+      "sha256": "55a905023c8bf05e859a0bda6ca91e2d8e37e02811516268093ce281a041997c",
+      "size": 13835
     },
     {
       "path": "src/description-patch.ts",
