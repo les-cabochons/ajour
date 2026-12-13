@@ -238,8 +238,16 @@ describe("blocking order", () => {
       done: [],
     });
     const process = read(items);
-    expect(process.blockingOf(items[1]!)).toMatchObject({ cycle: true });
+    expect(process.blockingOf(items[1]!)).toMatchObject({
+      cycle: true,
+      cycleWith: items[2],
+    });
+    expect(process.blockingOf(items[2]!)).toMatchObject({
+      cycle: true,
+      cycleWith: items[1],
+    });
     expect(process.blockingOf(items[3]!)).toMatchObject({ cycle: false });
+    expect(process.blockingOf(items[3]!)?.cycleWith).toBeUndefined();
   });
 
   it("puts a spec whose items all block each other in Last, with nothing to start", () => {

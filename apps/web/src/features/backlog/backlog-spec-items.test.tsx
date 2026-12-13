@@ -137,6 +137,40 @@ describe("a spec's Items tab", () => {
     expect(row("Draft the format").textContent).not.toContain("Waits on");
   });
 
+  it("names the item it waits on in a loop, whichever blocker comes first", async () => {
+    const looped = [
+      spec,
+      synced("1", "Read the ledger"),
+      synced("2", "Write the CSV", { blockedBy: ["1", "3"] }),
+      synced("3", "Send the file", { blockedBy: ["2"] }),
+    ];
+    const process = readProcess({
+      connections: [
+        {
+          connectionId: "ado-1",
+          available: [profile],
+          settings: { profileIds: [profile.id] },
+        },
+      ],
+      items: looped,
+    });
+    await renderRoutes({
+      routes: {
+        "/": () => (
+          <BacklogSpecItems spec={spec} process={process} workflowStates={[]} />
+        ),
+      },
+    });
+    const row = (title: string) =>
+      screen.getByText(title).closest("a") as HTMLElement;
+    expect(row("Write the CSV").textContent).toContain(
+      "Waits on Send the file, which waits on it in turn, and 1 more",
+    );
+    expect(row("Send the file").textContent).toContain(
+      "Waits on Write the CSV, which waits on it in turn",
+    );
+  });
+
   it("says so when the spec has no backlog items", async () => {
     const process = readProcess({
       connections: [

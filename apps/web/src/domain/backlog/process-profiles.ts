@@ -223,6 +223,11 @@ export interface BlockingReading {
    * the tracker's links allow. Such items wait, after their other blockers.
    */
   cycle: boolean;
+  /**
+   * In a cycle, one of the items in it that this one waits on directly.
+   * Undefined outside a cycle, and for an item that blocks only itself.
+   */
+  cycleWith?: LocalWorkItem;
 }
 
 /** A spec's backlog items by tier, each in blocking order. */
@@ -889,11 +894,20 @@ export function readProcess(input: {
       const component = componentOf.get(item)!;
       const level = levels.get(component)!;
       const blockers = blockersOf.get(item)!;
+      const cycleWith = cycles.has(component)
+        ? edges
+            .get(item)!
+            .find(
+              (target) =>
+                target !== item && componentOf.get(target) === component,
+            )
+        : undefined;
       blockings.set(item, {
         tier: level === 0 ? "start" : level === deepest ? "last" : "then",
         level,
         blockers,
         cycle: cycles.has(component),
+        ...(cycleWith ? { cycleWith } : {}),
       });
     }
   }

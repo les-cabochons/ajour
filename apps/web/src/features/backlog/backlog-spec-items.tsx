@@ -49,22 +49,30 @@ function blockerName(blocker: BlockerReading) {
 /**
  * "Waits on Export CSV", "Waits on Export CSV and 2 more": the blockers
  * that are open, or that no sync returned. Done blockers hold nothing and
- * go unsaid.
+ * go unsaid. In a cycle, the item it waits on in the loop comes first:
+ * "Waits on Export CSV, which waits on it in turn, and 2 more".
  */
 function waitsOnText(reading: BlockingReading | undefined) {
-  const waiting = (reading?.blockers ?? []).filter(
+  const open = (reading?.blockers ?? []).filter(
     (blocker) => blocker.done !== true,
   );
-  if (waiting.length === 0) return undefined;
-  const first = blockerName(waiting[0]!);
+  if (open.length === 0) return undefined;
+  const loop = reading?.cycleWith;
+  const waiting = loop
+    ? [
+        ...open.filter((blocker) => blocker.item === loop),
+        ...open.filter((blocker) => blocker.item !== loop),
+      ]
+    : open;
+  const first = loop
+    ? `${blockerName(waiting[0]!)}, which waits on it in turn`
+    : blockerName(waiting[0]!);
+  const more = waiting.length - 1;
   const text =
-    waiting.length === 1
+    more === 0
       ? `Waits on ${first}`
-      : `Waits on ${first} and ${waiting.length - 1} more`;
-  return {
-    text: reading?.cycle ? `${text}, which waits on it in turn` : text,
-    all: waiting.map(blockerName).join(", "),
-  };
+      : `Waits on ${first}${loop ? "," : ""} and ${more} more`;
+  return { text, all: waiting.map(blockerName).join(", ") };
 }
 
 function stateName(

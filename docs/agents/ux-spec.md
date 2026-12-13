@@ -830,7 +830,7 @@ How the items of a spec follow each other (#1080). The process profile module re
 - **Then** is every item between.
 - **Done** lists done and dropped items apart; they block nothing.
 - **A blocker outside the group** (under another item, in another spec, outside every spec, or not in Backlog at all, which the plugin sends with its state) counts as one step while it is open. A blocker Ajour can't find, such as one the plugin couldn't read, counts as open: "Waits on an item not synced".
-- **A cycle,** items that block each other, counts as one step and is never Start: its items wait on each other, and the row says "which waits on it in turn".
+- **A cycle,** items that block each other, counts as one step and is never Start: its items wait on each other, and the row names first the item it waits on in the loop: "Waits on Build parser, which waits on it in turn", or "…, which waits on it in turn, and 2 more".
 - Links come only with a full sync or a one-item refresh while a process profile is on; a check every minute keeps the links Ajour has. A manual item has no blockers. Ajour writes no blocking link.
 
 ### With
