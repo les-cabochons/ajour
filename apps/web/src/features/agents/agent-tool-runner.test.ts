@@ -7,6 +7,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { processProfileSchema } from "@ajour/shared";
 import { dataToolOutputSchemas } from "@ajour/shared/agent-tools";
 import { deckDraftCommentResultSchema } from "@ajour/shared/deck";
 import type { AjourEvent } from "@ajour/wide-events/catalog.ts";
@@ -29,6 +30,7 @@ const {
   listPropertyPlugins,
   writeBacklogSettle,
   getCachedPluginsOverview,
+  getPluginsOverview,
   syncBacklogConnection,
 } = vi.hoisted(() => ({
   offerUndo: vi.fn(),
@@ -45,6 +47,7 @@ const {
   listPropertyPlugins: vi.fn(),
   writeBacklogSettle: vi.fn(),
   getCachedPluginsOverview: vi.fn(),
+  getPluginsOverview: vi.fn(),
   syncBacklogConnection: vi.fn(),
 }));
 vi.mock("@/features/feedback/undo-toast", () => ({ offerUndo }));
@@ -74,6 +77,7 @@ vi.mock("@/lib/app-api", async (importOriginal) => ({
   writeBacklogDescription,
   writeBacklogSettle,
   getCachedPluginsOverview,
+  getPluginsOverview,
   syncBacklogConnection,
 }));
 vi.mock("@/components/ui/toast", async (importOriginal) => ({
@@ -196,6 +200,10 @@ beforeEach(() => {
   writeBacklogSettle.mockReset();
   writeBacklogSettle.mockResolvedValue({});
   getCachedPluginsOverview.mockReset();
+  // The local API isn't running: a read that asks it for the plugins waits
+  // for nothing.
+  getPluginsOverview.mockReset();
+  getPluginsOverview.mockRejectedValue(new Error("Ajour isn't running."));
   // Agents may write to the synced item's tracker unless a test says not.
   fetchPluginsOverview.mockReset();
   fetchPluginsOverview.mockResolvedValue(pluginsOverview("readWrite"));
@@ -4896,6 +4904,613 @@ describe("tracker references in work item tools (#1068)", () => {
     expect(result).toMatchObject({
       ok: false,
       error: expect.stringContaining("not-an-item"),
+    });
+  });
+});
+
+describe("agents read specs (#1084)", () => {
+  const featurePbiTask = {
+    id: "feature-pbi-task",
+    name: "Feature → PBI → Task",
+    spec: { itemTypes: ["Feature"], showAs: "Feature" },
+    levels: { subitemTypes: ["Task"] },
+    with: [
+      { when: { itemTypes: ["Task"], done: false }, with: "you" },
+      { when: { itemTypes: ["Product Backlog Item"] }, with: "agent" },
+    ],
+    stateBuckets: {
+      New: "notStarted",
+      Active: "inProgress",
+      Done: "done",
+      Removed: "dropped",
+    },
+  };
+
+  /** The overview with the Azure DevOps plugin shipping the profile. */
+  function overviewWithProfile() {
+    const overview = pluginsOverview("readWrite", {
+      processProfiles: [featurePbiTask],
+      blockers: {},
+    });
+    overview.connectionGroups[0]!.connections[0]!.label = "Contoso boards";
+    return overview;
+  }
+
+  const adoItem = (
+    sourceId: string,
+    title: string,
+    workItemType: string,
+    state: string,
+    extra: Record<string, unknown> = {},
+  ) => ({
+    id: `connector-${sourceId}`,
+    source: "azure_devops",
+    connectionId: "ado-1",
+    connectionLabel: "Contoso boards",
+    tenantLabel: "Contoso",
+    sourceId,
+    externalId: sourceId,
+    sourceUrl: `https://dev.azure.com/contoso/Billing/_workitems/edit/${sourceId}`,
+    title,
+    projectName: "Billing",
+    workItemType,
+    state,
+    selected: true,
+    pushedAt: 1,
+    ...extra,
+  });
+
+  /**
+   * A Feature "Invoice export" (Active) with three PBIs: "Export CSV"
+   * (Active, with a Task "Write parser"), "Email export" (New, blocked by
+   * Export CSV) and "Old export" (Done); and a Feature "Payments" alone.
+   */
+  async function setupSpecs({ turnOn = true } = {}) {
+    getCachedPluginsOverview.mockReturnValue(overviewWithProfile());
+    const context = await setup();
+    context.localStore.importSyncedWorkItems([
+      adoItem("100", "Invoice export", "Feature", "Active"),
+      adoItem("101", "Export CSV", "Product Backlog Item", "Active", {
+        parentSourceId: "100",
+      }),
+      adoItem("102", "Email export", "Product Backlog Item", "New", {
+        parentSourceId: "100",
+        blockedBy: ["101"],
+      }),
+      adoItem("103", "Write parser", "Task", "New", {
+        parentSourceId: "101",
+      }),
+      adoItem("104", "Old export", "Product Backlog Item", "Done", {
+        parentSourceId: "100",
+        stateDone: true,
+      }),
+      adoItem("200", "Payments", "Feature", "New"),
+    ]);
+    if (turnOn) {
+      context.localStore.setProcessSettings("ado-1", {
+        profileIds: ["feature-pbi-task"],
+      });
+    }
+    const idOf = (title: string) =>
+      context.localStore
+        .snapshot()
+        .workItems.find((item) => item.title === title)!._id;
+    return { ...context, idOf };
+  }
+
+  it("lists each spec with its source state, Spec progress, With and need-you count", async () => {
+    const { call, idOf } = await setupSpecs();
+
+    const result = await call("list_specs", {});
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        total: 2,
+        specs: [
+          {
+            workItemId: idOf("Invoice export"),
+            title: "Invoice export",
+            label: "Feature",
+            profile: "Feature → PBI → Task",
+            sourceState: "Active",
+            externalId: "100",
+            specProgress: {
+              progress: "inProgress",
+              done: 1,
+              total: 3,
+              disagrees: false,
+            },
+            needYou: 1,
+          },
+          { title: "Payments", sourceState: "New", needYou: 0 },
+        ],
+      },
+    });
+    const output = (result as { output: Record<string, unknown> }).output;
+    expect(output).not.toHaveProperty("nextCursor");
+    expect(output).not.toHaveProperty("noProcess");
+  });
+
+  it("pages the specs with a cursor", async () => {
+    const { call, idOf } = await setupSpecs();
+
+    const first = (await call("list_specs", { limit: 1 })) as {
+      output: { specs: { title: string }[]; nextCursor?: string };
+    };
+    expect(first.output.specs.map((spec) => spec.title)).toEqual([
+      "Invoice export",
+    ]);
+    expect(first.output.nextCursor).toEqual(expect.any(String));
+    expect(first.output.nextCursor).not.toContain(idOf("Invoice export"));
+
+    const second = (await call("list_specs", {
+      limit: 1,
+      cursor: first.output.nextCursor,
+    })) as { output: { specs: { title: string }[]; nextCursor?: string } };
+    expect(second.output.specs.map((spec) => spec.title)).toEqual(["Payments"]);
+    expect(second.output.nextCursor).toBeUndefined();
+  });
+
+  it("says no process is on, as the Backlog page does", async () => {
+    const { call } = await setupSpecs({ turnOn: false });
+
+    const result = await call("list_specs", {});
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        specs: [],
+        total: 0,
+        noProcess: expect.stringContaining(
+          "Turn on a process for this connection",
+        ),
+      },
+    });
+    expect(
+      (result as { output: { noProcess: string } }).output.noProcess,
+    ).toContain("Process for Contoso boards");
+  });
+
+  it("gives a spec's tree in blocking order, each row's state, With, blockers and need-you count", async () => {
+    const { call, idOf } = await setupSpecs();
+
+    const result = (await call("get_spec", { item: "AB#100" })) as {
+      ok: true;
+      output: {
+        spec: Record<string, unknown>;
+        rows: Record<string, unknown>[];
+        total: number;
+      };
+    };
+
+    expect(result.ok).toBe(true);
+    expect(result.output.spec).toMatchObject({
+      workItemId: idOf("Invoice export"),
+      needYou: 1,
+    });
+    expect(result.output.total).toBe(4);
+    expect(
+      result.output.rows.map((row) => [row.title, row.level, row.depth]),
+    ).toEqual([
+      ["Export CSV", "item", 1],
+      ["Write parser", "subitem", 2],
+      ["Email export", "item", 1],
+      ["Old export", "item", 1],
+    ]);
+    expect(result.output.rows[0]).toMatchObject({
+      parentWorkItemId: idOf("Invoice export"),
+      sourceState: "Active",
+      with: { with: "agent", by: "rules" },
+      needYou: 1,
+      blocking: { tier: "start", waitSteps: 0, blockers: [], blockerCount: 0 },
+    });
+    expect(result.output.rows[1]).toMatchObject({
+      parentWorkItemId: idOf("Export CSV"),
+      with: { with: "you", by: "rules" },
+      needYou: 0,
+    });
+    expect(result.output.rows[2]).toMatchObject({
+      sourceState: "New",
+      blocking: {
+        tier: "last",
+        waitSteps: 1,
+        cycle: false,
+        blockers: [
+          {
+            reference: "101",
+            workItemId: idOf("Export CSV"),
+            title: "Export CSV",
+            done: false,
+          },
+        ],
+        blockerCount: 1,
+      },
+    });
+    expect(result.output.rows[3]).toMatchObject({
+      blocking: { tier: "done" },
+    });
+  });
+
+  it("names a spec inside the tree instead of listing its items", async () => {
+    const { call, localStore, idOf } = await setupSpecs();
+    localStore.importSyncedWorkItems([
+      adoItem("300", "Export formats", "Feature", "New", {
+        parentSourceId: "101",
+      }),
+      adoItem("301", "PDF export", "Product Backlog Item", "New", {
+        parentSourceId: "300",
+      }),
+    ]);
+
+    const result = (await call("get_spec", { item: "AB#100" })) as {
+      output: {
+        rows: { title: string }[];
+        specsInside: Record<string, unknown>[];
+        specsInsideCount: number;
+      };
+    };
+
+    expect(result.output.rows.map((row) => row.title)).not.toContain(
+      "PDF export",
+    );
+    expect(result.output.rows.map((row) => row.title)).not.toContain(
+      "Export formats",
+    );
+    expect(result.output.specsInside).toEqual([
+      {
+        workItemId: idOf("Export formats"),
+        title: "Export formats",
+        label: "Feature",
+        profile: "Feature → PBI → Task",
+      },
+    ]);
+    expect(result.output.specsInsideCount).toBe(1);
+  });
+
+  it("reads With from a live handoff first", async () => {
+    const { call } = await setupSpecs();
+    const { localStore } = await import("@/lib/local-store");
+    const { setHandoffs } = await import("@/lib/handoffs");
+    const workItemId = localStore
+      .snapshot()
+      .workItems.find((item) => item.title === "Write parser")!._id;
+    setHandoffs([
+      { id: "h1", workItemId, state: "working", paused: false } as never,
+    ]);
+
+    const result = await call("get_work_item", { item: "AB#103" });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: { with: { with: "agent", by: "handoff" } },
+    });
+  });
+
+  it("asks the local API for the plugins when the window has none yet", async () => {
+    const { call } = await setupSpecs({ turnOn: false });
+    getCachedPluginsOverview.mockReturnValue(undefined);
+    getPluginsOverview.mockResolvedValue(overviewWithProfile());
+
+    const result = await call("list_specs", {});
+
+    expect(getPluginsOverview).toHaveBeenCalled();
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        noProcess: expect.stringContaining("Process for Contoso boards"),
+      },
+    });
+  });
+
+  it("doesn't claim no connection ships a profile when it can't read the plugins", async () => {
+    const { call } = await setupSpecs({ turnOn: false });
+    getCachedPluginsOverview.mockReturnValue(undefined);
+
+    const result = (await call("list_specs", {})) as {
+      output: { noProcess: string };
+    };
+
+    expect(result.output.noProcess).toContain(
+      "Turn on a process for this connection",
+    );
+    expect(result.output.noProcess).toContain("a connection's Process section");
+  });
+
+  /** A copy of the shipped profile, under its own id. */
+  function copyOfProfile(id: string) {
+    const base = processProfileSchema.parse(featurePbiTask);
+    return {
+      from: base.id,
+      base,
+      profile: { ...base, id, name: "My features" },
+    };
+  }
+
+  const PLUGINS_UNREAD = "couldn't read the plugins in time";
+
+  it("says it couldn't read the plugins in time instead of reading a shipped profile as off", async () => {
+    const { call } = await setupSpecs();
+    getCachedPluginsOverview.mockReturnValue(undefined);
+    getPluginsOverview.mockResolvedValue(undefined);
+
+    const result = await call("list_specs", {});
+
+    expect(getPluginsOverview).toHaveBeenCalled();
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        specs: [],
+        total: 0,
+        pluginsUnread: expect.stringContaining(PLUGINS_UNREAD),
+      },
+    });
+    const output = (result as { output: Record<string, unknown> }).output;
+    expect(output.pluginsUnread).toContain("try again");
+    expect(output).not.toHaveProperty("noProcess");
+  });
+
+  it("gives no partial list when a copy is on beside a shipped profile it couldn't read", async () => {
+    const { call, localStore } = await setupSpecs();
+    localStore.setProcessSettings("ado-1", {
+      profileIds: ["copy:mine", "feature-pbi-task"],
+      copies: [copyOfProfile("copy:mine")],
+    });
+    getCachedPluginsOverview.mockReturnValue(undefined);
+    getPluginsOverview.mockResolvedValue(undefined);
+
+    const result = await call("list_specs", {});
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        specs: [],
+        total: 0,
+        pluginsUnread: expect.stringContaining(PLUGINS_UNREAD),
+      },
+    });
+  });
+
+  it("reads the specs from the copies alone without the plugins", async () => {
+    const { call, localStore } = await setupSpecs({ turnOn: false });
+    localStore.setProcessSettings("ado-1", {
+      profileIds: ["copy:mine"],
+      copies: [copyOfProfile("copy:mine")],
+    });
+    getCachedPluginsOverview.mockReturnValue(undefined);
+    getPluginsOverview.mockResolvedValue(undefined);
+
+    const result = await call("list_specs", {});
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: { total: 2, specs: [{ profile: "My features" }, {}] },
+    });
+    expect(
+      (result as { output: Record<string, unknown> }).output,
+    ).not.toHaveProperty("pluginsUnread");
+  });
+
+  it("refuses get_spec while it couldn't read the plugins", async () => {
+    const { call } = await setupSpecs();
+    getCachedPluginsOverview.mockReturnValue(undefined);
+    getPluginsOverview.mockResolvedValue(undefined);
+
+    const result = await call("get_spec", { item: "AB#100" });
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: expect.stringContaining(PLUGINS_UNREAD),
+    });
+  });
+
+  it("doesn't claim in get_work_item that no process is on while it couldn't read the plugins", async () => {
+    const { call } = await setupSpecs();
+    getCachedPluginsOverview.mockReturnValue(undefined);
+    getPluginsOverview.mockResolvedValue(undefined);
+
+    const result = await call("get_work_item", { item: "AB#102" });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        title: "Email export",
+        pluginsUnread: expect.stringContaining(PLUGINS_UNREAD),
+      },
+    });
+    const output = (result as { output: Record<string, unknown> }).output;
+    expect(output).not.toHaveProperty("noProcess");
+    expect(output).not.toHaveProperty("spec");
+  });
+
+  it("reads a plain item without waiting for the plugins", async () => {
+    const { call } = await setupSpecs({ turnOn: false });
+    getCachedPluginsOverview.mockReturnValue(undefined);
+
+    const result = await call("get_work_item", { item: "AB#102" });
+
+    expect(getPluginsOverview).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      ok: true,
+      output: { title: "Email export" },
+    });
+    expect(
+      (result as { output: Record<string, unknown> }).output,
+    ).not.toHaveProperty("noProcess");
+  });
+
+  it("reads the spec of an item in it", async () => {
+    const { call, idOf } = await setupSpecs();
+
+    const result = await call("get_spec", { item: "AB#103" });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: { spec: { workItemId: idOf("Invoice export") } },
+    });
+  });
+
+  it("pages a spec's rows with a cursor", async () => {
+    const { call } = await setupSpecs();
+
+    const first = (await call("get_spec", { item: "AB#100", limit: 3 })) as {
+      output: { rows: { title: string }[]; nextCursor?: string };
+    };
+    expect(first.output.rows).toHaveLength(3);
+    const second = (await call("get_spec", {
+      item: "AB#100",
+      limit: 3,
+      cursor: first.output.nextCursor,
+    })) as { output: { rows: { title: string }[]; nextCursor?: string } };
+
+    expect(second.output.rows.map((row) => row.title)).toEqual(["Old export"]);
+    expect(second.output.nextCursor).toBeUndefined();
+  });
+
+  it("refuses a list_specs cursor once the list changed, though its spec is still there", async () => {
+    const { call, localStore } = await setupSpecs();
+    const first = (await call("list_specs", { limit: 1 })) as {
+      output: { nextCursor?: string };
+    };
+    localStore.importSyncedWorkItems([
+      adoItem("400", "Refunds", "Feature", "New"),
+    ]);
+
+    const result = await call("list_specs", {
+      limit: 1,
+      cursor: first.output.nextCursor,
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("call list_specs again without `cursor`"),
+    });
+  });
+
+  it("refuses a get_spec cursor once the spec's order changed", async () => {
+    const { call, localStore } = await setupSpecs();
+    const first = (await call("get_spec", { item: "AB#100", limit: 2 })) as {
+      output: { nextCursor?: string };
+    };
+    localStore.importSyncedWorkItems([
+      adoItem("105", "Zip export", "Product Backlog Item", "New", {
+        parentSourceId: "100",
+      }),
+    ]);
+
+    const result = await call("get_spec", {
+      item: "AB#100",
+      limit: 2,
+      cursor: first.output.nextCursor,
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("call get_spec again without `cursor`"),
+    });
+  });
+
+  it("refuses a cursor the list no longer holds", async () => {
+    const { call } = await setupSpecs();
+
+    const result = await call("list_specs", { cursor: "gone" });
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("without `cursor`"),
+    });
+  });
+
+  it("refuses get_spec with the Backlog page's words while no process is on", async () => {
+    const { call } = await setupSpecs({ turnOn: false });
+
+    const result = await call("get_spec", { item: "AB#100" });
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("Turn on a process for this connection"),
+    });
+  });
+
+  it("refuses get_spec for an item outside every spec", async () => {
+    const { call, localStore } = await setupSpecs();
+    const loose = localStore.addWorkItem({ title: "Loose" });
+
+    const result = await call("get_spec", { item: loose });
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("list_specs"),
+    });
+  });
+
+  it("gives get_work_item the item's With, spec and blockers", async () => {
+    const { call, idOf } = await setupSpecs();
+
+    const result = await call("get_work_item", { item: "AB#102" });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        title: "Email export",
+        spec: {
+          workItemId: idOf("Invoice export"),
+          title: "Invoice export",
+          label: "Feature",
+          profile: "Feature → PBI → Task",
+          level: "item",
+        },
+        with: { with: "agent", by: "rules" },
+        needYou: 0,
+        blocking: {
+          tier: "last",
+          blockers: [{ reference: "101", workItemId: idOf("Export CSV") }],
+        },
+      },
+    });
+    expect(
+      (result as { output: Record<string, unknown> }).output,
+    ).not.toHaveProperty("noProcess");
+  });
+
+  it("says in get_work_item that no process is on for the item's connection", async () => {
+    const { call } = await setupSpecs({ turnOn: false });
+
+    const result = await call("get_work_item", { item: "AB#102" });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        title: "Email export",
+        noProcess: expect.stringContaining(
+          "Turn on a process for this connection",
+        ),
+      },
+    });
+    const output = (result as { output: Record<string, unknown> }).output;
+    expect(output).not.toHaveProperty("spec");
+    expect(output).not.toHaveProperty("with");
+  });
+
+  it("caps the blockers it lists, and counts them all", async () => {
+    const { call, localStore } = await setupSpecs();
+    const blockers = Array.from({ length: 30 }, (_, at) => String(500 + at));
+    localStore.importSyncedWorkItems([
+      adoItem("105", "Many waits", "Product Backlog Item", "New", {
+        parentSourceId: "100",
+        blockedBy: blockers,
+      }),
+    ]);
+
+    const result = (await call("get_work_item", { item: "AB#105" })) as {
+      output: { blocking: { blockers: unknown[]; blockerCount: number } };
+    };
+
+    expect(result.output.blocking.blockers).toHaveLength(20);
+    expect(result.output.blocking.blockerCount).toBe(30);
+    expect(result.output.blocking.blockers[0]).toEqual({
+      reference: "500",
+      done: null,
     });
   });
 });

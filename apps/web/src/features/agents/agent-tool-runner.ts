@@ -15,7 +15,13 @@ import {
   deckListPullRequestsInputSchema,
 } from "@ajour/shared/deck";
 import {
+  getSpecForAgent,
+  listSpecsForAgent,
+  workItemProcessFields,
+} from "@/domain/agents/agent-spec-reads";
+import {
   findEntriesForAgent,
+  findWorkItemOrRefuse,
   getLastSavedEntryForAgent,
   getWeekChangesForAgent,
   getWeekLinesForAgent,
@@ -45,6 +51,7 @@ import {
   type AgentWriteOutcome,
   type EntryWriteTool,
 } from "@/features/agents/agent-write-tools";
+import { readAgentProcess } from "@/features/agents/agent-process";
 import { rememberAgentWrite, runAgentUndo } from "@/features/agents/agent-undo";
 import {
   ITEM_REFERENCE_TOOLS,
@@ -67,6 +74,7 @@ import { getUncheckedChangeIds } from "@/lib/commit-selection";
 import { getCachedPluginsOverview, getPluginsOverview } from "@/lib/app-api";
 import { localStore } from "@/lib/local-store";
 import { StaleWindowError } from "@/lib/stale-window-error";
+import { withinDeadline } from "@/lib/within-deadline";
 import { getIsoWeekDates, todayIsoDate } from "@/lib/utils";
 import { AGENT_TURN_ACTION_TEXT_MAX } from "@ajour/shared/agent-runs";
 import type { AjourCatalog } from "@ajour/wide-events/catalog.ts";
@@ -116,19 +124,8 @@ export const PLUGIN_NAMES_DEADLINE_MS = 2_000;
  * `unknown` instead of its own name. The window's cached overview is never
  * used here, since it can name a task after a plugin the API has replaced.
  */
-async function loadNamingPlugins(): Promise<PropertyPlugins | undefined> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), PLUGIN_NAMES_DEADLINE_MS);
-  });
-  try {
-    return await Promise.race([
-      listPropertyPlugins().catch(() => undefined),
-      deadline,
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
+function loadNamingPlugins(): Promise<PropertyPlugins | undefined> {
+  return withinDeadline(listPropertyPlugins(), PLUGIN_NAMES_DEADLINE_MS);
 }
 
 /** Refuse missing names only when a task in the week could be renamed. */
@@ -166,12 +163,25 @@ const readTools: {
       readToolInputSchemas.list_work_items.parse(rawInput),
       Date.now(),
     ),
-  get_work_item: (rawInput) =>
-    getWorkItemForAgent(
-      localStore.snapshot(),
-      readToolInputSchemas.get_work_item.parse(rawInput).item,
-      Date.now(),
-    ),
+  get_work_item: async (rawInput) => {
+    const { item } = readToolInputSchemas.get_work_item.parse(rawInput);
+    const { state, process } = await readAgentProcess("withSettings");
+    const output = getWorkItemForAgent(state, item, Date.now());
+    return {
+      ...output,
+      ...workItemProcessFields(process, findWorkItemOrRefuse(state, item)),
+    };
+  },
+  list_specs: async (rawInput) => {
+    const input = readToolInputSchemas.list_specs.parse(rawInput);
+    const { state, process } = await readAgentProcess("always");
+    return listSpecsForAgent(state, process, input);
+  },
+  get_spec: async (rawInput) => {
+    const input = readToolInputSchemas.get_spec.parse(rawInput);
+    const { state, process } = await readAgentProcess("always");
+    return getSpecForAgent(state, process, input.item, input);
+  },
   list_work_item_comments: listCommentsForAgent,
   get_week_changes: async (rawInput) => {
     const input = readToolInputSchemas.get_week_changes.parse(rawInput);

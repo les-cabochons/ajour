@@ -109,7 +109,7 @@ function subscribeMarks(listener: () => void) {
   };
 }
 const getMarks = () => marks;
-/** The live handoff marks now, for a reading made outside React. */
+/** Every backlog row's handoff mark now, for a reader outside React. */
 export const readHandoffMarks = getMarks;
 
 /**

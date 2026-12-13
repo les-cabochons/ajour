@@ -3,6 +3,10 @@ import {
   backlogCommentBodySchema,
   backlogReactionSchema,
 } from "./backlog-comments.ts";
+import {
+  processStateBucketSchema,
+  processWithSchema,
+} from "./process-profiles.ts";
 
 /**
  * Contracts between the local API's MCP endpoint and the renderer that runs
@@ -282,6 +286,15 @@ export const workItemReferenceShape = {
     ),
 };
 
+/** The most specs list_specs gives at once. */
+export const MAX_SPECS_PER_PAGE = 200;
+/** The most rows of a spec's tree get_spec gives at once. */
+export const MAX_SPEC_ROWS_PER_PAGE = 200;
+/** The most blockers a read lists for one item; `blockerCount` has them all. */
+export const MAX_LISTED_BLOCKERS = 20;
+/** The most specs inside a spec's tree that get_spec names. */
+export const MAX_SPECS_INSIDE = 50;
+
 /** Input schemas of the read tools, by MCP tool name. */
 export const readToolInputSchemas = {
   get_running_timer: z.object({}),
@@ -297,6 +310,23 @@ export const readToolInputSchemas = {
     limit: z.number().int().min(1).max(200).default(50),
   }),
   get_work_item: z.object(workItemReferenceShape),
+  /**
+   * The specs the turned-on process profiles read (#1084), in the stored
+   * items' order, archived ones left out. `cursor` is a nextCursor.
+   */
+  list_specs: z.object({
+    limit: z.number().int().min(1).max(MAX_SPECS_PER_PAGE).default(50),
+    cursor: z.string().min(1).max(400).optional(),
+  }),
+  /**
+   * A spec's tree in blocking order (#1084): `item` is the spec, or any item
+   * in it, which reads its spec. `cursor` is a nextCursor.
+   */
+  get_spec: z.object({
+    ...workItemReferenceShape,
+    limit: z.number().int().min(1).max(MAX_SPEC_ROWS_PER_PAGE).default(100),
+    cursor: z.string().min(1).max(400).optional(),
+  }),
   /** Needs Read on the item's connection. */
   list_work_item_comments: z.object({
     ...workItemReferenceShape,
@@ -586,6 +616,132 @@ export const agentWorkItemSchema = z.object({
 });
 export type AgentWorkItem = z.infer<typeof agentWorkItemSchema>;
 
+/**
+ * Who has an item in a spec (ADR 0033): a live handoff first, then its
+ * spec's profile's rules. `person` names someone else.
+ */
+export const agentWithSchema = z.object({
+  with: processWithSchema,
+  by: z.enum(["handoff", "rules"]),
+  person: z.object({ id: z.string(), name: z.string() }).optional(),
+});
+export type AgentWith = z.infer<typeof agentWithSchema>;
+
+/** A spec's Spec progress, from its backlog items' state buckets. */
+export const agentSpecProgressSchema = z.object({
+  progress: processStateBucketSchema.exclude(["dropped"]),
+  /** Items done, out of `total`, the items not dropped. */
+  done: z.number(),
+  total: z.number(),
+  /** Whether the spec's own source state sits in another bucket. */
+  disagrees: z.boolean(),
+  /** The source state that would agree. Nothing moves on its own. */
+  moveTo: z.string().optional(),
+});
+
+/** One item that blocks another, as Ajour can read it. */
+export const agentBlockerSchema = z.object({
+  /** Its id as the tracker shows it, else its source id. */
+  reference: z.string(),
+  /** Set when it is a backlog item. */
+  workItemId: z.string().optional(),
+  title: z.string().optional(),
+  sourceUrl: z.string().optional(),
+  /** Done or dropped, so it holds nothing; null when no sync returned it. */
+  done: z.boolean().nullable(),
+});
+
+/**
+ * Where an item stands in its spec's blocking order, among its siblings:
+ * Start can start now, Last ends the longest wait, Then is every other
+ * item that waits; done items block nothing.
+ */
+export const agentBlockingSchema = z.object({
+  tier: z.enum(["start", "then", "last", "done"]),
+  /** Steps of waiting before it can start: 0 for Start. Absent when done. */
+  waitSteps: z.number().optional(),
+  /** In a cycle of open items that block each other. */
+  cycle: z.boolean(),
+  /** In a cycle, an item in it that this one waits on directly. */
+  cycleWith: z.string().optional(),
+  /** At most MAX_LISTED_BLOCKERS, done ones included, in the tracker's order. */
+  blockers: z.array(agentBlockerSchema),
+  blockerCount: z.number(),
+});
+
+/** A spec as the reads name it. */
+const agentSpecRefShape = {
+  workItemId: z.string(),
+  title: z.string(),
+  /** The profile's name for specs, such as "Map", when it gives one. */
+  label: z.string().optional(),
+  /** The process profile that reads it. */
+  profile: z.string(),
+};
+
+/**
+ * A list_specs entry: the spec, its own source state beside its Spec
+ * progress, who has it, and how many items in its tree are with the user.
+ */
+export const agentSpecSchema = z.object({
+  ...agentSpecRefShape,
+  status: agentWorkItemSchema.shape.status,
+  sourceState: z.string().optional(),
+  workflowState: z.string().optional(),
+  externalId: z.string().optional(),
+  sourceUrl: z.string().optional(),
+  sourceProjectName: z.string().optional(),
+  /** Absent while the spec has no backlog items. */
+  specProgress: agentSpecProgressSchema.optional(),
+  with: agentWithSchema.optional(),
+  /** Items in its tree with the user: its "n need you". */
+  needYou: z.number(),
+});
+
+/** One row of get_spec's tree: an item or a subitem, depth first. */
+export const agentSpecRowSchema = z.object({
+  workItemId: z.string(),
+  title: z.string(),
+  /** Backlog item (depth 1) or Subitem (deeper). */
+  level: z.enum(["item", "subitem"]),
+  depth: z.number(),
+  /** Its parent in the tree: the spec, or the item it is a subitem of. */
+  parentWorkItemId: z.string(),
+  status: agentWorkItemSchema.shape.status,
+  sourceState: z.string().optional(),
+  workflowState: z.string().optional(),
+  externalId: z.string().optional(),
+  sourceUrl: z.string().optional(),
+  with: agentWithSchema.optional(),
+  needYou: z.number(),
+  blocking: agentBlockingSchema.optional(),
+});
+
+/**
+ * What get_work_item adds from the process profiles (#1084). `noProcess`
+ * says, as the Backlog page does, that no profile is on for the item;
+ * `pluginsUnread` that Ajour couldn't tell.
+ */
+const agentWorkItemProcessShape = {
+  spec: z
+    .object({
+      ...agentSpecRefShape,
+      /** Where the item sits: the spec itself, a Backlog item or a Subitem. */
+      level: z.enum(["spec", "item", "subitem"]),
+    })
+    .optional(),
+  with: agentWithSchema.optional(),
+  /** Items under it with the user, at any depth. */
+  needYou: z.number().optional(),
+  blocking: agentBlockingSchema.optional(),
+  noProcess: z.string().optional(),
+  /**
+   * Set instead of the fields above when Ajour couldn't read the plugins in
+   * time, so it can't tell which process profiles are on: try again.
+   */
+  pluginsUnread: z.string().optional(),
+};
+
 /** One side of a change: the entry as it is now, or as it was committed. */
 export const agentChangeValuesSchema = z.object({
   date: z.string(),
@@ -729,6 +885,38 @@ const readToolOutputSchemas = {
         status: agentWorkItemSchema.shape.status,
       }),
     ),
+    ...agentWorkItemProcessShape,
+  }),
+  list_specs: z.object({
+    specs: z.array(agentSpecSchema),
+    /** Every spec, across pages. */
+    total: z.number(),
+    /** Pass it back as `cursor` for the next page; opaque. */
+    nextCursor: z.string().optional(),
+    /** Set when no process profile is on, so no item is a spec. */
+    noProcess: z.string().optional(),
+    /**
+     * Set, with no specs, when Ajour couldn't read the plugins in time to
+     * tell which process profiles are on: try again.
+     */
+    pluginsUnread: z.string().optional(),
+  }),
+  get_spec: z.object({
+    spec: agentSpecSchema,
+    /**
+     * Its tree depth first: each Backlog item in blocking order (Start,
+     * Then, Last, then done), followed by its subitems in theirs.
+     */
+    rows: z.array(agentSpecRowSchema),
+    /** Every row, across pages. */
+    total: z.number(),
+    nextCursor: z.string().optional(),
+    /**
+     * Specs inside this spec's tree, which head their own: call get_spec.
+     * At most MAX_SPECS_INSIDE; `specsInsideCount` counts them all.
+     */
+    specsInside: z.array(z.object(agentSpecRefShape)),
+    specsInsideCount: z.number(),
   }),
   list_work_item_comments: z.object({
     /** Oldest first: the newest `limit` comments before the cursor. */

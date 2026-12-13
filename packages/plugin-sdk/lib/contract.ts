@@ -237,6 +237,8 @@ export type PluginManifest = {
               | "list_projects"
               | "list_work_items"
               | "get_work_item"
+              | "list_specs"
+              | "get_spec"
               | "list_work_item_comments"
               | "get_week_changes"
               | "get_week_status"
