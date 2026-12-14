@@ -413,6 +413,8 @@ export const handoffRefreshResultSchema = z.object({
     }),
   ),
 });
+/** The most open items `{{spec.items}}` lists (#1088); the rest are counted. */
+export const MAX_SPEC_ITEMS_IN_PROMPT = 200;
 export const handoffStartRouteSchema = z
   .object({
     pluginId: id,
@@ -439,6 +441,34 @@ export const handoffStartRouteSchema = z
           .optional(),
       })
       .strict(),
+    /**
+     * The process profile's prompt for the item's level (#1088): its spec
+     * prompt for a spec, its item prompt for a backlog item. It stands in
+     * for a template the user didn't write. Absent outside a process.
+     */
+    profilePrompt: z.string().trim().min(1).max(2000).optional(),
+    /**
+     * Present when the item is a spec (#1088): the Spec set fills, and
+     * `{{spec.items}}` lists these open items in blocking order, with how
+     * many more were left out.
+     */
+    spec: z
+      .object({
+        items: z
+          .array(
+            z
+              .object({
+                key: z.string().max(500),
+                title: z.string().max(500),
+                url: z.string().max(2000),
+              })
+              .strict(),
+          )
+          .max(MAX_SPEC_ITEMS_IN_PROMPT),
+        more: z.number().int().min(0).optional(),
+      })
+      .strict()
+      .optional(),
     /**
      * Where this hand off starts (#861), with the source and the branch of
      * a new worktree. Absent, the API decides: the item's newest worktree

@@ -58,7 +58,7 @@ function pullRequestReference(url: string) {
 
 /**
  * The second line of a row with the user: the agent's reason as written,
- * or "Review · PR !211" for an item in a review state, with the pull
+ * or its thread's question (#1088), or "Review · PR !211" for an item in a review state, with the pull
  * request its handoff opened when it has a reference. Undefined while the reason
  * isn't known.
  */
@@ -67,7 +67,7 @@ export function needYouReasonLine(
   pullRequestUrl?: string,
 ): string | undefined {
   if (!reason) return undefined;
-  if (reason.kind === "asked") return reason.text;
+  if (reason.kind !== "review") return reason.text;
   const reference =
     pullRequestUrl === undefined
       ? undefined

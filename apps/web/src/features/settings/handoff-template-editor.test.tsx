@@ -33,7 +33,8 @@ vi.mock("@/lib/local-hooks", () => ({
     ],
   }),
 }));
-vi.mock("@/lib/app-api", () => ({
+vi.mock("@/lib/app-api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/app-api")>()),
   getHandoffTemplates: vi.fn(async () => ({
     prompt: "{{repo.name}}",
     title: "T",
@@ -202,5 +203,102 @@ it("offers the pull request slots in the Review prompt and previews it with a pu
       review: "Review {{pr.ref}}",
     }),
   );
+  view.unmount();
+});
+
+it("edits the Spec set behind the Item / Spec switch, saving only what the user wrote (#1088)", async () => {
+  const save = vi.fn().mockResolvedValue(undefined);
+  const view = await renderRoutes({
+    routes: {
+      "/": () => (
+        <HandoffTemplateEditor
+          initial={{ ...handoffTemplateDefaults(), title: "[{{item.key}}]" }}
+          items={[
+            {
+              id: "pbi",
+              label: "AJ-2 Lay out the grid",
+              level: "item",
+              profilePrompt: "/implement {{item.url}}",
+              context: {
+                item: {
+                  key: "AJ-2",
+                  title: "Lay out the grid",
+                  url: "u2",
+                  type: "PBI",
+                },
+                projectName: "",
+                repoName: "",
+              },
+            },
+            {
+              id: "spec",
+              label: "AJ-1 Week grid",
+              level: "spec",
+              profilePrompt: "/implement-spec {{item.url}}",
+              context: {
+                item: {
+                  key: "AJ-1",
+                  title: "Week grid",
+                  url: "u1",
+                  type: "Feature",
+                },
+                projectName: "",
+                repoName: "",
+                spec: {
+                  items: [
+                    { key: "AJ-2", title: "Lay out the grid", url: "u2" },
+                  ],
+                },
+              },
+            },
+          ]}
+          onSave={save}
+        />
+      ),
+    },
+  });
+  // The Item set is the default; its preview lists only backlog items and
+  // takes the profile's item prompt while the prompt is the default.
+  const choose = (label: string) => {
+    const picker = screen.getByRole("combobox", { name: "Preview item" });
+    fireEvent.focus(picker);
+    fireEvent.change(picker, { target: { value: label } });
+    fireEvent.keyDown(picker, { key: "Enter" });
+  };
+  choose("AJ-2");
+  expect(screen.getByLabelText("Prompt preview").textContent).toBe(
+    "/implement u2",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Spec", pressed: false }));
+  expect(screen.queryByLabelText("Review prompt template")).toBeNull();
+  const prompt = screen.getByLabelText("Spec prompt template");
+  expect((prompt as HTMLTextAreaElement).value).toBe("");
+  expect(prompt.getAttribute("placeholder")).toContain("process");
+  expect(
+    screen.getByLabelText("Spec title template").getAttribute("placeholder"),
+  ).toBe("[{{item.key}}]");
+  // A spec's preview: the profile's spec prompt, the Item title.
+  choose("AJ-1");
+  expect(screen.getByLabelText("Prompt preview").textContent).toBe(
+    "/implement-spec u1",
+  );
+  expect(screen.getByLabelText("Title preview").textContent).toBe("[AJ-1]");
+  fireEvent.focus(prompt);
+  fireEvent.click(screen.getByRole("button", { name: "Insert spec.items" }));
+  expect(screen.getByLabelText("Prompt preview").textContent).toBe(
+    "1. AJ-2 Lay out the grid u2",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save templates" }));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  expect(save.mock.calls[0]![0]).toEqual({
+    ...handoffTemplateDefaults(),
+    title: "[{{item.key}}]",
+    spec: { prompt: "{{spec.items}}" },
+  });
+  // Emptied, a Spec field goes back to the default.
+  fireEvent.change(prompt, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save templates" }));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  expect(save.mock.calls[1]![0]).not.toHaveProperty("spec");
   view.unmount();
 });

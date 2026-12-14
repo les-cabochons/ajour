@@ -86,7 +86,9 @@ const process = {
   reasonOf: (
     workItem: LocalWorkItem,
     comments?: readonly { body: string; createdAt: string }[],
+    threadQuestion?: string,
   ) => {
+    if (threadQuestion) return { kind: "thread", text: threadQuestion };
     if (workItem.title === "review") return { kind: "review" };
     const marked = [...(comments ?? [])]
       .reverse()
@@ -345,6 +347,45 @@ describe("a deleted comment", () => {
     await waitFor(() => expect(reads.length).toBe(readsBefore + 1));
     await act(async () => reads.at(-1)!.resolve(page("Needs you: Letter?")));
     expect(result.current(asked)).toBe("Letter?");
+  });
+});
+
+describe("a waiting thread's line (#1088)", () => {
+  it("is the question the item's newest thread asks while it waits on the user", async () => {
+    const { useNeedYouReasonLines, handoffs } = await load();
+    const spec = item("1", "Week grid");
+    const handoff = (
+      id: string,
+      changedAt: number,
+      state: string,
+      label?: string,
+      paused?: boolean,
+    ) =>
+      ({
+        id,
+        workItemId: spec._id,
+        changedAt,
+        state,
+        ...(paused ? { paused: { reason: "Off", since: 1 } } : {}),
+        history: [{ state, at: changedAt, ...(label ? { label } : {}) }],
+      }) as unknown as Handoff;
+    act(() =>
+      handoffs.setHandoffs([
+        handoff("old", 1, "needs-you", "An old question?"),
+        handoff("new", 2, "needs-you", "Approve running pnpm install?"),
+      ]),
+    );
+    const { result } = renderHook(() =>
+      useNeedYouReasonLines(process, [spec], true, {}),
+    );
+    expect(result.current(spec)).toBe("Approve running pnpm install?");
+    // A thread that runs again, or is paused, asks nothing.
+    act(() => handoffs.setHandoffs([handoff("new", 3, "working", "Working")]));
+    expect(result.current(spec)).toBeUndefined();
+    act(() =>
+      handoffs.setHandoffs([handoff("new", 4, "needs-you", "Stale?", true)]),
+    );
+    expect(result.current(spec)).toBeUndefined();
   });
 });
 

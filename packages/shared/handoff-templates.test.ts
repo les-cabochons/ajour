@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_REVIEW_PROMPT,
+  fillHandoffTemplates,
+  handoffTemplatesFor,
   fillReviewPrompt,
   handoffTemplateDefaults,
   handoffTemplatesSchema,
@@ -86,6 +88,120 @@ describe("the Review prompt (#983)", () => {
     ).toBe("Review {{pr.url}}");
     expect(
       schema.safeParse({ tools, reviewPromptTemplate: "{{item.title}}" })
+        .success,
+    ).toBe(false);
+  });
+});
+
+describe("handing off a spec (#1088)", () => {
+  const saved = {
+    ...handoffTemplateDefaults(),
+    prompt: "Do {{item.key}}",
+    title: "[{{item.key}}] {{item.title}}",
+    branch: "{{item.key|slug}}",
+  };
+  const spec = {
+    item: {
+      key: "AJ-1",
+      title: "Week grid",
+      url: "https://x/1",
+      type: "Feature",
+    },
+    projectName: "",
+    repoName: "",
+    spec: {
+      items: [
+        { key: "AJ-2", title: "Lay out the grid", url: "https://x/2" },
+        { key: "AJ-3", title: "Drag entries", url: "" },
+      ],
+    },
+  };
+
+  it("uses the Spec set for a spec, each field the user left empty taken from the Item set", () => {
+    expect(
+      fillHandoffTemplates(
+        handoffTemplatesFor(
+          { ...saved, spec: { prompt: "Plan {{item.key}}", branch: "" } },
+          { level: "spec" },
+        ),
+        spec,
+      ),
+    ).toEqual({
+      prompt: "Plan AJ-1",
+      title: "[AJ-1] Week grid",
+      branch: "aj-1",
+    });
+  });
+
+  it("takes the profile's prompt for a level the user didn't write, and the user's saved one over it", () => {
+    const profile = { profilePrompt: "/implement-spec {{item.url}}" };
+    expect(
+      handoffTemplatesFor(saved, { level: "spec", ...profile }).prompt,
+    ).toBe("/implement-spec {{item.url}}");
+    expect(
+      handoffTemplatesFor(
+        { ...saved, spec: { prompt: "Mine {{item.url}}" } },
+        { level: "spec", ...profile },
+      ).prompt,
+    ).toBe("Mine {{item.url}}");
+    // Without a spec prompt anywhere, a spec gets the Item set's.
+    expect(handoffTemplatesFor(saved, { level: "spec" }).prompt).toBe(
+      "Do {{item.key}}",
+    );
+  });
+
+  it("gives an item the profile's prompt while its Item prompt is still the default", () => {
+    const profile = { profilePrompt: "/implement {{item.url}}" };
+    expect(
+      handoffTemplatesFor(handoffTemplateDefaults(), {
+        level: "item",
+        ...profile,
+      }).prompt,
+    ).toBe("/implement {{item.url}}");
+    expect(
+      handoffTemplatesFor(handoffTemplateDefaults("Plugin {{item.key}}"), {
+        level: "item",
+        defaultPrompt: "Plugin {{item.key}}",
+        ...profile,
+      }).prompt,
+    ).toBe("/implement {{item.url}}");
+    // A prompt the user changed wins.
+    expect(
+      handoffTemplatesFor(saved, { level: "item", ...profile }).prompt,
+    ).toBe("Do {{item.key}}");
+  });
+
+  it("lists the spec's open items in order in {{spec.items}}, and nothing for a backlog item", () => {
+    const templates = { prompt: "{{spec.items}}", title: "T", branch: "" };
+    expect(fillHandoffTemplates(templates, spec).prompt).toBe(
+      "1. AJ-2 Lay out the grid https://x/2\n2. AJ-3 Drag entries",
+    );
+    expect(
+      fillHandoffTemplates(templates, {
+        ...spec,
+        spec: { items: spec.spec.items, more: 3 },
+      }).prompt,
+    ).toBe(
+      "1. AJ-2 Lay out the grid https://x/2\n2. AJ-3 Drag entries\nand 3 more",
+    );
+    expect(
+      fillHandoffTemplates(templates, { ...spec, spec: undefined }).prompt,
+    ).toBe("");
+    expect(handoffTemplatesSchema.safeParse(templates).success).toBe(true);
+  });
+
+  it("saves a Spec set with only the fields the user wrote", () => {
+    expect(
+      handoffTemplatesSchema.safeParse({ ...saved, spec: {} }).success,
+    ).toBe(true);
+    expect(
+      handoffTemplatesSchema.safeParse({
+        ...saved,
+        spec: { prompt: "{{item.nope}}" },
+      }).success,
+    ).toBe(false);
+    expect(
+      handoffTemplatesSchema.safeParse({ ...saved, spec: { review: "x" } })
         .success,
     ).toBe(false);
   });

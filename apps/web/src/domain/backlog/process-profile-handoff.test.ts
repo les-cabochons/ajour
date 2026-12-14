@@ -1,0 +1,169 @@
+import { describe, expect, it } from "vitest";
+import type { ProcessProfile } from "@ajour/shared";
+import {
+  readProcess,
+  type ProcessConnection,
+} from "@/domain/backlog/process-profiles";
+import type { LocalWorkItem } from "@/domain/local-state";
+
+/**
+ * Handing off a spec (#1088): what a hand off of an item takes from its
+ * process (the level, the profile's prompt, the spec's open items in
+ * blocking order, and whether its spec's thread is live), and the thread's
+ * question as the reason a spec waits on the user.
+ */
+
+const featurePbiTask: ProcessProfile = {
+  id: "feature-pbi-task",
+  name: "Feature → PBI → Task",
+  spec: { itemTypes: ["Feature"] },
+  levels: { subitemTypes: ["Task"] },
+  with: [{ when: { labels: ["ready-for-human"] }, with: "you" }],
+  reasonMarker: "Needs you:",
+  stateBuckets: { Done: "done", Removed: "dropped" },
+  handoffPrompts: {
+    spec: "/implement-spec {{item.url}}",
+    item: "/implement {{item.url}}",
+  },
+};
+
+function synced(
+  sourceId: string,
+  extra: Partial<LocalWorkItem> = {},
+): LocalWorkItem {
+  return {
+    _id: `ado-1-${sourceId}`,
+    title: `Item ${sourceId}`,
+    status: "active",
+    source: "azure_devops",
+    sourceConnectionId: "ado-1",
+    sourceId,
+    sourceProjectName: "Fabrikam",
+    sourceWorkItemType: "Product Backlog Item",
+    parentSourceId: "100",
+    createdAt: 0,
+    ...extra,
+  } as LocalWorkItem;
+}
+
+function ado(profile: ProcessProfile = featurePbiTask): ProcessConnection {
+  return {
+    connectionId: "ado-1",
+    available: [profile],
+    settings: { profileIds: [profile.id] },
+  };
+}
+
+/** A Feature whose PBIs block one another: 103 waits on 101, 102 is done. */
+function tree() {
+  const feature = synced("100", {
+    sourceWorkItemType: "Feature",
+    parentSourceId: undefined,
+  });
+  const last = synced("103", { blockedBy: ["101"] });
+  const first = synced("101");
+  const done = synced("102", { sourceStatusLabel: "Done" });
+  const dropped = synced("104", { sourceStatusLabel: "Removed" });
+  const task = synced("105", {
+    sourceWorkItemType: "Task",
+    parentSourceId: "101",
+  });
+  return {
+    feature,
+    first,
+    last,
+    task,
+    items: [feature, last, first, done, dropped, task],
+  };
+}
+
+describe("what a hand off takes from the process", () => {
+  it("hands off a spec with the profile's spec prompt and its open items in blocking order", () => {
+    const { feature, first, last, items } = tree();
+    const process = readProcess({ connections: [ado()], items });
+    expect(process.handoffOf(feature)).toEqual({
+      level: "spec",
+      prompt: "/implement-spec {{item.url}}",
+      openItems: [first, last],
+    });
+  });
+
+  it("hands off a backlog item or a subitem with the profile's item prompt", () => {
+    const { first, task, items } = tree();
+    const process = readProcess({ connections: [ado()], items });
+    expect(process.handoffOf(first)).toEqual({
+      level: "item",
+      prompt: "/implement {{item.url}}",
+    });
+    expect(process.handoffOf(task)).toMatchObject({
+      level: "item",
+      prompt: "/implement {{item.url}}",
+    });
+  });
+
+  it("gives no prompt where the profile has none, and nothing outside every spec", () => {
+    const { feature, first, items } = tree();
+    const bare = { ...featurePbiTask, handoffPrompts: undefined };
+    const process = readProcess({ connections: [ado(bare)], items });
+    expect(process.handoffOf(feature)).toEqual({
+      level: "spec",
+      openItems: [first, items[1]],
+    });
+    const loose = synced("200", {
+      sourceWorkItemType: "Bug",
+      parentSourceId: undefined,
+    });
+    expect(
+      readProcess({ connections: [ado()], items: [loose] }).handoffOf(loose),
+    ).toBeUndefined();
+  });
+
+  it("says when the item's spec has a live thread, but not for the spec itself", () => {
+    const { feature, first, items } = tree();
+    const working = readProcess({
+      connections: [ado()],
+      items,
+      handoffs: new Map([[feature._id, "working" as const]]),
+    });
+    expect(working.handoffOf(first)).toMatchObject({
+      specThread: { spec: feature, mark: "working" },
+    });
+    expect(working.handoffOf(feature)).not.toHaveProperty("specThread");
+    const waiting = readProcess({
+      connections: [ado()],
+      items,
+      handoffs: new Map([[feature._id, "needs-you" as const]]),
+    });
+    expect(waiting.handoffOf(first)?.specThread?.mark).toBe("needs-you");
+  });
+});
+
+describe("a spec's thread waiting on the user", () => {
+  it("puts the spec in Needs you with the thread's question, over a marker comment", () => {
+    const { feature, first, items } = tree();
+    const process = readProcess({
+      connections: [ado()],
+      items,
+      handoffs: new Map([[feature._id, "needs-you" as const]]),
+    });
+    expect(process.needsYou()).toEqual([feature]);
+    const comments = [
+      { body: "Needs you: A4 or Letter?", createdAt: "2026-12-01T00:00:00Z" },
+    ];
+    expect(
+      process.reasonOf(feature, comments, "Approve running pnpm install?"),
+    ).toEqual({ kind: "thread", text: "Approve running pnpm install?" });
+    // Without a question from the tool, the marker comment still says why.
+    expect(process.reasonOf(feature, comments)).toMatchObject({
+      kind: "asked",
+      text: "A4 or Letter?",
+    });
+    // An item With You by its rules, not a thread, ignores a question.
+    const human = { ...first, labels: [{ name: "ready-for-human" }] };
+    const byRules = readProcess({
+      connections: [ado()],
+      items: items.map((item) => (item === first ? human : item)),
+    });
+    expect(byRules.reasonOf(human, [], "Stale question")).toBeUndefined();
+  });
+});

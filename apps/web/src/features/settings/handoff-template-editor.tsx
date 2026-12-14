@@ -7,11 +7,14 @@ import {
   handoffTitle,
   fillHandoffTemplates,
   fillReviewPrompt,
+  handoffTemplatesFor,
   handoffTemplatesSchema,
   withReviewPrompt,
+  type HandoffLevel,
   type HandoffTemplates,
   type HandoffTemplateContext,
   type ReviewTemplateContext,
+  type SpecHandoffTemplates,
 } from "@ajour/shared/handoff-templates";
 import { deckPullRequestKey } from "@ajour/shared/deck";
 import {
@@ -25,7 +28,12 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Input } from "@/components/ui/input";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { handoffStartProcess } from "@/domain/handoffs/handoff-process";
+import { useProcessReading } from "@/features/backlog/use-process-reading";
 import { useLocalState } from "@/lib/local-hooks";
+import { useHandoffMarks } from "@/lib/handoffs";
+import { useAllHandoffTools } from "@/lib/handoff-tools";
 import {
   getHandoffTemplates,
   saveHandoffTemplates,
@@ -35,6 +43,10 @@ interface PreviewItem {
   id: string;
   label: string;
   context: HandoffTemplateContext;
+  /** The item's level in its process (#1088); absent outside every spec. */
+  level?: HandoffLevel;
+  /** The process profile's prompt for that level, when it has one. */
+  profilePrompt?: string;
 }
 /** A pull request of Deck's list, for the Review prompt's preview (#983). */
 interface PreviewPullRequest {
@@ -42,8 +54,10 @@ interface PreviewPullRequest {
   label: string;
   context: ReviewTemplateContext;
 }
-type TemplateKey = keyof Required<HandoffTemplates>;
+type TemplateKey = "prompt" | "title" | "branch" | "review";
+type SpecKey = keyof SpecHandoffTemplates;
 const TEMPLATE_KEYS: TemplateKey[] = ["prompt", "title", "branch", "review"];
+const SPEC_KEYS: SpecKey[] = ["prompt", "title", "branch"];
 const LABELS: Record<TemplateKey, string> = {
   prompt: "Prompt",
   title: "Title",
@@ -78,6 +92,15 @@ const PreviewItemPicker = memo(function PreviewItemPicker({
     />
   );
 });
+/** The Spec set as saved: only the fields the user wrote, else none. */
+function savedSpec(templates: HandoffTemplates): HandoffTemplates {
+  const { spec, ...rest } = templates;
+  const written = Object.fromEntries(
+    Object.entries(spec ?? {}).filter(([, value]) => value?.trim()),
+  ) as SpecHandoffTemplates;
+  return Object.keys(written).length > 0 ? { ...rest, spec: written } : rest;
+}
+
 export function HandoffTemplateEditor({
   initial,
   items,
@@ -85,15 +108,20 @@ export function HandoffTemplateEditor({
   onSave,
   onPreviewItemChange,
   repoName,
+  defaultPrompt,
 }: {
   initial: HandoffTemplates;
   items: PreviewItem[];
   pullRequests?: PreviewPullRequest[];
   onPreviewItemChange?: (id: string) => void;
   repoName?: string;
+  /** The plugin's prompt template, else Ajour's (#1088). */
+  defaultPrompt?: string;
   onSave: (templates: HandoffTemplates) => Promise<unknown>;
 }) {
   const [draft, setDraft] = useState(() => withReviewPrompt(initial));
+  /** Which set the fields edit: a backlog item's or a spec's (#1088). */
+  const [level, setLevel] = useState<HandoffLevel>("item");
   const [selected, setSelected] = useState("");
   const [selectedPullRequest, setSelectedPullRequest] = useState("");
   const selectItem = useCallback(
@@ -111,14 +139,43 @@ export function HandoffTemplateEditor({
     Partial<Record<TemplateKey, HTMLTextAreaElement | HTMLInputElement>>
   >({});
   const parsed = handoffTemplatesSchema.safeParse(draft);
-  const item = items.find((item) => item.id === selected);
+  // Each set previews with the items it applies to.
+  const shownItems = useMemo(
+    () =>
+      items.filter((item) =>
+        level === "spec" ? item.level === "spec" : item.level !== "spec",
+      ),
+    [items, level],
+  );
+  const item = shownItems.find((item) => item.id === selected);
   const preview =
     parsed.success && item
-      ? fillHandoffTemplates(parsed.data, {
-          ...item.context,
-          repoName: repoName ?? item.context.repoName,
-        })
+      ? fillHandoffTemplates(
+          handoffTemplatesFor(parsed.data, {
+            level,
+            ...(item.level === level && item.profilePrompt
+              ? { profilePrompt: item.profilePrompt }
+              : {}),
+            ...(defaultPrompt ? { defaultPrompt } : {}),
+          }),
+          {
+            ...item.context,
+            ...(level === "spec" ? {} : { spec: undefined }),
+            repoName: repoName ?? item.context.repoName,
+          },
+        )
       : undefined;
+  /** A field's text, in the set the switch shows. */
+  const valueOf = (key: TemplateKey) =>
+    level === "spec" && key !== "review"
+      ? (draft.spec?.[key] ?? "")
+      : draft[key];
+  const withValue = (key: TemplateKey, value: string) =>
+    level === "spec" && key !== "review"
+      ? { ...draft, spec: { ...draft.spec, [key]: value } }
+      : { ...draft, [key]: value };
+  const fieldLabel = (key: TemplateKey) =>
+    `${level === "spec" ? "Spec " + LABELS[key].toLowerCase() : LABELS[key]} template`;
   const pullRequest = pullRequests.find(
     (candidate) => candidate.id === selectedPullRequest,
   );
@@ -136,7 +193,9 @@ export function HandoffTemplateEditor({
       <p className="settings-section-desc">
         Saved on this computer for this plugin. Choose a field, then insert a
         slot. Add |slug inside a slot for a branch segment. The Review prompt
-        starts a review of a pull request from Deck, with its own slots.
+        starts a review of a pull request from Deck, with its own slots. A
+        process's prompt for backlog items and specs is used until you change
+        the prompt.
       </p>
       <AppPanel>
         <form
@@ -148,7 +207,7 @@ export function HandoffTemplateEditor({
             setError("");
             setSaved(false);
             try {
-              await onSave(parsed.data);
+              await onSave(savedSpec(parsed.data));
               setSaved(true);
             } catch (error) {
               setError(
@@ -161,15 +220,47 @@ export function HandoffTemplateEditor({
             }
           }}
         >
-          {TEMPLATE_KEYS.map((key) => {
+          {/* Item / Spec (#1088): which set the fields below edit. */}
+          <ToggleGroup
+            variant="outline"
+            size="sm"
+            value={[level]}
+            onValueChange={(values) => {
+              const next = values[0];
+              if (next !== "item" && next !== "spec") return;
+              setLevel(next);
+              if (next === "spec" && active === "review") setActive("prompt");
+            }}
+            aria-label="Templates for"
+          >
+            <ToggleGroupItem value="item">Item</ToggleGroupItem>
+            <ToggleGroupItem value="spec">Spec</ToggleGroupItem>
+          </ToggleGroup>
+          {level === "spec" ? (
+            <p className="text-xs text-muted-foreground">
+              Used when you hand off a spec. An empty field uses the process's
+              spec prompt, else the Item template.
+            </p>
+          ) : null}
+          {(level === "spec" ? SPEC_KEYS : TEMPLATE_KEYS).map((key) => {
             const multiline = key === "prompt" || key === "review";
             const Field = multiline ? Textarea : Input;
+            const label = fieldLabel(key);
+            const placeholder =
+              level === "spec" && key !== "review"
+                ? key === "prompt"
+                  ? "The process's spec prompt, else the Item prompt"
+                  : draft[key]
+                : undefined;
             return (
-              <label key={key} className="flex flex-col gap-1 text-sm">
-                {LABELS[key]} template
+              <label
+                key={`${level}:${key}`}
+                className="flex flex-col gap-1 text-sm"
+              >
+                {label}
                 <Field
                   disabled={saving}
-                  aria-label={`${LABELS[key]} template`}
+                  aria-label={label}
                   ref={(
                     node: HTMLTextAreaElement | HTMLInputElement | null,
                   ) => {
@@ -177,12 +268,13 @@ export function HandoffTemplateEditor({
                   }}
                   {...(multiline ? { rows: 7 } : {})}
                   className="font-mono"
-                  value={draft[key]}
+                  value={valueOf(key)}
+                  {...(placeholder !== undefined ? { placeholder } : {})}
                   onFocus={() => {
                     setActive(key);
                   }}
                   onChange={(event) => {
-                    setDraft({ ...draft, [key]: event.target.value });
+                    setDraft(withValue(key, event.target.value));
                     setSaved(false);
                   }}
                 />
@@ -191,7 +283,7 @@ export function HandoffTemplateEditor({
           })}
           <div
             className="flex flex-wrap gap-1"
-            aria-label={`${LABELS[active]} template slots`}
+            aria-label={`${fieldLabel(active)} slots`}
           >
             {slots.map((slot) => (
               <Button
@@ -204,14 +296,16 @@ export function HandoffTemplateEditor({
                 onClick={() => {
                   const key = active;
                   const field = fields.current[key];
-                  const start = field?.selectionStart ?? draft[key].length;
+                  const value = valueOf(key);
+                  const start = field?.selectionStart ?? value.length;
                   const end = field?.selectionEnd ?? start;
                   const text = `{{${slot}}}`;
-                  setDraft({
-                    ...draft,
-                    [key]:
-                      draft[key].slice(0, start) + text + draft[key].slice(end),
-                  });
+                  setDraft(
+                    withValue(
+                      key,
+                      value.slice(0, start) + text + value.slice(end),
+                    ),
+                  );
                   setSaved(false);
                   requestAnimationFrame(() => {
                     field?.focus();
@@ -248,7 +342,7 @@ export function HandoffTemplateEditor({
           <div>
             <p className="text-sm">Preview item</p>
             <PreviewItemPicker
-              items={items}
+              items={shownItems}
               selected={selected}
               onChange={selectItem}
             />
@@ -259,9 +353,11 @@ export function HandoffTemplateEditor({
               to name a new worktree's branch after its folder, such as aj-4821.
             </p>
           ) : null}
-          {!items.length ? (
+          {!shownItems.length ? (
             <p className="text-muted-foreground">
-              Add a backlog item to preview these templates.
+              {level === "spec"
+                ? "No spec to preview these templates with. A process says what a spec is."
+                : "Add a backlog item to preview these templates."}
             </p>
           ) : null}
           {preview ? (
@@ -314,6 +410,12 @@ export function HandoffTemplateEditor({
 }
 export function PluginHandoffTemplates({ pluginId }: { pluginId: string }) {
   const state = useLocalState();
+  // Each item's level and its profile's prompt, so a set previews as a
+  // hand off of that item would fill (#1088).
+  const { process } = useProcessReading(state, useHandoffMarks());
+  const defaultPrompt = useAllHandoffTools().find(
+    (tool) => tool.pluginId === pluginId,
+  )?.defaultPrompt;
   const [initial, setInitial] = useState<HandoffTemplates>();
   const [selected, setSelected] = useState("");
   const projectId = state.workItems.find(
@@ -359,9 +461,13 @@ export function PluginHandoffTemplates({ pluginId }: { pluginId: string }) {
     );
     return state.workItems.map((item) => {
       const parent = getParentWorkItem(item, state.workItems);
+      const handoff = process.handoffOf(item);
+      const { profilePrompt, spec } = handoffStartProcess(handoff);
       return {
         id: item._id,
         label: `${item.sourceExternalId ?? ""} ${item.title}`.trim(),
+        ...(handoff ? { level: handoff.level } : {}),
+        ...(profilePrompt ? { profilePrompt } : {}),
         context: {
           item: {
             key: item.sourceExternalId ?? "",
@@ -375,10 +481,11 @@ export function PluginHandoffTemplates({ pluginId }: { pluginId: string }) {
           },
           projectName: projects.get(item.projectId ?? "")?.name ?? "",
           repoName: "",
+          ...(spec ? { spec } : {}),
         },
       };
     });
-  }, [state.workItems, state.projects]);
+  }, [state.workItems, state.projects, process]);
   const pullRequests = useMemo(
     () =>
       (state.pullRequests ?? []).flatMap((item) =>
@@ -395,6 +502,7 @@ export function PluginHandoffTemplates({ pluginId }: { pluginId: string }) {
       pullRequests={pullRequests}
       onPreviewItemChange={setSelected}
       repoName={folder?.projectId === projectId ? folder?.name : ""}
+      {...(defaultPrompt ? { defaultPrompt } : {})}
       onSave={(value) => saveHandoffTemplates(pluginId, value)}
     />
   ) : null;

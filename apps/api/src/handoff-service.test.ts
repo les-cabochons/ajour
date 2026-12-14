@@ -596,6 +596,86 @@ it("fills persisted templates at start, preserves overrides and bounds titles be
   }
 });
 
+it("hands off a spec with the Spec set and the profile's prompts, the user's saved template first (#1088)", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "handoff-spec-"));
+  try {
+    const storage = new AppApiStorage(path.join(root, "state.json"));
+    await turnOnHandoffTools(storage, { agent: ["t3"] });
+    const folder = await storage.addRepositoryFolder("p", root, "Repo");
+    const received: { prompt: string; title: string; branch?: string }[] = [];
+    const service = new Handoffs({
+      storage,
+      onChange: () => {},
+      plugins: {
+        listPlugins: async () => [
+          {
+            id: "agent",
+            capabilities: {
+              handoff: {
+                promptTemplate: "Plugin {{item.title}}",
+                tools: [{ id: "t3" }],
+              },
+            },
+          },
+        ],
+        startHandoff: async (_id, request) => {
+          received.push(request);
+          return { threadId: `thread-${received.length}`, native: {} };
+        },
+        readHandoffStates: async () => [],
+      },
+    });
+    const base = {
+      pluginId: "agent",
+      toolId: "t3",
+      projectId: "p",
+      projectName: "Project",
+      folderId: folder.id,
+      settings: {},
+      startIn: { kind: "main" as const },
+    };
+    const spec = {
+      ...base,
+      workItemId: "spec",
+      item: { key: "AJ-1", title: "Week grid", type: "Feature", url: "u1" },
+      profilePrompt: "/implement-spec {{item.url}}\n{{spec.items}}",
+      spec: {
+        items: [{ key: "AJ-2", title: "Lay out the grid", url: "u2" }],
+      },
+    };
+    const item = {
+      ...base,
+      workItemId: "item",
+      item: { key: "AJ-2", title: "Lay out the grid", type: "PBI", url: "u2" },
+      profilePrompt: "/implement {{item.url}}",
+    };
+    // No saved templates: the profile's prompt for each level.
+    await service.start(spec);
+    await service.start(item);
+    expect(received.map((request) => request.prompt)).toEqual([
+      "/implement-spec u1\n1. AJ-2 Lay out the grid u2",
+      "/implement u2",
+    ]);
+    expect(received[0]).toMatchObject({ title: "[AJ-1] Week grid" });
+    // The user's saved Spec prompt wins over the profile's.
+    await storage.setHandoffTemplates("agent", {
+      prompt: "Plugin {{item.title}}",
+      title: "{{item.title}}",
+      branch: "",
+      spec: { prompt: "Plan {{item.key}}", title: "Spec {{item.key}}" },
+    });
+    await service.start(spec);
+    await service.start(item);
+    expect(received.slice(2)).toMatchObject([
+      { prompt: "Plan AJ-1", title: "Spec AJ-1" },
+      // The Item prompt is still the plugin's default: the profile's stands in.
+      { prompt: "/implement u2", title: "Lay out the grid" },
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 it("judges a hook token's expiry when the refresh is saved, not when it began", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "handoff-hook-boundary-"));
   try {

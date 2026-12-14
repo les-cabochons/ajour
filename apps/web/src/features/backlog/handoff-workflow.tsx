@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { fillHandoffTemplates } from "@ajour/shared/handoff-templates";
+import {
+  fillHandoffTemplates,
+  handoffTemplatesFor,
+} from "@ajour/shared/handoff-templates";
 import type { HandoffThreadOffer } from "@ajour/shared/handoff-threads";
 import {
   handoffStartRefusalSchema,
@@ -36,7 +39,13 @@ import {
   type HandoffCloseAction,
   type HandoffTool,
 } from "@/domain/handoffs/handoffs";
+import {
+  handoffStartProcess,
+  specThreadLine,
+} from "@/domain/handoffs/handoff-process";
 import { defaultStartPlace } from "@/domain/handoffs/start-in";
+import type { ProcessHandoff } from "@/domain/backlog/process-profiles";
+import { readAgentProcess } from "@/features/agents/agent-process";
 import { repositoryFolderSelection } from "@/domain/projects/repository-folders";
 import type { LocalWorkItem } from "@/domain/local-state";
 import {
@@ -159,6 +168,24 @@ const jobOf = (step: Step) => (step.kind === "idle" ? undefined : step.job);
 
 let nextJobId = 0;
 
+/**
+ * What a hand off of the item takes from its process (#1088): its level,
+ * the profile's prompt, a spec's open items and its spec's live thread.
+ * Read as Backlog reads it; undefined outside every spec, and when the
+ * reading fails, since a hand off never waits on a process.
+ */
+async function readHandoffProcess(
+  itemId: string,
+): Promise<ProcessHandoff | undefined> {
+  try {
+    const { state, process } = await readAgentProcess("withSettings");
+    const item = state.workItems.find((candidate) => candidate._id === itemId);
+    return item ? process.reading.handoffOf(item) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The job's item as the store holds it now. */
 function currentItem(job: Job) {
   return (
@@ -175,6 +202,7 @@ async function start(
 ) {
   const { tool, projectId } = job;
   const { settings = {}, ...overrides } = edits;
+  const process = await readHandoffProcess(job.item._id);
   const state = localStore.snapshot();
   const current = currentItem(job);
   // The Handoffs card names the tool while it starts the thread.
@@ -187,6 +215,7 @@ async function start(
     workItemId: current._id,
     projectName: getHandoffProjectName(current, state.projects),
     item: getHandoffItem(current, state.workItems),
+    ...handoffStartProcess(process),
     ...overrides,
     settings,
   }).finally(() => setHandoffLaunching(current._id));
@@ -198,15 +227,20 @@ async function start(
   // worktree's name, and that its source couldn't be fetched when so. A
   // tool that made its own worktree has `source` to name it (#863).
   const staleSource = sourceStale ? (worktree?.source ?? source) : undefined;
+  // Its spec's live thread is said, quietly: the two run side by side.
+  const description = [
+    staleSource
+      ? `Couldn't fetch ${staleSource}. The worktree starts from the last fetched copy.`
+      : undefined,
+    specThreadLine(process),
+  ]
+    .filter(Boolean)
+    .join(" ");
   showActionToast({
     title: worktree
       ? `Handed off to ${tool.label} in ${worktree.name}`
       : `Handed off to ${tool.label}`,
-    ...(staleSource
-      ? {
-          description: `Couldn't fetch ${staleSource}. The worktree starts from the last fetched copy.`,
-        }
-      : {}),
+    ...(description ? { description } : {}),
     actionLabel: "Open",
     onAction: () => void openHandoffThread(record.id),
     timeout: UNDO_TOAST_TIMEOUT_MS,
@@ -730,6 +764,29 @@ function RefusedSettingContent({
   );
 }
 
+/** The item's process for the Review prompt dialog, read once it opens. */
+function useHandoffProcess(itemId: string): {
+  read: boolean;
+  handoff?: ProcessHandoff;
+} {
+  const [process, setProcess] = useState<{
+    itemId: string;
+    handoff?: ProcessHandoff;
+  }>();
+  useEffect(() => {
+    let live = true;
+    void readHandoffProcess(itemId).then((handoff) => {
+      if (live) setProcess({ itemId, handoff });
+    });
+    return () => {
+      live = false;
+    };
+  }, [itemId]);
+  return process?.itemId === itemId
+    ? { read: true, handoff: process.handoff }
+    : { read: false };
+}
+
 /**
  * Review prompt…: the filled prompt, editable, with two quiet buttons right
  * under it that say where the hand off starts and from which source, and
@@ -758,6 +815,7 @@ function ReviewPromptContent({
 }) {
   const { tool, item, projectId, folder } = job;
   const { templates, loadError } = useHandoffTemplates(tool.pluginId);
+  const process = useHandoffProcess(item._id);
   const [prompt, setPrompt] = useState<string>();
   /** The place the user chose, in the sheet or here. */
   const [chosen, setChosen] = useState<HandoffPlace | undefined>(job.place);
@@ -785,13 +843,25 @@ function ReviewPromptContent({
   }, [folder, found]);
 
   const state = localStore.snapshot();
-  const filled = templates
-    ? fillHandoffTemplates(templates, {
-        item: getHandoffItem(item, state.workItems),
-        projectName: getHandoffProjectName(item, state.projects),
-        repoName: folder?.name ?? "",
-      })
-    : undefined;
+  // A spec fills the Spec set, and the profile's prompt stands in for one
+  // the user didn't write, as the start does (#1088).
+  const fromProcess = process.read ? handoffStartProcess(process.handoff) : {};
+  const filled =
+    templates && process.read
+      ? fillHandoffTemplates(
+          handoffTemplatesFor(templates, {
+            level: fromProcess.spec ? "spec" : "item",
+            profilePrompt: fromProcess.profilePrompt,
+            defaultPrompt: tool.defaultPrompt,
+          }),
+          {
+            item: getHandoffItem(item, state.workItems),
+            projectName: getHandoffProjectName(item, state.projects),
+            repoName: folder?.name ?? "",
+            spec: fromProcess.spec,
+          },
+        )
+      : undefined;
   const promptValue = prompt ?? filled?.prompt ?? "";
 
   const settings = found?.options?.startIn;
@@ -839,7 +909,7 @@ function ReviewPromptContent({
             rows={10}
             className="max-h-[50vh] font-mono text-xs"
             value={promptValue}
-            disabled={!templates || busy}
+            disabled={!filled || busy}
             onChange={(event) => setPrompt(event.target.value)}
           />
           {loadError ? (

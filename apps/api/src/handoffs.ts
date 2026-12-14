@@ -1,6 +1,7 @@
 import {
   fillHandoffTemplates,
   handoffTemplateDefaults,
+  handoffTemplatesFor,
   handoffTitle,
   isValidHandoffBranch,
 } from "../../../packages/shared/handoff-templates.ts";
@@ -443,10 +444,18 @@ export class Handoffs {
     const templates =
       (await this.options.storage.getHandoffTemplates(input.pluginId)) ??
       handoffTemplateDefaults(plugin.capabilities.handoff.promptTemplate);
-    const filled = fillHandoffTemplates(templates, {
-      ...input,
-      repoName: folder.name,
-    });
+    // A spec fills the Spec set; the profile's prompt stands in for the
+    // one the user didn't write (#1088).
+    const filled = fillHandoffTemplates(
+      handoffTemplatesFor(templates, {
+        level: input.spec ? "spec" : "item",
+        profilePrompt: input.profilePrompt,
+        defaultPrompt: handoffTemplateDefaults(
+          plugin.capabilities.handoff.promptTemplate,
+        ).prompt,
+      }),
+      { ...input, repoName: folder.name },
+    );
     // The branch a new worktree gets, and the one a tool is told where
     // Ajour makes none: the name the start gave, else the template's. An
     // empty one is no longer a choice of place (#861): a new worktree then

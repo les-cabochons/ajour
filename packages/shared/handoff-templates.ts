@@ -11,6 +11,7 @@ export const HANDOFF_SLOTS = [
   "item.parent.title",
   "project.name",
   "repo.name",
+  "spec.items",
 ] as const;
 /** The Review prompt's slots (#983): a pull request, not a backlog item. */
 export const REVIEW_SLOTS = [
@@ -56,11 +57,20 @@ export interface HandoffTemplateContext {
   };
   projectName: string;
   repoName: string;
+  /**
+   * Handing off a spec (#1088): its open items in blocking order, which
+   * `{{spec.items}}` lists. Absent for a backlog item, whose slot fills
+   * empty. `more` counts the open items left out of `items`.
+   */
+  spec?: {
+    items: readonly { key: string; title: string; url: string }[];
+    more?: number;
+  };
 }
 export function handoffTemplateDefaults(
   prompt?: string,
   reviewPrompt?: string,
-): Required<HandoffTemplates> {
+): HandoffTemplatesWithReview {
   return {
     prompt:
       prompt ??
@@ -91,6 +101,18 @@ function templateSchemaOf(slots: readonly string[]) {
 export const handoffTemplateSchema = templateSchemaOf(HANDOFF_SLOTS);
 /** A Review prompt: a pull request's slots only (#983). */
 export const reviewTemplateSchema = templateSchemaOf(REVIEW_SLOTS);
+/**
+ * The Spec set (#1088): the templates a spec's hand off uses. Each field is
+ * one the user wrote; an absent or empty one is the process profile's spec
+ * prompt for `prompt`, else the Item set's field.
+ */
+export const specHandoffTemplatesSchema = z
+  .object({
+    prompt: handoffTemplateSchema.optional(),
+    title: handoffTemplateSchema.optional(),
+    branch: handoffTemplateSchema.optional(),
+  })
+  .strict();
 export const handoffTemplatesSchema = z
   .object({
     prompt: handoffTemplateSchema,
@@ -98,15 +120,79 @@ export const handoffTemplatesSchema = z
     branch: handoffTemplateSchema,
     /** Absent from templates saved before the Review prompt (#983). */
     review: reviewTemplateSchema.optional(),
+    /** Absent until the user writes a Spec template (#1088). */
+    spec: specHandoffTemplatesSchema.optional(),
   })
   .strict();
 export type HandoffTemplates = z.infer<typeof handoffTemplatesSchema>;
+/** Templates with the Review prompt filled, as the API answers them. */
+export type HandoffTemplatesWithReview = HandoffTemplates & { review: string };
+export type SpecHandoffTemplates = z.infer<typeof specHandoffTemplatesSchema>;
+/** The level a hand off is for: a spec or a backlog item (#1088). */
+export type HandoffLevel = "item" | "spec";
+/** The three templates one hand off fills. */
+export type LevelHandoffTemplates = Pick<
+  HandoffTemplates,
+  "prompt" | "title" | "branch"
+>;
+
+/**
+ * The templates a hand off at `level` fills (#1088). The user's saved
+ * template wins; the process profile's prompt for the level
+ * (`profilePrompt`) stands in for one the user didn't write:
+ * - a spec takes the Spec set, each field the user left empty taken from
+ *   the profile's spec prompt (the prompt only), else the Item set;
+ * - an item takes the Item set, its prompt the profile's while it is still
+ *   the default (`defaultPrompt`, the plugin's prompt, else Ajour's), so
+ *   saving the other fields doesn't hide the profile's prompt.
+ */
+export function handoffTemplatesFor(
+  templates: HandoffTemplates,
+  options: {
+    level: HandoffLevel;
+    profilePrompt?: string;
+    defaultPrompt?: string;
+  },
+): LevelHandoffTemplates {
+  const { prompt, title, branch } = templates;
+  const profilePrompt = written(options.profilePrompt);
+  if (options.level === "item") {
+    const isDefault =
+      prompt === (options.defaultPrompt ?? handoffTemplateDefaults().prompt);
+    return {
+      prompt: isDefault && profilePrompt ? profilePrompt : prompt,
+      title,
+      branch,
+    };
+  }
+  const spec = templates.spec ?? {};
+  return {
+    prompt: written(spec.prompt) ?? profilePrompt ?? prompt,
+    title: written(spec.title) ?? title,
+    branch: written(spec.branch) ?? branch,
+  };
+}
+function written(value: string | undefined) {
+  return value?.trim() ? value : undefined;
+}
+/** `{{spec.items}}`: one numbered line per open item, then how many more. */
+function specItemsText(spec: HandoffTemplateContext["spec"]): string {
+  if (!spec) return "";
+  const lines = spec.items.map((item, index) =>
+    [`${index + 1}.`, item.key, item.title, item.url]
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .join(" "),
+  );
+  if (spec.more) lines.push(`and ${spec.more} more`);
+  return lines.join("\n");
+}
 
 /** Saved templates, with the plugin's or Ajour's Review prompt when they have none. */
 export function withReviewPrompt(
   templates: HandoffTemplates,
   reviewPrompt?: string,
-): Required<HandoffTemplates> {
+): HandoffTemplatesWithReview {
   return {
     ...templates,
     review: templates.review ?? reviewPrompt ?? DEFAULT_REVIEW_PROMPT,
@@ -120,7 +206,7 @@ export function withReviewPrompt(
 export function pluginHandoffTemplates(
   saved: HandoffTemplates | undefined,
   plugin: { promptTemplate?: string; reviewPromptTemplate?: string },
-): Required<HandoffTemplates> {
+): HandoffTemplatesWithReview {
   return withReviewPrompt(
     saved ??
       handoffTemplateDefaults(
@@ -188,9 +274,9 @@ export function handoffDescription(description = "") {
   return result + "\n\u2026";
 }
 export function fillHandoffTemplates(
-  templates: HandoffTemplates,
+  templates: LevelHandoffTemplates,
   context: HandoffTemplateContext,
-): Omit<HandoffTemplates, "review"> {
+): LevelHandoffTemplates {
   const { item } = context;
   const values = {
     "item.key": item.key,
@@ -202,6 +288,7 @@ export function fillHandoffTemplates(
     "item.parent.title": item.parent?.title ?? "",
     "project.name": context.projectName,
     "repo.name": context.repoName,
+    "spec.items": specItemsText(context.spec),
   };
   return {
     prompt: fillTemplate(templates.prompt, values),

@@ -264,28 +264,34 @@ export function useNeedYouReasonLines(
   );
   // Disabled, a wait that changes asks nothing again.
   const commentsOf = useNeedYouComments(asking, enabled ? since : NO_WAITS);
-  const pullRequestOf = useHandoffPullRequests(enabled);
+  const { pullRequests, questions } = useHandoffFacts(enabled);
   return useCallback(
     (item: LocalWorkItem) =>
       needYouReasonLine(
-        process.reasonOf(item, commentsOf(item)),
-        pullRequestOf.get(item._id),
+        process.reasonOf(item, commentsOf(item), questions.get(item._id)),
+        pullRequests.get(item._id),
       ),
-    [process, commentsOf, pullRequestOf],
+    [process, commentsOf, pullRequests, questions],
   );
 }
 
-const NO_PULL_REQUESTS: ReadonlyMap<string, string> = new Map();
+const NO_FACTS = {
+  pullRequests: new Map<string, string>(),
+  questions: new Map<string, string>(),
+} as const;
 
 /**
- * The pull request each item's newest handoff opened, by work item id, for
- * a review's line ("Review · PR !211"); none when that handoff opened none.
- * Empty while `enabled` is false.
+ * What each item's newest handoff says, by work item id, while `enabled`:
+ * the pull request it opened, for a review's line ("Review · PR !211"),
+ * and, while it waits on the user, the question its tool reports (#1088).
  */
-function useHandoffPullRequests(enabled: boolean): ReadonlyMap<string, string> {
+function useHandoffFacts(enabled: boolean): {
+  pullRequests: ReadonlyMap<string, string>;
+  questions: ReadonlyMap<string, string>;
+} {
   const records = useHandoffs();
   return useMemo(() => {
-    if (!enabled) return NO_PULL_REQUESTS;
+    if (!enabled) return NO_FACTS;
     // The newest handoff of each item first: an older handoff's pull
     // request isn't the one in review.
     const newest = new Map<string, Handoff>();
@@ -294,11 +300,27 @@ function useHandoffPullRequests(enabled: boolean): ReadonlyMap<string, string> {
       if (!seen || record.changedAt > seen.changedAt)
         newest.set(record.workItemId, record);
     }
-    const urls = new Map<string, string>();
+    const pullRequests = new Map<string, string>();
+    const questions = new Map<string, string>();
     for (const [workItemId, record] of newest) {
       const url = record.pullRequests?.at(-1)?.url;
-      if (url) urls.set(workItemId, url);
+      if (url) pullRequests.set(workItemId, url);
+      const question = threadQuestionOf(record);
+      if (question) questions.set(workItemId, question);
     }
-    return urls;
+    return { pullRequests, questions };
   }, [enabled, records]);
+}
+
+/**
+ * The question a thread that waits on the user asks: the label its tool
+ * gave the latest Needs you, such as "Approve running pnpm install?".
+ * None while it runs or is paused, or when its tool gave no label.
+ */
+function threadQuestionOf(record: Handoff): string | undefined {
+  if (record.paused || record.state !== "needs-you") return undefined;
+  const latest = record.history.at(-1);
+  return latest?.state === "needs-you"
+    ? latest.label?.trim() || undefined
+    : undefined;
 }

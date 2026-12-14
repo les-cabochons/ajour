@@ -84,6 +84,7 @@ import { SPEC_PROGRESS_WORDS } from "@/features/backlog/backlog-spec-group";
 import { useProcessReading } from "@/features/backlog/use-process-reading";
 import { useWaitingSince } from "@/lib/needs-you-since";
 import { NeedsYouCard } from "@/features/backlog/needs-you-card";
+import { AgentsCard } from "@/features/backlog/agents-card";
 import { useWatchBacklog } from "@/lib/backlog-watch";
 import { useHandoffMarks } from "@/lib/handoffs";
 import { useItemHandoffs } from "@/features/backlog/use-item-handoffs";
@@ -676,6 +677,20 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
                   open={cards.needsYouOpen}
                   onOpenChange={(needsYouOpen) =>
                     updateBacklogItemCards({ needsYouOpen })
+                  }
+                />
+              ) : null}
+              {/* Which handoff threads work on the spec (#1088). */}
+              {isSpec ? (
+                <AgentsCard
+                  spec={item}
+                  process={process}
+                  workItems={state.workItems}
+                  now={now}
+                  from={from}
+                  open={cards.agentsOpen}
+                  onOpenChange={(agentsOpen) =>
+                    updateBacklogItemCards({ agentsOpen })
                   }
                 />
               ) : null}

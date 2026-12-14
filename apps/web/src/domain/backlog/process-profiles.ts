@@ -342,7 +342,25 @@ export interface NeedYouComment {
  * in its marked comment, and when.
  */
 export type NeedYouReason =
-  { kind: "review" } | { kind: "asked"; text: string; at: string };
+  | { kind: "review" }
+  | { kind: "asked"; text: string; at: string }
+  /** The question of the handoff thread that waits on the user (#1088). */
+  | { kind: "thread"; text: string };
+
+/**
+ * What a hand off of an item takes from its process (#1088): its level,
+ * the profile's prompt for that level, a spec's open items in blocking
+ * order, and its spec's live thread, which a hand off of the item names.
+ */
+export interface ProcessHandoff {
+  level: "spec" | "item";
+  /** The profile's `handoffPrompts` entry for the level, when it has one. */
+  prompt?: string;
+  /** A spec's items that aren't done or dropped: Start, Then, Last. */
+  openItems?: readonly LocalWorkItem[];
+  /** For an item, its spec's thread while one works or waits on the user. */
+  specThread?: { spec: LocalWorkItem; mark: "working" | "needs-you" };
+}
 
 export interface ProcessReading {
   /** Whether the connection turns any profile on, for any source project. */
@@ -392,7 +410,17 @@ export interface ProcessReading {
   reasonOf(
     item: LocalWorkItem,
     comments?: readonly NeedYouComment[],
+    /**
+     * The question its handoff thread asks, as the tool reports it. It is
+     * the reason while a thread is why the item is with the user (#1088).
+     */
+    threadQuestion?: string,
   ): NeedYouReason | undefined;
+  /**
+   * What a hand off of the item takes from its process (#1088); undefined
+   * outside every spec.
+   */
+  handoffOf(item: LocalWorkItem): ProcessHandoff | undefined;
   /**
    * Whether `reasonOf` needs the item's comments: it needs the user, isn't
    * in review, and its profile has a reason marker. Only these are worth a
@@ -1351,8 +1379,12 @@ export function readProcess(input: {
   function reasonOf(
     item: LocalWorkItem,
     comments?: readonly NeedYouComment[],
+    threadQuestion?: string,
   ): NeedYouReason | undefined {
     if (!waitsOnYou(item)) return undefined;
+    const question = threadQuestion?.replace(/\s+/g, " ").trim();
+    if (question && withOf(item)?.by === "handoff")
+      return { kind: "thread", text: question };
     const { profile } = placeOf(item)!.spec;
     if (bucketOf(profile, item) === "inReview") return { kind: "review" };
     const marker = profile.reasonMarker;
@@ -1373,6 +1405,28 @@ export function readProcess(input: {
     return newest
       ? { kind: "asked", text: newest.text, at: newest.at }
       : undefined;
+  }
+
+  function handoffOf(item: LocalWorkItem): ProcessHandoff | undefined {
+    const place = placeOf(item);
+    if (!place) return undefined;
+    const { spec, profile } = place.spec;
+    if (place.depth === 0) {
+      const order = blockingOrderOf(item);
+      const prompt = profile.handoffPrompts?.spec;
+      return {
+        level: "spec",
+        ...(prompt ? { prompt } : {}),
+        openItems: order ? [...order.start, ...order.then, ...order.last] : [],
+      };
+    }
+    const prompt = profile.handoffPrompts?.item;
+    const mark = input.handoffs?.get(spec._id);
+    return {
+      level: "item",
+      ...(prompt ? { prompt } : {}),
+      ...(mark ? { specThread: { spec, mark } } : {}),
+    };
   }
 
   function createPlanOf(request: ProcessCreateRequest): ProcessCreatePlan {
@@ -1502,6 +1556,7 @@ export function readProcess(input: {
       return needingYou;
     },
     reasonOf,
+    handoffOf,
     reasonNeedsComments(item) {
       if (!waitsOnYou(item)) return false;
       const { profile } = placeOf(item)!.spec;

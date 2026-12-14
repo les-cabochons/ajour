@@ -47,6 +47,12 @@ export interface HandoffTool {
    * names and draws the handoffs it started.
    */
   enabled: boolean;
+  /**
+   * The plugin's own prompt template, Ajour's default prompt when absent:
+   * an Item prompt still equal to it gives way to the process profile's
+   * (#1088).
+   */
+  defaultPrompt?: string;
 }
 
 export type DetectedTools = DetectToolsResult["tools"];
@@ -90,6 +96,9 @@ export function listHandoffTools(
         ...(tool.closesThreads ? { closesThreads: tool.closesThreads } : {}),
         ...(tool.ownWorktree ? { ownWorktree: true } : {}),
         enabled: enabled.has(tool.id),
+        ...(capability.promptTemplate
+          ? { defaultPrompt: capability.promptTemplate }
+          : {}),
         available: detected ? (found?.available ?? false) : undefined,
         ...(detected && !found?.available
           ? { reason: found?.reason ?? `${tool.label} isn't on this computer.` }
