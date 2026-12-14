@@ -1108,6 +1108,27 @@ When(
   },
 );
 
+const pageNeedsYou = (page: Page) =>
+  page.getByRole("main").getByRole("region", { name: "Needs you" });
+
+When(
+  "I type the reply {string} on the item page",
+  async ({ page }, reply: string) => {
+    await pageNeedsYou(page).getByRole("textbox", { name: "Reply" }).click();
+    await page.keyboard.type(reply);
+  },
+);
+
+Then("the item page's comment editor shows no draft", async ({ page }) => {
+  await expect(
+    page.getByRole("button", { name: "Leave a comment…" }),
+  ).toBeVisible();
+  await expect(page.getByText("Draft:", { exact: true })).toHaveCount(0);
+  await expect(
+    pageNeedsYou(page).getByRole("textbox", { name: "Reply" }),
+  ).toContainText("Use A4.");
+});
+
 When("I press Undo", async ({ page }) => {
   await page.getByRole("button", { name: "Undo", exact: true }).click();
 });

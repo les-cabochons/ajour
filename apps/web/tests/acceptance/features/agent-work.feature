@@ -147,6 +147,14 @@ Feature: Agent work in Backlog
     And I press Reply on the sidebar's Needs you row "Pick the paper size"
     Then the peek's Needs you asks "A4 or Letter?" and says the hand-back "Adds ready-for-agent and removes ready-for-human"
 
+  Scenario: On the item page, the comment editor leaves the reply's draft to Needs you
+    Given the connection's Matt Pocock skills profile hands items back to the agent
+    And the tracker's newest comment on "Pick the paper size" reads "Needs you: A4 or Letter?"
+    When I open the Backlog grouped by spec
+    And I open the item page of "Pick the paper size"
+    And I type the reply "Use A4." on the item page
+    Then the item page's comment editor shows no draft
+
   Scenario: Undo cancels the reply and the hand-back, and keeps the reply
     Given the connection's Matt Pocock skills profile hands items back to the agent
     When I open the Backlog grouped by spec
