@@ -162,6 +162,10 @@ _Avoid_: Complete, close, finish, resolve
 What settling does to a backlog item that is with the user under a process profile: it also writes the profile's change that puts the item with an agent, such as its labels, a state or an assignee, after the Undo window. When the plugin can't write that change, the item is still settled, and Ajour says why it wasn't handed back.
 _Avoid_: Return, give back, reassign (alone)
 
+**Reply and hand back**:
+One action on a backlog item that is with the user: it settles the item with the user's reply as its comment, so the reply goes to the tracker and the item goes back to the agent, after the Undo window. An item already settled is settled again.
+_Avoid_: Answer, respond and return
+
 **Settled**:
 The state of a synced backlog item or pull request that waits on someone or something else, such as another person, a client's answer, QA, a deployment or a reviewer.
 _Avoid_: Waiting, blocked, on hold (as the Ajour state)

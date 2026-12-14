@@ -50,6 +50,15 @@ export interface CloseSubitemsOptions {
   includeSubitems?: boolean;
 }
 
+export interface SettleOptions extends CloseSubitemsOptions {
+  /**
+   * Settles an item already settled again, as Reply and hand back does
+   * (#1083): it takes a new settle, so its comment and Undo are its own.
+   * Its subitems stay as they are.
+   */
+  again?: boolean;
+}
+
 export interface MoveBacklogItemOptions extends CloseSubitemsOptions {
   orderedIds?: string[];
   /**
@@ -1488,18 +1497,22 @@ export function settleArchivesWorkItem(
  * `includeSubitems` settles the parent's active subitems along with it, and
  * Undo or a reopen brings them back together. A running entry on a settled
  * item is stopped and saved first. An archived item moves into a done state.
+ * `again` settles a settled item anew, with a new settle id.
  */
 export function settleBacklogItem(
   state: LocalAppState,
   workItemId: string,
   factories: WorkItemFactories,
   change?: BacklogSettleChange,
-  options: CloseSubitemsOptions = {},
+  options: SettleOptions = {},
 ): LocalAppState {
   const target = state.workItems.find(
     (workItem) => workItem._id === workItemId,
   );
-  if (!target || target.status !== "active") {
+  const settles =
+    target?.status === "active" ||
+    (options.again === true && target?.status === "settled");
+  if (!target || !settles) {
     return state;
   }
 
@@ -1516,7 +1529,7 @@ export function settleBacklogItem(
 
   const now = factories.now();
   const carriedIds = new Set(
-    options.includeSubitems
+    options.includeSubitems && !options.again
       ? getOpenSubitems(state, workItemId, "settle").map((child) => child._id)
       : [],
   );

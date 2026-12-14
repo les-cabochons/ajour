@@ -529,9 +529,12 @@ export function watchSettleEnds() {
     for (const [id, current] of now) {
       const previous = before.get(id);
       if (!previous) continue;
-      // The settle ended: the item was settled or archived, now active.
+      // The settle ended: the item was settled or archived, now active, or
+      // it took another settle, as Reply and hand back's settle again does
+      // and its Undo puts back.
       const settleEnded =
-        current.status === "active" && previous.status !== "active";
+        previous.status !== "active" &&
+        (current.status === "active" || current.settleId !== previous.settleId);
       // The snooze ended: another snooze, none, or a settle.
       const snoozeEnded =
         previous.snoozedUntil !== undefined &&

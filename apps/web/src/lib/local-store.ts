@@ -169,7 +169,7 @@ import {
   unpinBacklogItem as applyUnpinBacklogItem,
   type BacklogSettleChange,
   type ChangePriorityOptions,
-  type CloseSubitemsOptions,
+  type SettleOptions,
   type MoveBacklogItemOptions,
   changeBacklogItemSourceState as applyChangeBacklogItemSourceState,
   writeBacklogItemToSource as applyWriteBacklogItemToSource,
@@ -3633,12 +3633,13 @@ const store = {
   /**
    * Settles a backlog item: a manual item is archived, a synced item becomes
    * settled. `change` records a pending write to the source. Stops and saves
-   * its running entry. Returns an undo token, or null when nothing changed.
+   * its running entry. `again` settles a settled item anew (#1083). Returns
+   * an undo token, or null when nothing changed.
    */
   settleWorkItem(
     workItemId: string,
     change?: BacklogSettleChange,
-    options?: CloseSubitemsOptions,
+    options?: SettleOptions,
   ) {
     const before = readState();
     const token = updateStateWithUndo((state) =>

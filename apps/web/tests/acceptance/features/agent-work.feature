@@ -115,3 +115,29 @@ Feature: Agent work in Backlog
     And no Undo toast showed
     When I peek at "Export one invoice"
     Then the peek's Activity shows the assignment to "Alex" by "Claude Code via Ajour MCP"
+
+  Scenario: Reply and hand back answers the agent from a row, and the item leaves Needs you
+    Given the connection's Matt Pocock skills profile hands items back to the agent
+    And the tracker's newest comment on "Pick the paper size" reads "Needs you: A4 or Letter?"
+    When I open the Backlog grouped by spec
+    And I choose "Reply and hand back…" in the menu of "Pick the paper size"
+    Then the peek's Needs you asks "A4 or Letter?" and says the hand-back "Adds ready-for-agent and removes ready-for-human"
+    When I type the reply "Use A4." and press Reply and hand back
+    Then the Undo toast says "Replied and handed back"
+    And the peek shows no Needs you, and "Pick the paper size" is settled
+    And the sidebar shows no Needs you
+    And nothing reached the tracker while Undo is available
+    When the Undo toast closes on its own
+    Then the tracker was asked to add "ready-for-agent" and remove "ready-for-human" on "Pick the paper size", then received the comment "Use A4."
+
+  Scenario: Undo cancels the reply and the hand-back, and keeps the reply
+    Given the connection's Matt Pocock skills profile hands items back to the agent
+    When I open the Backlog grouped by spec
+    And I peek at "Pick the paper size"
+    And I type the reply "Use A4." and press Reply and hand back
+    And I press Undo
+    Then "Pick the paper size" is with "You"
+    And the sidebar's Needs you lists only "Pick the paper size"
+    And the peek's reply reads "Use A4."
+    When the Undo toast closes on its own
+    Then nothing reached the tracker

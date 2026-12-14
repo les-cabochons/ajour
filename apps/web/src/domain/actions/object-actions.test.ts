@@ -452,6 +452,31 @@ describe("backlog item actions", () => {
     expect(actions.at(-1)?.destructive).toBe(true);
   });
 
+  it("lists Reply and hand back… after Settle or Unsettle while the item needs the user", () => {
+    const options = { subitemCount: 0, isRunning: false, needsYou: true };
+    expect(ids(getBacklogItemActions(syncedItem, options)).slice(6, 8)).toEqual(
+      ["settle", "reply-hand-back"],
+    );
+    expect(
+      ids(
+        getBacklogItemActions({ ...syncedItem, status: "settled" }, options),
+      ).slice(6, 8),
+    ).toEqual(["unsettle", "reply-hand-back"]);
+    expect(
+      getBacklogItemActions(syncedItem, options).find(
+        (action) => action.id === "reply-hand-back",
+      )?.label,
+    ).toBe("Reply and hand back…");
+    expect(
+      ids(
+        getBacklogItemActions({ ...syncedItem, status: "archived" }, options),
+      ),
+    ).not.toContain("reply-hand-back");
+    expect(
+      ids(getBacklogItemActions(syncedItem, { ...options, needsYou: false })),
+    ).not.toContain("reply-hand-back");
+  });
+
   it("lists Hand off to <tool> per tool after triage, each with why it can't", () => {
     const handoffTools = [
       { key: "agent-handoff:t3", label: "T3 Code" },

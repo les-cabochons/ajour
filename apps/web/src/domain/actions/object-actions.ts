@@ -565,6 +565,7 @@ export type BacklogItemActionId =
   | "settle"
   | "unsettle"
   | "restore"
+  | "reply-hand-back"
   | "change-source-state"
   | "open-in-source"
   | "archive"
@@ -626,6 +627,11 @@ export interface BacklogItemActionOptions {
   chooseHandoffTools?: boolean;
   /** A hand off of this item is on its way, so Hand off waits. */
   handoffStarting?: boolean;
+  /**
+   * The item is with the user under a process profile, on a surface whose
+   * peek answers it: Reply and hand back… opens the peek's reply (#1083).
+   */
+  needsYou?: boolean;
 }
 
 function formatDeleteLabel(subitemCount: number) {
@@ -639,7 +645,8 @@ function formatDeleteLabel(subitemCount: number) {
 /**
  * Lists a backlog item's actions:
  * Start entry/Stop · New entry… | Edit · Add subitem | Snooze…/Unsnooze ·
- * Pin/Unpin · Settle/Unsettle/Restore | Hand off to <tool>, per tool that
+ * Pin/Unpin · Settle/Unsettle/Restore · Reply and hand back…, while the
+ * item needs the user | Hand off to <tool>, per tool that
  * is on, else Choose your tools |
  * Change source state… · Open in source | Archive · Delete.
  *
@@ -719,6 +726,14 @@ export function getBacklogItemActions(
             group: "triage",
           },
   ];
+
+  if (options.needsYou && !isArchived) {
+    actions.push({
+      id: "reply-hand-back",
+      label: "Reply and hand back…",
+      group: "triage",
+    });
+  }
 
   for (const tool of options.handoffTools ?? []) {
     actions.push({

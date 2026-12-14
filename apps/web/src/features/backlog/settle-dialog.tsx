@@ -194,6 +194,41 @@ export async function settleBacklogItemWithUndo(
   const includeSubitems =
     includeSubitemsChoice ?? (await resolveIncludeSubitems(workItem, "settle"));
   if (includeSubitems === null) return { settled: false };
+  return settleWithUndo(workItem, {
+    change,
+    comment,
+    behavior,
+    includeSubitems,
+    handBack,
+    settleStates,
+  });
+}
+
+/**
+ * The settle itself, once the subitem question is answered: the change with
+ * its hand-back, the comment and the Undo toast. `behavior: "reply"` is
+ * Reply and hand back (#1083), which also settles an item already settled
+ * again, so its reply and hand-back share one Undo, and names the toast
+ * for the reply.
+ */
+export function settleWithUndo(
+  workItem: LocalWorkItem,
+  {
+    change,
+    comment,
+    behavior,
+    includeSubitems,
+    handBack = true,
+    settleStates,
+  }: {
+    change?: BacklogSettleChange;
+    comment?: string;
+    behavior: "local" | "rule" | "ask" | "reply";
+    includeSubitems: boolean;
+    handBack?: boolean;
+    settleStates?: readonly BacklogSettleState[];
+  },
+): SettleResult {
   let commentQueued = false;
   const plan = handBack
     ? planHandBack(workItem, change, behavior, settleStates)
@@ -205,7 +240,16 @@ export async function settleBacklogItemWithUndo(
   // change, and the comment's length, never its text.
   const token = runStoreCommandWith(
     "settleWorkItem",
-    [workItem._id, settleChange, { includeSubitems }],
+    [
+      workItem._id,
+      settleChange,
+      {
+        includeSubitems,
+        ...(behavior === "reply" && workItem.status === "settled"
+          ? { again: true }
+          : {}),
+      },
+    ],
     (unit, token) => {
       unit.set({
         backlog_item: {
@@ -225,6 +269,7 @@ export async function settleBacklogItemWithUndo(
         comment,
         settleChange?.assignee,
         plan,
+        behavior === "reply",
       ).commentQueued;
       unit.set({
         comment: {
@@ -244,7 +289,7 @@ export async function settleBacklogItemWithUndo(
 function planHandBack(
   workItem: LocalWorkItem,
   change: BacklogSettleChange | undefined,
-  behavior: "local" | "rule" | "ask",
+  behavior: "local" | "rule" | "ask" | "reply",
   states: readonly BacklogSettleState[] | undefined,
 ): ProcessHandBack | undefined {
   const plan = readSettleHandBack(workItem, {
@@ -264,6 +309,7 @@ function afterSettle(
   comment?: string,
   assignee?: BacklogPerson | null,
   handBack?: ProcessHandBack,
+  reply = false,
 ) {
   const settled = localStore
     .snapshot()
@@ -287,12 +333,15 @@ function afterSettle(
   }
   const commented = Boolean(body && commentSource);
   offerUndo(token, {
-    title: settleToastTitle({
-      archived: settled?.status === "archived",
-      commented,
-      assignee,
-      handedBack: handBack?.kind === "handBack",
-    }),
+    title:
+      reply && commented && handBack?.kind === "handBack"
+        ? "Replied and handed back"
+        : settleToastTitle({
+            archived: settled?.status === "archived",
+            commented,
+            assignee,
+            handedBack: handBack?.kind === "handBack",
+          }),
     ...(handBack?.kind === "refused"
       ? { description: `Not handed back: ${handBack.reason}` }
       : {}),
