@@ -412,6 +412,13 @@ const createTypeSchema = z
   .describe(
     "The tracker's item type, in place of the one its process profile gives, such as Bug.",
   );
+/**
+ * The items that block another, as work item tools name an item: Ajour's
+ * id, or its tracker's reference or URL (#1093).
+ */
+const blockerReferencesSchema = z
+  .array(z.string().trim().min(1).max(2_000))
+  .max(100);
 
 /**
  * Why `create_work_item` refuses an `area` or `iteration`, creating nothing:
@@ -568,6 +575,12 @@ export const writeToolInputSchemas = {
     connection: connectionReferenceSchema.optional(),
     with: createWithSchema.optional(),
     type: createTypeSchema.optional(),
+    blocked_by: blockerReferencesSchema
+      .min(1)
+      .optional()
+      .describe(
+        "With source, the items that block the new one, linked in the same create: Ajour's workItemIds or their tracker references, on the same connection.",
+      ),
     area: z
       .unknown()
       .optional()
@@ -686,6 +699,15 @@ export const writeToolInputSchemas = {
         "The backlog items: Ajour's workItemIds, or their trackers' references, such as AB#4123, owner/repo#12 or a URL. A spec refreshes with its whole tree.",
       ),
     connection: workItemReferenceShape.connection,
+  }),
+  /**
+   * Links and unlinks the items that block this one in its tracker
+   * (#1093): at least one, on the same connection.
+   */
+  set_blockers: z.object({
+    ...workItemReferenceShape,
+    add: blockerReferencesSchema.default([]),
+    remove: blockerReferencesSchema.default([]),
   }),
   unsettle_work_item: workItemReferenceInput,
   snooze_work_item: z.object({
@@ -1337,6 +1359,10 @@ export const writeToolResultSchemas = {
   assign_work_item: agentWithWriteResultSchema,
   set_work_item_labels: agentWithWriteResultSchema,
   refresh_work_items: z.object({ items: z.array(agentRefreshedItemSchema) }),
+  set_blockers: agentWithWriteResultSchema.extend({
+    /** The items that block it now, in the tracker's order. */
+    blockedBy: z.array(agentBlockerSchema.omit({ done: true })).optional(),
+  }),
   unsettle_work_item: agentWorkItemSchema,
   snooze_work_item: agentWorkItemSchema,
   unsnooze_work_item: agentWorkItemSchema,

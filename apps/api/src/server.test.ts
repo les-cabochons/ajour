@@ -1030,7 +1030,10 @@ describe("backlog settle routes", () => {
     "  // And labels, so a test sees the names the plugin received.",
     "  const labelled = request.addLabels === undefined && request.removeLabels === undefined ? undefined",
     "    : 'Labels +' + (request.addLabels ?? []).join(',') + ' -' + (request.removeLabels ?? []).join(',');",
-    "  return { state: request.state ?? assigned ?? renamed ?? labelled, priority: request.priority };",
+    "  // And blockers, so a test sees the source ids the plugin received.",
+    "  const linked = request.addBlockedBy === undefined && request.removeBlockedBy === undefined ? undefined",
+    "    : 'Blockers +' + (request.addBlockedBy ?? []).join(',') + ' -' + (request.removeBlockedBy ?? []).join(',');",
+    "  return { state: request.state ?? assigned ?? renamed ?? labelled ?? linked, priority: request.priority };",
     "}",
     "const people = [",
     "  { id: 'ana@acme.test', displayName: 'Ana Silva', email: 'ana@acme.test' },",
@@ -1047,7 +1050,7 @@ describe("backlog settle routes", () => {
     settle: boolean;
     assign?: boolean;
     labels?: { write?: boolean };
-    blockers?: Record<string, never>;
+    blockers?: { write?: boolean };
     title?: { write?: boolean };
   }) {
     const root = await mkdtemp(path.join(os.tmpdir(), "ajour-settle-api-"));
@@ -1265,6 +1268,36 @@ describe("backlog settle routes", () => {
     ).resolves.toEqual({
       status: 409,
       body: { error: "This plugin does not write labels." },
+    });
+  });
+
+  it("writes blocking links with a settle only through a plugin that writes them (#1093)", async () => {
+    const settle = (connectionId: string, server: Server) =>
+      dispatchJsonRequest(server, {
+        method: "POST",
+        path: `/api/plugins/jira/connections/${connectionId}/settle`,
+        body: JSON.stringify({
+          sourceId: "OPEN-1",
+          addBlockedBy: ["OPEN-2"],
+          removeBlockedBy: ["OPEN-3"],
+        }),
+      });
+
+    const writes = await createServer({
+      settle: true,
+      blockers: { write: true },
+    });
+    await expect(settle(writes.connectionId, writes.server)).resolves.toEqual({
+      status: 200,
+      body: { state: "Blockers +OPEN-2 -OPEN-3" },
+    });
+
+    const readsOnly = await createServer({ settle: true, blockers: {} });
+    await expect(
+      settle(readsOnly.connectionId, readsOnly.server),
+    ).resolves.toEqual({
+      status: 409,
+      body: { error: "This plugin does not write blocking links." },
     });
   });
 
@@ -3513,11 +3546,25 @@ describe("backlog create item route", () => {
     operations: ["createItem"],
   };
 
+  const editWorkItems = {
+    id: "editWorkItems",
+    label: "Edit work items",
+    operations: ["writeSettle"],
+  };
+
   async function createServer({
     capability = true,
     choice = true,
+    blockers,
+    editChoice = false,
     placement = false,
-  }: { capability?: boolean; choice?: boolean; placement?: boolean } = {}) {
+  }: {
+    capability?: boolean;
+    choice?: boolean;
+    blockers?: { write?: boolean };
+    editChoice?: boolean;
+    placement?: boolean;
+  } = {}) {
     const root = await mkdtemp(path.join(os.tmpdir(), "ajour-create-api-"));
     tempDirs.push(root);
     const pluginDirectory = await createPlugin(
@@ -3531,9 +3578,17 @@ describe("backlog create item route", () => {
             ...(capability
               ? { createItem: placement ? { areaAndIteration: true } : {} }
               : {}),
+            ...(blockers ? { blockers } : {}),
           },
         },
-        ...(choice ? { connectionAccess: [createWorkItems] } : {}),
+        ...(choice || editChoice
+          ? {
+              connectionAccess: [
+                ...(choice ? [createWorkItems] : []),
+                ...(editChoice ? [editWorkItems] : []),
+              ],
+            }
+          : {}),
       },
     );
     const server = createAppApiServer({
@@ -3603,6 +3658,48 @@ describe("backlog create item route", () => {
         externalId: "NEW-1",
         missing: ["The link to PAY-1 failed."],
       },
+    });
+  });
+
+  it("links blockers in the create only through a plugin that writes them, with Edit work items on (#1093)", async () => {
+    const request = {
+      sourceProject: "PAY",
+      title: "Export as PDF",
+      blockedBy: ["PAY-1"],
+    };
+    const readsOnly = await createServer({ blockers: {} });
+    expect(
+      (await readsOnly.save("readWrite", ["createWorkItems"])).status,
+    ).toBe(200);
+    await expect(readsOnly.create(request)).resolves.toEqual({
+      status: 409,
+      body: { error: "This plugin does not write blocking links." },
+    });
+
+    const writes = await createServer({
+      blockers: { write: true },
+      editChoice: true,
+    });
+    expect((await writes.save("readWrite", ["createWorkItems"])).status).toBe(
+      200,
+    );
+    // Blocking links count under Edit work items: a create can't be held,
+    // so it's refused, creating nothing.
+    await expect(writes.create(request)).resolves.toEqual({
+      status: 403,
+      body: {
+        error: `The "Main Jira" connection's access doesn't include "Edit work items". Turn it on in the connection's settings.`,
+        reason: "access_off",
+        access: "editWorkItems",
+      },
+    });
+    expect(
+      (await writes.save("readWrite", ["createWorkItems", "editWorkItems"]))
+        .status,
+    ).toBe(200);
+    await expect(writes.create(request)).resolves.toEqual({
+      status: 200,
+      body: { sourceId: "NEW-PAY", externalId: "NEW-1" },
     });
   });
 

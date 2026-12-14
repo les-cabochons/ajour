@@ -412,6 +412,11 @@ export async function runWorkItemWriteTool(
       if (input.area !== undefined || input.iteration !== undefined) {
         throw new AgentToolRefusal(CREATE_WORK_ITEM_PLACEMENT_REFUSAL);
       }
+      if (input.blocked_by !== undefined) {
+        throw new AgentToolRefusal(
+          "blocked_by links items in a tracker: give source to create it there, or leave out blocked_by.",
+        );
+      }
       const trackerOnly = (["with", "type", "connection"] as const).find(
         (field) => input[field] !== undefined,
       );

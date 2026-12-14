@@ -281,6 +281,32 @@ describe("Settle on an item with the user", () => {
     expect(api.sent).toEqual([]);
   });
 
+  it("settles without handing back when its labels would take the item's waiting write past 100", async () => {
+    const api = fakeApi({ writesLabels: true });
+    const { settleBacklogItemWithUndo, item, fieldsOf } = await load();
+    const { localStore } = await import("@/lib/local-store");
+    const many = Array.from({ length: 100 }, (_, index) => `label-${index}`);
+    localStore.writeWorkItemToSource(item()._id, { addLabels: many });
+    localStore.holdSourceWrite(item()._id);
+    const held = item().pendingSourceWrite;
+
+    await settleBacklogItemWithUndo(item(), {}, undefined, "ask", false);
+    expect(item().status).toBe("settled");
+    expect(item().pendingSourceWrite).toEqual(held);
+    expect(fieldsOf("backlog_item.settle", "backlog_item")).toEqual([
+      expect.objectContaining({ hand_back: "refused" }),
+    ]);
+    expect(toasts.undo).toEqual([
+      expect.objectContaining({
+        title: "Backlog item settled",
+        description:
+          "Not handed back: One write to GitHub sends at most 100 labels each way, and the item's waiting change would pass that.",
+      }),
+    ]);
+    closeUndoToast();
+    expect(api.sent).toEqual([]);
+  });
+
   it("settles without handing back when the dialog's chip is off", async () => {
     fakeApi({ writesLabels: true });
     const { settleBacklogItemWithUndo, item, fieldsOf } = await load();

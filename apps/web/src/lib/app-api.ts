@@ -1424,6 +1424,9 @@ const SENT_ONCE: ReadonlySet<AppApiClientFunction> = new Set([
   "claimMcpBridgeCall",
   // A create sent again after a lost answer would create a duplicate (#1091).
   "createBacklogItemInSource",
+  // So would an item comment, which carries no name a retry could match.
+  // Pull request comments and replies carry one, and settles are idempotent.
+  "postItemComment",
 ]);
 
 async function appApiRequest<Client extends AppApiClientFunction, T>(

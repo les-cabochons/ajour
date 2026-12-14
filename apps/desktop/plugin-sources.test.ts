@@ -88,6 +88,14 @@ import azureDevOpsProfilesManifest from "./fixtures/ajour-plugins-azure-devops-p
 // `buildSource`, and that commit's plugin.json.
 import gitHubCreateItemsEntry from "./fixtures/ajour-plugins-github-create-items-entry.json";
 import gitHubCreateItemsManifest from "./fixtures/ajour-plugins-github-create-items-plugin.json";
+// The GitHub and Azure DevOps entries built from ajour-plugins commit 72c3c49
+// (GitHub 0.30.0, Azure DevOps 2.32.0: blocker writes, ajour#1093, on top of
+// Azure DevOps creates, ajour#1092) by its own `buildSource`, and that
+// commit's plugin.json files.
+import gitHubBlockerWritesEntry from "./fixtures/ajour-plugins-github-blocker-writes-entry.json";
+import gitHubBlockerWritesManifest from "./fixtures/ajour-plugins-github-blocker-writes-plugin.json";
+import azureDevOpsBlockerWritesEntry from "./fixtures/ajour-plugins-azure-devops-blocker-writes-entry.json";
+import azureDevOpsBlockerWritesManifest from "./fixtures/ajour-plugins-azure-devops-blocker-writes-plugin.json";
 // The Azure DevOps entry built from ajour-plugins commit 30338f0 (Azure
 // DevOps 2.31.0: agents create work items behind Create work items, with an
 // area and an iteration, ajour#1092) by its own `buildSource`, and that
@@ -1007,6 +1015,72 @@ describe("ajour.json", () => {
         settle: true,
         assign: true,
         labels: { write: true },
+      });
+    },
+  );
+
+  it("keeps the entries whose settle writes blocking links (#1093)", () => {
+    // `blockers.write` is a connector flag in plugin.json: the entries list
+    // the capabilities and features the catalog already knows.
+    for (const skipInvalidPlugins of [false, true]) {
+      const parsed = sources.parseSourceManifest(
+        bytesOf({
+          schemaVersion: 1,
+          name: "Ajour official plugins",
+          plugins: [gitHubBlockerWritesEntry, azureDevOpsBlockerWritesEntry],
+        }),
+        { skipInvalidPlugins },
+      );
+      expect(parsed.skippedPluginIds).toEqual([]);
+      expect(parsed.plugins).toEqual([
+        expect.objectContaining({
+          id: "github",
+          version: "0.30.0",
+          capabilities: ["connector", "codeHost"],
+          features: ["work-item-sync", "pull-requests", "process-profiles"],
+        }),
+        expect.objectContaining({
+          id: "azure_devops",
+          version: "2.32.0",
+          capabilities: ["connector", "codeHost"],
+          features: [
+            "work-item-sync",
+            "estimate-update",
+            "pull-requests",
+            "process-profiles",
+          ],
+        }),
+      ]);
+    }
+  });
+
+  it.each([
+    ["GitHub", gitHubBlockerWritesEntry, gitHubBlockerWritesManifest],
+    [
+      "Azure DevOps",
+      azureDevOpsBlockerWritesEntry,
+      azureDevOpsBlockerWritesManifest,
+    ],
+  ])(
+    "installs the %s plugin with its blocker writes flag (#1093)",
+    async (_name, entry, manifest) => {
+      expect(manifest).toMatchObject({ id: entry.id, version: entry.version });
+      const root = await mkdtemp(
+        path.join(os.tmpdir(), "ajour-blocker-writes-"),
+      );
+      temporaryDirectories.push(root);
+      const installed = await installPluginArchive({
+        archiveBytes: sources.createPluginArchive([
+          { path: "plugin.json", bytes: bytesOf(manifest) },
+          // A stand-in: the installer only checks that the entrypoint is there.
+          { path: manifest.entrypoint, bytes: Buffer.from("export {};\n") },
+        ]),
+        archiveFilename: `${entry.id}-${entry.version}.ajour-connector`,
+        installRoot: path.join(root, "plugins"),
+      });
+      expect(installed.manifest.capabilities.connector).toMatchObject({
+        settle: true,
+        blockers: { write: true },
       });
     },
   );

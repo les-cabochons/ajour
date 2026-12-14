@@ -459,6 +459,16 @@ const requireLabelWrite = requireFeature(
   "does not write labels",
 );
 
+const requireBlockerWrite = requireFeature(
+  (manifest) => manifest.capabilities.connector?.blockers?.write,
+  "does not write blocking links",
+);
+
+const requireCreateItem = requireFeature(
+  (manifest) => manifest.capabilities.connector?.createItem,
+  "does not create items",
+);
+
 const requireItemTypes = requireFeature(
   (manifest) => manifest.capabilities.connector?.itemTypes,
   "does not describe item types",
@@ -1521,6 +1531,12 @@ export class PluginManager {
         ) {
           requireLabelWrite(manifest);
         }
+        if (
+          request.addBlockedBy !== undefined ||
+          request.removeBlockedBy !== undefined
+        ) {
+          requireBlockerWrite(manifest);
+        }
       },
     );
   }
@@ -1875,10 +1891,10 @@ export class PluginManager {
       },
       backlogCreateItemResultSchema,
       admit,
-      requireFeature(
-        (manifest) => manifest.capabilities.connector?.createItem,
-        "does not create items",
-      ),
+      (manifest) => {
+        requireCreateItem(manifest);
+        if (request.blockedBy !== undefined) requireBlockerWrite(manifest);
+      },
     );
   }
 

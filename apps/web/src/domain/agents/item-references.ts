@@ -555,12 +555,29 @@ const refreshById = (
   held: readonly Held[] = connection.held,
 ) => refreshFor(connection, externalId, held, externalId);
 
-/** A tracker id on the connection the agent named. */
+/**
+ * A tracker id on the connection the agent named. `AB#` names an Azure
+ * DevOps work item: on a connection whose items aren't numbered alone, such
+ * as GitHub's acme/api#12, it is refused, never read as that number there.
+ */
 function resolveIdOn(
   text: string,
   id: TrackerId,
   connection: Connection,
+  azureBoards = false,
 ): ItemReferenceResolution {
+  if (
+    azureBoards &&
+    connection.shapes.size > 0 &&
+    !connection.shapes.has("number")
+  ) {
+    const example =
+      connection.held.find(({ externalId }) => externalId)?.externalId ??
+      EXAMPLE_OF_SHAPE[[...connection.shapes][0]!](id.number);
+    return refused(
+      `${text} names an Azure DevOps work item, and ${connection.label} names its items like ${example}. Pass the Azure DevOps connection that holds it.`,
+    );
+  }
   const exact = oneOf(
     text,
     connection.held.filter(({ externalId }) => sameText(externalId, id.id)),
@@ -794,12 +811,14 @@ export function resolveItemReference(
 
   let address: string | undefined;
   let id: TrackerId | undefined;
+  let azureBoards = false;
   if (/^https?:\/\//i.test(text)) {
     address = cleanAddress(text);
     if (!address) return notReference(text);
   } else {
-    const azureBoards = AZURE_BOARDS.exec(text);
-    id = trackerIdOf(azureBoards ? azureBoards[1] : text);
+    const boards = AZURE_BOARDS.exec(text);
+    azureBoards = boards !== null && /^AB/i.test(text);
+    id = trackerIdOf(boards ? boards[1] : text);
     if (!id) return notReference(text);
   }
 
@@ -825,6 +844,6 @@ export function resolveItemReference(
 
   if (address) return resolveUrl(text, address, connections, named);
   return named
-    ? resolveIdOn(text, id!, named)
+    ? resolveIdOn(text, id!, named, azureBoards)
     : resolveId(text, id!, connections);
 }

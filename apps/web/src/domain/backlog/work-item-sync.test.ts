@@ -21,6 +21,7 @@ import {
   renameBacklogItemInSource,
   settleBacklogItem,
   unsettleBacklogItem,
+  writeBacklogItemToSource,
 } from "@/domain/backlog/backlog-item-lifecycle";
 import { updateWorkflowState } from "@/domain/backlog/workflow-states";
 
@@ -939,6 +940,46 @@ describe("backlog sync of settled items", () => {
     expect(written.workItems[0]?.labels).toEqual([
       { name: "ready-for-agent", color: "a2eeef" },
     ]);
+  });
+
+  it("keeps blockers an agent's write still has to link, or that landed after the sync started (#1093)", () => {
+    const imported = importSyncedWorkItems(
+      createState(),
+      [createCandidate({ blockedBy: ["OLD-1"] })],
+      undefined,
+      factories,
+    ).state;
+    const linked = writeBacklogItemToSource(
+      imported,
+      "work-item-1",
+      { addBlockedBy: ["NEW-1"], removeBlockedBy: ["OLD-1"] },
+      500,
+    );
+
+    const waiting = importSyncedWorkItems(
+      linked,
+      [createCandidate({ blockedBy: ["OLD-1"] })],
+      undefined,
+      factories,
+    ).state;
+    expect(waiting.workItems[0]?.blockedBy).toEqual(["NEW-1"]);
+
+    const landed = completeSourceWrite(waiting, "work-item-1", undefined, 1);
+    const stale = importSyncedWorkItems(
+      landed,
+      [createCandidate({ blockedBy: ["OLD-1"] })],
+      { sinceGeneration: 0 },
+      factories,
+    ).state;
+    expect(stale.workItems[0]?.blockedBy).toEqual(["NEW-1"]);
+
+    const fresh = importSyncedWorkItems(
+      landed,
+      [createCandidate({ blockedBy: ["NEW-1", "THEIRS-1"] })],
+      { sinceGeneration: 1 },
+      factories,
+    ).state;
+    expect(fresh.workItems[0]?.blockedBy).toEqual(["NEW-1", "THEIRS-1"]);
   });
 
   describe("an answer older than a write the source took", () => {

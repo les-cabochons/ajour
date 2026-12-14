@@ -110,7 +110,7 @@ export type PluginManifest = {
           createItem?: { areaAndIteration?: boolean | undefined } | undefined;
           settle?: boolean | undefined;
           assign?: boolean | undefined;
-          blockers?: {} | undefined;
+          blockers?: { write?: boolean | undefined } | undefined;
           changedSince?: {} | undefined;
           specTrees?: {} | undefined;
           processProfiles?:
@@ -269,6 +269,7 @@ export type PluginManifest = {
               | "assign_work_item"
               | "set_work_item_labels"
               | "refresh_work_items"
+              | "set_blockers"
               | "unsettle_work_item"
               | "snooze_work_item"
               | "unsnooze_work_item"
@@ -781,6 +782,7 @@ export type BacklogSyncResult = {
       | null
       | undefined;
     parentSourceId?: string | undefined;
+    blockedBy?: string[] | undefined;
     note?: string | undefined;
     sourceUrl?: string | undefined;
     originalEstimateHours?: number | undefined;
@@ -792,7 +794,6 @@ export type BacklogSyncResult = {
     otherAssignees?:
       | { id: string; displayName: string; email?: string | undefined }[]
       | undefined;
-    blockedBy?: string[] | undefined;
     priority?: "urgent" | "high" | "medium" | "low" | undefined;
     selected?: boolean | undefined;
     parentTitle?: string | undefined;
@@ -899,6 +900,8 @@ export type SettleWriteRequest = {
   addLabels?: string[] | undefined;
   removeLabels?: string[] | undefined;
   priority?: "urgent" | "high" | "medium" | "low" | undefined;
+  addBlockedBy?: string[] | undefined;
+  removeBlockedBy?: string[] | undefined;
 };
 
 export type SettleWriteResult = {
@@ -996,6 +999,7 @@ export type CreateItemRequest = {
   assignee?: string | undefined;
   itemType?: string | undefined;
   parentSourceId?: string | undefined;
+  blockedBy?: string[] | undefined;
   area?: string | undefined;
 };
 
@@ -1004,6 +1008,7 @@ export type CreateItemResult = {
   missing?: string[] | undefined;
   url?: string | undefined;
   externalId?: string | undefined;
+  parentLinked?: boolean | undefined;
 };
 
 /** Each code host operation's request and result, by the function name it exports. */

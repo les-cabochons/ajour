@@ -1150,10 +1150,10 @@ describe("MCP endpoint", () => {
     const agent = await connectAgent(baseUrl, token);
 
     const { tools } = await agent.listTools();
-    // 48 data, session and log tools, Deck's eight for a client the user
+    // 49 data, session and log tools, Deck's eight for a client the user
     // created (#981, #982, #988), and the four the API answers itself
     // (#1023, #1024).
-    expect(tools).toHaveLength(60);
+    expect(tools).toHaveLength(61);
     expect(tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         "list_pull_requests",
@@ -1179,6 +1179,7 @@ describe("MCP endpoint", () => {
         "set_work_item_with",
         "assign_work_item",
         "set_work_item_labels",
+        "set_blockers",
         "create_spec",
         "refresh_work_items",
       ]),
@@ -1370,6 +1371,14 @@ describe("MCP endpoint", () => {
           message: "Written to Azure DevOps.",
         },
       },
+      set_blockers: {
+        ...item,
+        blockedBy: [{ reference: "100", workItemId: "w100", title: "Schema" }],
+        trackerWrite: {
+          outcome: "written",
+          message: "Written to Azure DevOps.",
+        },
+      },
     };
     await openFakeRenderer(baseUrl, (call) => {
       calls.push(call);
@@ -1388,6 +1397,7 @@ describe("MCP endpoint", () => {
       ],
       ["assign_work_item", { item: "AB#101", person: null }],
       ["set_work_item_labels", { item: "AB#101", remove: ["ready-for-agent"] }],
+      ["set_blockers", { item: "AB#101", add: ["AB#100"] }],
     ] as const) {
       const result = await agent.callTool({ name, arguments: args });
       expect(result.isError).toBeFalsy();
@@ -1403,6 +1413,7 @@ describe("MCP endpoint", () => {
         "set_work_item_labels",
         { item: "AB#101", add: [], remove: ["ready-for-agent"] },
       ],
+      ["set_blockers", { item: "AB#101", add: ["AB#100"], remove: [] }],
     ]);
   });
 

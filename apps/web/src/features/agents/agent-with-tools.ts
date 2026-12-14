@@ -1,4 +1,8 @@
-import type { BacklogPerson, PluginsOverview } from "@ajour/shared";
+import {
+  BACKLOG_WRITE_LIST_MAX,
+  type BacklogPerson,
+  type PluginsOverview,
+} from "@ajour/shared";
 import {
   writeToolInputSchemas,
   type AgentClientRef,
@@ -6,6 +10,7 @@ import {
   type WriteToolName,
 } from "@ajour/shared/agent-tools";
 import {
+  agentBlockersOf,
   findWorkItemOrRefuse,
   toAgentWorkItem,
   trackerFieldsOf,
@@ -24,13 +29,14 @@ import {
 import { chatAgentName } from "@/domain/agents/chat-client";
 import { assigneeSourceOf } from "@/domain/backlog/assignees";
 import type { CommentSource } from "@/domain/backlog/comments";
+import { sourceWriteListOverLimit } from "@/domain/backlog/backlog-item-lifecycle";
 import { connectorSourceOf } from "@/domain/backlog/connector-source";
-import {
-  agentAccountsOf,
-  WITH_WORDS,
-  type ProcessHandBackChange,
-} from "@/domain/backlog/process-profiles";
+import { agentAccountsOf, WITH_WORDS } from "@/domain/backlog/process-profiles";
 import type { LocalWorkItem } from "@/domain/local-state";
+import {
+  refuseBothWays,
+  resolveBlockers,
+} from "@/features/agents/agent-blockers";
 import { readAgentProcess } from "@/features/agents/agent-process";
 import {
   assertCommentFits,
@@ -48,12 +54,14 @@ import { assigneeSearch } from "@/features/backlog/assignee-search";
 import { readAgentCommentAccess } from "@/lib/agent-comment-access";
 import { fetchPluginsOverview } from "@/lib/app-api";
 import { localStore } from "@/lib/local-store";
+import { getSourceItems } from "@/lib/source-items";
 import { reentry } from "@/lib/wide-events";
 
 /**
  * The tools that change who has a backlog item (#1085): `set_work_item_with`
  * writes what the item's spec's process profile says, and
- * `assign_work_item` and `set_work_item_labels` write one field. Each goes
+ * `assign_work_item` and `set_work_item_labels` write one field, as
+ * `set_blockers` writes the item's blocking links (#1093). Each goes
  * to the tracker at once, with no Undo (ADR 0034), needs "Read and write"
  * agent access on the item's connection, and is held for Sync review, with
  * the result saying the tracker is unchanged, when the connection holds
@@ -65,6 +73,7 @@ export const WITH_WRITE_TOOLS = [
   "set_work_item_with",
   "assign_work_item",
   "set_work_item_labels",
+  "set_blockers",
 ] as const satisfies readonly WriteToolName[];
 export type WithWriteTool = (typeof WITH_WRITE_TOOLS)[number];
 
@@ -112,10 +121,11 @@ interface WithToolCall {
  */
 async function writeAtOnce(
   item: LocalWorkItem,
-  change: ProcessHandBackChange,
+  change: Parameters<typeof localStore.writeWorkItemToSource>[1],
   { clientName, asAgent }: WithToolCall,
 ): Promise<TrackerWrite | undefined> {
   refuseWhileUserWriteWaits(item._id);
+  refusePastListLimit(item._id, change);
   const writes = asAgent(() =>
     localStore.writeWorkItemToSource(item._id, change),
   );
@@ -123,20 +133,42 @@ async function writeAtOnce(
   return asAgent(() => writeToTrackerAtOnce(null, [item._id], clientName));
 }
 
+/**
+ * Refuses a change that would take the item's waiting write, such as one
+ * held for Sync review, past the labels or links one write sends: the
+ * plugin would refuse it whole. Nothing changes, and a held write stays.
+ */
+function refusePastListLimit(
+  workItemId: string,
+  change: Parameters<typeof localStore.writeWorkItemToSource>[1],
+) {
+  const item = findWorkItemOrRefuse(localStore.snapshot(), workItemId);
+  const over = sourceWriteListOverLimit(item, change);
+  if (!over) return;
+  throw new AgentToolRefusal(
+    `One write to ${trackerNameOf(item)} sends at most ${BACKLOG_WRITE_LIST_MAX} ${over === "blockers" ? "blocking links" : "labels"} each way, and this change would take the item's waiting write past that. Nothing changed: the user can send or discard the waiting change in Sync review first.`,
+  );
+}
+
 /** The item after the write: its fields, who has it now, and the write. */
 async function outcome(
   workItemId: string,
   action: string,
   trackerWrite: TrackerWrite | undefined,
+  { blockers = false }: { blockers?: boolean } = {},
 ): Promise<AgentWriteOutcome> {
   const { state, process } = await readAgentProcess("withSettings");
   const item = findWorkItemOrRefuse(state, workItemId);
   const holder = agentWithOf(process, item);
+  const blockedBy = blockers
+    ? agentBlockersOf(item, state.workItems, getSourceItems())
+    : undefined;
   return {
     output: {
       ...toAgentWorkItem(state, item, Date.now()),
       ...trackerFieldsOf(item),
       ...(holder ? { with: holder } : {}),
+      ...(blockedBy ? { blockedBy } : {}),
       ...(trackerWrite ? { trackerWrite } : {}),
     },
     undoToken: null,
@@ -309,10 +341,16 @@ async function setWorkItemLabels(
   if (input.add.length === 0 && input.remove.length === 0) {
     throw new AgentToolRefusal("Name at least one label to add or remove.");
   }
-  const both = input.add.filter((name) => input.remove.includes(name));
-  if (both.length > 0) {
+  // Label names match without case, as the backlog's labelKey compares them.
+  const removing = new Set(input.remove.map((name) => name.toLowerCase()));
+  const both = new Map<string, string>();
+  for (const name of input.add) {
+    const key = name.toLowerCase();
+    if (removing.has(key) && !both.has(key)) both.set(key, name);
+  }
+  if (both.size > 0) {
     throw new AgentToolRefusal(
-      `A label can't be both added and removed: ${[...new Set(both)].join(", ")}.`,
+      `A label can't be both added and removed: ${[...both.values()].join(", ")}.`,
     );
   }
   const seen = findWorkItemOrRefuse(localStore.snapshot(), input.item);
@@ -336,6 +374,62 @@ async function setWorkItemLabels(
   return outcome(item._id, "Changed a backlog item's labels", trackerWrite);
 }
 
+async function setBlockers(
+  rawInput: unknown,
+  call: WithToolCall,
+): Promise<AgentWriteOutcome> {
+  const input = writeToolInputSchemas.set_blockers.parse(rawInput);
+  if (input.add.length === 0 && input.remove.length === 0) {
+    throw new AgentToolRefusal("Name at least one blocker to add or remove.");
+  }
+  const seen = findWorkItemOrRefuse(localStore.snapshot(), input.item);
+  requireSynced(seen, "write blocking links to");
+  const overview = await readPluginSettings(fetchPluginsOverview);
+  const source = connectorSourceOf(seen, overview);
+  const connector = source?.group.plugin.capabilities.connector;
+  const tracker = trackerNameOf(seen);
+  if (!connector?.settle || !connector.blockers?.write) {
+    throw new AgentToolRefusal(`${tracker} can't write blocking links.`);
+  }
+  await requireAgentTrackerWriteAccess(seen);
+  const place = {
+    pluginId: seen.source,
+    connectionId: seen.sourceConnectionId!,
+    connectionLabel:
+      source?.connection.label ??
+      seen.sourceConnectionLabel ??
+      seen.sourceConnectionId!,
+    tracker,
+  };
+  const self = seen.sourceId;
+  const add = await resolveBlockers(place, input.add, { self });
+  const remove = await resolveBlockers(place, input.remove, {
+    known: seen.blockedBy,
+    self,
+  });
+  refuseBothWays(add, remove);
+  // Naming a blocker may have refreshed it: write to the item as it is now,
+  // with the Agent access the user gives it now.
+  const item = findWorkItemOrRefuse(localStore.snapshot(), seen._id);
+  requireSynced(item, "write blocking links to");
+  await requireAgentTrackerWriteAccess(item);
+  const trackerWrite = await writeAtOnce(
+    item,
+    {
+      ...(add.length > 0
+        ? { addBlockedBy: add.map((blocker) => blocker.sourceId) }
+        : {}),
+      ...(remove.length > 0
+        ? { removeBlockedBy: remove.map((blocker) => blocker.sourceId) }
+        : {}),
+    },
+    call,
+  );
+  return outcome(item._id, "Changed what blocks a backlog item", trackerWrite, {
+    blockers: true,
+  });
+}
+
 /** Runs one of the tools that change who has a backlog item. */
 export function runWithWriteTool(
   tool: WithWriteTool,
@@ -355,5 +449,7 @@ export function runWithWriteTool(
       return assignWorkItem(rawInput, call);
     case "set_work_item_labels":
       return setWorkItemLabels(rawInput, call);
+    case "set_blockers":
+      return setBlockers(rawInput, call);
   }
 }

@@ -637,6 +637,7 @@ const MAX_JSON_BODY_BYTES = 16 * 1024 * 1024;
 const ASSIGNEES_UNSUPPORTED = "This plugin does not support assignees.";
 const TITLES_UNSUPPORTED = "This plugin does not write titles.";
 const LABELS_UNSUPPORTED = "This plugin does not write labels.";
+const BLOCKERS_UNSUPPORTED = "This plugin does not write blocking links.";
 
 /**
  * How far before the last full sync's watermark, in the tracker's time, a
@@ -5706,6 +5707,9 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           labels_sent:
             writeRequest.addLabels !== undefined ||
             writeRequest.removeLabels !== undefined,
+          blockers_sent:
+            writeRequest.addBlockedBy !== undefined ||
+            writeRequest.removeBlockedBy !== undefined,
         },
       });
       // The id came from the plugin's own sync or search, so a plugin that
@@ -5733,6 +5737,15 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       ) {
         unit.refuse("not_supported");
         writeJson(response, 409, { error: LABELS_UNSUPPORTED });
+        return;
+      }
+      if (
+        (writeRequest.addBlockedBy !== undefined ||
+          writeRequest.removeBlockedBy !== undefined) &&
+        !target.plugin.capabilities.connector?.blockers?.write
+      ) {
+        unit.refuse("not_supported");
+        writeJson(response, 409, { error: BLOCKERS_UNSUPPORTED });
         return;
       }
       if (
@@ -5887,6 +5900,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           assignee_sent: createRequest.assignee !== undefined,
           state_sent: createRequest.state !== undefined,
           description_length: createRequest.description?.length ?? 0,
+          blocker_count: createRequest.blockedBy?.length ?? 0,
           area_sent: createRequest.area !== undefined,
           iteration_sent: createRequest.iteration !== undefined,
         },
@@ -5895,6 +5909,15 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       if (unplaceable) {
         unit.refuse("not_supported");
         writeJson(response, 409, { error: unplaceable });
+        return;
+      }
+      const linksBlockers = createRequest.blockedBy !== undefined;
+      if (
+        linksBlockers &&
+        !target.plugin.capabilities.connector?.blockers?.write
+      ) {
+        unit.refuse("not_supported");
+        writeJson(response, 409, { error: BLOCKERS_UNSUPPORTED });
         return;
       }
       // Read as stored now, never as the overview had it (ADR 0004).
@@ -5942,6 +5965,14 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       ) {
         return;
       }
+      // Blocking links count under Edit work items (#1093). A create can't
+      // be held for Sync review, so with it off one that links is refused.
+      if (
+        linksBlockers &&
+        refuseAccessOff(response, unit, target.plugin, stored, "writeSettle")
+      ) {
+        return;
+      }
       // Checked again at the plugin's admission, after the host's own
       // waits: the user may have set Read, or turned Create work items off.
       let refusedAtAdmission = false;
@@ -5952,11 +5983,15 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           refusedAtAdmission = true;
           throw new PluginOperationRefused(agentRefusal, "agent_access");
         }
-        const refusal = connectionAccessRefusal(
-          target.plugin,
-          current,
-          CREATE_ITEM_OPERATION,
-        );
+        const refusal =
+          connectionAccessRefusal(
+            target.plugin,
+            current,
+            CREATE_ITEM_OPERATION,
+          ) ??
+          (linksBlockers
+            ? connectionAccessRefusal(target.plugin, current, "writeSettle")
+            : undefined);
         if (refusal) throw refusal;
         return admitted;
       };
