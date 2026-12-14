@@ -3,6 +3,9 @@
 Issues and specs live in GitHub Issues for `les-cabochons/ajour`.
 Use the `gh` CLI. Write issue titles, descriptions, and comments in English.
 
+For a repository whose agents reach their tracker through Ajour's MCP server instead, the docs app gives the "Ajour MCP" variant
+of this file: [`apps/docs/app/mcp-tracker.md`](../../apps/docs/app/mcp-tracker.md).
+
 ## Operations
 
 Run commands from this repository so `gh` resolves its GitHub remote.
