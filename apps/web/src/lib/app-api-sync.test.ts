@@ -675,15 +675,9 @@ describe("backlog refresh status", () => {
     // s1 was named but not returned, and s3 wasn't named: both stay.
     expect(byId("s1")?.status).toBe("settled");
     expect(byId("s3")).toMatchObject({ title: "Elsewhere", status: "active" });
-    // It isn't a sync of the whole connection, so its status stays apart.
-    expect(
-      getBacklogSyncSnapshot().filter(
-        (s) => s.sourceId === undefined && !s.sourceIds,
-      ),
-    ).toEqual([]);
-    expect(getBacklogSyncSnapshot()).toEqual([
-      expect.objectContaining({ sourceIds: ["s1", "s2"], running: 0 }),
-    ]);
+    // It isn't a sync of the whole connection, so the connection's status
+    // stays untouched, and the finished refresh leaves no entry behind.
+    expect(getBacklogSyncSnapshot()).toEqual([]);
   });
 
   it("refreshes only the requested item and never archives another item missing from the answer", async () => {

@@ -6,8 +6,8 @@ export interface BacklogSyncStatus {
   sourceId?: string;
   /**
    * A refresh of named items (#1087), such as a spec's tree: neither the
-   * whole connection nor one item, so it serves no other refresh, and the
-   * connection's status leaves it out.
+   * whole connection nor one item, so it serves no other refresh, the
+   * connection's status leaves it out, and its entry goes when it ends.
    */
   sourceIds?: readonly string[];
   running: number;
@@ -72,7 +72,14 @@ export function startBacklogSync(status: Omit<BacklogSyncStatus, "running">) {
     change: (previous: BacklogSyncStatus) => BacklogSyncStatus,
   ) => {
     const previous = snapshot.find(matches) ?? { ...status, running: 0 };
-    snapshot = [...snapshot.filter((s) => !matches(s)), change(previous)];
+    const next = change(previous);
+    // Nothing shows a refresh of named items, so its entry goes once it ends:
+    // each spec's tree is another entry, and they'd pile up.
+    const keep = next.sourceIds === undefined || next.running > 0;
+    snapshot = [
+      ...snapshot.filter((s) => !matches(s)),
+      ...(keep ? [next] : []),
+    ];
     for (const notify of listeners) notify();
   };
   update((s) => ({
