@@ -93,7 +93,7 @@ Close an item with `settle_work_item` and `sourceState`, the tracker state to cl
 
 It writes that state whatever your settle rule says. `sourceState` replaces only the rule's state: the rule's other changes still go, such as a priority on Azure DevOps. A state the tracker doesn't have is refused, with the ones it has. Ajour archives the item when your workflow maps that state to a done state, and settles it otherwise. Add `comment` to post the answer or the reason right after the close, in the same call.
 
-`settle_work_item` takes only an active item. When `status` is `settled` or `archived` but the item is still open in the tracker, call `unsettle_work_item` or `restore_work_item` first, then settle it with `sourceState`.
+`settle_work_item` takes only an active item. When `status` is `settled` or `archived` but the item is still open in the tracker, call `refresh_work_items` with it first, so Ajour knows the tracker's current state: a settle sends no close while Ajour still thinks the item is closed. Then call `unsettle_work_item` or `restore_work_item` if it's still needed, and settle it with `sourceState`.
 
 #### Open subitems
 
@@ -109,9 +109,10 @@ Read `trackerWrite.message` with `trackerWrite.outcome`. With a `comment`, one a
 - `Posted to` means only the comment went. The item settled in Ajour only, and is still open in the tracker.
 - `Held for Sync review` means neither went yet: on Azure DevOps with **Edit work items** off, both wait for you.
 - `Not written to` means the close didn't land, or Ajour couldn't confirm it, and the comment wasn't posted.
+- `The comment wasn't posted` or `Ajour couldn't confirm the comment`, with no close before it, means the item settled in Ajour only and the comment didn't go, or may have gone. Don't settle again: the item is no longer active. Post the comment with `post_work_item_comment`, after checking whether it was posted.
 - With no `trackerWrite`, nothing reached the tracker: the item was settled in Ajour only, as it is when its plugin can't write a settle.
 
-`status` in the answer is Ajour's side only, so it doesn't prove the tracker closed the item. When the message says Ajour couldn't confirm a write, it may have landed anyway: look at the item in the tracker, such as with `gh issue view <number> --repo <owner/repo> --json state,stateReason,comments` or `az boards work-item show --id <id>`, before you settle or comment again. Then call `refresh_work_items` with it.
+`status` in the answer is Ajour's side only, so it doesn't prove the tracker closed the item. After `Not written to`, or a comment that may have been posted, the write may have landed anyway. Look before you settle or comment again: read the item's state in the tracker, such as with `gh issue view <number> --repo <owner/repo> --json state,stateReason` or `az boards work-item show --id <id>`, and its comments with `list_work_item_comments`. Then call `refresh_work_items` with it.
 
 #### Close with `move_work_item`
 
