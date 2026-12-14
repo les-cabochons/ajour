@@ -882,8 +882,8 @@ function createdBy(error: unknown): "no" | "unknown" {
 }
 
 /**
- * What a sync asks the plugin for: one item, the changes since a time, or
- * the whole scope. Spec trees (ADR 0036) go with a full sync or a refresh to
+ * What a sync asks the plugin for: one item or several named ones, the
+ * changes since a time, or the whole scope. Spec trees (ADR 0036) go with a full sync or a refresh to
  * a plugin that fetches them, never with a check: a check lists only the
  * user's changed items and archives nothing, so it can't remove a tree.
  */
@@ -896,8 +896,9 @@ function syncOptionsOf(
   const specTrees = plugin.capabilities.connector?.specTrees
     ? payload.specTrees
     : undefined;
-  if (payload.sourceId)
-    return { sourceIds: [payload.sourceId], ...(specTrees && { specTrees }) };
+  const sourceIds =
+    payload.sourceIds ?? (payload.sourceId ? [payload.sourceId] : undefined);
+  if (sourceIds) return { sourceIds, ...(specTrees && { specTrees }) };
   return specTrees && { specTrees };
 }
 
@@ -6189,6 +6190,25 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         return;
       }
       const isSourceWriteOnly = payload.trigger === "source_write";
+      // Named items (#1087) are a refresh of just them: a spec's tree, or
+      // the items an agent names.
+      if (
+        payload.sourceIds &&
+        (!payload.refresh ||
+          payload.sourceId ||
+          payload.changedSince ||
+          isSourceWriteOnly)
+      ) {
+        unit.refuse("invalid_request");
+        writeJson(response, 400, {
+          error:
+            "Named items are a refresh of just them, without a one-item scope, a check or an upload.",
+        });
+        return;
+      }
+      /** The sync covers some items only, and never the whole connection. */
+      const itemScope = Boolean(payload.sourceId || payload.sourceIds);
+      const named = new Set(payload.sourceIds ?? []);
       if (payload.changedSince) {
         // A check covers the connection's items changed since its last full
         // sync, and archives nothing (#1073).
@@ -6247,14 +6267,22 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         connection.access,
         ESTIMATE_PUSH_OPERATION,
       );
-      const scopedWorkItems = payload.workItems.filter(
-        (item) => !payload.sourceId || item.sourceId === payload.sourceId,
+      const scopedWorkItems = payload.workItems.filter((item) =>
+        payload.sourceIds
+          ? named.has(item.sourceId)
+          : !payload.sourceId || item.sourceId === payload.sourceId,
       );
-      // A refresh uploads like any other sync: both ways.
-      const { workItems, held: heldEstimates } = holdEstimatePushes(
+      // A refresh uploads like any other sync: both ways. A refresh of named
+      // items (#1087) is a read only: it uploads no change, such as one still
+      // in the user's Undo window or on its way in its own upload, and holds
+      // none for review. Their answers are dropped, and the changes go with
+      // the next ordinary sync.
+      const readOnly = Boolean(payload.sourceIds);
+      const { workItems, held: maskedEstimates } = holdEstimatePushes(
         scopedWorkItems,
-        !pushesEstimates,
+        !pushesEstimates || readOnly,
       );
+      const heldEstimates = readOnly ? [] : maskedEstimates;
       unit.set({
         backlog_sync: { held_estimate_count: heldEstimates.length },
       });
@@ -6262,7 +6290,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       // Editing turned off while the sync waited stops one that would upload.
       const admit = async (manifest: PluginManifest) => {
         const admitted = call.admit(manifest);
-        if (!pushesEstimates) return admitted;
+        if (!pushesEstimates || readOnly) return admitted;
         const current = await storage.getConnection(pluginId, connectionId);
         const refusal =
           current &&
@@ -6292,11 +6320,54 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         // parent an older plugin sends among the candidates stays one.
         const received = fetched.items;
         const synced = readSyncedItems(pluginId, connectionId, fetched, {
-          partial: Boolean(payload.sourceId || changedSince),
+          partial: Boolean(itemScope || changedSince),
         });
         let { sourceItems } = synced;
         const { contextSourceIds } = synced;
         fetched.items = synced.candidates;
+        /**
+         * Narrows a refresh's answer to the items it asked for: only they
+         * update, only the items sent that came back take updates and
+         * comments, so a comment never brings back a settled item the source
+         * left out, and only they, their own parents and their children come
+         * along as source items.
+         */
+        const keepRequested = (
+          requested: readonly { sourceId: string; parentSourceId?: string }[],
+        ) => {
+          const inConnection = (item: {
+            source: string;
+            connectionId: string;
+          }) => item.source === pluginId && item.connectionId === connectionId;
+          const ids = new Set(requested.map((item) => item.sourceId));
+          const parents = new Set(
+            requested.flatMap((item) =>
+              item.parentSourceId ? [item.parentSourceId] : [],
+            ),
+          );
+          fetched.items = fetched.items.filter(
+            (item) => inConnection(item) && ids.has(item.sourceId),
+          );
+          const localIds = new Set(
+            workItems.flatMap((item) =>
+              ids.has(item.sourceId) ? [item.localWorkItemId] : [],
+            ),
+          );
+          fetched.workItemUpdates = fetched.workItemUpdates.filter((item) =>
+            localIds.has(item.localWorkItemId),
+          );
+          fetched.commentFacts = fetched.commentFacts.filter((item) =>
+            localIds.has(item.localWorkItemId),
+          );
+          sourceItems = sourceItems.filter(
+            (item) =>
+              inConnection(item) &&
+              (ids.has(item.sourceId) ||
+                parents.has(item.sourceId) ||
+                (item.parentSourceId !== undefined &&
+                  ids.has(item.parentSourceId))),
+          );
+        };
         // Older plugins can ignore the optional scope. The host still applies
         // only the requested item and never treats an absent item as fresh.
         if (payload.sourceId) {
@@ -6327,14 +6398,35 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
                 ? "The source returned several items with this id."
                 : "The source did not return this item. It may be unavailable or require a plugin update.",
             );
-          fetched.items = fetched.items.filter(
-            (item) =>
-              item.source === pluginId &&
-              item.connectionId === connectionId &&
-              item.sourceId === requested.sourceId,
+          keepRequested([requested]);
+        }
+        // Named items: those the source returned, each with its own parent
+        // and children. A named item it left out stays as it is.
+        if (payload.sourceIds)
+          keepRequested(
+            received.filter(
+              (item) =>
+                item.source === pluginId &&
+                item.connectionId === connectionId &&
+                named.has(item.sourceId),
+            ),
+          );
+        const { openItems, doneItems } = splitDoneItems(fetched.items);
+        const autoSyncItems = shouldAutoSyncToBacklog
+          ? collectAutoSyncItems(openItems)
+          : [];
+        // A refresh of named items applies comments and estimates only to
+        // the items it answers with, in the backlog or done: never to a
+        // parent the source sent only as context, nor to a candidate the
+        // backlog doesn't take.
+        if (payload.sourceIds) {
+          const answered = new Set(
+            [...autoSyncItems, ...doneItems].map((item) => item.sourceId),
           );
           const localIds = new Set(
-            workItems.map((item) => item.localWorkItemId),
+            workItems.flatMap((item) =>
+              answered.has(item.sourceId) ? [item.localWorkItemId] : [],
+            ),
           );
           fetched.workItemUpdates = fetched.workItemUpdates.filter((item) =>
             localIds.has(item.localWorkItemId),
@@ -6342,17 +6434,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           fetched.commentFacts = fetched.commentFacts.filter((item) =>
             localIds.has(item.localWorkItemId),
           );
-          // Only the item, its own parent and its children come along.
-          sourceItems = sourceItems.filter(
-            (item) =>
-              item.source === pluginId &&
-              item.connectionId === connectionId &&
-              (item.sourceId === requested.sourceId ||
-                item.sourceId === requested.parentSourceId ||
-                item.parentSourceId === requested.sourceId),
-          );
         }
-        const { openItems, doneItems } = splitDoneItems(fetched.items);
         unit.set({
           backlog_sync: {
             items_received: fetched.items.length,
@@ -6379,9 +6461,6 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           await storage.upsertBacklogSourceStatuses(discoveredStatuses);
         }
 
-        const autoSyncItems = shouldAutoSyncToBacklog
-          ? collectAutoSyncItems(openItems)
-          : [];
         const stageResult = isSourceWriteOnly
           ? {
               queuedCount: 0,
@@ -6402,7 +6481,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             skipped_count: stageResult.skippedCount,
           },
         });
-        if (!payload.sourceId && !isSourceWriteOnly)
+        if (!itemScope && !isSourceWriteOnly)
           await storage.recordConnectionSyncSuccess(
             pluginId,
             connectionId,
@@ -6443,7 +6522,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             workItemUpdates: redactFieldUpdateMessages(
               withoutHeldEstimateUpdates(
                 fetched.workItemUpdates,
-                heldEstimates,
+                maskedEstimates,
               ),
               (
                 await scrubbingCredentials(
@@ -6472,7 +6551,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           connection,
         );
         const message = credentials.errorMessage(error);
-        if (!payload.sourceId)
+        if (!itemScope)
           await storage.recordConnectionError(
             pluginId,
             connectionId,

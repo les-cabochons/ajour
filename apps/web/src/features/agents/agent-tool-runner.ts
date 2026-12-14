@@ -67,6 +67,7 @@ import {
   runWithWriteTool,
   type WithWriteTool,
 } from "@/features/agents/agent-with-tools";
+import { runRefreshTool } from "@/features/agents/agent-refresh-tools";
 import {
   WORK_ITEM_WRITE_TOOLS,
   runWorkItemWriteTool,
@@ -495,6 +496,12 @@ export async function runAgentToolCall(
       const outcome = await asAgent(() =>
         runWithWriteTool(tool, call.input, call.client),
       );
+      return asAgent(() => finishWrite(call, outcome, unit));
+    }
+    if (tool === "refresh_work_items") {
+      // It writes nothing to a tracker and has no Undo: its syncs are the
+      // agent's, as a reference's refresh is.
+      const outcome = await runRefreshTool(call.input);
       return asAgent(() => finishWrite(call, outcome, unit));
     }
     if (tool === "undo") {

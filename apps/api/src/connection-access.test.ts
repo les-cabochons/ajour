@@ -436,6 +436,35 @@ describe("connection access", () => {
     ).not.toHaveProperty("remainingEstimateHours");
   });
 
+  it("uploads no estimate in a refresh of named items, even with editing on, and holds none (#1087)", async () => {
+    const { post, save } = await setup();
+    const { id } = await save("contoso", { access: ["editWorkItems"] });
+
+    const synced = await post(route(id, "sync"), {
+      trigger: "auto",
+      refresh: true,
+      sourceIds: ["42"],
+      workItems: [
+        {
+          localWorkItemId: "in-undo-window",
+          sourceId: "42",
+          remainingEstimateHours: 2,
+          estimateSync: {
+            remainingEstimateHours: { baselineValue: 5, remoteValue: 5 },
+          },
+        },
+      ],
+    });
+
+    expect(synced.status).toBe(200);
+    // The change goes with the next ordinary sync, not with a read.
+    expect(calls().filter((call) => call.method === "pushEstimate")).toEqual(
+      [],
+    );
+    expect(synced.body).toMatchObject({ heldEstimates: [] });
+    expect(JSON.stringify(synced.body)).not.toContain("remainingEstimateHours");
+  });
+
   it("uploads with editing on only the estimates the user approved", async () => {
     const { post, save } = await setup();
     const { id } = await save("contoso", { access: ["editWorkItems"] });
