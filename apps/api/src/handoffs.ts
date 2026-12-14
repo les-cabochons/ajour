@@ -1,9 +1,8 @@
 import {
-  fillHandoffTemplates,
   handoffTemplateDefaults,
-  handoffTemplatesFor,
   handoffTitle,
   isValidHandoffBranch,
+  resolveHandoff,
 } from "../../../packages/shared/handoff-templates.ts";
 import {
   DECK_REVIEW_PROJECT_ID,
@@ -445,17 +444,19 @@ export class Handoffs {
       (await this.options.storage.getHandoffTemplates(input.pluginId)) ??
       handoffTemplateDefaults(plugin.capabilities.handoff.promptTemplate);
     // A spec fills the Spec set; the profile's prompt stands in for the
-    // one the user didn't write (#1088).
-    const filled = fillHandoffTemplates(
-      handoffTemplatesFor(templates, {
-        level: input.spec ? "spec" : "item",
-        profilePrompt: input.profilePrompt,
-        defaultPrompt: handoffTemplateDefaults(
-          plugin.capabilities.handoff.promptTemplate,
-        ).prompt,
-      }),
-      { ...input, repoName: folder.name },
-    );
+    // one the user didn't write (#1088), as Review prompt shows it.
+    const { filled, refusal, notice } = resolveHandoff(templates, {
+      level: input.spec ? "spec" : "item",
+      ...(input.profilePrompt ? { profilePrompt: input.profilePrompt } : {}),
+      defaultPrompt: handoffTemplateDefaults(
+        plugin.capabilities.handoff.promptTemplate,
+      ).prompt,
+      context: { ...input, repoName: folder.name },
+    });
+    // Review prompt's own text replaces the filled prompt, and the route
+    // bounds it.
+    if (refusal && input.promptOverride === undefined)
+      throw new HandoffTemplateRefused(refusal);
     // The branch a new worktree gets, and the one a tool is told where
     // Ajour makes none: the name the start gave, else the template's. An
     // empty one is no longer a choice of place (#861): a new worktree then
@@ -665,6 +666,8 @@ export class Handoffs {
       ...(place.created?.sourceStale || place.ownSourceStale
         ? { sourceStale: true as const }
         : {}),
+      // Review prompt's own text sent no template, so nothing to say.
+      ...(notice && input.promptOverride === undefined ? { notice } : {}),
     };
   }
   /**

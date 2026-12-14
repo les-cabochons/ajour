@@ -5,10 +5,9 @@ import {
   REVIEW_SLOTS,
   isValidHandoffBranch,
   handoffTitle,
-  fillHandoffTemplates,
   fillReviewPrompt,
-  handoffTemplatesFor,
   handoffTemplatesSchema,
+  resolveHandoff,
   withReviewPrompt,
   type HandoffLevel,
   type HandoffTemplates,
@@ -148,23 +147,23 @@ export function HandoffTemplateEditor({
     [items, level],
   );
   const item = shownItems.find((item) => item.id === selected);
-  const preview =
+  // As a hand off of the item would fill it, and what it would be told.
+  const resolved =
     parsed.success && item
-      ? fillHandoffTemplates(
-          handoffTemplatesFor(parsed.data, {
-            level,
-            ...(item.level === level && item.profilePrompt
-              ? { profilePrompt: item.profilePrompt }
-              : {}),
-            ...(defaultPrompt ? { defaultPrompt } : {}),
-          }),
-          {
+      ? resolveHandoff(parsed.data, {
+          level,
+          ...(item.level === level && item.profilePrompt
+            ? { profilePrompt: item.profilePrompt }
+            : {}),
+          ...(defaultPrompt ? { defaultPrompt } : {}),
+          context: {
             ...item.context,
             ...(level === "spec" ? {} : { spec: undefined }),
             repoName: repoName ?? item.context.repoName,
           },
-        )
+        })
       : undefined;
+  const preview = resolved?.filled;
   /** A field's text, in the set the switch shows. */
   const valueOf = (key: TemplateKey) =>
     level === "spec" && key !== "review"
@@ -358,6 +357,18 @@ export function HandoffTemplateEditor({
               {level === "spec"
                 ? "No spec to preview these templates with. A process says what a spec is."
                 : "Add a backlog item to preview these templates."}
+            </p>
+          ) : null}
+          {resolved?.refusal || resolved?.notice ? (
+            <p
+              role={resolved.refusal ? "alert" : undefined}
+              className={
+                resolved.refusal
+                  ? "mt-2 text-xs text-destructive"
+                  : "mt-2 text-xs text-muted-foreground"
+              }
+            >
+              {resolved.refusal ?? resolved.notice}
             </p>
           ) : null}
           {preview ? (

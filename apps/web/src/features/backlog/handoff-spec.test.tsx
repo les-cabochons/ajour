@@ -1,12 +1,22 @@
 // @vitest-environment jsdom
-import { act, cleanup, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type {
   BacklogImportCandidate,
   PluginsOverview,
   ProcessProfile,
 } from "@ajour/shared";
+import { handoffTemplateDefaults } from "@ajour/shared/handoff-templates";
 import { Toaster } from "@/components/ui/toast";
+import * as agentProcess from "@/features/agents/agent-process";
+import { useProcessReading } from "@/features/backlog/use-process-reading";
+import { useLocalState } from "@/lib/local-hooks";
 import * as api from "@/lib/app-api";
 import { cachePluginsOverview } from "@/lib/app-api";
 import { setHandoffs } from "@/lib/handoffs";
@@ -27,13 +37,30 @@ import {
 
 vi.mock("@/lib/app-api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/app-api")>()),
+  getHandoffTemplates: vi.fn(),
   getProjectStartIn: vi.fn(),
   listHandoffs: vi.fn(),
+  listItemWorktrees: vi.fn(),
+  listRepositoryBranches: vi.fn(),
   listRepositoryFolders: vi.fn(),
   startHandoff: vi.fn(),
 }));
 
-beforeAll(installDomShims);
+vi.mock("@/features/agents/agent-process", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/features/agents/agent-process")>();
+  return { ...actual, readAgentProcess: vi.fn() };
+});
+let actualReadAgentProcess: typeof agentProcess.readAgentProcess;
+
+beforeAll(async () => {
+  installDomShims();
+  actualReadAgentProcess = (
+    await vi.importActual<typeof import("@/features/agents/agent-process")>(
+      "@/features/agents/agent-process",
+    )
+  ).readAgentProcess;
+});
 
 const skills: ProcessProfile = {
   id: "matt-pocock-skills",
@@ -129,6 +156,18 @@ beforeEach(() => {
     for (const sourceId of ["1", "2", "3", "4"])
       localStore.updateWorkItem(idOf(sourceId), { projectId });
   });
+  vi.mocked(agentProcess.readAgentProcess).mockImplementation(
+    actualReadAgentProcess,
+  );
+  vi.mocked(api.getHandoffTemplates).mockResolvedValue(
+    handoffTemplateDefaults(),
+  );
+  vi.mocked(api.listItemWorktrees).mockResolvedValue([]);
+  vi.mocked(api.listRepositoryBranches).mockResolvedValue({
+    current: "main",
+    source: "origin/main",
+    branches: [{ name: "origin/main", remote: true, default: true }],
+  });
   vi.mocked(api.listHandoffs).mockResolvedValue([]);
   vi.mocked(api.getProjectStartIn).mockResolvedValue({ settings: "main" });
   vi.mocked(api.listRepositoryFolders).mockResolvedValue([
@@ -150,11 +189,19 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-async function renderHost() {
+/** A page that reads the process, as Backlog and the item page do. */
+function ReadsProcess() {
+  const state = useLocalState();
+  useProcessReading(state, new Map());
+  return null;
+}
+
+async function renderHost({ page = false } = {}) {
   await renderRoutes({
     routes: {
       "/": () => (
         <>
+          {page ? <ReadsProcess /> : null}
           <HandoffHost />
           <Toaster />
         </>
@@ -162,6 +209,17 @@ async function renderHost() {
     },
   });
 }
+
+/** The Spec set's prompt lists the spec's open items. */
+function listSpecItems(extra: Record<string, string> = {}) {
+  vi.mocked(api.getHandoffTemplates).mockResolvedValue({
+    ...handoffTemplateDefaults(),
+    spec: { prompt: "Plan {{item.key}}\n{{spec.items}}", ...extra },
+  });
+}
+
+const SPEC_ITEMS =
+  "Plan #1\n1. #2 Lay out the grid https://github.com/acme/site/issues/2\n2. #3 Drag entries https://github.com/acme/site/issues/3";
 
 it("hands off a spec with its profile's spec prompt and its open items in order", async () => {
   await renderHost();
@@ -210,4 +268,114 @@ it("hands off an item under a working spec with a quiet line, never a block", as
   );
   // Nothing asked first: no confirmation stood in the way.
   expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+it("asks again before a spec's open items first go to a tool, once", async () => {
+  listSpecItems();
+  await renderHost();
+  act(() => requestHandoff({ itemId: idOf("1"), toolKey: "agent-handoff:t3" }));
+  const notice = await screen.findByRole("alertdialog");
+  expect(notice.textContent).toContain(
+    "T3 Code receives this spec's title, description and link, and the keys, titles and links of its open items, as its prompt lists them",
+  );
+  expect(api.startHandoff).not.toHaveBeenCalled();
+  fireEvent.click(within(notice).getByRole("button", { name: "Hand off" }));
+  await screen.findByText("Handed off to T3 Code");
+  // The next spec hand off asks nothing.
+  act(() => requestHandoff({ itemId: idOf("1"), toolKey: "agent-handoff:t3" }));
+  await act(async () => {});
+  await vi.waitFor(() => expect(api.startHandoff).toHaveBeenCalledTimes(2));
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+it("doesn't ask again for a spec whose prompt lists none of its items", async () => {
+  await renderHost();
+  act(() => requestHandoff({ itemId: idOf("1"), toolKey: "agent-handoff:t3" }));
+  await screen.findByText("Handed off to T3 Code");
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+});
+
+it("shows a first notice that names a spec's items only when they go", async () => {
+  window.localStorage.removeItem("ajour.handoff-notices");
+  await renderHost();
+  act(() => requestHandoff({ itemId: idOf("2"), toolKey: "agent-handoff:t3" }));
+  const notice = await screen.findByRole("alertdialog");
+  expect(notice.textContent).toContain(
+    "T3 Code receives this item's title, description and link, and sends them to its model provider.",
+  );
+  expect(notice.textContent).not.toContain("open items");
+});
+
+// Before any test mounts a page: the page's reading outlives it.
+it("refuses a spec's hand off when its process can't be read and no page has it", async () => {
+  vi.mocked(agentProcess.readAgentProcess).mockRejectedValue(
+    new Error("offline"),
+  );
+  await renderHost();
+  act(() => requestHandoff({ itemId: idOf("1"), toolKey: "agent-handoff:t3" }));
+  expect(
+    await screen.findAllByText("Couldn't read this spec's process. Try again."),
+  ).not.toHaveLength(0);
+  expect(api.startHandoff).not.toHaveBeenCalled();
+});
+
+it("hands off a spec with the page's reading when its own read fails", async () => {
+  vi.mocked(agentProcess.readAgentProcess).mockRejectedValue(
+    new Error("offline"),
+  );
+  await renderHost({ page: true });
+  act(() => requestHandoff({ itemId: idOf("1"), toolKey: "agent-handoff:t3" }));
+  await screen.findByText("Handed off to T3 Code");
+  expect(api.startHandoff).toHaveBeenCalledWith(
+    expect.objectContaining({
+      profilePrompt: "/implement-spec {{item.url}}",
+      spec: { items: [expect.anything(), expect.anything()] },
+    }),
+  );
+});
+
+it("previews a spec's Spec set in Review prompt", async () => {
+  window.localStorage.setItem(
+    "ajour.handoff-notices",
+    JSON.stringify(["agent-handoff:t3", "spec-items-v1:agent-handoff:t3"]),
+  );
+  listSpecItems();
+  await renderHost();
+  act(() =>
+    requestHandoff({
+      itemId: idOf("1"),
+      toolKey: "agent-handoff:t3",
+      review: true,
+    }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  await vi.waitFor(() =>
+    expect(
+      (within(dialog).getByRole("textbox") as HTMLTextAreaElement).value,
+    ).toBe(SPEC_ITEMS),
+  );
+});
+
+it("names a spec's Spec branch in the Ask each time dialog", async () => {
+  window.localStorage.setItem(
+    "ajour.handoff-notices",
+    JSON.stringify(["agent-handoff:t3", "spec-items-v1:agent-handoff:t3"]),
+  );
+  listSpecItems({ branch: "spec/{{item.title|slug}}" });
+  vi.mocked(api.getProjectStartIn).mockResolvedValue({ settings: "ask" });
+  await renderHost();
+  act(() => requestHandoff({ itemId: idOf("1"), toolKey: "agent-handoff:t3" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Hand off to T3 Code",
+  });
+  await within(dialog).findByRole("option", { name: /origin\/main/ });
+  const summary = () =>
+    document.getElementById(
+      within(dialog)
+        .getByRole("button", { name: "Hand off" })
+        .getAttribute("aria-describedby")!,
+    )!.textContent;
+  await vi.waitFor(() =>
+    expect(summary()).toBe("New branch spec/week-grid from origin/main"),
+  );
 });

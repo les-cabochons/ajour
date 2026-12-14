@@ -671,6 +671,42 @@ it("hands off a spec with the Spec set and the profile's prompts, the user's sav
       // The Item prompt is still the plugin's default: the profile's stands in.
       { prompt: "/implement u2", title: "Lay out the grid" },
     ]);
+    // A profile's prompt with a slot Ajour doesn't fill gives way to the
+    // Item prompt, never failing the start.
+    const fellBack = await service.start({
+      ...item,
+      profilePrompt: "/implement {{item.nope}}",
+    });
+    expect(received.at(-1)).toMatchObject({
+      prompt: "Plugin Lay out the grid",
+    });
+    expect(fellBack.notice).toBe(
+      "The process's item prompt uses {{item.nope}}, which Ajour doesn't fill. The Item prompt is used instead.",
+    );
+    // A spec whose open items don't all fit in the prompt isn't started
+    // with some of them left out.
+    await storage.setHandoffTemplates("agent", {
+      prompt: "Plugin {{item.title}}",
+      title: "{{item.title}}",
+      branch: "",
+      spec: { prompt: "{{spec.items}}" },
+    });
+    const count = received.length;
+    await expect(
+      service.start({
+        ...spec,
+        spec: {
+          items: Array.from({ length: 2_200 }, (_, n) => ({
+            key: `AJ-${n}`,
+            title: "t".repeat(500),
+            url: "",
+          })),
+        },
+      }),
+    ).rejects.toThrow(
+      /of this spec's 2,200 open items don't fit in the prompt/,
+    );
+    expect(received).toHaveLength(count);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

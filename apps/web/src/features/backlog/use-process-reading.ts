@@ -71,6 +71,19 @@ function sharedReading(...input: ReadingInput) {
 }
 
 /**
+ * The reading a page holds now, when it read the plugins' profiles: what a
+ * hand off falls back to when its own read fails (#1088). Undefined while
+ * no page reads the process, or reads it without the plugins overview.
+ */
+export function pageProcessReading():
+  { reading: ProcessReading; items: readonly LocalWorkItem[] } | undefined {
+  if (!lastConnections?.input[0] || !lastReading) return undefined;
+  return lastReading.input[0] === lastConnections.value.connections
+    ? { reading: lastReading.value, items: lastReading.input[1] }
+    : undefined;
+}
+
+/**
  * The process reading of the stored items (`readProcess`), kept current with
  * the plugins' shipped profiles, the user's process settings and the live
  * handoffs, and the connections whose plugin ships any profile, and whether

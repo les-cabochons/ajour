@@ -38,6 +38,7 @@ function synced(
     source: "azure_devops",
     sourceConnectionId: "ado-1",
     sourceId,
+    sourceUrl: `https://dev.azure.com/fabrikam/_workitems/edit/${sourceId}`,
     sourceProjectName: "Fabrikam",
     sourceWorkItemType: "Product Backlog Item",
     parentSourceId: "100",
@@ -101,6 +102,23 @@ describe("what a hand off takes from the process", () => {
     });
   });
 
+  it("gives a local subitem with no tracker link no profile prompt, which would name nothing", () => {
+    const { first, items } = tree();
+    const local = {
+      _id: "local-1",
+      title: "Write the migration",
+      status: "active",
+      source: "manual",
+      parentWorkItemId: first._id,
+      createdAt: 0,
+    } as LocalWorkItem;
+    const process = readProcess({
+      connections: [ado()],
+      items: [...items, local],
+    });
+    expect(process.handoffOf(local)).toEqual({ level: "item" });
+  });
+
   it("gives no prompt where the profile has none, and nothing outside every spec", () => {
     const { feature, first, items } = tree();
     const bare = { ...featurePbiTask, handoffPrompts: undefined };
@@ -139,7 +157,7 @@ describe("what a hand off takes from the process", () => {
 });
 
 describe("a spec's thread waiting on the user", () => {
-  it("puts the spec in Needs you with the thread's question, over a marker comment", () => {
+  it("puts the spec in Needs you with its marker comment first, else the thread's question", () => {
     const { feature, first, items } = tree();
     const process = readProcess({
       connections: [ado()],
@@ -150,10 +168,14 @@ describe("a spec's thread waiting on the user", () => {
     const comments = [
       { body: "Needs you: A4 or Letter?", createdAt: "2026-12-01T00:00:00Z" },
     ];
+    // The agent's marked comment of the current wait comes first (#1081).
     expect(
       process.reasonOf(feature, comments, "Approve running pnpm install?"),
+    ).toMatchObject({ kind: "asked", text: "A4 or Letter?" });
+    // Without one, the thread's question says why.
+    expect(
+      process.reasonOf(feature, [], "Approve running pnpm install?"),
     ).toEqual({ kind: "thread", text: "Approve running pnpm install?" });
-    // Without a question from the tool, the marker comment still says why.
     expect(process.reasonOf(feature, comments)).toMatchObject({
       kind: "asked",
       text: "A4 or Letter?",
@@ -167,16 +189,30 @@ describe("a spec's thread waiting on the user", () => {
     expect(byRules.reasonOf(human, [], "Stale question")).toBeUndefined();
   });
 
-  it("reads no comment while the thread's question is the reason", () => {
+  it("keeps a review's line over the thread's question", () => {
+    const { feature, items } = tree();
+    const reviewing = {
+      ...featurePbiTask,
+      stateBuckets: { ...featurePbiTask.stateBuckets, Review: "inReview" },
+    } as ProcessProfile;
+    const inReview = { ...feature, sourceStatusLabel: "Review" };
+    const process = readProcess({
+      connections: [ado(reviewing)],
+      items: items.map((item) => (item === feature ? inReview : item)),
+      handoffs: new Map([[feature._id, "needs-you" as const]]),
+    });
+    expect(process.reasonOf(inReview, [], "Approve?")).toEqual({
+      kind: "review",
+    });
+  });
+
+  it("reads the comments even while its thread asks, as the marker comes first", () => {
     const { feature, items } = tree();
     const process = readProcess({
       connections: [ado()],
       items,
       handoffs: new Map([[feature._id, "needs-you" as const]]),
     });
-    expect(process.reasonNeedsComments(feature, "Approve?")).toBe(false);
-    // A thread that asks nothing leaves the reason to the comments.
     expect(process.reasonNeedsComments(feature)).toBe(true);
-    expect(process.reasonNeedsComments(feature, "  ")).toBe(true);
   });
 });

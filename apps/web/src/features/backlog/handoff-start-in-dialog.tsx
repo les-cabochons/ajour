@@ -1,6 +1,5 @@
 import { useEffect, useId, useState } from "react";
 import { RiArrowDownSLine as SelectIcon } from "@remixicon/react";
-import { fillHandoffTemplates } from "@ajour/shared/handoff-templates";
 import type { RepositoryFolder } from "@ajour/shared/repository-folders";
 import type { HandoffStartIn } from "@ajour/shared/worktrees";
 
@@ -29,6 +28,11 @@ import {
   type FolderStartOptions,
 } from "@/domain/handoffs/start-in";
 import type { LocalWorkItem } from "@/domain/local-state";
+import { prepareHandoff } from "@/domain/handoffs/handoff-process";
+import {
+  PROCESS_UNREAD,
+  useHandoffProcess,
+} from "@/features/backlog/handoff-process-read";
 import { loadStartOptions } from "@/lib/handoff-start-options";
 import { localStore } from "@/lib/local-store";
 import {
@@ -98,6 +102,7 @@ export function StartInDialogContent({
 }) {
   const summaryId = useId();
   const { templates } = useHandoffTemplates(tool.pluginId);
+  const process = useHandoffProcess(item._id);
   const [options, setOptions] = useState<FolderStartOptions>();
   const [picked, setPicked] = useState<FinderChoice>();
   /** The source picked for a branch the user names. */
@@ -120,13 +125,22 @@ export function StartInDialogContent({
   }, [projectId, item._id, folder]);
 
   const state = localStore.snapshot();
-  const templateBranch = templates
-    ? fillHandoffTemplates(templates, {
-        item: getHandoffItem(item, state.workItems),
-        projectName: getHandoffProjectName(item, state.projects),
-        repoName: folder.name,
-      }).branch
-    : "";
+  // A spec's branch is its Spec set's, as the start fills it (#1088).
+  const prepared =
+    templates && process?.read
+      ? prepareHandoff({
+          templates,
+          process: process.handoff,
+          defaultPrompt: tool.defaultPrompt,
+          context: {
+            item: getHandoffItem(item, state.workItems),
+            projectName: getHandoffProjectName(item, state.projects),
+            repoName: folder.name,
+          },
+        })
+      : undefined;
+  const templateBranch = prepared?.filled.branch ?? "";
+  const refusal = process && !process.read ? PROCESS_UNREAD : prepared?.refusal;
   const defaultSource = options?.branches?.source;
   const fromSource = createSource ?? defaultSource;
   const fromLabel = fromSource ?? "the default branch";
@@ -165,7 +179,7 @@ export function StartInDialogContent({
         )
       : "");
   const canStart =
-    Boolean(place && options && templates) && !nameRefusal && !busy;
+    Boolean(place && options && prepared) && !refusal && !nameRefusal && !busy;
   const unavailable = options ? getNewWorktreeRefusal(options) : undefined;
 
   /** Starts with the picked row, or the row Enter was pressed on. */
@@ -286,10 +300,12 @@ export function StartInDialogContent({
         >
           {summary}
         </p>
-        {error ? (
+        {error || refusal ? (
           <p role="alert" className="text-sm text-destructive">
-            {error}
+            {error || refusal}
           </p>
+        ) : prepared?.notice ? (
+          <p className="text-xs text-muted-foreground">{prepared.notice}</p>
         ) : null}
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={onCancel}>

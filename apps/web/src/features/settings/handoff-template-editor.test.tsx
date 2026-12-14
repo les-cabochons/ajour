@@ -302,3 +302,47 @@ it("edits the Spec set behind the Item / Spec switch, saving only what the user 
   expect(save.mock.calls[1]![0]).not.toHaveProperty("spec");
   view.unmount();
 });
+
+it("previews the Item prompt where a process's prompt uses a slot Ajour doesn't fill, and says so (#1088)", async () => {
+  const view = await renderRoutes({
+    routes: {
+      "/": () => (
+        <HandoffTemplateEditor
+          initial={handoffTemplateDefaults("Do {{item.key}}")}
+          defaultPrompt="Do {{item.key}}"
+          items={[
+            {
+              id: "pbi",
+              label: "AJ-2 Lay out the grid",
+              level: "item",
+              // A copy saved before Ajour checked its prompts.
+              profilePrompt: "/implement {{item.nope}}",
+              context: {
+                item: {
+                  key: "AJ-2",
+                  title: "Lay out the grid",
+                  url: "u2",
+                  type: "PBI",
+                },
+                projectName: "",
+                repoName: "",
+              },
+            },
+          ]}
+          onSave={vi.fn()}
+        />
+      ),
+    },
+  });
+  const picker = screen.getByRole("combobox", { name: "Preview item" });
+  fireEvent.focus(picker);
+  fireEvent.change(picker, { target: { value: "AJ-2" } });
+  fireEvent.keyDown(picker, { key: "Enter" });
+  expect(screen.getByLabelText("Prompt preview").textContent).toBe("Do AJ-2");
+  expect(
+    screen.getByText(
+      "The process's item prompt uses {{item.nope}}, which Ajour doesn't fill. The Item prompt is used instead.",
+    ),
+  ).toBeTruthy();
+  view.unmount();
+});

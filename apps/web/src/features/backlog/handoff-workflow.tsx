@@ -1,8 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  fillHandoffTemplates,
-  handoffTemplatesFor,
-} from "@ajour/shared/handoff-templates";
 import type { HandoffThreadOffer } from "@ajour/shared/handoff-threads";
 import {
   handoffStartRefusalSchema,
@@ -41,11 +37,15 @@ import {
 } from "@/domain/handoffs/handoffs";
 import {
   handoffStartProcess,
+  prepareHandoff,
   specThreadLine,
 } from "@/domain/handoffs/handoff-process";
 import { defaultStartPlace } from "@/domain/handoffs/start-in";
-import type { ProcessHandoff } from "@/domain/backlog/process-profiles";
-import { readAgentProcess } from "@/features/agents/agent-process";
+import {
+  PROCESS_UNREAD,
+  readHandoffProcess,
+  useHandoffProcess,
+} from "@/features/backlog/handoff-process-read";
 import { repositoryFolderSelection } from "@/domain/projects/repository-folders";
 import type { LocalWorkItem } from "@/domain/local-state";
 import {
@@ -57,6 +57,7 @@ import {
   getProjectStartIn,
   listRepositoryFolders,
   openHandoff,
+  getHandoffTemplates,
   refreshHandoffs,
   removeHandoff,
   startHandoff,
@@ -145,7 +146,8 @@ type RefusedSetting = NonNullable<HandoffStartRefusal["setting"]>;
 
 type Step =
   | { kind: "idle" }
-  | { kind: "notice"; job: Job }
+  /** The first-time notice; `specItems` when it names a spec's items. */
+  | { kind: "notice"; job: Job; specItems: boolean }
   | { kind: "picker"; job: Job }
   | { kind: "review"; job: Job }
   // Start in is Ask each time: where does this hand off start (#861)?
@@ -169,21 +171,38 @@ const jobOf = (step: Step) => (step.kind === "idle" ? undefined : step.job);
 let nextJobId = 0;
 
 /**
- * What a hand off of the item takes from its process (#1088): its level,
- * the profile's prompt, a spec's open items and its spec's live thread.
- * Read as Backlog reads it; undefined outside every spec, and when the
- * reading fails, since a hand off never waits on a process.
+ * The consent a hand off that sends a spec's open items asks for, apart from
+ * the tool's own (#1088): versioned, so the notice shows again when what it
+ * covers grows.
  */
-async function readHandoffProcess(
-  itemId: string,
-): Promise<ProcessHandoff | undefined> {
-  try {
-    const { state, process } = await readAgentProcess("withSettings");
-    const item = state.workItems.find((candidate) => candidate._id === itemId);
-    return item ? process.reading.handoffOf(item) : undefined;
-  } catch {
-    return undefined;
-  }
+const specItemsNoticeKey = (toolKey: string) => `spec-items-v1:${toolKey}`;
+
+/**
+ * Whether the job's start will send its spec's open items: the item is a
+ * spec with open items and the prompt that fills lists them. Templates that
+ * can't be read leave it unknown, which asks.
+ */
+async function sendsSpecItems(job: Job): Promise<boolean> {
+  const read = await readHandoffProcess(job.item._id);
+  // An unread process refuses the start, which sends nothing.
+  if (!read.read) return false;
+  const process = read.handoff;
+  if (process?.level !== "spec" || !process.openItems?.length) return false;
+  const templates = await getHandoffTemplates(job.tool.pluginId).catch(
+    () => undefined,
+  );
+  if (!templates) return true;
+  const state = localStore.snapshot();
+  return prepareHandoff({
+    templates,
+    process,
+    defaultPrompt: job.tool.defaultPrompt,
+    context: {
+      item: getHandoffItem(job.item, state.workItems),
+      projectName: getHandoffProjectName(job.item, state.projects),
+      repoName: "",
+    },
+  }).sendsSpecItems;
 }
 
 /** The job's item as the store holds it now. */
@@ -207,7 +226,10 @@ async function start(
   // click on: reading the item's process can wait on the plugins overview.
   setHandoffLaunching(itemId, tool.key);
   const { process, started } = await (async () => {
-    const process = await readHandoffProcess(itemId);
+    // A spec never goes off as an item because its process went unread.
+    const read = await readHandoffProcess(itemId);
+    if (!read.read) throw new Error(PROCESS_UNREAD);
+    const process = read.handoff;
     const state = localStore.snapshot();
     const current = currentItem(job);
     const started = await startHandoff({
@@ -224,7 +246,7 @@ async function start(
     });
     return { process, started };
   })().finally(() => setHandoffLaunching(itemId));
-  const { worktree, source, sourceStale, ...record } = started;
+  const { worktree, source, sourceStale, notice, ...record } = started;
   upsertHandoff(record);
   // The Handoffs card names the worktree on the thread's branch line.
   if (worktree) upsertWorktree(worktree);
@@ -238,6 +260,7 @@ async function start(
     staleSource
       ? `Couldn't fetch ${staleSource}. The worktree starts from the last fetched copy.`
       : undefined,
+    notice,
     specThreadLine(process),
   ]
     .filter(Boolean)
@@ -530,14 +553,41 @@ export function HandoffHost() {
       };
       owners.current.set(item._id, job.id);
       setHandoffStarting(item._id, true);
-      if (!hasSeenHandoffNotice(tool.key)) {
-        show({ kind: "notice", job });
-        return;
-      }
-      void proceed(job);
+      void askFirst(job);
     });
     // The listener reads only refs and setters, so the first one serves.
   }, []);
+
+  /**
+   * Shows the first-time notice when the job needs one, else goes on: once
+   * per tool, and once more the first time a hand off sends a spec's open
+   * items (#1088).
+   */
+  async function askFirst(job: Job) {
+    const seenTool = hasSeenHandoffNotice(job.tool.key);
+    let specItems = false;
+    // Without process settings no profile is on, so no item is a spec, and
+    // the hand off goes on at once.
+    const anySettings =
+      Object.keys(localStore.snapshot().processProfiles ?? {}).length > 0;
+    if (
+      anySettings &&
+      !hasSeenHandoffNotice(specItemsNoticeKey(job.tool.key))
+    ) {
+      running.current.add(job.id);
+      specItems = await sendsSpecItems(job);
+      running.current.delete(job.id);
+      if (!mounted.current) {
+        release(job);
+        return;
+      }
+    }
+    if (!seenTool || specItems) {
+      show({ kind: "notice", job, specItems });
+      return;
+    }
+    void proceed(job);
+  }
 
   /** Closes the dialog of `kind` if it still shows. */
   const dismiss = (kind: Step["kind"]) => {
@@ -554,10 +604,12 @@ export function HandoffHost() {
           if (!open) dismiss("notice");
         }}
         question={
-          job
+          job && step.kind === "notice"
             ? {
                 title: `Hand off to ${job.tool.label}?`,
-                body: `${job.tool.label} receives this item's title, description and link, and a spec's open items' titles and links too, and sends them to its model provider. Ajour itself sends them nowhere else. This shows once per tool.`,
+                body: step.specItems
+                  ? `${job.tool.label} receives this spec's title, description and link, and the keys, titles and links of its open items, as its prompt lists them, and sends them to its model provider. Ajour itself sends them nowhere else. This shows once per tool.`
+                  : `${job.tool.label} receives this item's title, description and link, and sends them to its model provider. Ajour itself sends them nowhere else. This shows once per tool.`,
                 action: "Hand off",
               }
             : null
@@ -566,6 +618,8 @@ export function HandoffHost() {
           const current = shown.current;
           if (current.kind !== "notice") return;
           markHandoffNoticeSeen(current.job.tool.key);
+          if (current.specItems)
+            markHandoffNoticeSeen(specItemsNoticeKey(current.job.tool.key));
           // The job goes on to its lookup, so closing the notice keeps it.
           running.current.add(current.job.id);
           show(IDLE);
@@ -770,29 +824,6 @@ function RefusedSettingContent({
   );
 }
 
-/** The item's process for the Review prompt dialog, read once it opens. */
-function useHandoffProcess(itemId: string): {
-  read: boolean;
-  handoff?: ProcessHandoff;
-} {
-  const [process, setProcess] = useState<{
-    itemId: string;
-    handoff?: ProcessHandoff;
-  }>();
-  useEffect(() => {
-    let live = true;
-    void readHandoffProcess(itemId).then((handoff) => {
-      if (live) setProcess({ itemId, handoff });
-    });
-    return () => {
-      live = false;
-    };
-  }, [itemId]);
-  return process?.itemId === itemId
-    ? { read: true, handoff: process.handoff }
-    : { read: false };
-}
-
 /**
  * Review prompt…: the filled prompt, editable, with two quiet buttons right
  * under it that say where the hand off starts and from which source, and
@@ -851,23 +882,21 @@ function ReviewPromptContent({
   const state = localStore.snapshot();
   // A spec fills the Spec set, and the profile's prompt stands in for one
   // the user didn't write, as the start does (#1088).
-  const fromProcess = process.read ? handoffStartProcess(process.handoff) : {};
-  const filled =
-    templates && process.read
-      ? fillHandoffTemplates(
-          handoffTemplatesFor(templates, {
-            level: fromProcess.spec ? "spec" : "item",
-            profilePrompt: fromProcess.profilePrompt,
-            defaultPrompt: tool.defaultPrompt,
-          }),
-          {
+  const prepared =
+    templates && process?.read
+      ? prepareHandoff({
+          templates,
+          process: process.handoff,
+          defaultPrompt: tool.defaultPrompt,
+          context: {
             item: getHandoffItem(item, state.workItems),
             projectName: getHandoffProjectName(item, state.projects),
             repoName: folder?.name ?? "",
-            spec: fromProcess.spec,
           },
-        )
+        })
       : undefined;
+  const filled = prepared?.refusal ? undefined : prepared?.filled;
+  const refusal = process && !process.read ? PROCESS_UNREAD : prepared?.refusal;
   const promptValue = prompt ?? filled?.prompt ?? "";
 
   const settings = found?.options?.startIn;
@@ -886,7 +915,7 @@ function ReviewPromptContent({
     place = byDefault.kind === "ask" ? { kind: "new" } : byDefault;
   }
   const canStart =
-    Boolean(folder && templates && promptValue.trim() && place) && !busy;
+    Boolean(folder && filled && promptValue.trim() && place) && !busy;
 
   return (
     <DialogContent className="sm:max-w-2xl">
@@ -922,6 +951,13 @@ function ReviewPromptContent({
             <FieldDescription role="alert" className="text-destructive">
               {loadError} The default template is shown.
             </FieldDescription>
+          ) : null}
+          {refusal ? (
+            <FieldDescription role="alert" className="text-destructive">
+              {refusal}
+            </FieldDescription>
+          ) : prepared?.notice ? (
+            <FieldDescription>{prepared.notice}</FieldDescription>
           ) : null}
           <HandoffPlaceButtons
             folders={options}

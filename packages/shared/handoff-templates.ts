@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { fillTemplate } from "./agent-task-templates.ts";
+import { fillTemplate, UnknownSlotError } from "./agent-task-templates.ts";
 import { splitDescription } from "./description-frontmatter.ts";
 export const HANDOFF_SLOTS = [
   "item.key",
@@ -60,11 +60,10 @@ export interface HandoffTemplateContext {
   /**
    * Handing off a spec (#1088): its open items in blocking order, which
    * `{{spec.items}}` lists. Absent for a backlog item, whose slot fills
-   * empty. `more` counts the open items left out of `items`.
+   * empty.
    */
   spec?: {
     items: readonly { key: string; title: string; url: string }[];
-    more?: number;
   };
 }
 export function handoffTemplateDefaults(
@@ -148,23 +147,14 @@ export type LevelHandoffTemplates = Pick<
  */
 export function handoffTemplatesFor(
   templates: HandoffTemplates,
-  options: {
-    level: HandoffLevel;
-    profilePrompt?: string;
-    defaultPrompt?: string;
-  },
+  options: HandoffLevelOptions,
 ): LevelHandoffTemplates {
   const { prompt, title, branch } = templates;
-  const profilePrompt = written(options.profilePrompt);
-  if (options.level === "item") {
-    const isDefault =
-      prompt === (options.defaultPrompt ?? handoffTemplateDefaults().prompt);
-    return {
-      prompt: isDefault && profilePrompt ? profilePrompt : prompt,
-      title,
-      branch,
-    };
-  }
+  const profilePrompt = profileStandsIn(templates, options)
+    ? usableProfilePrompt(options).prompt
+    : undefined;
+  if (options.level === "item")
+    return { prompt: profilePrompt ?? prompt, title, branch };
   const spec = templates.spec ?? {};
   return {
     prompt: written(spec.prompt) ?? profilePrompt ?? prompt,
@@ -172,20 +162,135 @@ export function handoffTemplatesFor(
     branch: written(spec.branch) ?? branch,
   };
 }
+/**
+ * Whether the process's prompt stands in for the user's at the level: a
+ * spec's when the user wrote no Spec prompt, an item's while its Item
+ * prompt is still the default (`defaultPrompt`, the plugin's, else Ajour's).
+ */
+function profileStandsIn(
+  templates: HandoffTemplates,
+  options: HandoffLevelOptions,
+) {
+  if (options.level === "spec") return !written(templates.spec?.prompt);
+  return (
+    templates.prompt ===
+    (options.defaultPrompt ?? handoffTemplateDefaults().prompt)
+  );
+}
+/** Which templates a hand off fills: its level, and the process's prompt. */
+export interface HandoffLevelOptions {
+  level: HandoffLevel;
+  /** The process profile's prompt for the level, when it has one. */
+  profilePrompt?: string;
+  /** The plugin's prompt template, else Ajour's. */
+  defaultPrompt?: string;
+}
 function written(value: string | undefined) {
   return value?.trim() ? value : undefined;
 }
-/** `{{spec.items}}`: one numbered line per open item, then how many more. */
+/**
+ * The process's prompt when a hand off can fill it. One that uses a slot or
+ * a filter Ajour doesn't fill, such as one a copy saved before Ajour
+ * checked, gives way to the Item prompt, and `notice` says so (#1088).
+ */
+function usableProfilePrompt(options: HandoffLevelOptions): {
+  prompt?: string;
+  notice?: string;
+} {
+  const prompt = written(options.profilePrompt);
+  if (!prompt) return {};
+  const slot = unfilledSlotOf(prompt, HANDOFF_SLOTS);
+  if (slot === undefined) return { prompt };
+  return {
+    notice: `The process's ${options.level} prompt uses {{${slot}}}, which Ajour doesn't fill. The Item prompt is used instead.`,
+  };
+}
+/** The first slot or filter of `template` no value in `slots` fills. */
+export function unfilledSlotOf(
+  template: string,
+  slots: readonly string[],
+): string | undefined {
+  try {
+    fillTemplate(template, Object.fromEntries(slots.map((slot) => [slot, ""])));
+    return undefined;
+  } catch (error) {
+    if (error instanceof UnknownSlotError) return error.slot;
+    throw error;
+  }
+}
+/**
+ * The longest prompt a hand off sends, in UTF-16 code units: what the
+ * plugin's start request takes (`startHandoffRequestSchema`).
+ */
+export const MAX_HANDOFF_PROMPT_CHARS = 1_048_576;
+/** One open item's line in `{{spec.items}}`: each field on one line. */
+function specItemLine(
+  item: { key: string; title: string; url: string },
+  index: number,
+) {
+  return [`${index + 1}.`, item.key, item.title, item.url]
+    .map((part) => part.replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .join(" ");
+}
+/** `{{spec.items}}`: one numbered line per open item. */
 function specItemsText(spec: HandoffTemplateContext["spec"]): string {
-  if (!spec) return "";
-  const lines = spec.items.map((item, index) =>
-    [`${index + 1}.`, item.key, item.title, item.url]
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .join(" "),
-  );
-  if (spec.more) lines.push(`and ${spec.more} more`);
-  return lines.join("\n");
+  return spec ? spec.items.map(specItemLine).join("\n") : "";
+}
+/** A count as the UI writes it: 2,200. */
+function countText(count: number) {
+  return count.toLocaleString("en-US");
+}
+
+/**
+ * One hand off's templates, filled (#1088): the rule the start, Review
+ * prompt and Ask each time share. It picks the level's set
+ * (`handoffTemplatesFor`), fills it, and says what stops the start:
+ * - `notice`: the process's prompt can't be used, so the Item prompt is;
+ * - `refusal`: the prompt is longer than a hand off sends. A spec whose
+ *   `{{spec.items}}` makes it so is told how many open items don't fit,
+ *   never sent with some of them left out.
+ */
+export function resolveHandoff(
+  templates: HandoffTemplates,
+  options: HandoffLevelOptions & { context: HandoffTemplateContext },
+): { filled: LevelHandoffTemplates; notice?: string; refusal?: string } {
+  const { context, ...level } = options;
+  const chosen = handoffTemplatesFor(templates, level);
+  const filled = fillHandoffTemplates(chosen, context);
+  const notice = profileStandsIn(templates, level)
+    ? usableProfilePrompt(level).notice
+    : undefined;
+  const refusal =
+    filled.prompt.length > MAX_HANDOFF_PROMPT_CHARS
+      ? promptTooLong(chosen.prompt, context)
+      : undefined;
+  return {
+    filled,
+    ...(notice ? { notice } : {}),
+    ...(refusal ? { refusal } : {}),
+  };
+}
+
+/** Why a filled prompt over the limit can't be sent. */
+function promptTooLong(template: string, context: HandoffTemplateContext) {
+  const items = context.spec?.items ?? [];
+  const lengthWith = (count: number) =>
+    fillHandoffTemplates(
+      { prompt: template, title: "", branch: "" },
+      { ...context, spec: { items: items.slice(0, count) } },
+    ).prompt.length;
+  if (items.length === 0 || lengthWith(0) > MAX_HANDOFF_PROMPT_CHARS)
+    return "The prompt is longer than Ajour can send, which is 1 MB. Shorten the prompt template.";
+  // The most items that fit: the length grows with each one.
+  let fits = 0;
+  let over = items.length;
+  while (over - fits > 1) {
+    const middle = Math.floor((fits + over) / 2);
+    if (lengthWith(middle) <= MAX_HANDOFF_PROMPT_CHARS) fits = middle;
+    else over = middle;
+  }
+  return `${countText(items.length - fits)} of this spec's ${countText(items.length)} open items don't fit in the prompt, which holds up to 1 MB. Shorten the Spec prompt template, or split the spec.`;
 }
 
 /** Saved templates, with the plugin's or Ajour's Review prompt when they have none. */

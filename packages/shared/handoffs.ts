@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   handoffTemplateSchema,
+  MAX_HANDOFF_PROMPT_CHARS,
   reviewTemplateSchema,
 } from "./handoff-templates.ts";
 import {
@@ -70,7 +71,7 @@ export const startHandoffRequestSchema = z
       .object({ id, name: z.string().min(1).max(500) })
       .strict()
       .optional(),
-    prompt: z.string().min(1).max(1_048_576),
+    prompt: z.string().min(1).max(MAX_HANDOFF_PROMPT_CHARS),
     title: z.string().min(1).max(500),
     /**
      * The branch the thread works on. In a worktree Ajour made, it is
@@ -378,6 +379,11 @@ export const handoffStartAnswerSchema = handoffRecordSchema.extend({
   worktree: worktreeSchema.optional(),
   source: z.string().min(1).max(500).optional(),
   sourceStale: z.literal(true).optional(),
+  /**
+   * The process's prompt couldn't be used, so the Item prompt was (#1088):
+   * the window says so with the start.
+   */
+  notice: z.string().min(1).max(500).optional(),
 });
 export type HandoffStartAnswer = z.infer<typeof handoffStartAnswerSchema>;
 /**
@@ -413,8 +419,12 @@ export const handoffRefreshResultSchema = z.object({
     }),
   ),
 });
-/** The most open items `{{spec.items}}` lists (#1088); the rest are counted. */
-export const MAX_SPEC_ITEMS_IN_PROMPT = 200;
+/**
+ * The most open items a spec's hand off carries (#1088): far past what a
+ * spec holds. The prompt's own limit decides how many `{{spec.items}}`
+ * fits (`resolveHandoff`).
+ */
+export const MAX_SPEC_HANDOFF_ITEMS = 10_000;
 export const handoffStartRouteSchema = z
   .object({
     pluginId: id,
@@ -449,8 +459,8 @@ export const handoffStartRouteSchema = z
     profilePrompt: z.string().trim().min(1).max(2000).optional(),
     /**
      * Present when the item is a spec (#1088): the Spec set fills, and
-     * `{{spec.items}}` lists these open items in blocking order, with how
-     * many more were left out.
+     * `{{spec.items}}` lists these open items in blocking order, every one
+     * of them or the start is refused.
      */
     spec: z
       .object({
@@ -464,8 +474,7 @@ export const handoffStartRouteSchema = z
               })
               .strict(),
           )
-          .max(MAX_SPEC_ITEMS_IN_PROMPT),
-        more: z.number().int().min(0).optional(),
+          .max(MAX_SPEC_HANDOFF_ITEMS),
       })
       .strict()
       .optional(),
@@ -475,7 +484,7 @@ export const handoffStartRouteSchema = z
      * in the folder, else what Settings › Worktrees says.
      */
     startIn: handoffStartInSchema.optional(),
-    promptOverride: z.string().min(1).max(1_048_576).optional(),
+    promptOverride: z.string().min(1).max(MAX_HANDOFF_PROMPT_CHARS).optional(),
     settings: startHandoffRequestSchema.shape.settings,
   })
   .strict();
@@ -525,7 +534,7 @@ export const deckReviewHandoffStartSchema = z
         headRef: z.string().trim().min(1).max(400).optional(),
       })
       .strict(),
-    promptOverride: z.string().min(1).max(1_048_576).optional(),
+    promptOverride: z.string().min(1).max(MAX_HANDOFF_PROMPT_CHARS).optional(),
     /**
      * The review policy's instructions for this pull request (#986), which
      * fill `{{review.policy}}`: the window keeps the policy.

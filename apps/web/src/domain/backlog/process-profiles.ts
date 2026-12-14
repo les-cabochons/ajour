@@ -2,6 +2,7 @@ import {
   backlogPersonSchema,
   normalizeSourceStatusKey,
   processProfileSchema,
+  storedProcessProfileSchema,
   type BacklogPerson,
   type BacklogSourceItem,
   type BacklogSpecTrees,
@@ -412,8 +413,9 @@ export interface ProcessReading {
     item: LocalWorkItem,
     comments?: readonly NeedYouComment[],
     /**
-     * The question its handoff thread asks, as the tool reports it. It is
-     * the reason while a thread is why the item is with the user (#1088).
+     * The question its handoff thread asks (`threadQuestionOf`): the
+     * reason, when a thread is why the item is with the user and no marked
+     * comment of the current wait says why (#1088).
      */
     threadQuestion?: string,
   ): NeedYouReason | undefined;
@@ -424,10 +426,10 @@ export interface ProcessReading {
   handoffOf(item: LocalWorkItem): ProcessHandoff | undefined;
   /**
    * Whether `reasonOf` needs the item's comments: it needs the user, isn't
-   * in review, its profile has a reason marker, and its thread's question,
-   * if any, isn't the reason. Only these are worth a comment read.
+   * in review, and its profile has a reason marker. Only these are worth a
+   * comment read; a marked comment comes before a thread's question.
    */
-  reasonNeedsComments(item: LocalWorkItem, threadQuestion?: string): boolean;
+  reasonNeedsComments(item: LocalWorkItem): boolean;
   /**
    * A spec's Spec progress; undefined for an item that isn't a spec and for
    * a spec with no backlog items.
@@ -667,6 +669,14 @@ function progressFrom(buckets: readonly ProcessStateBucket[]) {
           ? "inReview"
           : "inProgress";
   return { progress, done, total: counted.length };
+}
+
+/** Whether a hand off can name the item in its tracker: a link or a key. */
+function hasTrackerReference(item: LocalWorkItem) {
+  return (
+    item.source !== "manual" &&
+    Boolean(item.sourceUrl?.trim() || item.sourceExternalId?.trim())
+  );
 }
 
 export function readProcess(input: {
@@ -1379,8 +1389,8 @@ export function readProcess(input: {
 
   /**
    * The question of the thread that put the item with the user, on one
-   * line: the reason over any comment. Undefined when a thread isn't why the
-   * item is with the user, or it asks nothing.
+   * line. Undefined when a thread isn't why the item is with the user, or it
+   * asks nothing.
    */
   function threadAsks(item: LocalWorkItem, threadQuestion: string | undefined) {
     const question = threadQuestion?.replace(/\s+/g, " ").trim();
@@ -1393,11 +1403,20 @@ export function readProcess(input: {
     threadQuestion?: string,
   ): NeedYouReason | undefined {
     if (!waitsOnYou(item)) return undefined;
-    const question = threadAsks(item, threadQuestion);
-    if (question) return { kind: "thread", text: question };
     const { profile } = placeOf(item)!.spec;
     if (bucketOf(profile, item) === "inReview") return { kind: "review" };
-    const marker = profile.reasonMarker;
+    // The agent's marked comment of the current wait first (#1081), else
+    // its thread's question (#1088).
+    const asked = markedReason(profile.reasonMarker, comments);
+    if (asked) return asked;
+    const question = threadAsks(item, threadQuestion);
+    return question ? { kind: "thread", text: question } : undefined;
+  }
+
+  function markedReason(
+    marker: string | undefined,
+    comments: readonly NeedYouComment[] | undefined,
+  ): NeedYouReason | undefined {
     if (!marker || !comments) return undefined;
     let newest: { text: string; at: string; time: number } | undefined;
     for (const comment of comments) {
@@ -1421,16 +1440,22 @@ export function readProcess(input: {
     const place = placeOf(item);
     if (!place) return undefined;
     const { spec, profile } = place.spec;
+    // A profile's prompt names the item in the tracker, such as
+    // `/implement {{item.url}}`: an item with no link there, such as a local
+    // subitem, keeps the user's Item prompt instead.
+    const prompts = hasTrackerReference(item)
+      ? profile.handoffPrompts
+      : undefined;
     if (place.depth === 0) {
       const order = blockingOrderOf(item);
-      const prompt = profile.handoffPrompts?.spec;
+      const prompt = prompts?.spec;
       return {
         level: "spec",
         ...(prompt ? { prompt } : {}),
         openItems: order ? [...order.start, ...order.then, ...order.last] : [],
       };
     }
-    const prompt = profile.handoffPrompts?.item;
+    const prompt = prompts?.item;
     const mark = input.handoffs?.get(spec._id);
     return {
       level: "item",
@@ -1567,8 +1592,8 @@ export function readProcess(input: {
     },
     reasonOf,
     handoffOf,
-    reasonNeedsComments(item, threadQuestion) {
-      if (!waitsOnYou(item) || threadAsks(item, threadQuestion)) return false;
+    reasonNeedsComments(item) {
+      if (!waitsOnYou(item)) return false;
       const { profile } = placeOf(item)!.spec;
       return (
         Boolean(profile.reasonMarker) && bucketOf(profile, item) !== "inReview"
@@ -2395,8 +2420,8 @@ function readCopy(value: unknown): ProcessProfileCopy | undefined {
   if (!isRecord(value.profile)) return undefined;
   const copyId = value.profile.id;
   if (typeof copyId !== "string" || !isCopyId(copyId)) return undefined;
-  const base = processProfileSchema.safeParse(value.base);
-  const profile = processProfileSchema.safeParse({
+  const base = storedProcessProfileSchema.safeParse(value.base);
+  const profile = storedProcessProfileSchema.safeParse({
     ...value.profile,
     id: value.from,
   });

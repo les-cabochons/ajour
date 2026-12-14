@@ -23,6 +23,7 @@ import {
   subscribeCommentDeletes,
   waitingCommentDeletes,
 } from "@/lib/comment-deletes";
+import { threadQuestionOf } from "@/domain/handoffs/handoff-process";
 import { useHandoffs } from "@/lib/handoffs";
 import { subscribeHeldComments } from "@/lib/held-edits";
 import { useNow } from "@/lib/use-now";
@@ -246,8 +247,8 @@ const NO_WAITS: Waits = {};
 /**
  * Each row's reason line while `enabled`: the agent's marked comment, read
  * only for `items` whose reason needs comments and never from before the
- * row's wait began (`since`, by work item id), or the review's line with
- * its pull request.
+ * row's wait began (`since`, by work item id), else its waiting thread's
+ * question (#1088), or the review's line with its pull request.
  */
 export function useNeedYouReasonLines(
   process: ProcessReading,
@@ -256,15 +257,13 @@ export function useNeedYouReasonLines(
   since: Waits,
 ): (item: LocalWorkItem) => string | undefined {
   const { pullRequests, questions } = useHandoffFacts(enabled);
-  // A thread's question is the reason without a comment read.
+  // A marked comment comes before a thread's question, so both are read.
   const asking = useMemo(
     () =>
       enabled
-        ? items.filter((item) =>
-            process.reasonNeedsComments(item, questions.get(item._id)),
-          )
+        ? items.filter((item) => process.reasonNeedsComments(item))
         : NO_ITEMS,
-    [enabled, items, process, questions],
+    [enabled, items, process],
   );
   // Disabled, a wait that changes asks nothing again.
   const commentsOf = useNeedYouComments(asking, enabled ? since : NO_WAITS);
@@ -286,7 +285,8 @@ const NO_FACTS = {
 /**
  * What each item's handoffs say, by work item id, while `enabled`: the
  * pull request its newest opened, for a review's line ("Review · PR !211"),
- * and the question its newest waiting thread's tool reports (#1088).
+ * and the question its newest waiting thread asks (`threadQuestionOf`,
+ * #1088), which leaves out a tool's bare status such as "Waiting for you".
  */
 function useHandoffFacts(enabled: boolean): {
   pullRequests: ReadonlyMap<string, string>;
@@ -319,21 +319,4 @@ function useHandoffFacts(enabled: boolean): {
       questions.set(workItemId, question);
     return { pullRequests, questions };
   }, [enabled, records]);
-}
-
-/**
- * The question a thread that waits on the user asks: the label its tool
- * reports now, such as "Approve running pnpm install?", else the one it gave
- * on the latest Needs you. A refresh that keeps the state updates the
- * record's `native`, not its history. None while it runs or is paused, or
- * when its tool gave no label.
- */
-function threadQuestionOf(record: Handoff): string | undefined {
-  if (record.paused || record.state !== "needs-you") return undefined;
-  const current = record.native?.label;
-  if (typeof current === "string" && current.trim()) return current.trim();
-  const latest = record.history.at(-1);
-  return latest?.state === "needs-you"
-    ? latest.label?.trim() || undefined
-    : undefined;
 }
