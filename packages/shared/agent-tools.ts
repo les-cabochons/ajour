@@ -47,6 +47,15 @@ export const BRIDGE_UNAVAILABLE_MESSAGE =
 export const BRIDGE_TIMEOUT_MESSAGE = "Ajour did not answer in time.";
 /** How long the local API waits for the window's answer to a tool call. */
 export const BRIDGE_CALL_TIMEOUT_MS = 10_000;
+/**
+ * The tools whose answer may take longer, by how long the API waits for it:
+ * `refresh_work_items` reads up to 50 items and their spec trees from their
+ * trackers, one sync per connection, after any sync of the same items that
+ * runs already (#1087).
+ */
+export const BRIDGE_CALL_TIMEOUTS_MS: Readonly<Record<string, number>> = {
+  refresh_work_items: 60_000,
+};
 
 /**
  * Whether the call creates an item in a tracker (#1091): `create_spec`, and
@@ -305,6 +314,8 @@ export const workItemReferenceShape = {
 export const MAX_SPECS_PER_PAGE = 200;
 /** The most rows of a spec's tree get_spec gives at once. */
 export const MAX_SPEC_ROWS_PER_PAGE = 200;
+/** The most items one refresh_work_items call names (#1087). */
+export const MAX_REFRESHED_ITEMS = 50;
 /** The most blockers a read lists for one item; `blockerCount` has them all. */
 export const MAX_LISTED_BLOCKERS = 20;
 /** The most specs inside a spec's tree that get_spec names. */
@@ -682,6 +693,21 @@ export const writeToolInputSchemas = {
     ...workItemReferenceShape,
     add: z.array(labelNameSchema).max(100).default([]),
     remove: z.array(labelNameSchema).max(100).default([]),
+  }),
+  /**
+   * Brings items up to date from their trackers now (#1087), after an edit
+   * made there directly, such as with `az boards` or `gh`. A spec brings
+   * its whole tree.
+   */
+  refresh_work_items: z.object({
+    items: z
+      .array(workItemReferenceShape.item)
+      .min(1)
+      .max(MAX_REFRESHED_ITEMS)
+      .describe(
+        "The backlog items: Ajour's workItemIds, or their trackers' references, such as AB#4123, owner/repo#12 or a URL. A spec refreshes with its whole tree.",
+      ),
+    connection: workItemReferenceShape.connection,
   }),
   /**
    * Links and unlinks the items that block this one in its tracker
@@ -1223,6 +1249,37 @@ const agentWithWriteResultSchema = agentWorkItemSchema.extend({
 });
 
 /**
+ * What a refresh says of each item it was named (#1087), in the order
+ * asked: the item, whether it refreshed the item alone or a spec with its
+ * tree, and `failed` with the reason when the item couldn't refresh.
+ */
+const agentRefreshedItemSchema = agentWorkItemSchema
+  .pick({
+    workItemId: true,
+    title: true,
+    externalId: true,
+    sourceUrl: true,
+  })
+  .partial()
+  .extend({
+    /** The reference as the call gave it. */
+    item: z.string(),
+    /** `spec` refreshed the spec and every open item of its tree. */
+    scope: z.enum(["item", "spec"]).optional(),
+    /** For a spec: the open items of its tree read with it. */
+    treeItemCount: z.number().optional(),
+    /**
+     * `partial`: a spec that refreshed while some items of its tree didn't,
+     * `notRefreshedCount` of them, with the reasons in `message`.
+     */
+    outcome: z.enum(["refreshed", "partial", "failed"]),
+    /** For a partial spec: the items of its tree that didn't refresh. */
+    notRefreshedCount: z.number().optional(),
+    /** Why it, or some of its tree, couldn't refresh. */
+    message: z.string().optional(),
+  });
+
+/**
  * What a create returns (#1091): the item as the other tools give it. A
  * create in a tracker adds where it went (`trackerWrite`, partial when a
  * step after the create failed) and what's `missing`, and, in a spec, who
@@ -1316,6 +1373,7 @@ export const writeToolResultSchemas = {
   set_work_item_with: agentWithWriteResultSchema,
   assign_work_item: agentWithWriteResultSchema,
   set_work_item_labels: agentWithWriteResultSchema,
+  refresh_work_items: z.object({ items: z.array(agentRefreshedItemSchema) }),
   set_blockers: agentWithWriteResultSchema.extend({
     /** The items that block it now, in the tracker's order. */
     blockedBy: z.array(agentBlockerSchema.omit({ done: true })).optional(),

@@ -443,3 +443,35 @@ export function getHandoffNativeLabel(record: Handoff) {
 export function sortHandoffs(records: readonly Handoff[]) {
   return [...records].sort((left, right) => right.changedAt - left.changedAt);
 }
+
+/** The states a thread stops in once its turn ends, with a result to read. */
+const TURN_END_STATES: ReadonlySet<Handoff["state"]> = new Set([
+  "needs-you",
+  "ready",
+  "done",
+  "failed",
+]);
+
+/**
+ * The backlog items' handoffs whose turn just ended (#1087): Working in
+ * `previous`, now stopped with a result, as the tool's hook (ADR 0020) or
+ * the next poll reports it. A review handoff's item is a pull request, a
+ * paused one's state is stale, and a lost thread (gone, unknown) ended no
+ * turn of its own.
+ */
+export function endedTurns(
+  previous: readonly Handoff[],
+  next: readonly Handoff[],
+): Handoff[] {
+  const before = new Map(previous.map((record) => [record.id, record]));
+  return next.filter((record) => {
+    const old = before.get(record.id);
+    return (
+      old?.state === "working" &&
+      !old.paused &&
+      !record.paused &&
+      !record.pullRequest &&
+      TURN_END_STATES.has(record.state)
+    );
+  });
+}

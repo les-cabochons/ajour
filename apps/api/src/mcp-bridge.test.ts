@@ -81,6 +81,21 @@ describe("McpBridge", () => {
     await assertion;
   });
 
+  it("waits longer for a tool that reads trackers, such as refresh_work_items (#1087)", async () => {
+    vi.useFakeTimers();
+    const bridge = new McpBridge({ timeoutMs: 10_000 });
+    bridge.attach(fakeStream().response);
+    let settled = false;
+
+    const pending = bridge.call("refresh_work_items", {}, client);
+    pending.catch(() => undefined).finally(() => (settled = true));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(settled).toBe(false);
+    const assertion = expect(pending).rejects.toThrow(BRIDGE_TIMEOUT_MESSAGE);
+    await vi.advanceTimersByTimeAsync(50_000);
+    await assertion;
+  });
+
   it("a second bridge replaces the first", () => {
     const bridge = new McpBridge();
     const first = fakeStream();

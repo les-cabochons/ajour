@@ -7986,3 +7986,642 @@ describe("an agent's creates in a tracker (#1091)", () => {
     });
   });
 });
+
+describe("agents refresh items and spec trees (#1087)", () => {
+  const featurePbiTask = {
+    id: "feature-pbi-task",
+    name: "Feature → PBI → Task",
+    spec: { itemTypes: ["Feature"], showAs: "Feature" },
+    levels: { subitemTypes: ["Task"] },
+    with: [{ when: { itemTypes: ["Task"], done: false }, with: "you" }],
+  };
+
+  const adoItem = (
+    sourceId: string,
+    title: string,
+    workItemType: string,
+    extra: Record<string, unknown> = {},
+  ) => ({
+    id: `connector-${sourceId}`,
+    source: "azure_devops",
+    connectionId: "ado-1",
+    connectionLabel: "Contoso boards",
+    tenantLabel: "Contoso",
+    sourceId,
+    externalId: sourceId,
+    sourceUrl: `https://dev.azure.com/contoso/Billing/_workitems/edit/${sourceId}`,
+    title,
+    projectName: "Billing",
+    workItemType,
+    state: "Active",
+    selected: true,
+    pushedAt: 1,
+    ...extra,
+  });
+
+  /**
+   * A Feature "Invoice export" with a PBI "Export CSV" (with a Task "Write
+   * parser"), a done PBI "Old export", and a Feature "Payments" alone; and a
+   * local item "Plan the week".
+   */
+  async function setupTrees() {
+    const overview = pluginsOverview("readWrite", {
+      processProfiles: [featurePbiTask],
+    });
+    overview.connectionGroups[0]!.connections[0]!.label = "Contoso boards";
+    getCachedPluginsOverview.mockReturnValue(overview);
+    const context = await setup();
+    context.localStore.importSyncedWorkItems([
+      adoItem("100", "Invoice export", "Feature"),
+      adoItem("101", "Export CSV", "Product Backlog Item", {
+        parentSourceId: "100",
+      }),
+      adoItem("103", "Write parser", "Task", { parentSourceId: "101" }),
+      adoItem("104", "Old export", "Product Backlog Item", {
+        parentSourceId: "100",
+        state: "Done",
+        stateDone: true,
+      }),
+      adoItem("200", "Payments", "Feature"),
+    ]);
+    context.localStore.setProcessSettings("ado-1", {
+      profileIds: ["feature-pbi-task"],
+    });
+    context.localStore.addWorkItem({ title: "Plan the week" });
+    const idOf = (title: string) =>
+      context.localStore
+        .snapshot()
+        .workItems.find((item) => item.title === title)!._id;
+    // The fake host returns every item it is named that it knows.
+    const known = new Set(["100", "101", "103", "104", "200"]);
+    syncBacklogConnection.mockImplementation(
+      async (
+        _pluginId: string,
+        _connectionId: string,
+        input: { sourceIds?: string[]; sourceId?: string },
+      ) => {
+        const asked = input.sourceIds ?? [input.sourceId!];
+        return {
+          items: asked
+            .filter((id) => known.has(id))
+            .map((id) => ({ sourceId: id })),
+          doneItems: [],
+        };
+      },
+    );
+    return { ...context, idOf };
+  }
+
+  it("refreshes the items it names on one connection in one sync, with no Undo", async () => {
+    const { call, idOf } = await setupTrees();
+
+    const result = await call("refresh_work_items", {
+      items: [idOf("Export CSV"), "AB#200"],
+    });
+
+    expect(syncBacklogConnection).toHaveBeenCalledTimes(1);
+    expect(syncBacklogConnection).toHaveBeenCalledWith(
+      "azure_devops",
+      "ado-1",
+      { refresh: true, sourceIds: ["101", "200"] },
+      { byAgent: true },
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        undoToken: null,
+        items: [
+          {
+            item: idOf("Export CSV"),
+            workItemId: idOf("Export CSV"),
+            title: "Export CSV",
+            scope: "item",
+            outcome: "refreshed",
+          },
+          {
+            item: "AB#200",
+            workItemId: idOf("Payments"),
+            externalId: "200",
+            scope: "spec",
+            outcome: "refreshed",
+          },
+        ],
+      },
+      activity: { action: "Refreshed 2 items" },
+    });
+    expect(offerUndo).not.toHaveBeenCalled();
+  });
+
+  it("refreshes a spec with every open item of its tree", async () => {
+    const { call, idOf } = await setupTrees();
+
+    const result = await call("refresh_work_items", {
+      items: [idOf("Invoice export")],
+    });
+
+    expect(syncBacklogConnection).toHaveBeenCalledWith(
+      "azure_devops",
+      "ado-1",
+      { refresh: true, sourceIds: ["100", "101", "103"] },
+      { byAgent: true },
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        items: [
+          {
+            workItemId: idOf("Invoice export"),
+            scope: "spec",
+            treeItemCount: 2,
+            outcome: "refreshed",
+          },
+        ],
+      },
+      activity: { action: "Refreshed Invoice export" },
+    });
+  });
+
+  it("refreshes an item's own spec tree once when the call names the spec too", async () => {
+    const { call, idOf } = await setupTrees();
+
+    await call("refresh_work_items", {
+      items: [idOf("Write parser"), idOf("Invoice export")],
+    });
+
+    expect(syncBacklogConnection).toHaveBeenCalledTimes(1);
+    expect(syncBacklogConnection).toHaveBeenCalledWith(
+      "azure_devops",
+      "ado-1",
+      { refresh: true, sourceIds: ["103", "100", "101"] },
+      { byAgent: true },
+    );
+  });
+
+  it("says a local item has nothing to refresh, and an item the source didn't return wasn't", async () => {
+    const { call, idOf } = await setupTrees();
+    syncBacklogConnection.mockResolvedValue({ items: [], doneItems: [] });
+
+    const result = await call("refresh_work_items", {
+      items: [idOf("Plan the week"), idOf("Export CSV")],
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        items: [
+          {
+            workItemId: idOf("Plan the week"),
+            outcome: "failed",
+            message: expect.stringContaining("only in Ajour"),
+          },
+          {
+            workItemId: idOf("Export CSV"),
+            outcome: "failed",
+            message: expect.stringContaining("Contoso boards didn't return it"),
+          },
+        ],
+      },
+    });
+  });
+
+  it("counts a done item the source returns as refreshed", async () => {
+    const { call, idOf } = await setupTrees();
+    syncBacklogConnection.mockResolvedValue({
+      items: [],
+      doneItems: [{ sourceId: "101" }],
+    });
+
+    const result = await call("refresh_work_items", {
+      items: [idOf("Export CSV")],
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: { items: [{ outcome: "refreshed" }] },
+    });
+  });
+
+  it("says why a refresh failed", async () => {
+    const { call, idOf } = await setupTrees();
+    syncBacklogConnection.mockRejectedValue(new Error("Azure DevOps is down."));
+
+    const result = await call("refresh_work_items", {
+      items: [idOf("Export CSV")],
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        items: [
+          {
+            outcome: "failed",
+            message:
+              "Refreshing it from Contoso boards failed: Azure DevOps is down.",
+          },
+        ],
+      },
+    });
+  });
+
+  it("says why a reference names no item, and still refreshes the others", async () => {
+    const { call, idOf } = await setupTrees();
+
+    const result = await call("refresh_work_items", {
+      items: ["no-such-id", idOf("Export CSV")],
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        items: [
+          {
+            item: "no-such-id",
+            outcome: "failed",
+            message: expect.any(String),
+          },
+          { workItemId: idOf("Export CSV"), outcome: "refreshed" },
+        ],
+      },
+    });
+  });
+
+  it("calls a spec partial, with how many of its tree didn't come back and why", async () => {
+    const { call, idOf } = await setupTrees();
+    // The tracker returns the spec, and leaves out the Task.
+    syncBacklogConnection.mockResolvedValue({
+      items: [{ sourceId: "100" }, { sourceId: "101" }],
+      doneItems: [],
+    });
+
+    const result = await call("refresh_work_items", {
+      items: [idOf("Invoice export")],
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        items: [
+          {
+            scope: "spec",
+            outcome: "partial",
+            treeItemCount: 2,
+            notRefreshedCount: 1,
+            message: expect.stringContaining(
+              "1 because Contoso boards didn't return them",
+            ),
+          },
+        ],
+      },
+      activity: { action: "Couldn't refresh Invoice export" },
+    });
+  });
+
+  it("answers with the titles the refresh brought, and records a failed refresh as one", async () => {
+    const { call, idOf, localStore } = await setupTrees();
+    syncBacklogConnection.mockImplementationOnce(async () => {
+      localStore.importSyncedWorkItems([
+        adoItem("101", "Export CSV and XLSX", "Product Backlog Item", {
+          parentSourceId: "100",
+        }),
+      ]);
+      return { items: [{ sourceId: "101" }], doneItems: [] };
+    });
+
+    const renamed = await call("refresh_work_items", {
+      items: [idOf("Export CSV")],
+    });
+    syncBacklogConnection.mockRejectedValueOnce(new Error("Offline."));
+    const failed = await call("refresh_work_items", {
+      items: [idOf("Export CSV and XLSX"), "AB#200"],
+    });
+
+    expect(renamed).toMatchObject({
+      output: { items: [{ title: "Export CSV and XLSX" }] },
+      activity: { action: "Refreshed Export CSV and XLSX" },
+    });
+    expect(failed).toMatchObject({
+      output: { items: [{ outcome: "failed" }, { outcome: "failed" }] },
+      activity: { action: "Couldn't refresh 2 items" },
+    });
+  });
+
+  it("reads references Ajour hasn't synced in the same sync as the others", async () => {
+    const { call, idOf, localStore } = await setupTrees();
+    const created = Array.from({ length: 15 }, (_, index) => `${300 + index}`);
+    syncBacklogConnection.mockImplementation(
+      async (
+        _pluginId: string,
+        _connectionId: string,
+        input: { sourceIds: string[] },
+      ) => {
+        localStore.importSyncedWorkItems(
+          created.map((id) =>
+            adoItem(id, `New ${id}`, "Product Backlog Item", {
+              parentSourceId: "100",
+            }),
+          ),
+        );
+        return {
+          items: input.sourceIds.map((sourceId) => ({ sourceId })),
+          doneItems: [],
+        };
+      },
+    );
+
+    const result = await call("refresh_work_items", {
+      items: [...created.map((id) => `AB#${id}`), idOf("Invoice export")],
+    });
+
+    expect(syncBacklogConnection).toHaveBeenCalledTimes(1);
+    expect(syncBacklogConnection.mock.calls[0]![2].sourceIds).toEqual([
+      "100",
+      "101",
+      "103",
+      ...created,
+    ]);
+    expect(result).toMatchObject({
+      ok: true,
+      activity: { action: "Refreshed 16 items" },
+    });
+  });
+
+  it("brings in a reference Ajour hasn't synced with one refresh, not two", async () => {
+    const { call, localStore } = await setupTrees();
+    syncBacklogConnection.mockImplementation(async () => {
+      localStore.importSyncedWorkItems([
+        adoItem("300", "Just created", "Product Backlog Item"),
+      ]);
+      return { items: [{ sourceId: "300" }], doneItems: [] };
+    });
+
+    const result = await call("refresh_work_items", { items: ["AB#300"] });
+
+    expect(syncBacklogConnection).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({
+      ok: true,
+      output: { items: [{ title: "Just created", outcome: "refreshed" }] },
+    });
+  });
+
+  /** Items whose source ids are their Billing addresses, as Azure DevOps's are. */
+  const billingAddress = (id: string, project = "Billing") =>
+    `https://dev.azure.com/contoso/${project}/_workitems/edit/${id}`;
+  const addressedItem = (id: string, title: string, project = "Billing") =>
+    adoItem(billingAddress(id, project), title, "Product Backlog Item", {
+      id: `connector-${project}-${id}`,
+      externalId: id,
+      sourceUrl: billingAddress(id, project),
+      projectName: project,
+    });
+
+  it("finds a reference in another project with a one-item refresh when the shared read's guessed address misses", async () => {
+    const { call, localStore } = await setupTrees();
+    localStore.importSyncedWorkItems([addressedItem("4100", "Billing item")]);
+    // The tracker has AB#4200 in Payroll, not at the guessed Billing address:
+    // only a one-item read, which matches the reference, finds it.
+    syncBacklogConnection.mockImplementation(
+      async (
+        _pluginId: string,
+        _connectionId: string,
+        input: { sourceIds?: string[]; externalId?: string },
+      ) => {
+        if (input.sourceIds) return { items: [], doneItems: [] };
+        localStore.importSyncedWorkItems([
+          addressedItem(input.externalId!, "Payroll item", "Payroll"),
+        ]);
+        return { items: [], doneItems: [] };
+      },
+    );
+
+    const result = await call("refresh_work_items", { items: ["AB#4200"] });
+
+    expect(syncBacklogConnection.mock.calls.map((entry) => entry[2])).toEqual([
+      { refresh: true, sourceIds: [billingAddress("4200")] },
+      { refresh: true, sourceId: billingAddress("4200"), externalId: "4200" },
+    ]);
+    expect(result).toMatchObject({
+      ok: true,
+      output: { items: [{ title: "Payroll item", outcome: "refreshed" }] },
+    });
+  });
+
+  it("doesn't read a reference again when the shared read asked for exactly it", async () => {
+    const { call } = await setupTrees();
+
+    const result = await call("refresh_work_items", { items: ["AB#999"] });
+
+    expect(syncBacklogConnection).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        items: [
+          {
+            item: "AB#999",
+            outcome: "failed",
+            message: expect.stringContaining("still found no open item"),
+          },
+        ],
+      },
+    });
+  });
+
+  it("finds AB# on an Azure DevOps connection with no item yet with a one-item refresh when the bare id misses", async () => {
+    getCachedPluginsOverview.mockReturnValue(pluginsOverview("readWrite"));
+    const { call, localStore } = await setup();
+    // Its work items' source ids are addresses: the bare id is a guess.
+    syncBacklogConnection.mockImplementation(
+      async (
+        _pluginId: string,
+        _connectionId: string,
+        input: { sourceIds?: string[]; externalId?: string },
+      ) => {
+        if (input.sourceIds) return { items: [], doneItems: [] };
+        localStore.importSyncedWorkItems([
+          addressedItem(input.externalId!, "Payroll item", "Payroll"),
+        ]);
+        return { items: [], doneItems: [] };
+      },
+    );
+
+    const result = await call("refresh_work_items", { items: ["AB#4200"] });
+
+    expect(syncBacklogConnection.mock.calls.map((entry) => entry[2])).toEqual([
+      { refresh: true, sourceIds: ["4200"] },
+      { refresh: true, sourceId: "4200", externalId: "4200" },
+    ]);
+    expect(result).toMatchObject({
+      ok: true,
+      output: { items: [{ title: "Payroll item", outcome: "refreshed" }] },
+    });
+  });
+
+  it("doesn't read a guessed reference again when the shared read returned it done", async () => {
+    const { call, localStore } = await setupTrees();
+    localStore.importSyncedWorkItems([addressedItem("4100", "Billing item")]);
+    syncBacklogConnection.mockImplementation(
+      async (
+        _pluginId: string,
+        _connectionId: string,
+        input: { sourceIds: string[] },
+      ) => ({
+        items: [],
+        doneItems: input.sourceIds.map((sourceId) => ({ sourceId })),
+      }),
+    );
+
+    const result = await call("refresh_work_items", { items: ["AB#4200"] });
+
+    expect(syncBacklogConnection).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        items: [
+          {
+            item: "AB#4200",
+            outcome: "failed",
+            message: expect.stringContaining("it may be closed"),
+          },
+        ],
+      },
+    });
+  });
+
+  it("reads several guessed references at once, a few at a time", async () => {
+    const { call, localStore } = await setupTrees();
+    localStore.importSyncedWorkItems([addressedItem("4100", "Billing item")]);
+    let reading = 0;
+    let most = 0;
+    syncBacklogConnection.mockImplementation(
+      async (_pluginId: string, _connectionId: string, input: object) => {
+        if ("sourceIds" in input) return { items: [], doneItems: [] };
+        reading += 1;
+        most = Math.max(most, reading);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        reading -= 1;
+        return { items: [], doneItems: [] };
+      },
+    );
+
+    await call("refresh_work_items", {
+      items: Array.from({ length: 8 }, (_, index) => `AB#${4200 + index}`),
+    });
+
+    expect(syncBacklogConnection).toHaveBeenCalledTimes(9);
+    expect(most).toBeGreaterThan(1);
+    expect(most).toBeLessThanOrEqual(4);
+  });
+
+  it("refreshes the tree of an item the read made a spec before calling it one", async () => {
+    const labeledSpecs = {
+      id: "labeled-specs",
+      name: "Labeled specs",
+      spec: { labels: ["spec"], showAs: "Spec" },
+      levels: {},
+      with: [],
+    };
+    const overview = pluginsOverview("readWrite", {
+      processProfiles: [labeledSpecs],
+    });
+    getCachedPluginsOverview.mockReturnValue(overview);
+    const { call, localStore } = await setup();
+    localStore.importSyncedWorkItems([
+      adoItem("500", "Billing revamp", "Product Backlog Item"),
+      adoItem("501", "Collect needs", "Task", { parentSourceId: "500" }),
+    ]);
+    localStore.setProcessSettings("ado-1", { profileIds: ["labeled-specs"] });
+    // Someone added the spec label in the tracker.
+    syncBacklogConnection.mockImplementation(
+      async (
+        _pluginId: string,
+        _connectionId: string,
+        input: { sourceIds: string[] },
+      ) => {
+        localStore.importSyncedWorkItems([
+          adoItem("500", "Billing revamp", "Product Backlog Item", {
+            labels: [{ name: "spec" }],
+          }),
+          adoItem("501", "Collect needs", "Task", { parentSourceId: "500" }),
+        ]);
+        return {
+          items: input.sourceIds.map((sourceId) => ({ sourceId })),
+          doneItems: [],
+        };
+      },
+    );
+    const id = localStore
+      .snapshot()
+      .workItems.find((item) => item.title === "Billing revamp")!._id;
+
+    const result = await call("refresh_work_items", { items: [id] });
+
+    expect(
+      syncBacklogConnection.mock.calls.map((entry) => entry[2].sourceIds),
+    ).toEqual([["500"], ["500", "501"]]);
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        items: [{ scope: "spec", outcome: "refreshed", treeItemCount: 1 }],
+      },
+    });
+  });
+
+  it("gives a named child the outcome of the read of the tree it is in", async () => {
+    const labeledSpecs = {
+      id: "labeled-specs",
+      name: "Labeled specs",
+      spec: { labels: ["spec"], showAs: "Spec" },
+      levels: {},
+      with: [],
+    };
+    getCachedPluginsOverview.mockReturnValue(
+      pluginsOverview("readWrite", { processProfiles: [labeledSpecs] }),
+    );
+    const { call, localStore } = await setup();
+    localStore.importSyncedWorkItems([
+      adoItem("500", "Billing revamp", "Product Backlog Item"),
+      adoItem("501", "Collect needs", "Task", { parentSourceId: "500" }),
+    ]);
+    localStore.setProcessSettings("ado-1", { profileIds: ["labeled-specs"] });
+    // The first read misses the child; the spec label came with it, so the
+    // tree's read returns both.
+    syncBacklogConnection.mockImplementation(
+      async (
+        _pluginId: string,
+        _connectionId: string,
+        input: { sourceIds: string[] },
+      ) => {
+        localStore.importSyncedWorkItems([
+          adoItem("500", "Billing revamp", "Product Backlog Item", {
+            labels: [{ name: "spec" }],
+          }),
+          adoItem("501", "Collect needs", "Task", { parentSourceId: "500" }),
+        ]);
+        const first = syncBacklogConnection.mock.calls.length === 1;
+        return {
+          items: input.sourceIds
+            .filter((sourceId) => !first || sourceId !== "501")
+            .map((sourceId) => ({ sourceId })),
+          doneItems: [],
+        };
+      },
+    );
+    const idOf = (title: string) =>
+      localStore.snapshot().workItems.find((item) => item.title === title)!._id;
+
+    const result = await call("refresh_work_items", {
+      items: [idOf("Billing revamp"), idOf("Collect needs")],
+    });
+
+    expect(syncBacklogConnection).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        items: [
+          { title: "Billing revamp", scope: "spec", outcome: "refreshed" },
+          { title: "Collect needs", scope: "item", outcome: "refreshed" },
+        ],
+      },
+      activity: { action: "Refreshed 2 items" },
+    });
+  });
+});

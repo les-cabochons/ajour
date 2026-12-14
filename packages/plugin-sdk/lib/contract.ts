@@ -231,6 +231,7 @@ export type PluginManifest = {
             prompt: string;
             id: string;
             tools: (
+              | "refresh_work_items"
               | "create_spec"
               | "create_work_item"
               | "find_entries"

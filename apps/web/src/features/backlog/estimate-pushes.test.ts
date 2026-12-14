@@ -129,24 +129,27 @@ function fakeApi() {
           "remainingEstimateHours",
           "completedEstimateHours",
         ] as const;
-        const workItemUpdates: BacklogSyncWorkItemUpdate[] =
-          request.workItems.map((item) => ({
-            localWorkItemId: item.localWorkItemId,
-            sourceId: item.sourceId,
-            fields: Object.fromEntries(
-              fields.map((field) => [
-                field,
-                {
-                  status:
-                    item[field] === item.estimateSync?.[field]?.baselineValue
-                      ? "noop"
-                      : "pushed",
-                  localValue: item[field],
-                  nextBaselineValue: item[field],
-                },
-              ]),
-            ),
-          }));
+        // A refresh of named items is a read only (#1087): the API masks
+        // every change, so the plugin uploads none, and drops the answers.
+        const workItemUpdates: BacklogSyncWorkItemUpdate[] = request.sourceIds
+          ? []
+          : request.workItems.map((item) => ({
+              localWorkItemId: item.localWorkItemId,
+              sourceId: item.sourceId,
+              fields: Object.fromEntries(
+                fields.map((field) => [
+                  field,
+                  {
+                    status:
+                      item[field] === item.estimateSync?.[field]?.baselineValue
+                        ? "noop"
+                        : "pushed",
+                    localValue: item[field],
+                    nextBaselineValue: item[field],
+                  },
+                ]),
+              ),
+            }));
         return Response.json({
           connection,
           mode: "backlog",
@@ -437,4 +440,34 @@ it("waits for Sync review's Send of a held estimate instead of sending it again"
       items: [["42", 3]],
     },
   ]);
+});
+
+it("sends no estimate with a refresh of named items in its Undo window, and still sends it when the window ends (#1087)", async () => {
+  const api = fakeApi();
+  const { localStore, item, ESTIMATE_PUSH_DELAY_MS } = await load();
+  const { refreshItems } = await import("@/lib/item-refresh");
+
+  localStore.updateWorkItemWithUndo(item()._id, { remainingEstimateHours: 3 });
+  await vi.advanceTimersByTimeAsync(ESTIMATE_PUSH_DELAY_MS / 2);
+  // An agent's refresh, or the end of a handoff's turn, reads the item.
+  await refreshItems([{ item: item(), tree: false }], { trigger: "auto" });
+
+  expect(api.syncs.map((sync) => sync.sourceIds)).toEqual([["42"]]);
+  // Nothing agreed on 3, and nothing holds it for review.
+  expect(item()).toMatchObject({ remainingEstimateHours: 3 });
+  expect(item().estimateSync?.remainingEstimateHours).toMatchObject({
+    baselineValue: 5,
+  });
+  expect(item().estimateSync?.remainingEstimateHours?.held).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(ESTIMATE_PUSH_DELAY_MS / 2);
+
+  await vi.waitFor(() =>
+    expect(item().estimateSync?.remainingEstimateHours?.baselineValue).toBe(3),
+  );
+  expect(uploads(api).at(-1)).toEqual({
+    trigger: "source_write",
+    refresh: true,
+    sourceId: "42",
+    items: [["42", 3]],
+  });
 });
