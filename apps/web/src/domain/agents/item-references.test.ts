@@ -585,13 +585,14 @@ const cases: Record<string, Case> = {
     item: "AB#4123",
     expected: { found: "contoso:4123" },
   },
+  // With no item to copy the address from, the bare id is a guess too.
   "AB# with one Azure DevOps connection that has synced nothing": {
     world: "empty",
-    item: "AB#4123",
+    item: "AB#4200",
     known: [
       { pluginId: "azure_devops", connectionId: "new", label: "New boards" },
     ],
-    expected: refresh("new", "4123", "4123"),
+    expected: guessedRefresh("new", "4200", "4200"),
   },
   "AB# beside a GitHub connection used only for Deck": {
     world: "empty",
@@ -600,13 +601,13 @@ const cases: Record<string, Case> = {
       { pluginId: "azure_devops", connectionId: "new", label: "New boards" },
       { pluginId: "github", connectionId: "deck", label: "Deck GitHub" },
     ],
-    expected: refresh("new", "4123", "4123"),
+    expected: guessedRefresh("new", "4123", "4123"),
   },
   "owner/repo#n with one GitHub connection that has synced nothing": {
     world: "empty",
     item: "acme/api#3",
     known: [{ pluginId: "github", connectionId: "gh", label: "GitHub" }],
-    expected: refresh("gh", "acme/api#3", "acme/api#3"),
+    expected: guessedRefresh("gh", "acme/api#3", "acme/api#3"),
   },
   "a number alone with a GitHub connection that has synced nothing": {
     world: "empty",
@@ -622,7 +623,7 @@ const cases: Record<string, Case> = {
       known: [
         { pluginId: "azure_devops", connectionId: "new", label: "New boards" },
       ],
-      expected: refresh(
+      expected: guessedRefresh(
         "new",
         `${CONTOSO}/Mercury/_workitems/edit/4123`,
         "4123",

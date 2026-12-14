@@ -5,17 +5,23 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { installDomShims } from "@/test-support/dom";
 import { handoffRecord } from "../../../tests/fixtures/handoffs";
 
-const { syncBacklogConnection, getCachedPluginsOverview, getPluginsOverview } =
-  vi.hoisted(() => ({
-    syncBacklogConnection: vi.fn(),
-    getCachedPluginsOverview: vi.fn(),
-    getPluginsOverview: vi.fn(),
-  }));
+const {
+  syncBacklogConnection,
+  getCachedPluginsOverview,
+  getPluginsOverview,
+  fetchPluginsOverview,
+} = vi.hoisted(() => ({
+  syncBacklogConnection: vi.fn(),
+  getCachedPluginsOverview: vi.fn(),
+  getPluginsOverview: vi.fn(),
+  fetchPluginsOverview: vi.fn(),
+}));
 vi.mock("@/lib/app-api", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   syncBacklogConnection,
   getCachedPluginsOverview,
   getPluginsOverview,
+  fetchPluginsOverview,
   listHandoffs: vi.fn(async () => []),
 }));
 
@@ -104,10 +110,13 @@ beforeEach(() => {
   syncBacklogConnection.mockResolvedValue({ items: [], doneItems: [] });
   current = overview();
   // The cached overview stays as the window first read it; the API answers
-  // with the connection as it is now.
+  // with the connection as it is now. Two overlapping cached reads may both
+  // answer with the cache, as `getPluginsOverview` does.
   getCachedPluginsOverview.mockReturnValue(overview());
   getPluginsOverview.mockReset();
-  getPluginsOverview.mockImplementation(async () => current);
+  getPluginsOverview.mockImplementation(async () => overview());
+  fetchPluginsOverview.mockReset();
+  fetchPluginsOverview.mockImplementation(async () => current);
 });
 
 let current = overview();
@@ -383,4 +392,25 @@ it("still runs the waiting refresh when the one on its way fails", async () => {
   await act(async () => fail(new Error("The service is down.")));
 
   await waitFor(() => expect(syncBacklogConnection).toHaveBeenCalledTimes(2));
+});
+
+it("reads nothing when two checks overlap on a connection rate-limited after the window cached it", async () => {
+  const { turnEnds } = await setup();
+  connectionNow({ backlogRateLimitedAt: Date.now() });
+  const answers: (() => void)[] = [];
+  fetchPluginsOverview.mockImplementation(
+    () => new Promise((resolve) => answers.push(() => resolve(current))),
+  );
+
+  turnEnds("Write parser", "a");
+  turnEnds("Loose end", "b");
+  await waitFor(() => expect(answers).toHaveLength(2));
+  await act(async () => {
+    answers.shift()!();
+    answers.shift()!();
+  });
+
+  await pause();
+  expect(fetchPluginsOverview).toHaveBeenCalledTimes(2);
+  expect(syncBacklogConnection).not.toHaveBeenCalled();
 });

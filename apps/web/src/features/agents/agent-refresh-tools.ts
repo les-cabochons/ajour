@@ -6,9 +6,10 @@ import { sourceReferenceOf } from "@/domain/agents/agent-read-model";
 import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
 import type { AgentProcess } from "@/domain/agents/agent-spec-reads";
 import type { ReferenceRefresh } from "@/domain/agents/item-references";
-import type {
-  ItemRefreshOutcome,
-  ItemRefreshTarget,
+import {
+  isRefreshable,
+  type ItemRefreshOutcome,
+  type ItemRefreshTarget,
 } from "@/domain/backlog/item-refresh";
 import type { LocalWorkItem } from "@/domain/local-state";
 import {
@@ -17,7 +18,7 @@ import {
 } from "@/features/agents/agent-item-references";
 import { readAgentProcess } from "@/features/agents/agent-process";
 import type { AgentWriteOutcome } from "@/features/agents/agent-write-tools";
-import { refreshItems } from "@/lib/item-refresh";
+import { refreshItems, type ItemRefreshResult } from "@/lib/item-refresh";
 import { localStore } from "@/lib/local-store";
 
 type RefreshedItem = WriteToolResult<"refresh_work_items">["items"][number];
@@ -167,8 +168,9 @@ export async function runRefreshTool(
   });
 
   // The references the read brought in, now items, or why not. A guessed
-  // address the read missed takes a one-item refresh, which also matches
-  // the reference; one the read asked for exactly isn't read again.
+  // address the read didn't return takes a one-item refresh, which also
+  // matches the reference; one the read returned, such as done, or asked
+  // for exactly, isn't read again.
   const resolved: Asked[] = asked.map((entry) => {
     if (!("lookup" in entry)) return entry;
     const { lookup } = entry;
@@ -180,7 +182,7 @@ export async function runRefreshTool(
         asked: entry.asked,
         refusal: `Ajour found no backlog item ${entry.asked}, and refreshing it from ${lookup.label} failed: ${read.error}`,
       };
-    return lookup.guessed
+    return lookup.guessed && read.kind === "notReturned"
       ? entry
       : {
           asked: entry.asked,
@@ -222,13 +224,28 @@ export async function runRefreshTool(
     }),
     () => true,
   );
-  const specOutcomes =
+  const second: ItemRefreshResult | undefined =
     newSpecs.length > 0
-      ? (await refreshItems(newSpecs, { byAgent: true })).outcomes
-      : new Map<string, ItemRefreshOutcome>();
+      ? await refreshItems(newSpecs, { byAgent: true })
+      : undefined;
   for (const { item } of newSpecs) readWithTree.add(item._id);
-  const outcomeOf = (item: LocalWorkItem): ItemRefreshOutcome | undefined =>
-    specOutcomes.get(item._id) ?? outcomes.get(item._id);
+  // A named item the first read missed, which the second returned with its
+  // spec's tree, refreshed after all.
+  const outcomeOf = (item: LocalWorkItem): ItemRefreshOutcome | undefined => {
+    const own = second?.outcomes.get(item._id);
+    if (own) return own;
+    const first = outcomes.get(item._id);
+    const missed = first?.kind === "notReturned" || first?.kind === "failed";
+    return missed &&
+      isRefreshable(item) &&
+      second?.readOf({
+        pluginId: item.source,
+        connectionId: item.sourceConnectionId,
+        sourceId: item.sourceId,
+      }).kind === "returned"
+      ? { kind: "refreshed" }
+      : first;
+  };
 
   // Titles as the refresh left them, and the scope it read.
   const latest = current();

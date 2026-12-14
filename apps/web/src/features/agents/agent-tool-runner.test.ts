@@ -8425,6 +8425,67 @@ describe("agents refresh items and spec trees (#1087)", () => {
     });
   });
 
+  it("finds AB# on an Azure DevOps connection with no item yet with a one-item refresh when the bare id misses", async () => {
+    getCachedPluginsOverview.mockReturnValue(pluginsOverview("readWrite"));
+    const { call, localStore } = await setup();
+    // Its work items' source ids are addresses: the bare id is a guess.
+    syncBacklogConnection.mockImplementation(
+      async (
+        _pluginId: string,
+        _connectionId: string,
+        input: { sourceIds?: string[]; externalId?: string },
+      ) => {
+        if (input.sourceIds) return { items: [], doneItems: [] };
+        localStore.importSyncedWorkItems([
+          addressedItem(input.externalId!, "Payroll item", "Payroll"),
+        ]);
+        return { items: [], doneItems: [] };
+      },
+    );
+
+    const result = await call("refresh_work_items", { items: ["AB#4200"] });
+
+    expect(syncBacklogConnection.mock.calls.map((entry) => entry[2])).toEqual([
+      { refresh: true, sourceIds: ["4200"] },
+      { refresh: true, sourceId: "4200", externalId: "4200" },
+    ]);
+    expect(result).toMatchObject({
+      ok: true,
+      output: { items: [{ title: "Payroll item", outcome: "refreshed" }] },
+    });
+  });
+
+  it("doesn't read a guessed reference again when the shared read returned it done", async () => {
+    const { call, localStore } = await setupTrees();
+    localStore.importSyncedWorkItems([addressedItem("4100", "Billing item")]);
+    syncBacklogConnection.mockImplementation(
+      async (
+        _pluginId: string,
+        _connectionId: string,
+        input: { sourceIds: string[] },
+      ) => ({
+        items: [],
+        doneItems: input.sourceIds.map((sourceId) => ({ sourceId })),
+      }),
+    );
+
+    const result = await call("refresh_work_items", { items: ["AB#4200"] });
+
+    expect(syncBacklogConnection).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        items: [
+          {
+            item: "AB#4200",
+            outcome: "failed",
+            message: expect.stringContaining("it may be closed"),
+          },
+        ],
+      },
+    });
+  });
+
   it("reads several guessed references at once, a few at a time", async () => {
     const { call, localStore } = await setupTrees();
     localStore.importSyncedWorkItems([addressedItem("4100", "Billing item")]);
@@ -8501,6 +8562,66 @@ describe("agents refresh items and spec trees (#1087)", () => {
       output: {
         items: [{ scope: "spec", outcome: "refreshed", treeItemCount: 1 }],
       },
+    });
+  });
+
+  it("gives a named child the outcome of the read of the tree it is in", async () => {
+    const labeledSpecs = {
+      id: "labeled-specs",
+      name: "Labeled specs",
+      spec: { labels: ["spec"], showAs: "Spec" },
+      levels: {},
+      with: [],
+    };
+    getCachedPluginsOverview.mockReturnValue(
+      pluginsOverview("readWrite", { processProfiles: [labeledSpecs] }),
+    );
+    const { call, localStore } = await setup();
+    localStore.importSyncedWorkItems([
+      adoItem("500", "Billing revamp", "Product Backlog Item"),
+      adoItem("501", "Collect needs", "Task", { parentSourceId: "500" }),
+    ]);
+    localStore.setProcessSettings("ado-1", { profileIds: ["labeled-specs"] });
+    // The first read misses the child; the spec label came with it, so the
+    // tree's read returns both.
+    syncBacklogConnection.mockImplementation(
+      async (
+        _pluginId: string,
+        _connectionId: string,
+        input: { sourceIds: string[] },
+      ) => {
+        localStore.importSyncedWorkItems([
+          adoItem("500", "Billing revamp", "Product Backlog Item", {
+            labels: [{ name: "spec" }],
+          }),
+          adoItem("501", "Collect needs", "Task", { parentSourceId: "500" }),
+        ]);
+        const first = syncBacklogConnection.mock.calls.length === 1;
+        return {
+          items: input.sourceIds
+            .filter((sourceId) => !first || sourceId !== "501")
+            .map((sourceId) => ({ sourceId })),
+          doneItems: [],
+        };
+      },
+    );
+    const idOf = (title: string) =>
+      localStore.snapshot().workItems.find((item) => item.title === title)!._id;
+
+    const result = await call("refresh_work_items", {
+      items: [idOf("Billing revamp"), idOf("Collect needs")],
+    });
+
+    expect(syncBacklogConnection).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        items: [
+          { title: "Billing revamp", scope: "spec", outcome: "refreshed" },
+          { title: "Collect needs", scope: "item", outcome: "refreshed" },
+        ],
+      },
+      activity: { action: "Refreshed 2 items" },
     });
   });
 });

@@ -7,7 +7,7 @@ import {
   type NamedItemsRefresh,
 } from "@/domain/backlog/item-refresh";
 import { readAgentProcess } from "@/features/agents/agent-process";
-import { asPoll, getPluginsOverview } from "@/lib/app-api";
+import { asPoll, fetchPluginsOverview } from "@/lib/app-api";
 import { refreshItems } from "@/lib/item-refresh";
 import { subscribeEndedTurns } from "@/lib/handoffs";
 import { localStore } from "@/lib/local-store";
@@ -35,13 +35,14 @@ async function targetsOf(
 
 /**
  * Whether an automatic refresh may read the batch's connection now, from
- * the connection as the API has it, not as the window last read it: a
- * sync it waited for, or the batch before, may have paused it or hit a
- * rate limit. A failed read reads nothing.
+ * the connection as the API answers this check, never a cached overview,
+ * which two overlapping reads may hand back: a sync it waited for, or the
+ * batch before, may have paused it or hit a rate limit. A failed read
+ * reads nothing.
  */
 async function mayReadNow(batch: NamedItemsRefresh) {
   try {
-    const overview = await asPoll(() => getPluginsOverview());
+    const overview = await asPoll(() => fetchPluginsOverview());
     return mayRefreshAutomatically(
       overview,
       batch.pluginId,

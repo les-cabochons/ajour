@@ -37,8 +37,9 @@ export interface ReferenceRefresh extends KnownConnection {
   /**
    * The source id is a guess: another Azure DevOps work item's address
    * with this id in it, whose project the reference didn't name, which
-   * misses a work item in another project. Only a one-item refresh, which
-   * also matches `externalId`, finds that one.
+   * misses a work item in another project; or the id itself, on a
+   * connection with no synced item to copy its tracker's source ids from.
+   * Only a one-item refresh, which also matches `externalId`, finds those.
    */
   guessed?: true;
 }
@@ -541,6 +542,7 @@ function closest(
  * address its tracker's parser reads. `group` is the project or repository
  * the reference names, if any: an Azure DevOps address in another, or with
  * none named, is a guess, since a work item's id doesn't hold its project.
+ * So is the id itself on a tracker's connection with no item yet.
  */
 function refreshFor(
   connection: Connection,
@@ -565,9 +567,18 @@ function refreshFor(
       },
     };
   }
+  // A tracker whose source ids may be addresses, on a connection with no
+  // item to copy one from: the id itself is a guess too.
+  const guessed =
+    connection.tracker !== undefined && connection.held.length === 0;
   return {
     kind: "refresh",
-    refresh: { ...target(connection), sourceId: fallback, externalId },
+    refresh: {
+      ...target(connection),
+      sourceId: fallback,
+      externalId,
+      ...(guessed ? { guessed: true as const } : {}),
+    },
   };
 }
 
