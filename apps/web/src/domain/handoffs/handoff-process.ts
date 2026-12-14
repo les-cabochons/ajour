@@ -36,7 +36,7 @@ export function specAgentThreads(
   const threads: SpecAgentThread[] = [];
   for (const handoff of live) {
     const item = byId.get(handoff.workItemId);
-    if (item && process.specOf(item)?.spec === spec)
+    if (item && process.specOf(item)?.spec._id === spec._id)
       threads.push({ handoff, item });
   }
   const rank = (thread: SpecAgentThread) =>

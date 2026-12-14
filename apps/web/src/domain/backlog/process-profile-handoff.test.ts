@@ -166,4 +166,17 @@ describe("a spec's thread waiting on the user", () => {
     });
     expect(byRules.reasonOf(human, [], "Stale question")).toBeUndefined();
   });
+
+  it("reads no comment while the thread's question is the reason", () => {
+    const { feature, items } = tree();
+    const process = readProcess({
+      connections: [ado()],
+      items,
+      handoffs: new Map([[feature._id, "needs-you" as const]]),
+    });
+    expect(process.reasonNeedsComments(feature, "Approve?")).toBe(false);
+    // A thread that asks nothing leaves the reason to the comments.
+    expect(process.reasonNeedsComments(feature)).toBe(true);
+    expect(process.reasonNeedsComments(feature, "  ")).toBe(true);
+  });
 });

@@ -81,8 +81,10 @@ function item(sourceId: string, title = `Item ${sourceId}`): LocalWorkItem {
  * reason from a "Needs you:" comment.
  */
 const process = {
-  reasonNeedsComments: (workItem: LocalWorkItem) =>
-    workItem.title !== "review" && workItem.title !== "unmarked",
+  reasonNeedsComments: (workItem: LocalWorkItem, threadQuestion?: string) =>
+    !threadQuestion &&
+    workItem.title !== "review" &&
+    workItem.title !== "unmarked",
   reasonOf: (
     workItem: LocalWorkItem,
     comments?: readonly { body: string; createdAt: string }[],
@@ -386,6 +388,31 @@ describe("a waiting thread's line (#1088)", () => {
       handoffs.setHandoffs([handoff("new", 4, "needs-you", "Stale?", true)]),
     );
     expect(result.current(spec)).toBeUndefined();
+  });
+
+  it("is a waiting thread's question while a newer thread works, and reads no comment", async () => {
+    const { useNeedYouReasonLines, handoffs } = await load();
+    const spec = item("1", "Week grid");
+    const handoff = (id: string, changedAt: number, state: string) =>
+      ({
+        id,
+        workItemId: spec._id,
+        changedAt,
+        state,
+        history: [{ state, at: changedAt, label: `${id} asks?` }],
+      }) as unknown as Handoff;
+    act(() =>
+      handoffs.setHandoffs([
+        handoff("waiting", 1, "needs-you"),
+        handoff("working", 2, "working"),
+      ]),
+    );
+    const { result } = renderHook(() =>
+      useNeedYouReasonLines(process, [spec], true, {}),
+    );
+    expect(result.current(spec)).toBe("waiting asks?");
+    await act(async () => {});
+    expect(reads).toEqual([]);
   });
 });
 

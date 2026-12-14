@@ -12,6 +12,7 @@ import {
   type ProcessWith,
   type ProcessWithChange,
 } from "@ajour/shared";
+import type { HandoffLevel } from "@ajour/shared/handoff-templates";
 import { sourceIdentityKey } from "@ajour/shared/source-identity";
 import type {
   ProcessProfileCopy,
@@ -353,7 +354,7 @@ export type NeedYouReason =
  * order, and its spec's live thread, which a hand off of the item names.
  */
 export interface ProcessHandoff {
-  level: "spec" | "item";
+  level: HandoffLevel;
   /** The profile's `handoffPrompts` entry for the level, when it has one. */
   prompt?: string;
   /** A spec's items that aren't done or dropped: Start, Then, Last. */
@@ -423,10 +424,10 @@ export interface ProcessReading {
   handoffOf(item: LocalWorkItem): ProcessHandoff | undefined;
   /**
    * Whether `reasonOf` needs the item's comments: it needs the user, isn't
-   * in review, and its profile has a reason marker. Only these are worth a
-   * comment read.
+   * in review, its profile has a reason marker, and its thread's question,
+   * if any, isn't the reason. Only these are worth a comment read.
    */
-  reasonNeedsComments(item: LocalWorkItem): boolean;
+  reasonNeedsComments(item: LocalWorkItem, threadQuestion?: string): boolean;
   /**
    * A spec's Spec progress; undefined for an item that isn't a spec and for
    * a spec with no backlog items.
@@ -1376,15 +1377,24 @@ export function readProcess(input: {
     return [...start, ...then, ...last, ...done];
   }
 
+  /**
+   * The question of the thread that put the item with the user, on one
+   * line: the reason over any comment. Undefined when a thread isn't why the
+   * item is with the user, or it asks nothing.
+   */
+  function threadAsks(item: LocalWorkItem, threadQuestion: string | undefined) {
+    const question = threadQuestion?.replace(/\s+/g, " ").trim();
+    return question && withOf(item)?.by === "handoff" ? question : undefined;
+  }
+
   function reasonOf(
     item: LocalWorkItem,
     comments?: readonly NeedYouComment[],
     threadQuestion?: string,
   ): NeedYouReason | undefined {
     if (!waitsOnYou(item)) return undefined;
-    const question = threadQuestion?.replace(/\s+/g, " ").trim();
-    if (question && withOf(item)?.by === "handoff")
-      return { kind: "thread", text: question };
+    const question = threadAsks(item, threadQuestion);
+    if (question) return { kind: "thread", text: question };
     const { profile } = placeOf(item)!.spec;
     if (bucketOf(profile, item) === "inReview") return { kind: "review" };
     const marker = profile.reasonMarker;
@@ -1557,8 +1567,8 @@ export function readProcess(input: {
     },
     reasonOf,
     handoffOf,
-    reasonNeedsComments(item) {
-      if (!waitsOnYou(item)) return false;
+    reasonNeedsComments(item, threadQuestion) {
+      if (!waitsOnYou(item) || threadAsks(item, threadQuestion)) return false;
       const { profile } = placeOf(item)!.spec;
       return (
         Boolean(profile.reasonMarker) && bucketOf(profile, item) !== "inReview"

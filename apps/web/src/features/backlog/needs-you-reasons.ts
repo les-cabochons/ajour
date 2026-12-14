@@ -255,16 +255,19 @@ export function useNeedYouReasonLines(
   enabled: boolean,
   since: Waits,
 ): (item: LocalWorkItem) => string | undefined {
+  const { pullRequests, questions } = useHandoffFacts(enabled);
+  // A thread's question is the reason without a comment read.
   const asking = useMemo(
     () =>
       enabled
-        ? items.filter((item) => process.reasonNeedsComments(item))
+        ? items.filter((item) =>
+            process.reasonNeedsComments(item, questions.get(item._id)),
+          )
         : NO_ITEMS,
-    [enabled, items, process],
+    [enabled, items, process, questions],
   );
   // Disabled, a wait that changes asks nothing again.
   const commentsOf = useNeedYouComments(asking, enabled ? since : NO_WAITS);
-  const { pullRequests, questions } = useHandoffFacts(enabled);
   return useCallback(
     (item: LocalWorkItem) =>
       needYouReasonLine(
@@ -281,9 +284,9 @@ const NO_FACTS = {
 } as const;
 
 /**
- * What each item's newest handoff says, by work item id, while `enabled`:
- * the pull request it opened, for a review's line ("Review · PR !211"),
- * and, while it waits on the user, the question its tool reports (#1088).
+ * What each item's handoffs say, by work item id, while `enabled`: the
+ * pull request its newest opened, for a review's line ("Review · PR !211"),
+ * and the question its newest waiting thread's tool reports (#1088).
  */
 function useHandoffFacts(enabled: boolean): {
   pullRequests: ReadonlyMap<string, string>;
@@ -293,21 +296,27 @@ function useHandoffFacts(enabled: boolean): {
   return useMemo(() => {
     if (!enabled) return NO_FACTS;
     // The newest handoff of each item first: an older handoff's pull
-    // request isn't the one in review.
+    // request isn't the one in review. The question is the newest waiting
+    // thread's: any waiting thread puts the item with the user.
     const newest = new Map<string, Handoff>();
+    const newestAsking = new Map<string, { at: number; question: string }>();
     for (const record of records) {
       const seen = newest.get(record.workItemId);
       if (!seen || record.changedAt > seen.changedAt)
         newest.set(record.workItemId, record);
+      const question = threadQuestionOf(record);
+      const asked = newestAsking.get(record.workItemId);
+      if (question && (!asked || record.changedAt > asked.at))
+        newestAsking.set(record.workItemId, { at: record.changedAt, question });
     }
     const pullRequests = new Map<string, string>();
-    const questions = new Map<string, string>();
     for (const [workItemId, record] of newest) {
       const url = record.pullRequests?.at(-1)?.url;
       if (url) pullRequests.set(workItemId, url);
-      const question = threadQuestionOf(record);
-      if (question) questions.set(workItemId, question);
     }
+    const questions = new Map<string, string>();
+    for (const [workItemId, { question }] of newestAsking)
+      questions.set(workItemId, question);
     return { pullRequests, questions };
   }, [enabled, records]);
 }

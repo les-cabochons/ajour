@@ -202,23 +202,29 @@ async function start(
 ) {
   const { tool, projectId } = job;
   const { settings = {}, ...overrides } = edits;
-  const process = await readHandoffProcess(job.item._id);
-  const state = localStore.snapshot();
-  const current = currentItem(job);
-  // The Handoffs card names the tool while it starts the thread.
-  setHandoffLaunching(current._id, tool.key);
-  const { worktree, source, sourceStale, ...record } = await startHandoff({
-    pluginId: tool.pluginId,
-    toolId: tool.toolId,
-    folderId: folder.id,
-    projectId,
-    workItemId: current._id,
-    projectName: getHandoffProjectName(current, state.projects),
-    item: getHandoffItem(current, state.workItems),
-    ...handoffStartProcess(process),
-    ...overrides,
-    settings,
-  }).finally(() => setHandoffLaunching(current._id));
+  const itemId = job.item._id;
+  // The Handoffs card names the tool while it starts the thread, from the
+  // click on: reading the item's process can wait on the plugins overview.
+  setHandoffLaunching(itemId, tool.key);
+  const { process, started } = await (async () => {
+    const process = await readHandoffProcess(itemId);
+    const state = localStore.snapshot();
+    const current = currentItem(job);
+    const started = await startHandoff({
+      pluginId: tool.pluginId,
+      toolId: tool.toolId,
+      folderId: folder.id,
+      projectId,
+      workItemId: current._id,
+      projectName: getHandoffProjectName(current, state.projects),
+      item: getHandoffItem(current, state.workItems),
+      ...handoffStartProcess(process),
+      ...overrides,
+      settings,
+    });
+    return { process, started };
+  })().finally(() => setHandoffLaunching(itemId));
+  const { worktree, source, sourceStale, ...record } = started;
   upsertHandoff(record);
   // The Handoffs card names the worktree on the thread's branch line.
   if (worktree) upsertWorktree(worktree);
@@ -551,7 +557,7 @@ export function HandoffHost() {
           job
             ? {
                 title: `Hand off to ${job.tool.label}?`,
-                body: `${job.tool.label} receives this item's title, description and link, and sends them to its model provider. Ajour itself sends them nowhere else. This shows once per tool.`,
+                body: `${job.tool.label} receives this item's title, description and link, and a spec's open items' titles and links too, and sends them to its model provider. Ajour itself sends them nowhere else. This shows once per tool.`,
                 action: "Hand off",
               }
             : null
