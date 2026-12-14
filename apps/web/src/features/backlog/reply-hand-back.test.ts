@@ -605,6 +605,22 @@ describe("Reply and hand back", () => {
     expect(api.sent).toEqual([]);
   });
 
+  it("keeps the reply as the draft when another window wrote first and the settle is refused", async () => {
+    fakeApi();
+    const { replyAndHandBack, item, getCommentDraft, settleCommentsOf } =
+      await load().then((loaded) => ((stop = loaded.stopWatching), loaded));
+    const key = "ajour.local-state.v2";
+    const stored = JSON.parse(storage.get(key)!);
+    storage.set(key, JSON.stringify({ ...stored, revision: "other-window" }));
+    storage.set("ajour.local-state.revision", "other-window");
+
+    expect(() => replyAndHandBack(item(), "Use A4.")).toThrow();
+
+    expect(getCommentDraft(item()._id)).toBe("Use A4.");
+    expect(item().status).toBe("active");
+    expect(settleCommentsOf(item()._id)).toEqual([]);
+  });
+
   it("keeps the reply as the draft and the item with the user when the reply can't be posted", async () => {
     const api = fakeApi();
     api.post = "fail";

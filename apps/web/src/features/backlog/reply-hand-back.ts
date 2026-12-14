@@ -122,12 +122,25 @@ export function replyAndHandBack(
     return { settled: false };
   }
   const draft = getCommentDraft(workItem._id) ?? "";
-  setCommentDraft(workItem._id, draftAfterSend(draft, reply));
-  const result = settleWithUndo(workItem, {
-    comment: reply,
-    behavior: "reply",
-    includeSubitems: false,
-  });
+  const without = draftAfterSend(draft, reply);
+  setCommentDraft(workItem._id, without);
+  let result: SettleResult;
+  try {
+    result = settleWithUndo(workItem, {
+      comment: reply,
+      behavior: "reply",
+      includeSubitems: false,
+    });
+  } catch (error) {
+    // Refused, as when another window wrote first: the reply goes back,
+    // after any text the draft gained meanwhile.
+    if ((getCommentDraft(workItem._id) ?? "") === without) {
+      setCommentDraft(workItem._id, draft);
+    } else {
+      keepCommentAsDraft(workItem._id, reply);
+    }
+    throw error;
+  }
   // Nothing changed: the draft is as it was.
   if (!result.settled) setCommentDraft(workItem._id, draft);
   else if (!result.commentQueued) keepCommentAsDraft(workItem._id, reply);

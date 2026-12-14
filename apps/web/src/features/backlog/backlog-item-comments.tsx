@@ -667,9 +667,12 @@ function CommentComposer({
   };
 
   // Only what went out leaves the draft, or the editor's own comment; text
-  // added meanwhile stays.
-  const clearSent = (value: string) => {
-    if (own.current) {
+  // added meanwhile stays. `sentOwn` is whose text went, read when it was
+  // sent: the editor's own comment, discarded while it posted, takes
+  // nothing from the draft, which is the Needs you reply's.
+  const clearSent = (value: string, sentOwn: boolean) => {
+    if (sentOwn) {
+      if (!own.current) return;
       const rest = draftAfterSend(latest.current, value);
       if (rest) {
         show(rest);
@@ -681,18 +684,22 @@ function CommentComposer({
     }
     const rest = draftAfterSend(getCommentDraft(itemId) ?? "", value);
     setCommentDraft(itemId, rest);
+    // The editor shows its own comment, or nothing while the reply holds
+    // the draft.
+    if (own.current || inReply.current) return;
     show(rest);
     if (!rest) setOpen(false);
   };
 
   const send = async (value: string) => {
+    const sentOwn = own.current;
     setSending(true);
     setError(undefined);
     try {
       // A held comment, as editing work items is off, leaves the composer
       // as a sent one does.
       const comment = await postThreadComment(source, itemId, value);
-      clearSent(value);
+      clearSent(value, sentOwn);
       remember("comment");
       if (comment !== "held") onPosted(comment);
     } catch (failure) {
@@ -720,12 +727,13 @@ function CommentComposer({
       return;
     }
     const openNext = prepareOpenNext?.();
+    const sentOwn = own.current;
     // A comment that couldn't go, as when the item's comments went away
     // meanwhile, stays as the draft.
     const done = ({ commentQueued }: { commentQueued: boolean }) => {
       remember(outcome);
       if (commentQueued) {
-        clearSent(value);
+        clearSent(value, sentOwn);
       } else {
         showErrorToast({
           title: "Your comment wasn't posted",

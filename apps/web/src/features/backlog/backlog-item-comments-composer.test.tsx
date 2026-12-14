@@ -419,6 +419,47 @@ describe("the draft", () => {
     await waitFor(() => expect(editor).toHaveProperty("value", "Second"));
   });
 
+  it("leaves the Needs you reply alone when a plain comment is discarded while it posts (#1083)", async () => {
+    const { getCommentDraft, setCommentDraft } =
+      await import("@/lib/comment-drafts");
+    setCommentDraft("item-1", "Yes, use A4.");
+    let land!: () => void;
+    mocks.post.mockReturnValue(
+      new Promise((resolve) => {
+        land = () =>
+          resolve({
+            id: "c3",
+            author: viewer,
+            body: "Yes",
+            createdAt: "2026-11-02T10:00:00Z",
+          });
+      }),
+    );
+    const source: CommentSource = {
+      pluginId: "azure_devops",
+      connectionId: "ado-1",
+      sourceId: `source-${(thread += 1)}`,
+      capability: {},
+    };
+    render(
+      <BacklogItemComments itemId="item-1" source={source} draftInReply />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Leave a comment…" }),
+    );
+    const editor = screen.getByRole("textbox", { name: "New comment" });
+    fireEvent.change(editor, { target: { value: "Yes" } });
+
+    submit(editor);
+    await waitFor(() => expect(mocks.post).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    land();
+
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(getCommentDraft("item-1")).toBe("Yes, use A4.");
+  });
+
   it("keeps a plain comment while the reply leaves and Undo brings it back (#1083)", async () => {
     const { getCommentDraft, setCommentDraft } =
       await import("@/lib/comment-drafts");
