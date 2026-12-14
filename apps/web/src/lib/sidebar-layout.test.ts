@@ -25,6 +25,14 @@ describe("parseSidebarLayout", () => {
     expect(layout.collapsedProjects).toEqual(["atlas", "none"]);
   });
 
+  it("keeps Needs you open unless this device closed it", () => {
+    expect(parseSidebarLayout(null).needsYouOpen).toBe(true);
+    expect(parseSidebarLayout('{"needsYouOpen":"no"}').needsYouOpen).toBe(true);
+    expect(parseSidebarLayout('{"needsYouOpen":false}').needsYouOpen).toBe(
+      false,
+    );
+  });
+
   it("drops a project filter that is not a project id", () => {
     for (const projectId of ['""', "42", "null"]) {
       expect(

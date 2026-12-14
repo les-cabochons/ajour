@@ -393,6 +393,7 @@ export function BacklogItemSurface({
   handoffMark,
   withColumn,
   needYou = 0,
+  reasonLine,
 }: {
   item: LocalWorkItem;
   /**
@@ -403,6 +404,11 @@ export function BacklogItemSurface({
   withColumn?: { reading: ProcessWithReading | undefined };
   /** How many items under this one are with the user. */
   needYou?: number;
+  /**
+   * Why the item is with the user, on a list row's second line under the
+   * With: You filter (#1081): the agent's reason, or "Review · PR !211".
+   */
+  reasonLine?: string;
   /**
    * The item's handoff mark from the page's one map: Working or Needs you
    * while a handed-off thread runs or waits. Rows subscribe to nothing.
@@ -538,6 +544,35 @@ export function BacklogItemSurface({
       )}
     </span>
   );
+  // The title and what follows it on the row's first line.
+  const titleLine = (
+    <>
+      <span
+        className={cn(
+          "backlog-item-title",
+          item.status === "archived" && "text-muted-foreground",
+        )}
+      >
+        {item.title}
+      </span>
+      {!board && view.properties.id && reference ? (
+        <span className="backlog-item-id">{reference}</span>
+      ) : null}
+      {parent && (
+        <span className="backlog-item-parent" title={parent.title}>
+          {/* The sidebar's drawn parent mark, not a text arrow (council
+              round 26). */}
+          <RiCornerDownRightLine
+            aria-hidden
+            className="mr-0.5 inline size-3 align-[-2px]"
+          />
+          {parent.title}
+        </span>
+      )}
+      {!board && progressLabel}
+      {!board && markers}
+    </>
+  );
   return (
     <ObjectContextMenu
       actions={selectionMenu?.actions ?? actions}
@@ -558,6 +593,7 @@ export function BacklogItemSurface({
           data-subitem={parent ? "" : undefined}
           // An archived row's marks dim with its title (council round 21).
           data-archived={item.status === "archived" ? "" : undefined}
+          data-reason={reasonLine !== undefined ? "" : undefined}
           className={cn(
             board ? "backlog-board-card" : "backlog-list-row",
             onPointerDown && "touch-none",
@@ -640,31 +676,20 @@ export function BacklogItemSurface({
             projects it tells them apart at a glance. */}
         {!board && <WorkItemIcon icon={resolveWorkItemIcon(item, icons)} />}
       </div>
-      <div className="backlog-item-content">
-        <span
-          className={cn(
-            "backlog-item-title",
-            item.status === "archived" && "text-muted-foreground",
-          )}
-        >
-          {item.title}
-        </span>
-        {!board && view.properties.id && reference ? (
-          <span className="backlog-item-id">{reference}</span>
-        ) : null}
-        {parent && (
-          <span className="backlog-item-parent" title={parent.title}>
-            {/* The sidebar's drawn parent mark, not a text arrow (council
-                round 26). */}
-            <RiCornerDownRightLine
-              aria-hidden
-              className="mr-0.5 inline size-3 align-[-2px]"
-            />
-            {parent.title}
-          </span>
+      <div
+        className="backlog-item-content"
+        data-reason={reasonLine !== undefined ? "" : undefined}
+      >
+        {reasonLine !== undefined ? (
+          <>
+            <span className="backlog-item-line">{titleLine}</span>
+            <span className="backlog-item-reason" title={reasonLine}>
+              {reasonLine}
+            </span>
+          </>
+        ) : (
+          titleLine
         )}
-        {!board && progressLabel}
-        {!board && markers}
       </div>
       <div
         className="backlog-item-properties"

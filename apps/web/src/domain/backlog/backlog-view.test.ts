@@ -293,6 +293,18 @@ describe("the Settled and Done shelves", () => {
     ]);
     expect(done).toEqual([]);
   });
+  it("keeps settled items in the list's order when asked, as under With: You", () => {
+    const { grouped, settled, done } = splitBacklogShelves(items, [], {
+      settledInGroups: true,
+    });
+    expect(grouped.map((i) => i._id)).toEqual([
+      "open",
+      "settled first",
+      "settled last",
+    ]);
+    expect(settled).toEqual([]);
+    expect(done.map((i) => i._id)).toEqual(["latest", "earlier"]);
+  });
   it("has no shelves under the Archived state filter, where the page is the archive", () => {
     const { grouped, settled, done } = splitBacklogShelves(items, [
       { field: "state", value: ARCHIVED_STATE_FILTER },

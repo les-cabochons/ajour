@@ -41,6 +41,7 @@ const FILTER_FIELDS: readonly BacklogFilterField[] = [
   "type",
   "hasEstimate",
   "running",
+  "with",
 ];
 
 function oneOf<T extends string>(

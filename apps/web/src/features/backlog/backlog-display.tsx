@@ -79,13 +79,17 @@ export function BacklogDisplay({
   view,
   ordering,
   narrow,
+  byWait = false,
   className,
 }: {
   view: BacklogViewPreferences;
   ordering: BacklogSortMode;
   narrow: boolean;
+  /** With: You is on: the list is one list, longest waiting first. */
+  byWait?: boolean;
   className?: string;
 }) {
+  const listByWait = byWait && (narrow || view.layout === "list");
   return (
     <Popover>
       <PopoverTrigger render={<Button variant="ghost" className={className} />}>
@@ -103,26 +107,32 @@ export function BacklogDisplay({
           </Option>
         )}
         <Option label="Grouping">
-          <OptionSelect<BacklogViewPreferences["grouping"]>
-            label="Grouping"
-            value={getShownBacklogGrouping(
-              view.grouping,
-              !narrow && view.layout === "board",
-            )}
-            onChange={(grouping) => updateBacklogView({ grouping })}
-            options={[
-              { value: "state", label: "Workflow state" },
-              { value: "priority", label: "Priority" },
-              { value: "project", label: "Project" },
-              // The board has no Spec columns: Swimlanes: Spec is later.
-              ...(narrow || view.layout === "list"
-                ? [
-                    { value: "spec" as const, label: "Spec" },
-                    { value: "none" as const, label: "None" },
-                  ]
-                : []),
-            ]}
-          />
+          {listByWait ? (
+            <span className="text-sm text-muted-foreground">
+              None while With: You is on
+            </span>
+          ) : (
+            <OptionSelect<BacklogViewPreferences["grouping"]>
+              label="Grouping"
+              value={getShownBacklogGrouping(
+                view.grouping,
+                !narrow && view.layout === "board",
+              )}
+              onChange={(grouping) => updateBacklogView({ grouping })}
+              options={[
+                { value: "state", label: "Workflow state" },
+                { value: "priority", label: "Priority" },
+                { value: "project", label: "Project" },
+                // The board has no Spec columns: Swimlanes: Spec is later.
+                ...(narrow || view.layout === "list"
+                  ? [
+                      { value: "spec" as const, label: "Spec" },
+                      { value: "none" as const, label: "None" },
+                    ]
+                  : []),
+              ]}
+            />
+          )}
         </Option>
         {!narrow && view.layout === "board" && view.grouping !== "project" && (
           <Option label="Swimlanes">
@@ -231,7 +241,20 @@ const FIELDS: Record<BacklogFilterField, string> = {
   type: "Type",
   hasEstimate: "Has estimate",
   running: "Running",
+  with: "With",
 };
+// The menu lists the fields it is given; a chip names only a field on,
+// and a With filter on brings the With field back.
+const FIELDS_WITHOUT_WITH = Object.fromEntries(
+  Object.entries(FIELDS).filter(([field]) => field !== "with"),
+) as Record<BacklogFilterField, string>;
+/** The With filter's values, in the With column's words. */
+const WITH_OPTIONS = [
+  { value: "you", label: "You" },
+  { value: "agent", label: "Agent" },
+  { value: "someoneElse", label: "Someone else" },
+  { value: "nobody", label: "No one" },
+];
 export function getBacklogFilterOptions(
   state: LocalAppState,
   field: BacklogFilterField,
@@ -299,6 +322,8 @@ export function getBacklogFilterOptions(
             label: i.sourceWorkItemType!,
           })),
       );
+    case "with":
+      return WITH_OPTIONS;
     default:
       return [
         { value: "yes", label: "Yes" },
@@ -309,20 +334,25 @@ export function getBacklogFilterOptions(
 /**
  * Backlog's Filter button and the chips of its filters on, see `FilterMenu`.
  * `part` splits them: the desktop top bar holds the button and the filter
- * row the chips.
+ * row the chips. The With field is offered while a process is on
+ * (`withField`), and stays while a With filter is, so its chip can go.
  */
 export function BacklogFilters({
   state,
   view,
   part = "all",
+  withField = false,
 }: {
   state: LocalAppState;
   view: BacklogViewPreferences;
   part?: "all" | "button" | "chips";
+  withField?: boolean;
 }) {
+  const offersWith =
+    withField || view.filters.some((filter) => filter.field === "with");
   return (
     <FilterMenu
-      fields={FIELDS}
+      fields={offersWith ? FIELDS : FIELDS_WITHOUT_WITH}
       filters={view.filters}
       options={(field) => getBacklogFilterOptions(state, field)}
       onChange={(filters) => updateBacklogView({ filters })}

@@ -27,6 +27,7 @@ import {
 } from "@/domain/deck/pull-request-status";
 import { personName } from "@/domain/deck/review-status";
 import type { DeckStackRow } from "@/domain/deck/stacks";
+import { formatWaitingAge } from "@/domain/time/duration";
 import {
   isPullRequestReturned,
   isPullRequestSnoozed,
@@ -100,15 +101,6 @@ export function runPullRequestAction(
     else if (action === "snooze") requestPullRequestSnooze(item._id);
     else localStore.changePullRequest(item._id, { type: action });
   });
-}
-
-function waitingAge(time: number, now: number) {
-  const hours = Math.max(0, Math.floor((now - time) / 3_600_000));
-  return hours >= 24
-    ? `${Math.floor(hours / 24)}d`
-    : hours > 0
-      ? `${hours}h`
-      : "Just now";
 }
 
 /**
@@ -224,9 +216,9 @@ export const PullRequestRow = memo(function PullRequestRow({
                   returned
                     ? "Returned"
                     : PULL_REQUEST_REASONS[item.reason ?? "manual"].short,
-                  waitingAge(item.activeAt, now),
+                  formatWaitingAge(item.activeAt, now),
                 ]
-              : [waitingAge(item.facts.updatedAt, now)]
+              : [formatWaitingAge(item.facts.updatedAt, now)]
             )
               .filter(Boolean)
               .join(" · ")}
@@ -385,7 +377,7 @@ function ListCells({
   const checkMark =
     open && facts.checks !== "none" ? checkMarks[facts.checks] : undefined;
   const mergeMark = open ? mergeMarks[mergeStatusOf(item)] : undefined;
-  const updated = waitingAge(
+  const updated = formatWaitingAge(
     open ? facts.updatedAt : (item.closedAt ?? facts.updatedAt),
     now,
   );

@@ -82,6 +82,8 @@ import {
 } from "@/features/backlog/backlog-spec-items";
 import { SPEC_PROGRESS_WORDS } from "@/features/backlog/backlog-spec-group";
 import { useProcessReading } from "@/features/backlog/use-process-reading";
+import { useWaitingSince } from "@/lib/needs-you-since";
+import { NeedsYouCard } from "@/features/backlog/needs-you-card";
 import { useWatchBacklog } from "@/lib/backlog-watch";
 import { useHandoffMarks } from "@/lib/handoffs";
 import { useItemHandoffs } from "@/features/backlog/use-item-handoffs";
@@ -141,6 +143,7 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
   const cards = useBacklogItemCards();
   const handoffMarks = useHandoffMarks();
   const { process } = useProcessReading(state, handoffMarks);
+  const waitingSince = useWaitingSince();
   const [specTab, setSpecTab] = useState<SpecTab>("overview");
   const handoffs = useItemHandoffs(
     itemId,
@@ -662,6 +665,20 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
                   lifecycleRow={false}
                 />
               </section>
+              {/* What in the spec waits on the user (#1081). */}
+              {isSpec ? (
+                <NeedsYouCard
+                  spec={item}
+                  process={process}
+                  since={waitingSince}
+                  now={now}
+                  from={from}
+                  open={cards.needsYouOpen}
+                  onOpenChange={(needsYouOpen) =>
+                    updateBacklogItemCards({ needsYouOpen })
+                  }
+                />
+              ) : null}
               {/* Every item takes subitems, at any depth (ADR 0037). */}
               <SubitemsCard
                 parent={item}

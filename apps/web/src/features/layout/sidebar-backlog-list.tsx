@@ -1157,7 +1157,8 @@ const OffListRow = memo(function OffListRow({
 /**
  * The work list in the expanded app sidebar, from "Backlog sidebar" in
  * docs/agents/ux-spec.md: the active items in the Backlog page's order with no
- * header, pinned items first, `children` (the Pull requests section), then
+ * header, pinned items first, `children` (the Needs you and Pull requests
+ * sections), then
  * the collapsible Snoozed and Settled sections. Every section keeps only the
  * rows `matcher` accepts, and its count follows. Empty sections are not shown.
  * While a row drags, the Settle zone shows below the list.
