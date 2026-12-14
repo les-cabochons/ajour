@@ -6272,11 +6272,17 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           ? named.has(item.sourceId)
           : !payload.sourceId || item.sourceId === payload.sourceId,
       );
-      // A refresh uploads like any other sync: both ways.
-      const { workItems, held: heldEstimates } = holdEstimatePushes(
+      // A refresh uploads like any other sync: both ways. A refresh of named
+      // items (#1087) is a read only: it uploads no change, such as one still
+      // in the user's Undo window or on its way in its own upload, and holds
+      // none for review. Their answers are dropped, and the changes go with
+      // the next ordinary sync.
+      const readOnly = Boolean(payload.sourceIds);
+      const { workItems, held: maskedEstimates } = holdEstimatePushes(
         scopedWorkItems,
-        !pushesEstimates,
+        !pushesEstimates || readOnly,
       );
+      const heldEstimates = readOnly ? [] : maskedEstimates;
       unit.set({
         backlog_sync: { held_estimate_count: heldEstimates.length },
       });
@@ -6284,7 +6290,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       // Editing turned off while the sync waited stops one that would upload.
       const admit = async (manifest: PluginManifest) => {
         const admitted = call.admit(manifest);
-        if (!pushesEstimates) return admitted;
+        if (!pushesEstimates || readOnly) return admitted;
         const current = await storage.getConnection(pluginId, connectionId);
         const refusal =
           current &&
@@ -6321,9 +6327,10 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         fetched.items = synced.candidates;
         /**
          * Narrows a refresh's answer to the items it asked for: only they
-         * update, only the items sent take updates and comments, and only
-         * they, their own parents and their children come along as source
-         * items.
+         * update, only the items sent that came back take updates and
+         * comments, so a comment never brings back a settled item the source
+         * left out, and only they, their own parents and their children come
+         * along as source items.
          */
         const keepRequested = (
           requested: readonly { sourceId: string; parentSourceId?: string }[],
@@ -6342,7 +6349,9 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             (item) => inConnection(item) && ids.has(item.sourceId),
           );
           const localIds = new Set(
-            workItems.map((item) => item.localWorkItemId),
+            workItems.flatMap((item) =>
+              ids.has(item.sourceId) ? [item.localWorkItemId] : [],
+            ),
           );
           fetched.workItemUpdates = fetched.workItemUpdates.filter((item) =>
             localIds.has(item.localWorkItemId),
@@ -6493,7 +6502,7 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             workItemUpdates: redactFieldUpdateMessages(
               withoutHeldEstimateUpdates(
                 fetched.workItemUpdates,
-                heldEstimates,
+                maskedEstimates,
               ),
               (
                 await scrubbingCredentials(

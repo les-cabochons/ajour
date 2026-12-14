@@ -71,9 +71,9 @@ Ajour refuses, with the reason, rather than leave the item half done: when the i
 
 ### Refreshing items
 
-When an agent changes your tracker directly, with `az boards` or `gh` rather than through Ajour, it calls `refresh_work_items` so Ajour shows the change at once. It names up to 50 items: Ajour reads each one again from its tracker, and a spec with every open item under it that Ajour has. An item the agent created in the tracker this way, or moved under the spec there, appears at the next full sync. It changes nothing in the tracker, and the agent hears which items refreshed and why any didn't, such as an item only in Ajour.
+When an agent changes your tracker directly, with `az boards` or `gh` rather than through Ajour, it calls `refresh_work_items` so Ajour shows the change at once. It names up to 50 items: Ajour reads each one again from its tracker, and a spec with every open item under it that Ajour has. An item the agent created in the tracker this way, or moved under the spec there, appears at the next full sync. It changes nothing in the tracker and sends nothing to it, not even an estimate you are still editing, which goes as it would have. The agent hears which items refreshed and why any didn't, such as an item only in Ajour, or the items of a spec's tree its tracker didn't return.
 
-When a coding tool you handed an item to finishes a turn, Ajour refreshes that item's spec on its own, so the spec is current when you look.
+When a coding tool you handed an item to finishes a turn, Ajour refreshes that item's spec on its own, so the spec is current when you look. It skips a connection that is paused, set to sync by hand, or rate-limited by its tracker.
 
 ### Creating specs and items
 

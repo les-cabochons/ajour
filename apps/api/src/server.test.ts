@@ -4931,6 +4931,49 @@ describe("backlog sync context items", () => {
     expect(body.contextSourceIds).toEqual([]);
   });
 
+  it("applies estimates and comments only to the named items the source returned (#1087)", async () => {
+    // A plugin that reports a comment and an estimate on every item it is
+    // sent, returned or not.
+    const { server, connectionId } = await createServer({
+      pluginSource: namedPluginSource.replace(
+        "    workItemUpdates: [],",
+        [
+          "    workItemUpdates: workItems.map((item) => ({",
+          "      localWorkItemId: item.localWorkItemId, sourceId: item.sourceId,",
+          "      fields: { remainingEstimateHours: { status: 'pulled', localValue: 1, nextBaselineValue: 1 } },",
+          "    })),",
+          "    viewer: { id: 'me', displayName: 'Me' },",
+          "    commentFacts: workItems.map((item) => ({",
+          "      localWorkItemId: item.localWorkItemId,",
+          "      comments: [{ id: 'c-' + item.sourceId, createdAt: '2026-12-14T10:00:00Z', author: { id: 'ana', displayName: 'Ana' } }],",
+          "    })),",
+        ].join("\n"),
+      ),
+    });
+    const settled = (localWorkItemId: string, sourceId: string) => ({
+      localWorkItemId,
+      sourceId,
+      commentsSince: "2026-12-01T00:00:00.000Z",
+    });
+
+    const body = (await sync(server, connectionId, {
+      refresh: true,
+      sourceIds: ["TASK-1", "GONE-9"],
+      workItems: [settled("local-1", "TASK-1"), settled("local-9", "GONE-9")],
+    })) as SyncBody & {
+      workItemUpdates: { localWorkItemId: string }[];
+      commentFacts: { localWorkItemId: string }[];
+    };
+
+    // GONE-9 didn't come back: a comment fact must not bring it back.
+    expect(body.commentFacts.map((fact) => fact.localWorkItemId)).toEqual([
+      "local-1",
+    ]);
+    expect(
+      body.workItemUpdates.map((update) => update.localWorkItemId),
+    ).toEqual(["local-1"]);
+  });
+
   it("keeps only the named items and their own parents and children from a plugin that answers with everything", async () => {
     const { server, connectionId } = await createServer();
 

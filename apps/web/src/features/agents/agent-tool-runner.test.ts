@@ -8245,6 +8245,106 @@ describe("agents refresh items and spec trees (#1087)", () => {
     });
   });
 
+  it("calls a spec partial, with how many of its tree didn't come back and why", async () => {
+    const { call, idOf } = await setupTrees();
+    // The tracker returns the spec, and leaves out the Task.
+    syncBacklogConnection.mockResolvedValue({
+      items: [{ sourceId: "100" }, { sourceId: "101" }],
+      doneItems: [],
+    });
+
+    const result = await call("refresh_work_items", {
+      items: [idOf("Invoice export")],
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        items: [
+          {
+            scope: "spec",
+            outcome: "partial",
+            treeItemCount: 2,
+            notRefreshedCount: 1,
+            message: expect.stringContaining(
+              "1 because Contoso boards didn't return them",
+            ),
+          },
+        ],
+      },
+      activity: { action: "Couldn't refresh Invoice export" },
+    });
+  });
+
+  it("answers with the titles the refresh brought, and records a failed refresh as one", async () => {
+    const { call, idOf, localStore } = await setupTrees();
+    syncBacklogConnection.mockImplementationOnce(async () => {
+      localStore.importSyncedWorkItems([
+        adoItem("101", "Export CSV and XLSX", "Product Backlog Item", {
+          parentSourceId: "100",
+        }),
+      ]);
+      return { items: [{ sourceId: "101" }], doneItems: [] };
+    });
+
+    const renamed = await call("refresh_work_items", {
+      items: [idOf("Export CSV")],
+    });
+    syncBacklogConnection.mockRejectedValueOnce(new Error("Offline."));
+    const failed = await call("refresh_work_items", {
+      items: [idOf("Export CSV and XLSX"), "AB#200"],
+    });
+
+    expect(renamed).toMatchObject({
+      output: { items: [{ title: "Export CSV and XLSX" }] },
+      activity: { action: "Refreshed Export CSV and XLSX" },
+    });
+    expect(failed).toMatchObject({
+      output: { items: [{ outcome: "failed" }, { outcome: "failed" }] },
+      activity: { action: "Couldn't refresh 2 items" },
+    });
+  });
+
+  it("reads references Ajour hasn't synced in the same sync as the others", async () => {
+    const { call, idOf, localStore } = await setupTrees();
+    const created = Array.from({ length: 15 }, (_, index) => `${300 + index}`);
+    syncBacklogConnection.mockImplementation(
+      async (
+        _pluginId: string,
+        _connectionId: string,
+        input: { sourceIds: string[] },
+      ) => {
+        localStore.importSyncedWorkItems(
+          created.map((id) =>
+            adoItem(id, `New ${id}`, "Product Backlog Item", {
+              parentSourceId: "100",
+            }),
+          ),
+        );
+        return {
+          items: input.sourceIds.map((sourceId) => ({ sourceId })),
+          doneItems: [],
+        };
+      },
+    );
+
+    const result = await call("refresh_work_items", {
+      items: [...created.map((id) => `AB#${id}`), idOf("Invoice export")],
+    });
+
+    expect(syncBacklogConnection).toHaveBeenCalledTimes(1);
+    expect(syncBacklogConnection.mock.calls[0]![2].sourceIds).toEqual([
+      "100",
+      "101",
+      "103",
+      ...created,
+    ]);
+    expect(result).toMatchObject({
+      ok: true,
+      activity: { action: "Refreshed 16 items" },
+    });
+  });
+
   it("brings in a reference Ajour hasn't synced with one refresh, not two", async () => {
     const { call, localStore } = await setupTrees();
     syncBacklogConnection.mockImplementation(async () => {

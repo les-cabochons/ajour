@@ -48,7 +48,7 @@ function overview() {
             pluginId: "azure_devops",
             label: "Contoso boards",
             tenantLabel: "Contoso",
-            autoSync: false,
+            autoSync: true,
             autoSyncIntervalMinutes: 15,
             connectedAt: 1,
             pendingImportCount: 0,
@@ -216,3 +216,61 @@ it("refreshes nothing for a review handoff, whose item is a pull request", async
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(syncBacklogConnection).not.toHaveBeenCalled();
 });
+
+it("keeps one refresh of a spec on its way and one waiting, however many turns end meanwhile", async () => {
+  const { idOf, handoffs } = await setup();
+  const answers: (() => void)[] = [];
+  syncBacklogConnection.mockImplementation(
+    () =>
+      new Promise((resolve) =>
+        answers.push(() => resolve({ items: [], doneItems: [] })),
+      ),
+  );
+  const working = (id: string, item: string) =>
+    handoffRecord({ id, workItemId: idOf(item), state: "working" });
+  const a = working("a", "Write parser");
+  const b = working("b", "Export CSV");
+
+  // Two threads in one spec stop, start, and stop again, three times over.
+  for (let round = 0; round < 3; round += 1) {
+    handoffs([a, b]);
+    handoffs([
+      { ...a, state: "needs-you" },
+      { ...b, state: "ready" },
+    ]);
+  }
+  await waitFor(() => expect(syncBacklogConnection).toHaveBeenCalledTimes(1));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(syncBacklogConnection).toHaveBeenCalledTimes(1);
+  await act(async () => answers.shift()!());
+
+  await waitFor(() => expect(syncBacklogConnection).toHaveBeenCalledTimes(2));
+  await act(async () => answers.shift()!());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(syncBacklogConnection).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ["paused", { paused: { reason: "secret_rejected", message: "Update it" } }],
+  ["set to sync by hand", { autoSync: false }],
+  ["rate-limited", { backlogRateLimitedAt: 1 }],
+  ["before its retry time", { backlogRetryAfterAt: Date.now() + 60_000 }],
+])(
+  "refreshes nothing on a connection %s",
+  async (_name, connection: Record<string, unknown>) => {
+    const changed = overview();
+    Object.assign(changed.connectionGroups[0]!.connections[0]!, connection);
+    getCachedPluginsOverview.mockReturnValue(changed);
+    const { idOf, handoffs } = await setup();
+    const working = handoffRecord({
+      workItemId: idOf("Write parser"),
+      state: "working",
+    });
+
+    handoffs([working]);
+    handoffs([{ ...working, state: "ready" }]);
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(syncBacklogConnection).not.toHaveBeenCalled();
+  },
+);

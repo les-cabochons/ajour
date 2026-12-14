@@ -47,6 +47,15 @@ export const BRIDGE_UNAVAILABLE_MESSAGE =
 export const BRIDGE_TIMEOUT_MESSAGE = "Ajour did not answer in time.";
 /** How long the local API waits for the window's answer to a tool call. */
 export const BRIDGE_CALL_TIMEOUT_MS = 10_000;
+/**
+ * The tools whose answer may take longer, by how long the API waits for it:
+ * `refresh_work_items` reads up to 50 items and their spec trees from their
+ * trackers, one sync per connection, after any sync of the same items that
+ * runs already (#1087).
+ */
+export const BRIDGE_CALL_TIMEOUTS_MS: Readonly<Record<string, number>> = {
+  refresh_work_items: 60_000,
+};
 
 /**
  * Whether the call creates an item in a tracker (#1091): `create_spec`, and
@@ -1257,10 +1266,16 @@ const agentRefreshedItemSchema = agentWorkItemSchema
     item: z.string(),
     /** `spec` refreshed the spec and every open item of its tree. */
     scope: z.enum(["item", "spec"]).optional(),
-    /** For a spec: the open items of its tree refreshed with it. */
+    /** For a spec: the open items of its tree read with it. */
     treeItemCount: z.number().optional(),
-    outcome: z.enum(["refreshed", "failed"]),
-    /** Why it couldn't refresh. */
+    /**
+     * `partial`: a spec that refreshed while some items of its tree didn't,
+     * `notRefreshedCount` of them, with the reasons in `message`.
+     */
+    outcome: z.enum(["refreshed", "partial", "failed"]),
+    /** For a partial spec: the items of its tree that didn't refresh. */
+    notRefreshedCount: z.number().optional(),
+    /** Why it, or some of its tree, couldn't refresh. */
     message: z.string().optional(),
   });
 
