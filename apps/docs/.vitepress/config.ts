@@ -70,6 +70,7 @@ const guideSidebar: DefaultTheme.SidebarItem[] = [
       { text: "Narrow windows", link: "/app/narrow-windows" },
       { text: "Settings", link: "/app/settings" },
       { text: "Agents and MCP", link: "/app/agents" },
+      { text: "MCP as the issue tracker", link: "/app/mcp-tracker" },
       { text: "Your data", link: "/app/data" },
     ],
   },
