@@ -4958,14 +4958,20 @@ describe("backlog sync context items", () => {
 
     const body = (await sync(server, connectionId, {
       refresh: true,
-      sourceIds: ["TASK-1", "GONE-9"],
-      workItems: [settled("local-1", "TASK-1"), settled("local-9", "GONE-9")],
+      sourceIds: ["TASK-1", "OLD-1", "GONE-9"],
+      workItems: [
+        settled("local-1", "TASK-1"),
+        settled("local-old", "OLD-1"),
+        settled("local-9", "GONE-9"),
+      ],
     })) as SyncBody & {
       workItemUpdates: { localWorkItemId: string }[];
       commentFacts: { localWorkItemId: string }[];
     };
 
-    // GONE-9 didn't come back: a comment fact must not bring it back.
+    // GONE-9 didn't come back, and OLD-1 came only as a parent that can't
+    // be in the backlog: a comment fact must not bring either back.
+    expect(sourceIds(body.items)).toEqual(["TASK-1"]);
     expect(body.commentFacts.map((fact) => fact.localWorkItemId)).toEqual([
       "local-1",
     ]);

@@ -4,6 +4,7 @@ import {
 } from "@ajour/shared/agent-tools";
 import { sourceReferenceOf } from "@/domain/agents/agent-read-model";
 import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
+import type { AgentProcess } from "@/domain/agents/agent-spec-reads";
 import type { ReferenceRefresh } from "@/domain/agents/item-references";
 import type {
   ItemRefreshOutcome,
@@ -84,6 +85,28 @@ function outcomeFields(
   }
 }
 
+/**
+ * The most one-item refreshes a call runs at once, for references whose
+ * guessed address the shared read missed: enough to finish well inside the
+ * bridge's wait, few enough not to crowd the tracker.
+ */
+const FALLBACK_READS_AT_ONCE = 4;
+
+/** Runs `run` on each of `values`, at most `limit` at a time. */
+async function eachAtMost<Value>(
+  limit: number,
+  values: readonly Value[],
+  run: (value: Value) => Promise<void>,
+) {
+  let next = 0;
+  const worker = async () => {
+    while (next < values.length) await run(values[next++]!);
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(limit, values.length) }, worker),
+  );
+}
+
 type Asked =
   | { asked: string; item: LocalWorkItem }
   | { asked: string; lookup: ReferenceRefresh }
@@ -96,7 +119,8 @@ type Asked =
  * Each item answers for itself: a reference that names no item, or an item
  * that couldn't refresh, says why, and the others still refresh. A
  * reference Ajour hadn't synced is read in its connection's same sync, so
- * a call costs one sync per connection however many it names.
+ * a call costs one sync per connection however many it names, and one
+ * more per reference whose guessed address that sync missed.
  */
 export async function runRefreshTool(
   rawInput: unknown,
@@ -115,83 +139,99 @@ export async function runRefreshTool(
         : { asked: entry, refusal: stored.reason };
   });
 
-  const { process } = await readAgentProcess("withSettings");
-  const isSpec = (item: LocalWorkItem) =>
-    process.reading.specOf(item)?.spec._id === item._id;
-  const targetsOf = (items: readonly LocalWorkItem[]) => {
+  const isSpecIn =
+    ({ reading }: AgentProcess) =>
+    (item: LocalWorkItem) =>
+      reading.specOf(item)?.spec._id === item._id;
+  const isSpec = isSpecIn((await readAgentProcess("withSettings")).process);
+  const targetsOf = (
+    items: readonly LocalWorkItem[],
+    spec: (item: LocalWorkItem) => boolean,
+  ) => {
     const targets = new Map<string, ItemRefreshTarget>();
     for (const item of items)
       if (!targets.has(item._id))
-        targets.set(item._id, { item, tree: isSpec(item) });
+        targets.set(item._id, { item, tree: spec(item) });
     return [...targets.values()];
   };
   const lookups = asked.flatMap((entry) =>
     "lookup" in entry ? [entry.lookup] : [],
   );
-  const { outcomes, readOf } = await refreshItems(
-    targetsOf(asked.flatMap((entry) => ("item" in entry ? [entry.item] : []))),
-    { byAgent: true, lookups },
+  const firstTargets = targetsOf(
+    asked.flatMap((entry) => ("item" in entry ? [entry.item] : [])),
+    isSpec,
   );
+  const { outcomes, readOf } = await refreshItems(firstTargets, {
+    byAgent: true,
+    lookups,
+  });
 
-  // The references the read brought in, now items, or why not.
-  const brought: LocalWorkItem[] = [];
-  const resolved: Asked[] = [];
-  for (const entry of asked) {
-    if (!("lookup" in entry)) {
-      resolved.push(entry);
-      continue;
-    }
+  // The references the read brought in, now items, or why not. A guessed
+  // address the read missed takes a one-item refresh, which also matches
+  // the reference; one the read asked for exactly isn't read again.
+  const resolved: Asked[] = asked.map((entry) => {
+    if (!("lookup" in entry)) return entry;
     const { lookup } = entry;
-    const read = readOf(lookup);
     const found = findStoredItem(referenceOf(entry.asked));
-    if (found.kind === "found") {
-      brought.push(found.item);
-      resolved.push({ asked: entry.asked, item: found.item });
-    } else if (read.kind === "failed")
-      resolved.push({
+    if (found.kind === "found") return { asked: entry.asked, item: found.item };
+    const read = readOf(lookup);
+    if (read.kind === "failed")
+      return {
         asked: entry.asked,
         refusal: `Ajour found no backlog item ${entry.asked}, and refreshing it from ${lookup.label} failed: ${read.error}`,
-      });
-    else if (
-      lookup.externalId === undefined ||
-      lookup.externalId !== lookup.sourceId
-    )
-      resolved.push({
-        asked: entry.asked,
-        refusal: `Ajour refreshed ${entry.asked} from ${lookup.label} and still found no open item: it may be closed, or out of that connection's reach.`,
-      });
-    else {
-      // Its source id was a guess at the tracker's reference: a one-item
-      // refresh also matches the reference, as any tool's does.
+      };
+    return lookup.guessed
+      ? entry
+      : {
+          asked: entry.asked,
+          refusal: `Ajour refreshed ${entry.asked} from ${lookup.label} and still found no open item: it may be closed, or out of that connection's reach.`,
+        };
+  });
+  await eachAtMost(
+    FALLBACK_READS_AT_ONCE,
+    resolved.flatMap((entry, index) => ("lookup" in entry ? [index] : [])),
+    async (index) => {
+      const { asked: reference } = resolved[index]!;
       try {
         const { item } = await resolveAgentItemRefreshing(
-          referenceOf(entry.asked),
+          referenceOf(reference),
         );
-        brought.push(item);
-        resolved.push({ asked: entry.asked, item });
+        resolved[index] = { asked: reference, item };
       } catch (error) {
         if (!(error instanceof AgentToolRefusal)) throw error;
-        resolved.push({ asked: entry.asked, refusal: error.message });
+        resolved[index] = { asked: reference, refusal: error.message };
       }
-    }
-  }
-  // A spec it brought in brings the tree Ajour already has of it, which
-  // wasn't in the first read: rare, so a second read.
-  const broughtSpecs = targetsOf(brought).filter(({ tree }) => tree);
-  const specOutcomes =
-    broughtSpecs.length > 0
-      ? (await refreshItems(broughtSpecs, { byAgent: true })).outcomes
-      : new Map<string, ItemRefreshOutcome>();
-  const broughtIds = new Set(brought.map((item) => item._id));
-  const outcomeOf = (item: LocalWorkItem): ItemRefreshOutcome | undefined =>
-    specOutcomes.get(item._id) ??
-    outcomes.get(item._id) ??
-    (broughtIds.has(item._id) ? { kind: "refreshed" } : undefined);
-
-  // Titles as the refresh left them.
-  const current = new Map(
-    localStore.snapshot().workItems.map((item) => [item._id, item]),
+    },
   );
+
+  // A spec it brought in, or an item the read made one, such as with a
+  // label added in the tracker, brings the tree Ajour already has of it,
+  // which the first read left out: rare, so a second read.
+  const isSpecNow = isSpecIn((await readAgentProcess("withSettings")).process);
+  const readWithTree = new Set(
+    firstTargets.flatMap(({ item, tree }) => (tree ? [item._id] : [])),
+  );
+  const current = () =>
+    new Map(localStore.snapshot().workItems.map((item) => [item._id, item]));
+  const afterFirst = current();
+  const newSpecs = targetsOf(
+    resolved.flatMap((entry) => {
+      if (!("item" in entry) || readWithTree.has(entry.item._id)) return [];
+      const item = afterFirst.get(entry.item._id) ?? entry.item;
+      return isSpecNow(item) ? [item] : [];
+    }),
+    () => true,
+  );
+  const specOutcomes =
+    newSpecs.length > 0
+      ? (await refreshItems(newSpecs, { byAgent: true })).outcomes
+      : new Map<string, ItemRefreshOutcome>();
+  for (const { item } of newSpecs) readWithTree.add(item._id);
+  const outcomeOf = (item: LocalWorkItem): ItemRefreshOutcome | undefined =>
+    specOutcomes.get(item._id) ?? outcomes.get(item._id);
+
+  // Titles as the refresh left them, and the scope it read.
+  const latest = current();
   const items: RefreshedItem[] = resolved.map((entry) => {
     if (!("item" in entry))
       return {
@@ -199,13 +239,13 @@ export async function runRefreshTool(
         outcome: "failed",
         message: "refusal" in entry ? entry.refusal : "",
       };
-    const item = current.get(entry.item._id) ?? entry.item;
+    const item = latest.get(entry.item._id) ?? entry.item;
     return {
       item: entry.asked,
       workItemId: item._id,
       title: item.title,
       ...sourceReferenceOf(item),
-      scope: isSpec(item) ? "spec" : "item",
+      scope: readWithTree.has(item._id) ? "spec" : "item",
       ...outcomeFields(item, outcomeOf(item)),
     };
   });

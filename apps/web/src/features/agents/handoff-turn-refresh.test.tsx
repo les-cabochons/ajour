@@ -5,14 +5,17 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { installDomShims } from "@/test-support/dom";
 import { handoffRecord } from "../../../tests/fixtures/handoffs";
 
-const { syncBacklogConnection, getCachedPluginsOverview } = vi.hoisted(() => ({
-  syncBacklogConnection: vi.fn(),
-  getCachedPluginsOverview: vi.fn(),
-}));
+const { syncBacklogConnection, getCachedPluginsOverview, getPluginsOverview } =
+  vi.hoisted(() => ({
+    syncBacklogConnection: vi.fn(),
+    getCachedPluginsOverview: vi.fn(),
+    getPluginsOverview: vi.fn(),
+  }));
 vi.mock("@/lib/app-api", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   syncBacklogConnection,
   getCachedPluginsOverview,
+  getPluginsOverview,
   listHandoffs: vi.fn(async () => []),
 }));
 
@@ -86,14 +89,34 @@ const adoItem = (
   ...extra,
 });
 
-beforeAll(installDomShims);
+beforeAll(async () => {
+  installDomShims();
+  // Transforms the modules once, outside the first test's time limit.
+  await import("@/features/agents/handoff-turn-refresh");
+  await import("@/lib/local-store");
+}, 30_000);
 
 beforeEach(() => {
   vi.resetModules();
+  // The store keeps its items between tests otherwise.
+  window.localStorage.clear();
   syncBacklogConnection.mockReset();
   syncBacklogConnection.mockResolvedValue({ items: [], doneItems: [] });
+  current = overview();
+  // The cached overview stays as the window first read it; the API answers
+  // with the connection as it is now.
   getCachedPluginsOverview.mockReturnValue(overview());
+  getPluginsOverview.mockReset();
+  getPluginsOverview.mockImplementation(async () => current);
 });
+
+let current = overview();
+
+/** Changes the connection as the API now has it. */
+const connectionNow = (changes: Record<string, unknown>) => {
+  current = overview();
+  Object.assign(current.connectionGroups[0]!.connections[0]!, changes);
+};
 
 afterEach(() => {
   cleanup();
@@ -103,7 +126,7 @@ afterEach(() => {
  * A Feature "Invoice export" with a PBI "Export CSV" and its Task "Write
  * parser"; a PBI "Loose end" in no spec; the refresh mounted.
  */
-async function setup() {
+async function setup(extraItems: ReturnType<typeof adoItem>[] = []) {
   const { localStore } = await import("@/lib/local-store");
   const { setHandoffs } = await import("@/lib/handoffs");
   const { RefreshesSpecsAfterTurns } =
@@ -115,13 +138,24 @@ async function setup() {
     }),
     adoItem("103", "Write parser", "Task", { parentSourceId: "101" }),
     adoItem("300", "Loose end", "Product Backlog Item"),
+    ...extraItems,
   ]);
   localStore.setProcessSettings("ado-1", { profileIds: ["feature-pbi-task"] });
   const idOf = (title: string) =>
     localStore.snapshot().workItems.find((item) => item.title === title)!._id;
   render(<RefreshesSpecsAfterTurns />);
   const handoffs = (records: Handoff[]) => act(() => setHandoffs(records));
-  return { idOf, handoffs };
+  /** A handoff on `title` whose turn ends now. */
+  const turnEnds = (title: string, id = "a") => {
+    const working = handoffRecord({
+      id,
+      workItemId: idOf(title),
+      state: "working",
+    });
+    handoffs([working]);
+    handoffs([{ ...working, state: "ready" }]);
+  };
+  return { idOf, handoffs, turnEnds };
 }
 
 it("refreshes the handed-off item's spec with its tree when a turn ends", async () => {
@@ -258,9 +292,7 @@ it.each([
 ])(
   "refreshes nothing on a connection %s",
   async (_name, connection: Record<string, unknown>) => {
-    const changed = overview();
-    Object.assign(changed.connectionGroups[0]!.connections[0]!, connection);
-    getCachedPluginsOverview.mockReturnValue(changed);
+    connectionNow(connection);
     const { idOf, handoffs } = await setup();
     const working = handoffRecord({
       workItemId: idOf("Write parser"),
@@ -274,3 +306,81 @@ it.each([
     expect(syncBacklogConnection).not.toHaveBeenCalled();
   },
 );
+
+const pause = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+it("reads nothing when the connection is paused while its refresh waits for another sync", async () => {
+  const { turnEnds } = await setup();
+  const { startBacklogSync } = await import("@/lib/backlog-sync-status");
+  const whole = startBacklogSync({
+    pluginId: "azure_devops",
+    connectionId: "ado-1",
+    trigger: "auto",
+  });
+
+  turnEnds("Write parser");
+  await pause();
+  connectionNow({
+    paused: { reason: "secret_rejected", message: "Update it" },
+  });
+  await act(async () => whole());
+
+  await pause();
+  expect(syncBacklogConnection).not.toHaveBeenCalled();
+});
+
+it("checks the connection again before the refresh that waited for the one on its way", async () => {
+  const { turnEnds } = await setup();
+  const answers: (() => void)[] = [];
+  syncBacklogConnection.mockImplementation(
+    () =>
+      new Promise((resolve) =>
+        answers.push(() => resolve({ items: [], doneItems: [] })),
+      ),
+  );
+
+  turnEnds("Write parser", "a");
+  await waitFor(() => expect(syncBacklogConnection).toHaveBeenCalledTimes(1));
+  turnEnds("Export CSV", "b");
+  await pause();
+  connectionNow({ autoSync: false });
+  await act(async () => answers.shift()!());
+
+  await pause();
+  expect(syncBacklogConnection).toHaveBeenCalledTimes(1);
+});
+
+it("stops reading a spec's tree when a batch is rate-limited", async () => {
+  // A tree past the most one read names, so it takes two batches.
+  const tasks = Array.from({ length: 500 }, (_, index) =>
+    adoItem(`t${index}`, `Task ${index}`, "Task", { parentSourceId: "101" }),
+  );
+  const { turnEnds } = await setup(tasks);
+  syncBacklogConnection.mockImplementationOnce(async () => {
+    connectionNow({ backlogRateLimitedAt: Date.now() });
+    throw new Error("Azure DevOps is rate-limiting requests.");
+  });
+
+  turnEnds("Write parser");
+
+  await waitFor(() => expect(syncBacklogConnection).toHaveBeenCalledTimes(1));
+  await pause();
+  expect(syncBacklogConnection).toHaveBeenCalledTimes(1);
+});
+
+it("still runs the waiting refresh when the one on its way fails", async () => {
+  const { turnEnds } = await setup();
+  let fail!: (error: Error) => void;
+  syncBacklogConnection.mockImplementationOnce(
+    () => new Promise((_resolve, reject) => (fail = reject)),
+  );
+
+  turnEnds("Write parser", "a");
+  await waitFor(() => expect(syncBacklogConnection).toHaveBeenCalledTimes(1));
+  turnEnds("Export CSV", "b");
+  await pause();
+  expect(syncBacklogConnection).toHaveBeenCalledTimes(1);
+  await act(async () => fail(new Error("The service is down.")));
+
+  await waitFor(() => expect(syncBacklogConnection).toHaveBeenCalledTimes(2));
+});

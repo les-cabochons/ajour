@@ -4,13 +4,10 @@ import {
   isRefreshable,
   mayRefreshAutomatically,
   type ItemRefreshTarget,
+  type NamedItemsRefresh,
 } from "@/domain/backlog/item-refresh";
 import { readAgentProcess } from "@/features/agents/agent-process";
-import {
-  asPoll,
-  getCachedPluginsOverview,
-  getPluginsOverview,
-} from "@/lib/app-api";
+import { asPoll, getPluginsOverview } from "@/lib/app-api";
 import { refreshItems } from "@/lib/item-refresh";
 import { subscribeEndedTurns } from "@/lib/handoffs";
 import { localStore } from "@/lib/local-store";
@@ -37,28 +34,37 @@ async function targetsOf(
 }
 
 /**
- * Refreshes the items as the store has them now, on the connections an
- * automatic refresh may read: not paused, off, or held by a rate limit.
+ * Whether an automatic refresh may read the batch's connection now, from
+ * the connection as the API has it, not as the window last read it: a
+ * sync it waited for, or the batch before, may have paused it or hit a
+ * rate limit. A failed read reads nothing.
+ */
+async function mayReadNow(batch: NamedItemsRefresh) {
+  try {
+    const overview = await asPoll(() => getPluginsOverview());
+    return mayRefreshAutomatically(
+      overview,
+      batch.pluginId,
+      batch.connectionId,
+      Date.now(),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Refreshes the items as the store has them now, each batch only while its
+ * connection may refresh automatically: not paused, off, or held by a rate
+ * limit, checked again after each wait and before each batch.
  */
 async function refreshNow(trees: ReadonlyMap<string, boolean>) {
-  const overview =
-    getCachedPluginsOverview() ?? (await asPoll(() => getPluginsOverview()));
-  const now = Date.now();
   const targets: ItemRefreshTarget[] = localStore
     .snapshot()
-    .workItems.filter(
-      (item) =>
-        trees.has(item._id) &&
-        isRefreshable(item) &&
-        mayRefreshAutomatically(
-          overview,
-          item.source,
-          item.sourceConnectionId,
-          now,
-        ),
-    )
+    .workItems.filter((item) => trees.has(item._id) && isRefreshable(item))
     .map((item) => ({ item, tree: trees.get(item._id)! }));
-  if (targets.length > 0) await refreshItems(targets, { trigger: "auto" });
+  if (targets.length > 0)
+    await refreshItems(targets, { trigger: "auto", mayRead: mayReadNow });
 }
 
 /**

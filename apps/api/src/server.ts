@@ -6412,6 +6412,29 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             ),
           );
         const { openItems, doneItems } = splitDoneItems(fetched.items);
+        const autoSyncItems = shouldAutoSyncToBacklog
+          ? collectAutoSyncItems(openItems)
+          : [];
+        // A refresh of named items applies comments and estimates only to
+        // the items it answers with, in the backlog or done: never to a
+        // parent the source sent only as context, nor to a candidate the
+        // backlog doesn't take.
+        if (payload.sourceIds) {
+          const answered = new Set(
+            [...autoSyncItems, ...doneItems].map((item) => item.sourceId),
+          );
+          const localIds = new Set(
+            workItems.flatMap((item) =>
+              answered.has(item.sourceId) ? [item.localWorkItemId] : [],
+            ),
+          );
+          fetched.workItemUpdates = fetched.workItemUpdates.filter((item) =>
+            localIds.has(item.localWorkItemId),
+          );
+          fetched.commentFacts = fetched.commentFacts.filter((item) =>
+            localIds.has(item.localWorkItemId),
+          );
+        }
         unit.set({
           backlog_sync: {
             items_received: fetched.items.length,
@@ -6438,9 +6461,6 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           await storage.upsertBacklogSourceStatuses(discoveredStatuses);
         }
 
-        const autoSyncItems = shouldAutoSyncToBacklog
-          ? collectAutoSyncItems(openItems)
-          : [];
         const stageResult = isSourceWriteOnly
           ? {
               queuedCount: 0,

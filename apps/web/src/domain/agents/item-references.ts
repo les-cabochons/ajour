@@ -34,6 +34,13 @@ export interface ReferenceRefresh extends KnownConnection {
   sourceId: string;
   /** The reference as the tracker shows it, which the answer also matches. */
   externalId?: string;
+  /**
+   * The source id is a guess: another Azure DevOps work item's address
+   * with this id in it, whose project the reference didn't name, which
+   * misses a work item in another project. Only a one-item refresh, which
+   * also matches `externalId`, finds that one.
+   */
+  guessed?: true;
 }
 
 export type ItemReferenceResolution =
@@ -531,21 +538,36 @@ function closest(
 /**
  * The refresh on `connection` for an external id, at the address of an item
  * like `held`'s with that id, or at the id itself when no source id is an
- * address its tracker's parser reads.
+ * address its tracker's parser reads. `group` is the project or repository
+ * the reference names, if any: an Azure DevOps address in another, or with
+ * none named, is a guess, since a work item's id doesn't hold its project.
  */
 function refreshFor(
   connection: Connection,
   externalId: string,
   held: readonly Held[],
   fallback: string,
+  group?: string,
 ): ItemReferenceResolution {
-  const sourceId =
-    held
-      .map((one) => one.sourceAddress?.withExternalId(externalId))
-      .find((address) => address !== undefined) ?? fallback;
+  for (const one of held) {
+    const address = one.sourceAddress?.withExternalId(externalId);
+    if (address === undefined) continue;
+    const guessed =
+      one.sourceAddress!.tracker === "azure" &&
+      (group === undefined || one.sourceAddress!.group !== group);
+    return {
+      kind: "refresh",
+      refresh: {
+        ...target(connection),
+        sourceId: address,
+        externalId,
+        ...(guessed ? { guessed: true as const } : {}),
+      },
+    };
+  }
   return {
     kind: "refresh",
-    refresh: { ...target(connection), sourceId, externalId },
+    refresh: { ...target(connection), sourceId: fallback, externalId },
   };
 }
 
@@ -786,6 +808,7 @@ function resolveUrl(
     parsed.externalId,
     chosen.held.filter(inScope),
     address,
+    parsed.group,
   );
 }
 

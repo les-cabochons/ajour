@@ -121,7 +121,12 @@ const worlds = {
 type Expected =
   | { found: string }
   | {
-      refresh: { connectionId: string; sourceId: string; externalId?: string };
+      refresh: {
+        connectionId: string;
+        sourceId: string;
+        externalId?: string;
+        guessed?: true;
+      };
     }
   | { refused: RegExp };
 
@@ -139,6 +144,15 @@ const refresh = (
   externalId?: string,
 ): Expected => ({
   refresh: { connectionId, sourceId, ...(externalId ? { externalId } : {}) },
+});
+
+/** A refresh at another work item's address, whose project is a guess. */
+const guessedRefresh = (
+  connectionId: string,
+  sourceId: string,
+  externalId: string,
+): Expected => ({
+  refresh: { connectionId, sourceId, externalId, guessed: true },
 });
 
 const cases: Record<string, Case> = {
@@ -163,7 +177,7 @@ const cases: Record<string, Case> = {
   "AB# of an unsynced item refreshes at a sibling's address": {
     world: "one",
     item: "AB#4200",
-    expected: refresh(
+    expected: guessedRefresh(
       "contoso",
       `${CONTOSO}/Mercury/_workitems/edit/4200`,
       "4200",
@@ -362,7 +376,7 @@ const cases: Record<string, Case> = {
   "an unsynced dev.azure.com URL without its project, with a query": {
     world: "one",
     item: `${CONTOSO}/_workitems/edit/4200/?fullScreen=true#comments`,
-    expected: refresh(
+    expected: guessedRefresh(
       "contoso",
       `${CONTOSO}/Mercury/_workitems/edit/4200`,
       "4200",
@@ -408,7 +422,7 @@ const cases: Record<string, Case> = {
   "an unsynced visualstudio.com URL without its project": {
     world: "one",
     item: "https://contoso.visualstudio.com/_workitems/edit/4200",
-    expected: refresh(
+    expected: guessedRefresh(
       "contoso",
       `${CONTOSO}/Mercury/_workitems/edit/4200`,
       "4200",
@@ -429,7 +443,7 @@ const cases: Record<string, Case> = {
   "an unsynced on-premises URL in another project of the collection": {
     world: "onPremises",
     item: `${TFS}/Other/_workitems/edit/901`,
-    expected: refresh("tfs", `${TFS}/Plant/_workitems/edit/901`, "901"),
+    expected: guessedRefresh("tfs", `${TFS}/Plant/_workitems/edit/901`, "901"),
   },
   "an on-premises URL in another collection": {
     world: "onPremises",

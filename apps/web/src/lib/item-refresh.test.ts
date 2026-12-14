@@ -56,7 +56,12 @@ const overview = {
   totalSelectedImportCount: 0,
 };
 
-beforeAll(installDomShims);
+beforeAll(async () => {
+  installDomShims();
+  // Transforms the modules once, outside the first test's time limit.
+  await import("@/features/backlog/backlog-refresh-workflow");
+  await import("@/lib/item-refresh");
+}, 30_000);
 
 beforeEach(() => {
   vi.resetModules();
@@ -99,7 +104,7 @@ async function setup() {
       trigger: "auto",
       ...status,
     });
-  return { refreshItems, refreshBacklog, item, running };
+  return { refreshItems, refreshBacklog, item, running, startBacklogSync };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
@@ -174,4 +179,43 @@ it("makes a second refresh of the same items wait for the first", async () => {
   await second;
 
   expect(syncBacklogConnection).toHaveBeenCalledTimes(1);
+});
+
+it("starts one read at a time when two refreshes waiting on the same sync wake together", async () => {
+  const { refreshItems, item, running, startBacklogSync } = await setup();
+  // As the real call: the read shows as running the moment it is asked for.
+  const answers: (() => void)[] = [];
+  syncBacklogConnection.mockImplementation(
+    (
+      pluginId: string,
+      connectionId: string,
+      input: { sourceIds: string[] },
+    ) => {
+      const finish = startBacklogSync({
+        pluginId,
+        connectionId,
+        sourceIds: input.sourceIds,
+        trigger: "manual",
+      });
+      return new Promise((resolve) =>
+        answers.push(() => {
+          finish();
+          resolve({ items: [], doneItems: [] });
+        }),
+      );
+    },
+  );
+  const whole = running({});
+
+  const first = refreshItems([{ item: item("42"), tree: false }]);
+  const second = refreshItems([{ item: item("42"), tree: false }]);
+  await settle();
+  whole();
+  await settle();
+  expect(syncBacklogConnection).toHaveBeenCalledTimes(1);
+  answers.shift()!();
+  await settle();
+  expect(syncBacklogConnection).toHaveBeenCalledTimes(2);
+  answers.shift()!();
+  await Promise.all([first, second]);
 });
