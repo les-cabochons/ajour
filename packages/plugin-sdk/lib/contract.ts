@@ -231,6 +231,7 @@ export type PluginManifest = {
             prompt: string;
             id: string;
             tools: (
+              | "refresh_work_items"
               | "create_spec"
               | "create_work_item"
               | "find_entries"
@@ -268,7 +269,6 @@ export type PluginManifest = {
               | "set_work_item_with"
               | "assign_work_item"
               | "set_work_item_labels"
-              | "refresh_work_items"
               | "set_blockers"
               | "unsettle_work_item"
               | "snooze_work_item"
