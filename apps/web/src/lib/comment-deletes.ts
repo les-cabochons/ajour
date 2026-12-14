@@ -78,6 +78,11 @@ export function subscribeCommentDeletes(listener: DeleteListener) {
   };
 }
 
+/** The source tool deleted a held comment that Sync review sent. */
+export function announceCommentDeleted(comment: CommentRef) {
+  changed(comment);
+}
+
 /**
  * Every comment that waits to be deleted, so no one shows it: those in their
  * Undo window, those on their way, and those whose delete is held for
@@ -161,15 +166,16 @@ export function sendCommentDelete(
       };
       sending.push(ref);
       write(entries.filter((pending) => !sameComment(pending, comment)));
-      const sent = () => sending.splice(sending.indexOf(ref), 1);
       try {
-        await deleteItemComment(entry.pluginId, entry.connectionId, {
-          sourceId: entry.sourceId,
-          commentId: entry.commentId,
-        });
-        sent();
-        changed(ref);
-        return "sent";
+        try {
+          await deleteItemComment(entry.pluginId, entry.connectionId, {
+            sourceId: entry.sourceId,
+            commentId: entry.commentId,
+          });
+        } finally {
+          // Once, whatever the answer, so it never takes another's place.
+          sending.splice(sending.indexOf(ref), 1);
+        }
       } catch (error) {
         // A held delete keeps it hidden from here; a refused one shows it.
         const held = holdRefusedComment(error, {
@@ -180,12 +186,13 @@ export function sendCommentDelete(
           sourceId: entry.sourceId,
           commentId: entry.commentId,
         });
-        sent();
         changed();
         if (!held) throw error;
         job.refuse("access_off");
         return "held";
       }
+      changed(ref);
+      return "sent";
     },
   );
 }

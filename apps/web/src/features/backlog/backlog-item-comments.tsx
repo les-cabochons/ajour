@@ -67,6 +67,7 @@ import {
   pendingCommentDeleteIds,
   queueCommentDelete,
   sendCommentDelete,
+  subscribeCommentDeletes,
 } from "@/lib/comment-deletes";
 import {
   draftAfterSend,
@@ -309,12 +310,27 @@ export function BacklogItemComments({
 
   // Comments waiting for their delete stay hidden, even after a restart.
   const [hidden, setHidden] = useState(() => pendingCommentDeleteIds(source));
-  const unhide = (commentId: string) =>
-    setHidden((current) => {
-      const next = new Set(current);
-      next.delete(commentId);
-      return next;
+  // The thread hears how each delete ends, though another page sent it: a
+  // refused one shows again, and a deleted one leaves the thread.
+  useEffect(() => {
+    setHidden(pendingCommentDeleteIds(sourceRef.current));
+    return subscribeCommentDeletes((deleted) => {
+      setHidden(pendingCommentDeleteIds(sourceRef.current));
+      if (!deleted || commentThreadKey(deleted) !== key) return;
+      setThread((current) =>
+        current.kind === "ready"
+          ? {
+              ...current,
+              comments: current.comments.filter(
+                (candidate) => candidate.id !== deleted.commentId,
+              ),
+              total:
+                current.total === undefined ? undefined : current.total - 1,
+            }
+          : current,
+      );
     });
+  }, [key]);
 
   const updateComment = (
     commentId: string,
@@ -347,7 +363,11 @@ export function BacklogItemComments({
     if (edited !== "held") updateComment(comment.id, () => edited);
   };
 
-  /** Hides the comment now and deletes it once the Undo toast closes. */
+  /**
+   * Hides the comment now and deletes it once the Undo toast closes. The
+   * thread's subscription to the deletes shows or drops it as that ends: a
+   * held delete keeps it hidden until Sync review sends or discards it.
+   */
   const deleteComment = (comment: BacklogComment) => {
     const ref = {
       pluginId: source.pluginId,
@@ -356,7 +376,6 @@ export function BacklogItemComments({
       commentId: comment.id,
     };
     queueCommentDelete({ ...ref, itemId, at: Date.now() });
-    setHidden((current) => new Set(current).add(comment.id));
     forgetFirstCommentPage(key);
     let undone = false;
     showUndoToast({
@@ -364,38 +383,15 @@ export function BacklogItemComments({
       onUndo: () => {
         undone = true;
         cancelCommentDelete(ref);
-        unhide(comment.id);
       },
       onClose: () => {
         if (undone) return;
-        sendCommentDelete(ref).then(
-          (result) =>
-            // A held delete keeps the comment hidden, as its pending delete
-            // did, until Sync review sends or discards it.
-            result === "held"
-              ? undefined
-              : setThread((current) =>
-                  current.kind === "ready"
-                    ? {
-                        ...current,
-                        comments: current.comments.filter(
-                          (candidate) => candidate.id !== comment.id,
-                        ),
-                        total:
-                          current.total === undefined
-                            ? undefined
-                            : current.total - 1,
-                      }
-                    : current,
-                ),
-          (error: unknown) => {
-            unhide(comment.id);
-            showErrorToast({
-              title: "The comment wasn't deleted",
-              description: error instanceof Error ? error.message : undefined,
-            });
-          },
-        );
+        sendCommentDelete(ref).catch((error: unknown) => {
+          showErrorToast({
+            title: "The comment wasn't deleted",
+            description: error instanceof Error ? error.message : undefined,
+          });
+        });
       },
     });
   };

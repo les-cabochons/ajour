@@ -22,7 +22,11 @@ type Read = {
 };
 const reads: Read[] = [];
 /** The deletes sent to the tracker, each answered by the test. */
-const deletes: { commentId: string; resolve: () => void }[] = [];
+const deletes: {
+  commentId: string;
+  resolve: () => void;
+  reject: (error: Error) => void;
+}[] = [];
 
 const plugin = {
   id: "github",
@@ -54,8 +58,8 @@ vi.mock("@/lib/app-api", async (importOriginal) => ({
     _connectionId: string,
     request: { commentId: string },
   ) =>
-    new Promise<void>((resolve) => {
-      deletes.push({ commentId: request.commentId, resolve });
+    new Promise<void>((resolve, reject) => {
+      deletes.push({ commentId: request.commentId, resolve, reject });
     }),
 }));
 
@@ -288,6 +292,31 @@ describe("a deleted comment", () => {
 
     act(() => commentDeletes.cancelCommentDelete(comment));
     expect(result.current(asked)).toBe("A4?");
+  });
+
+  it("comes back when the tracker refuses its delete", async () => {
+    const { commentDeletes, result } = await shownReason();
+    act(() =>
+      commentDeletes.queueCommentDelete({
+        ...comment,
+        itemId: asked._id,
+        at: Date.now(),
+      }),
+    );
+    let sent!: Promise<unknown>;
+    act(() => {
+      sent = commentDeletes.sendCommentDelete(comment);
+    });
+    await waitFor(() => expect(deletes.length).toBe(1));
+    expect(result.current(asked)).toBeUndefined();
+
+    await act(async () => {
+      deletes[0]!.reject(new Error("The comment couldn't be deleted."));
+      await expect(sent).rejects.toThrow("The comment couldn't be deleted.");
+    });
+
+    expect(result.current(asked)).toBe("A4?");
+    expect(commentDeletes.pendingCommentDeleteIds(comment).size).toBe(0);
   });
 
   it("gives no reason while its delete is held, and reads again once Sync review sends it", async () => {
