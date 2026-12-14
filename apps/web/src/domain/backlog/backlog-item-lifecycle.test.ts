@@ -282,6 +282,43 @@ describe("settling a settled item again with a reply (#1083)", () => {
     });
   });
 
+  it("puts a carried subitem's settle back whole when a priority write still waits", () => {
+    next = 0;
+    time = 1_000;
+    const carried = settleBacklogItem(
+      createState({
+        workItems: [
+          synced("p"),
+          synced("s", { parentSourceId: "source-p", labels: withTheUser }),
+        ],
+      }),
+      "p",
+      counting,
+      undefined,
+      { includeSubitems: true },
+    );
+    const earlier = find(carried, "s")!;
+    // A priority change, not sent yet, records only part of the settle.
+    const prioritized = changeBacklogItemPriority(carried, "s", 1, {
+      writesToSource: true,
+      now: 1_500,
+    });
+    time = 2_000;
+    const replied = settleBacklogItem(prioritized, "s", counting, handBack, {
+      again: true,
+      replyId: "reply-1",
+    });
+
+    expect(find(dropReplyWrite(replied, "s", "reply-1"), "s")).toMatchObject({
+      status: "settled",
+      settleId: earlier.settleId,
+      settledAt: earlier.settledAt,
+      settledWithParentId: "p",
+      labels: withTheUser,
+      pendingSourceWrite: undefined,
+    });
+  });
+
   it("holds the hand-back until its reply lands, through later changes", () => {
     const { again } = settledTwice({ replyId: "reply-1" });
     expect(find(again, "a")?.pendingSourceWrite?.afterReply).toBe("reply-1");

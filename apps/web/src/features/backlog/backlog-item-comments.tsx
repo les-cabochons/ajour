@@ -175,9 +175,15 @@ export function BacklogItemComments({
   itemId,
   source,
   prepareOpenNext,
+  draftInReply = false,
 }: {
   itemId: string;
   source: CommentSource;
+  /**
+   * The Needs you reply above shows the item's draft (#1083): the editor
+   * then leaves it there, and holds only a plain comment of its own.
+   */
+  draftInReply?: boolean;
   /**
    * Called as the comment editor starts a settle or a snooze; what it returns
    * runs once the item is settled or snoozed, as the item page opening the
@@ -528,6 +534,7 @@ export function BacklogItemComments({
           source={source}
           onPosted={appendComment}
           prepareOpenNext={prepareOpenNext}
+          draftInReply={draftInReply}
         />
       ) : null}
     </section>
@@ -543,19 +550,27 @@ export function BacklogItemComments({
  * item, snoozes it, or does nothing more, and says which. The arrow lists
  * the three. ⌘/Ctrl+Enter runs the button, Shift settles and Alt snoozes
  * whatever it says, and the last outcome used is the button's next one.
+ *
+ * While the Needs you reply shows the draft (`draftInReply`, #1083), the
+ * editor neither shows nor saves it: what it holds is a plain comment of
+ * its own, kept until the page closes.
  */
 function CommentComposer({
   itemId,
   source,
   onPosted,
   prepareOpenNext,
+  draftInReply,
 }: {
   itemId: string;
   source: CommentSource;
   onPosted: (comment: BacklogComment) => void;
   prepareOpenNext?: () => () => void;
+  draftInReply: boolean;
 }) {
-  const [text, setText] = useState(() => getCommentDraft(itemId) ?? "");
+  const [text, setText] = useState(() =>
+    draftInReply ? "" : (getCommentDraft(itemId) ?? ""),
+  );
   const [open, setOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string>();
@@ -564,14 +579,20 @@ function CommentComposer({
   const [held, setHeld] = useState<CommentOutcome>();
   const workItem = useLocalWorkItems().find((item) => item._id === itemId);
 
-  // A settle that was undone or failed puts its comment back here.
-  useEffect(
-    () =>
-      subscribeCommentDrafts((draftItemId, value) => {
-        if (draftItemId === itemId) setText(value);
-      }),
-    [itemId],
-  );
+  // A settle that was undone or failed puts its comment back here. While
+  // the Needs you reply shows the draft, it goes there instead; once the
+  // reply is gone, the draft comes back here, unless this holds a comment.
+  useEffect(() => {
+    const draft = getCommentDraft(itemId) ?? "";
+    if (draftInReply) {
+      setText((current) => (current === draft ? "" : current));
+      return undefined;
+    }
+    setText((current) => (current.trim() ? current : draft));
+    return subscribeCommentDrafts((draftItemId, value) => {
+      if (draftItemId === itemId) setText(value);
+    });
+  }, [itemId, draftInReply]);
 
   const limit = source.capability.maxLength;
   const length = text.length;
@@ -604,11 +625,11 @@ function CommentComposer({
   const change = (value: string) => {
     setText(value);
     setError(undefined);
-    setCommentDraft(itemId, value);
+    if (!draftInReply) setCommentDraft(itemId, value);
   };
 
   const discard = () => {
-    setCommentDraft(itemId, "");
+    if (!draftInReply) setCommentDraft(itemId, "");
     setText("");
     setError(undefined);
     setOpen(false);
@@ -624,8 +645,10 @@ function CommentComposer({
 
   // Only what went out leaves the draft; text added meanwhile stays.
   const clearSent = (value: string) => {
-    const rest = draftAfterSend(getCommentDraft(itemId) ?? "", value);
-    setCommentDraft(itemId, rest);
+    const rest = draftInReply
+      ? draftAfterSend(text, value)
+      : draftAfterSend(getCommentDraft(itemId) ?? "", value);
+    if (!draftInReply) setCommentDraft(itemId, rest);
     setText(rest);
     if (!rest) setOpen(false);
   };

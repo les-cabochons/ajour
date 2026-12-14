@@ -197,6 +197,29 @@ export function threadQuestionOf(record: Handoff): ThreadQuestion | undefined {
 }
 
 /**
+ * The thread waiting on the user that an item's question comes from
+ * (#1083): the one that changed last among those that ask one, or else
+ * the one waiting that changed last. The question shown and Open thread
+ * both take it, so they never point at different threads.
+ */
+export function askingThreadOf(
+  handoffs: readonly Handoff[],
+): Handoff | undefined {
+  let asking: Handoff | undefined;
+  let waiting: Handoff | undefined;
+  for (const handoff of handoffs) {
+    if (handoff.paused || handoff.state !== "needs-you") continue;
+    if (!waiting || handoff.changedAt > waiting.changedAt) waiting = handoff;
+    if (
+      threadQuestionOf(handoff) &&
+      (!asking || handoff.changedAt > asking.changedAt)
+    )
+      asking = handoff;
+  }
+  return asking ?? waiting;
+}
+
+/**
  * The quiet line a hand off of an item says while its spec's thread is
  * live (#1088): never a block, the two run side by side.
  */

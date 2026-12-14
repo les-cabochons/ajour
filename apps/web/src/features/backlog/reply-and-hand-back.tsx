@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import type { Handoff } from "@ajour/shared/handoffs";
 import { MarkdownEditor } from "@/components/markdown-editor";
 import { SectionHeading } from "@/components/section-heading";
 import { Button } from "@/components/ui/button";
 import { waitLabel } from "@/domain/backlog/needs-you";
 import type { ProcessReading } from "@/domain/backlog/process-profiles";
+import { askingThreadOf } from "@/domain/handoffs/handoff-process";
 import type { LocalWorkItem } from "@/domain/local-state";
 import { commentMentionSearch } from "@/features/backlog/comment-threads";
 import { useNeedYouReasonLines } from "@/features/backlog/needs-you-reasons";
@@ -53,6 +53,22 @@ export function NeedsYouReply({
       since={since}
       focusRequest={focusRequest}
     />
+  );
+}
+
+/**
+ * Whether the item's Needs you section shows a reply field, which then
+ * holds the item's comment draft: the item page's comment editor leaves
+ * the draft to it (#1083). A live handoff's section has none.
+ */
+export function useNeedsYouReplyShown(item: LocalWorkItem | undefined) {
+  const { items, process } = useNeedsYou();
+  return useMemo(
+    () =>
+      item !== undefined &&
+      items.some((candidate) => candidate._id === item._id) &&
+      readReplyHandBack(item, process)?.kind !== "thread",
+    [items, item, process],
   );
 }
 
@@ -175,7 +191,8 @@ function ReplyAndHandBack({
 function AnswerInThread({ item }: { item: LocalWorkItem }) {
   const handoffs = useHandoffs(item._id);
   const tools = useAllHandoffTools();
-  const waiting = newestWaiting(handoffs);
+  // The thread whose question the section shows.
+  const waiting = askingThreadOf(handoffs);
   const tool = waiting
     ? tools.find(
         (candidate) =>
@@ -202,14 +219,4 @@ function AnswerInThread({ item }: { item: LocalWorkItem }) {
       ) : null}
     </div>
   );
-}
-
-/** The newest handoff waiting on the user, whose thread has the question. */
-function newestWaiting(handoffs: readonly Handoff[]) {
-  let newest: Handoff | undefined;
-  for (const handoff of handoffs) {
-    if (handoff.paused || handoff.state !== "needs-you") continue;
-    if (!newest || handoff.startedAt > newest.startedAt) newest = handoff;
-  }
-  return newest;
 }

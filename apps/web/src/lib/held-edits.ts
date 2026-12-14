@@ -42,6 +42,11 @@ export type HeldCommentEdit =
        * with this `afterReply` goes only once the reply lands.
        */
       replyId?: string;
+      /**
+       * The settle the reply came with: once that settle ends, the reply
+       * is the item's draft, and its hand-back doesn't go.
+       */
+      settleId?: string;
     })
   | (HeldCommentBase & { kind: "commentEdit"; commentId: string; body: string })
   | (HeldCommentBase & { kind: "commentDelete"; commentId: string });
@@ -64,7 +69,8 @@ function toHeldComment(value: unknown): HeldCommentEdit | undefined {
       return typeof entry.body === "string" &&
         (entry.agentClient === undefined ||
           typeof entry.agentClient === "string") &&
-        (entry.replyId === undefined || typeof entry.replyId === "string")
+        (entry.replyId === undefined || typeof entry.replyId === "string") &&
+        (entry.settleId === undefined || typeof entry.settleId === "string")
         ? (entry as unknown as HeldCommentEdit)
         : undefined;
     case "commentEdit":

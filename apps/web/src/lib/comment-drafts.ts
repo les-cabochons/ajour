@@ -109,20 +109,6 @@ export function draftAfterSend(draft: string, sent: string) {
   return rest.trim() ? rest.replace(/^(?:[ \t]*\r?\n)+/, "") : "";
 }
 
-/**
- * The draft without `text`, a comment `keepCommentAsDraft` put there, and
- * the blank lines around it; undefined when the draft no longer holds it as
- * it was, as once the user edited it.
- */
-export function draftWithout(draft: string, text: string): string | undefined {
-  if (draft.trim() === text.trim()) return "";
-  const at = draft.indexOf(text);
-  if (at === -1 || !text.trim()) return undefined;
-  const before = draft.slice(0, at).trimEnd();
-  const after = draft.slice(at + text.length).replace(/^\s+/, "");
-  return before && after ? `${before}\n\n${after}` : before || after;
-}
-
 /** Keeps a comment that wasn't sent as the item's draft, after any draft there. */
 export function keepCommentAsDraft(itemId: string, text: string) {
   const current = getCommentDraft(itemId);

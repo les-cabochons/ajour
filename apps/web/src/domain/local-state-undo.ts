@@ -181,6 +181,35 @@ export function holdSourceWriteInUndo(
   };
 }
 
+/**
+ * The reply the item's write waited on landed after the action (#1083):
+ * each snapshot whose write waited on it no longer does, so Undo still
+ * finds the item as the action left it, and a write it puts back goes.
+ */
+export function releaseReplyWriteInUndo(
+  undo: LocalStateUndo,
+  workItemId: string,
+  replyId: string,
+): LocalStateUndo {
+  const release = (record: LocalWorkItem | undefined) => {
+    if (record?.pendingSourceWrite?.afterReply !== replyId) return record;
+    const { afterReply: _landed, ...write } = record.pendingSourceWrite;
+    return { ...record, pendingSourceWrite: write };
+  };
+  return {
+    ...undo,
+    workItems: undo.workItems.map((change) =>
+      change.key === workItemId
+        ? {
+            ...change,
+            before: release(change.before),
+            after: release(change.after),
+          }
+        : change,
+    ),
+  };
+}
+
 function diffRecords<T>(
   before: T[],
   after: T[],

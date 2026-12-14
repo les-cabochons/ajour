@@ -6,6 +6,7 @@ import type {
   ProcessReading,
 } from "@/domain/backlog/process-profiles";
 import {
+  askingThreadOf,
   handoffStartProcess,
   prepareHandoff,
   specAgentThreads,
@@ -275,6 +276,34 @@ describe("the question a waiting thread asks (#1088)", () => {
           },
         ),
       ),
+    ).toBeUndefined();
+  });
+
+  it("comes from one thread, which Open thread opens too (#1083)", () => {
+    // The older thread asked last; the newer one began later.
+    const older = record(
+      { label: "A4 or Letter?" },
+      { id: "older", startedAt: 1, changedAt: 50 },
+    );
+    const newer = record(
+      { label: "Approve?" },
+      { id: "newer", startedAt: 10, changedAt: 20 },
+    );
+    expect(askingThreadOf([newer, older])?.id).toBe("older");
+    expect(askingThreadOf([older, newer])?.id).toBe("older");
+    // One that only says it waits gives way to one that asks.
+    const bare = record(
+      { label: "Waiting for you" },
+      { id: "bare", startedAt: 30, changedAt: 60 },
+    );
+    expect(askingThreadOf([bare, newer])?.id).toBe("newer");
+    expect(askingThreadOf([bare])?.id).toBe("bare");
+    // A running or paused thread doesn't wait.
+    expect(
+      askingThreadOf([
+        record({ label: "Approve?" }, { state: "working" }),
+        record({ label: "Approve?" }, { paused: { reason: "Off", since: 1 } }),
+      ]),
     ).toBeUndefined();
   });
 

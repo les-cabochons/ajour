@@ -346,6 +346,41 @@ describe("the outcome menu", () => {
 });
 
 describe("the draft", () => {
+  it("is left to the Needs you reply while it shows, and a plain comment still posts (#1083)", async () => {
+    const { getCommentDraft, setCommentDraft } =
+      await import("@/lib/comment-drafts");
+    setCommentDraft("item-1", "Use A4.");
+    const source: CommentSource = {
+      pluginId: "azure_devops",
+      connectionId: "ado-1",
+      sourceId: `source-${(thread += 1)}`,
+      capability: {},
+    };
+    render(
+      <BacklogItemComments itemId="item-1" source={source} draftInReply />,
+    );
+
+    // No second field shows the reply's draft.
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Leave a comment…" }),
+    );
+    const editor = screen.getByRole("textbox", { name: "New comment" });
+    expect(editor).toHaveProperty("value", "");
+    fireEvent.change(editor, { target: { value: "Waiting on the client" } });
+    expect(getCommentDraft("item-1")).toBe("Use A4.");
+
+    submit(editor);
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenCalledWith(
+        source,
+        "item-1",
+        "Waiting on the client",
+      ),
+    );
+    await waitFor(() => expect(editor.isConnected).toBe(false));
+    expect(getCommentDraft("item-1")).toBe("Use A4.");
+  });
+
   it("stays when the snooze picker closes without a time", async () => {
     const editor = await openEditor();
 

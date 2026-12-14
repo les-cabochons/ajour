@@ -84,7 +84,10 @@ import { SPEC_PROGRESS_WORDS } from "@/features/backlog/backlog-spec-group";
 import { useProcessReading } from "@/features/backlog/use-process-reading";
 import { useWaitingSince } from "@/lib/needs-you-since";
 import { NeedsYouCard } from "@/features/backlog/needs-you-card";
-import { NeedsYouReply } from "@/features/backlog/reply-and-hand-back";
+import {
+  NeedsYouReply,
+  useNeedsYouReplyShown,
+} from "@/features/backlog/reply-and-hand-back";
 import { AgentsCard } from "@/features/backlog/agents-card";
 import { useWatchBacklog } from "@/lib/backlog-watch";
 import { useHandoffMarks } from "@/lib/handoffs";
@@ -235,6 +238,7 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
         .sort((left, right) => right.localDate.localeCompare(left.localDate)),
     [state.timesheetEntries, itemId],
   );
+  const replyHoldsDraft = useNeedsYouReplyShown(workItem);
 
   if (!workItem) {
     return (
@@ -258,6 +262,8 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
   const isSnoozed = isBacklogItemSnoozed(item, now);
   // An archived item is read-only until Restore, like its Edit action.
   const readOnly = item.status === "archived";
+  // The Needs you reply holds the draft: the comment editor leaves it there.
+  const replyShown = replyHoldsDraft && !readOnly;
   const actions = getBacklogItemActions(
     item,
     readBacklogItemActionOptions(
@@ -464,6 +470,7 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
           itemId={item._id}
           source={commentSource}
           prepareOpenNext={prepareOpenNext}
+          draftInReply={replyShown}
         />
       ) : null}
     </>

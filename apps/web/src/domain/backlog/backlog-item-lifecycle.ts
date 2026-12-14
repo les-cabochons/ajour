@@ -1535,14 +1535,18 @@ export function settleBacklogItem(
         ...(options.replyId !== undefined
           ? { afterReply: options.replyId }
           : {}),
-        // Settled again with nothing waiting, a failed write puts back the
-        // settle the item had, not the item to active (ADR 0001). A write
-        // still waiting keeps its first `previous`.
-        ...(again && !target.pendingSourceWrite
+        // Settled again, a failed write puts back the settle the item had,
+        // not the item to active (ADR 0001). A write still waiting, such
+        // as a priority change's, recorded only part of it: the rest comes
+        // from the item now.
+        ...(again
           ? {
               previous: {
                 ...sourceChange.write.previous,
-                lifecycle: moveLifecycleSnapshot(target),
+                lifecycle: joinedLifecycle(
+                  target.pendingSourceWrite?.previous.lifecycle,
+                  target,
+                ),
               },
             }
           : {}),

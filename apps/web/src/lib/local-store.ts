@@ -243,6 +243,7 @@ import {
   getUndoProjectIds,
   completeSourceWriteInUndo,
   holdSourceWriteInUndo,
+  releaseReplyWriteInUndo,
   restoreUndo,
   type LocalStateUndo,
   type LocalStateUndoResult,
@@ -3819,6 +3820,11 @@ const store = {
   /** The reply the item's write waited on landed: the write may go (#1083). */
   releaseReplyWrite(workItemId: string, replyId: string) {
     updateState((state) => applyReleaseReplyWrite(state, workItemId, replyId));
+    // A change made while the reply was posted keeps its Undo.
+    undoStack = undoStack.map((kept) => ({
+      ...kept,
+      undo: releaseReplyWriteInUndo(kept.undo, workItemId, replyId),
+    }));
   },
   /**
    * The reply the item's write waited on didn't go (#1083): nothing of the

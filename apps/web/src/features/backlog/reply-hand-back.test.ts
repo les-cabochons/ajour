@@ -275,6 +275,23 @@ function closeUndoToast() {
   toasts.undo.at(-1)!.onClose?.();
 }
 
+/**
+ * Holds each comment post until the returned `land` is called, so a test
+ * can change the item while its reply is on its way.
+ */
+function holdPosts() {
+  const held = { land: undefined as (() => void) | undefined };
+  const fetchMock = vi.mocked(globalThis.fetch);
+  const answer = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) => {
+    if (String(input).endsWith("/postItemComment")) {
+      await new Promise<void>((resolve) => (held.land = resolve));
+    }
+    return answer(input, init);
+  });
+  return held;
+}
+
 describe("Reply and hand back", () => {
   let stop: (() => void) | undefined;
   beforeAll(async () => {
@@ -450,6 +467,103 @@ describe("Reply and hand back", () => {
     });
   });
 
+  it("doesn't hand back an item the user unsettled while its reply was posted", async () => {
+    const api = fakeApi();
+    const { replyAndHandBack, localStore, item, stopWatching } = await load();
+    stop = stopWatching;
+    const posts = holdPosts();
+
+    replyAndHandBack(item(), "Use A4.");
+    closeUndoToast();
+    await vi.waitFor(() => expect(posts.land).toBeDefined());
+    localStore.unsettleWorkItem(item()._id);
+    posts.land!();
+
+    await vi.waitFor(() => expect(api.sent).toEqual([{ comment: "Use A4." }]));
+    await vi.waitFor(() => expect(item().pendingSourceWrite).toBeUndefined());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(api.sent).toEqual([{ comment: "Use A4." }]);
+    expect(item()).toMatchObject({
+      status: "active",
+      labels: [{ name: "ready-for-human" }, { name: "bug" }],
+    });
+  });
+
+  it("can still undo a change made while the reply was posted, once it landed", async () => {
+    const api = fakeApi();
+    const { replyAndHandBack, localStore, item, stopWatching } = await load();
+    stop = stopWatching;
+    const posts = holdPosts();
+
+    replyAndHandBack(item(), "Use A4.");
+    closeUndoToast();
+    await vi.waitFor(() => expect(posts.land).toBeDefined());
+    const token = localStore.updateWorkItemWithUndo(
+      item()._id,
+      { priority: 1 },
+      undefined,
+      { writesToSource: true },
+    );
+    posts.land!();
+    await vi.waitFor(() => expect(api.sent).toEqual([{ comment: "Use A4." }]));
+    await vi.waitFor(() =>
+      expect(item().pendingSourceWrite?.afterReply).toBeUndefined(),
+    );
+
+    expect(localStore.undo(token!)).toBe("restored");
+    expect(item().pendingSourceWrite).toMatchObject({
+      addLabels: ["ready-for-agent"],
+    });
+    expect(item().pendingSourceWrite?.priority).toBeUndefined();
+    expect(item().pendingSourceWrite?.afterReply).toBeUndefined();
+  });
+
+  it("keeps the hand-back waiting while its reply is still being posted", async () => {
+    const api = fakeApi();
+    const { replyAndHandBack, item, stopWatching } = await load();
+    stop = stopWatching;
+    const { sendPendingSourceWrites } =
+      await import("@/features/backlog/backlog-source-writes");
+    const posts = holdPosts();
+
+    replyAndHandBack(item(), "Use A4.");
+    closeUndoToast();
+    await vi.waitFor(() => expect(posts.land).toBeDefined());
+    // Off the queue, not landed yet: a flush now finds it on its way.
+    await sendPendingSourceWrites([item()._id]);
+    expect(api.sent).toEqual([]);
+    expect(item().pendingSourceWrite?.afterReply).toBeDefined();
+
+    posts.land!();
+    await vi.waitFor(() => expect(api.sent).toEqual(replyThenHandBack));
+  });
+
+  it("drops the hand-back of a reply that left every queue without posting, as after a quit", async () => {
+    const api = fakeApi();
+    const { replyAndHandBack, readReplyHandBack, item, stopWatching } =
+      await load();
+    stop = stopWatching;
+    const { sendPendingSourceWrites } =
+      await import("@/features/backlog/backlog-source-writes");
+    const { settleCommentsOf, takeSettleComment } =
+      await import("@/lib/settle-comments");
+
+    replyAndHandBack(item(), "Use A4.");
+    // Ajour quit while the reply was posted: it is in no queue now.
+    takeSettleComment(settleCommentsOf(item()._id)[0]!.id);
+    vi.setSystemTime(Date.now() + 8_000);
+    await sendPendingSourceWrites();
+
+    expect(item()).toMatchObject({
+      status: "active",
+      labels: [{ name: "ready-for-human" }, { name: "bug" }],
+    });
+    expect(item().pendingSourceWrite).toBeUndefined();
+    expect(readReplyHandBack(item())?.kind).toBe("ready");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(api.sent).toEqual([]);
+  });
+
   it("keeps the reply as the draft and the item with the user when the reply can't be posted", async () => {
     const api = fakeApi();
     api.post = "fail";
@@ -546,6 +660,63 @@ describe("Reply and hand back", () => {
       expect(item().pendingSourceWrite?.afterReply).toBeUndefined();
     });
 
+    it("keeps the held reply as the draft and drops its hand-back when the user unsettles the item", async () => {
+      const {
+        api,
+        item,
+        localStore,
+        held,
+        sendHeldEdit,
+        heldCommentEdits,
+        getCommentDraft,
+      } = await heldReply();
+      const settle = held("settle");
+      expect(held("comment")).toMatchObject({ settleId: item().settleId });
+
+      localStore.unsettleWorkItem(item()._id);
+      expect(heldCommentEdits()).toEqual([]);
+      expect(getCommentDraft(item()._id)).toBe("Use A4.");
+      expect(item()).toMatchObject({
+        status: "active",
+        labels: [{ name: "ready-for-human" }, { name: "bug" }],
+      });
+      expect(item().pendingSourceWrite).toBeUndefined();
+
+      // A Sync review still showing the settle sends nothing.
+      api.post = "ok";
+      await sendHeldEdit(settle);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(api.sent).toEqual([]);
+    });
+
+    it("leaves the approved hand-back held when a newer change joins it while the reply posts", async () => {
+      const { api, item, localStore, held, sendHeldEdit } = await heldReply();
+      api.post = "ok";
+      // The reply's post answers only once the priority changed.
+      const posts = holdPosts();
+
+      const sent = sendHeldEdit(held("settle"));
+      await vi.waitFor(() => expect(posts.land).toBeDefined());
+      localStore.updateWorkItemWithUndo(
+        item()._id,
+        { priority: 1 },
+        undefined,
+        {
+          writesToSource: true,
+        },
+      );
+      posts.land!();
+      await sent;
+
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(api.sent).toEqual([{ comment: "Use A4." }]);
+      expect(item().pendingSourceWrite).toMatchObject({
+        priority: 1,
+        addLabels: ["ready-for-agent"],
+      });
+      expect(item().pendingSourceWrite?.heldAt).toBeDefined();
+    });
+
     it("drops the hand-back with the reply the user discards", async () => {
       const { api, item, held, discardHeldEdit, heldCommentEdits } =
         await heldReply();
@@ -600,47 +771,72 @@ describe("Reply and hand back", () => {
     await vi.waitFor(() => expect(getCommentDraft(item()._id)).toBe("Use A4."));
   });
 
-  it("queues an earlier settle's comment again when Undo puts that settle back", async () => {
-    const api = fakeApi();
-    const loaded = await load();
-    stop = loaded.stopWatching;
-    const { settleBacklogItemWithUndo } =
-      await import("@/features/backlog/settle-dialog");
-    // Settled with a comment, its Undo window still open.
-    await settleBacklogItemWithUndo(
-      loaded.item(),
-      {},
-      "Waiting on the client.",
-      "ask",
-      false,
-      false,
-    );
-    const earlierToast = toasts.undo.at(-1)!;
+  describe("on an item settled with a comment, its Undo window still open", () => {
+    async function settledWithComment(comment: string) {
+      const api = fakeApi();
+      const loaded = await load();
+      stop = loaded.stopWatching;
+      const { settleBacklogItemWithUndo } =
+        await import("@/features/backlog/settle-dialog");
+      await settleBacklogItemWithUndo(
+        loaded.item(),
+        {},
+        comment,
+        "ask",
+        false,
+        false,
+      );
+      return { api, earlierToast: toasts.undo.at(-1)!, ...loaded };
+    }
 
-    loaded.replyAndHandBack(loaded.item(), "Use A4.");
-    // The earlier settle ended, so its comment waits as the draft.
-    await vi.waitFor(() =>
-      expect(loaded.settleCommentsOf(loaded.item()._id)).toEqual([
-        expect.objectContaining({ body: "Use A4." }),
-      ]),
-    );
-    expect(loaded.getCommentDraft(loaded.item()._id)).toBe(
-      "Waiting on the client.",
-    );
+    it("queues the earlier comment again, ready, when Undo puts that settle back", async () => {
+      const { api, earlierToast, ...loaded } = await settledWithComment(
+        "Waiting on the client.",
+      );
 
-    toasts.undo.at(-1)!.onUndo();
-    await vi.waitFor(() =>
-      expect(loaded.settleCommentsOf(loaded.item()._id)).toEqual([
-        expect.objectContaining({ body: "Waiting on the client." }),
-      ]),
-    );
-    expect(loaded.getCommentDraft(loaded.item()._id)).toBe("Use A4.");
+      loaded.replyAndHandBack(loaded.item(), "Use A4.");
+      // Reply's toast closes the earlier one, as the app's toasts do.
+      vi.setSystemTime(Date.now() + 1_000);
+      earlierToast.onClose?.();
+      // The earlier settle ended, so its comment waits as the draft.
+      await vi.waitFor(() =>
+        expect(loaded.settleCommentsOf(loaded.item()._id)).toEqual([
+          expect.objectContaining({ body: "Use A4." }),
+        ]),
+      );
+      expect(loaded.getCommentDraft(loaded.item()._id)).toBe(
+        "Waiting on the client.",
+      );
 
-    vi.setSystemTime(Date.now() + 8_000);
-    earlierToast.onClose?.();
-    await vi.waitFor(() =>
-      expect(api.sent).toEqual([{ comment: "Waiting on the client." }]),
-    );
+      toasts.undo.at(-1)!.onUndo();
+      expect(loaded.getCommentDraft(loaded.item()._id)).toBe("Use A4.");
+      // Its window closed while it was the draft: it goes now.
+      await vi.waitFor(() =>
+        expect(api.sent).toEqual([{ comment: "Waiting on the client." }]),
+      );
+      expect(loaded.settleCommentsOf(loaded.item()._id)).toEqual([]);
+    });
+
+    it("leaves the earlier comment in the draft once the user edited it", async () => {
+      const { api, earlierToast, ...loaded } =
+        await settledWithComment("Approved.");
+      const { setCommentDraft } = await import("@/lib/comment-drafts");
+
+      loaded.replyAndHandBack(loaded.item(), "Use A4.");
+      earlierToast.onClose?.();
+      await vi.waitFor(() =>
+        expect(loaded.getCommentDraft(loaded.item()._id)).toBe("Approved."),
+      );
+      setCommentDraft(loaded.item()._id, "Not Approved. Please wait.");
+
+      toasts.undo.at(-1)!.onUndo();
+      expect(loaded.getCommentDraft(loaded.item()._id)).toBe(
+        "Not Approved. Please wait.\n\nUse A4.",
+      );
+      expect(loaded.settleCommentsOf(loaded.item()._id)).toEqual([]);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(api.sent).toEqual([]);
+    });
   });
 
   it("reads labels without case, so the item leaves Needs you at once", async () => {

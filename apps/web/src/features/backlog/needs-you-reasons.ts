@@ -26,7 +26,10 @@ import {
   subscribeCommentDeletes,
   waitingCommentDeletes,
 } from "@/lib/comment-deletes";
-import { threadQuestionOf } from "@/domain/handoffs/handoff-process";
+import {
+  askingThreadOf,
+  threadQuestionOf,
+} from "@/domain/handoffs/handoff-process";
 import { useHandoffs } from "@/lib/handoffs";
 import { subscribeHeldComments } from "@/lib/held-edits";
 import { useNow } from "@/lib/use-now";
@@ -299,21 +302,20 @@ function useHandoffFacts(enabled: boolean): {
   return useMemo(() => {
     if (!enabled) return NO_FACTS;
     // The newest handoff of each item first: an older handoff's pull
-    // request isn't the one in review. The question is the newest waiting
-    // thread's: any waiting thread puts the item with the user.
+    // request isn't the one in review. The question is its asking
+    // thread's (`askingThreadOf`), the one Open thread opens: any waiting
+    // thread puts the item with the user.
     const newest = new Map<string, Handoff>();
-    const newestAsking = new Map<
-      string,
-      { at: number; question: ThreadQuestion }
-    >();
+    const waiting = new Map<string, Handoff[]>();
     for (const record of records) {
       const seen = newest.get(record.workItemId);
       if (!seen || record.changedAt > seen.changedAt)
         newest.set(record.workItemId, record);
-      const question = threadQuestionOf(record);
-      const asked = newestAsking.get(record.workItemId);
-      if (question && (!asked || record.changedAt > asked.at))
-        newestAsking.set(record.workItemId, { at: record.changedAt, question });
+      if (!record.paused && record.state === "needs-you") {
+        const ofItem = waiting.get(record.workItemId);
+        if (ofItem) ofItem.push(record);
+        else waiting.set(record.workItemId, [record]);
+      }
     }
     const pullRequests = new Map<string, string>();
     for (const [workItemId, record] of newest) {
@@ -321,8 +323,11 @@ function useHandoffFacts(enabled: boolean): {
       if (url) pullRequests.set(workItemId, url);
     }
     const questions = new Map<string, ThreadQuestion>();
-    for (const [workItemId, { question }] of newestAsking)
-      questions.set(workItemId, question);
+    for (const [workItemId, ofItem] of waiting) {
+      const asking = askingThreadOf(ofItem);
+      const question = asking ? threadQuestionOf(asking) : undefined;
+      if (question) questions.set(workItemId, question);
+    }
     return { pullRequests, questions };
   }, [enabled, records]);
 }
