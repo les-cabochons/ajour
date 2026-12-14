@@ -115,14 +115,14 @@ export type PluginManifest = {
           specTrees?: {} | undefined;
           processProfiles?:
             | {
-                id: string;
-                name: string;
                 spec: {
                   labels?: string[] | undefined;
                   itemTypes?: string[] | undefined;
                   treeTop?: true | undefined;
                   showAs?: string | undefined;
                 };
+                id: string;
+                name: string;
                 description?: string | undefined;
                 with?:
                   | {
