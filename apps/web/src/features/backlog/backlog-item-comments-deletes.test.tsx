@@ -40,10 +40,15 @@ const page: BacklogListItemCommentsResult = {
 
 /** The deletes sent to the tracker, each answered by the test. */
 const deletes: { resolve: () => void; reject: (error: Error) => void }[] = [];
+/** When set, comment reads wait for it before answering with `page`. */
+let readGate: Promise<void> | undefined;
 
 vi.mock("@/lib/app-api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/app-api")>()),
-  listItemComments: async () => page,
+  listItemComments: async () => {
+    await readGate;
+    return page;
+  },
   deleteItemComment: () =>
     new Promise<void>((resolve, reject) => {
       deletes.push({ resolve, reject });
@@ -61,6 +66,7 @@ const nextSource = (): CommentSource => ({
 beforeEach(() => {
   installDomShims();
   deletes.length = 0;
+  readGate = undefined;
 });
 afterEach(cleanup);
 
@@ -115,6 +121,41 @@ describe("an item page opened while a comment's delete is on its way", () => {
       await sent;
     });
 
+    expect(screen.queryByText("Needs you: A4?")).toBe(null);
+    expect(screen.getByText("1")).toBeTruthy();
+  });
+
+  it("keeps the comment gone when the tracker deletes it before the page's read answers", async () => {
+    const source = nextSource();
+    const comment = {
+      pluginId: source.pluginId,
+      connectionId: source.connectionId,
+      sourceId: source.sourceId,
+      commentId: "c-1",
+    };
+    let sent!: Promise<unknown>;
+    act(() => {
+      queueCommentDelete({ ...comment, itemId: "item", at: Date.now() });
+      sent = sendCommentDelete(comment);
+    });
+    await waitFor(() => expect(deletes).toHaveLength(1));
+
+    let answer!: () => void;
+    readGate = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    render(<BacklogItemComments itemId="item" source={source} />);
+    // The tracker deletes the comment while the page's read is still out,
+    // and the read then answers with the page it began reading.
+    await act(async () => {
+      deletes[0]!.resolve();
+      await sent;
+    });
+    await act(async () => {
+      answer();
+    });
+
+    await screen.findByText("Letter.");
     expect(screen.queryByText("Needs you: A4?")).toBe(null);
     expect(screen.getByText("1")).toBeTruthy();
   });

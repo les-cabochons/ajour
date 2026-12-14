@@ -39,6 +39,7 @@ import {
   isOwnComment,
   mergeEarlierComments,
   withPostedComments,
+  withoutDeletedComments,
   withViewerReaction,
   type CommentSource,
 } from "@/domain/backlog/comments";
@@ -201,6 +202,11 @@ export function BacklogItemComments({
     key,
     comments: [],
   });
+  // Comments the tracker deleted during a load, which its answer may predate.
+  const deletedDuringLoad = useRef<{ key: string; ids: Set<string> }>({
+    key,
+    ids: new Set(),
+  });
 
   const loadFirstPage = useCallback(async () => {
     const current = sourceRef.current;
@@ -210,6 +216,7 @@ export function BacklogItemComments({
     // load that outlives a new wait never passes for a fresh read.
     const startedAt = Date.now();
     postedDuringLoad.current = { key: loadKey, comments: [] };
+    deletedDuringLoad.current = { key: loadKey, ids: new Set() };
     try {
       const page = await listItemComments(
         current.pluginId,
@@ -217,10 +224,14 @@ export function BacklogItemComments({
         { sourceId: current.sourceId, limit: FIRST_COMMENT_PAGE },
         { itemId, cacheHit: false },
       );
-      const result =
+      const posted =
         postedDuringLoad.current.key === loadKey
           ? withPostedComments(page, postedDuringLoad.current.comments)
           : page;
+      const result =
+        deletedDuringLoad.current.key === loadKey
+          ? withoutDeletedComments(posted, deletedDuringLoad.current.ids)
+          : posted;
       keepFirstCommentPage(loadKey, generation, result, startedAt);
       setThread({ kind: "ready", ...result, loadingEarlier: false });
     } catch (error) {
@@ -317,6 +328,9 @@ export function BacklogItemComments({
     return subscribeCommentDeletes((deleted) => {
       setHidden(pendingCommentDeleteIds(sourceRef.current));
       if (!deleted || commentThreadKey(deleted) !== key) return;
+      if (deletedDuringLoad.current.key === key) {
+        deletedDuringLoad.current.ids.add(deleted.commentId);
+      }
       setThread((current) =>
         current.kind === "ready"
           ? {
