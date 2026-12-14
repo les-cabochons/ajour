@@ -1062,15 +1062,6 @@ export interface LocalPendingSourceWrite {
    * source's still needs a write while it may land.
    */
   titleInFlight?: string;
-  /**
-   * The labels and blockers the queue sent and the source has not answered
-   * for yet (#1093). A change made meanwhile never joins them: it waits as
-   * the next write, with only its own and the earlier waiting values.
-   */
-  listsInFlight?: Pick<
-    LocalPendingSourceWrite,
-    "addLabels" | "removeLabels" | "addBlockedBy" | "removeBlockedBy"
-  >;
   /** The item's source values before the settle, put back if the write fails. */
   previous: {
     sourceStatusKey?: string;

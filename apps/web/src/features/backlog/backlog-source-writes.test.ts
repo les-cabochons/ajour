@@ -26,7 +26,6 @@ vi.mock("@/lib/local-store", () => ({
     completeSourceWrite: mocks.complete,
     failSourceWrite: mocks.fail,
     markSourceWriteSent: () => {},
-    keepSupersededSourceWrite: () => {},
     holdSourceWrite: (id: string) => {
       if (item._id === id && item.pendingSourceWrite) {
         item = {
@@ -193,6 +192,44 @@ describe("a write the connection refuses because editing is off", () => {
       heldAt: 1,
     });
     expect(pendingSourceWriteCount()).toBe(0);
+    expect(mocks.notice).toHaveBeenCalledOnce();
+  });
+
+  it("holds the newer write that replaced it on its way, so the refused link never goes unapproved (#1093)", async () => {
+    const { sendPendingSourceWrites } = await import("./backlog-source-writes");
+    item.pendingSourceWrite = {
+      addBlockedBy: ["b"],
+      readyAt: 1000,
+      previous: {},
+    };
+    let refuse!: (error: Error) => void;
+    mocks.write.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        refuse = reject;
+      }),
+    );
+    const sending = sendPendingSourceWrites(["a"]);
+    // A move joins while the link is on its way: the saved write keeps b.
+    item = {
+      ...item,
+      pendingSourceWrite: {
+        state: "Done",
+        addBlockedBy: ["b"],
+        readyAt: 9000,
+        previous: {},
+      },
+    };
+    refuse(accessOff());
+    await sending;
+    // The user turns editing on during the move's Undo window.
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(mocks.write).toHaveBeenCalledOnce();
+    expect(item.pendingSourceWrite).toMatchObject({
+      state: "Done",
+      addBlockedBy: ["b"],
+      heldAt: 1,
+    });
     expect(mocks.notice).toHaveBeenCalledOnce();
   });
 });

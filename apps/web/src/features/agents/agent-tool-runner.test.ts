@@ -6694,9 +6694,10 @@ describe("agents change who has an item (#1085)", () => {
         item: idOf("Export CSV"),
         add: [idOf("Invoice export")],
       });
+      // The saved write keeps the link on its way until the tracker answers.
       await vi.waitFor(() =>
         expect(find("Export CSV").pendingSourceWrite).toMatchObject({
-          addBlockedBy: ["100"],
+          addBlockedBy: ["102", "100"],
         }),
       );
       fail(new Error("The connection dropped."));
@@ -6705,7 +6706,7 @@ describe("agents change who has an item (#1085)", () => {
       expect(writeBacklogSettle).toHaveBeenLastCalledWith(
         "azure_devops",
         "ado-1",
-        { sourceId: "101", addBlockedBy: ["100", "102"] },
+        { sourceId: "101", addBlockedBy: ["102", "100"] },
       );
     });
 

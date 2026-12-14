@@ -701,11 +701,6 @@ export const rendererEvents = {
   /** The queue sends an item's priority write, which may land from now on. */
   "backlog_item.send_source_write": command(backlogItem),
   /**
-   * A write failed on its way after a newer change replaced it: its labels
-   * and links go back in the newer write (#1093).
-   */
-  "backlog_item.requeue_source_write": command(backlogItem),
-  /**
    * An agent's tracker write goes at once, with no Undo (ADR 0034): its
    * undo is dropped and the pending writes of `count` items go now.
    */

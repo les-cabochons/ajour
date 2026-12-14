@@ -111,7 +111,6 @@ export function holdSourceWrite(
     const {
       priorityInFlight: _refused,
       titleInFlight: _refusedTitle,
-      listsInFlight: _refusedLists,
       ...write
     } = item.pendingSourceWrite;
     return { ...item, pendingSourceWrite: { ...write, heldAt: now } };
