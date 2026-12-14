@@ -732,7 +732,10 @@ plugin-release-check` runs it, with `AJOUR_PLUGINS_CHECKOUT` (a checkout of
   followed with the credential, up to 3, only where the plugin could send
   the request itself: under the base path, to an endpoint of the host for
   the method the redirect leads to, with its access choice on. Any other
-  comes back as the 3xx. A secret address follows https redirects to any
+  comes back as the 3xx, and so does every redirect of a request that asks
+  for `redirect: "manual"` (a secret address refuses it instead), as a
+  create does, since what a followed redirect answers isn't the create's
+  answer. A secret address follows https redirects to any
   host, up to 3, to an address of 4,096 characters at most, and never hands
   back its final address. Like a base address, a secret address and every
   address it redirects to must hold no user name or password: a saved one is

@@ -1514,6 +1514,8 @@ export const catalog = defineCatalog({
           description_length: operational<number>(),
           /** How many blockers the create links (#1093). Never which. */
           blocker_count: operational<number>(),
+          area_sent: operational<boolean>(),
+          iteration_sent: operational<boolean>(),
           missing_count: operational<number>(),
         },
       },

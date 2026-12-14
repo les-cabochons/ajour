@@ -107,7 +107,7 @@ export type PluginManifest = {
             | undefined;
           labels?: { write?: boolean | undefined } | undefined;
           itemTypes?: boolean | undefined;
-          createItem?: {} | undefined;
+          createItem?: { areaAndIteration?: boolean | undefined } | undefined;
           settle?: boolean | undefined;
           assign?: boolean | undefined;
           blockers?: { write?: boolean | undefined } | undefined;
@@ -985,17 +985,21 @@ export type ItemActivityResult = {
 `createItem`. Throw when nothing was created; once the item exists, answer
 its `sourceId` and name each later step that failed in `missing`. When the
 create may have happened but no answer confirmed it, throw an error with
-`mayHaveStarted: true`, so Ajour tells the agent to look first. */
+`mayHaveStarted: true`, so Ajour tells the agent to look first. `area`
+and `iteration` come only to a plugin that declares
+`connector.createItem.areaAndIteration`. */
 export type CreateItemRequest = {
   title: string;
   sourceProject: string;
   state?: string | undefined;
   description?: string | undefined;
   labels?: string[] | undefined;
+  iteration?: string | undefined;
   assignee?: string | undefined;
   itemType?: string | undefined;
   parentSourceId?: string | undefined;
   blockedBy?: string[] | undefined;
+  area?: string | undefined;
 };
 
 export type CreateItemResult = {

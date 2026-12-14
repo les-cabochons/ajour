@@ -11,6 +11,7 @@ import { processProfileSchema } from "@ajour/shared";
 import { dataToolOutputSchemas } from "@ajour/shared/agent-tools";
 import { deckDraftCommentResultSchema } from "@ajour/shared/deck";
 import gitHubLabelWritesPlugin from "../../../../desktop/fixtures/ajour-plugins-github-label-writes-plugin.json";
+import azureDevOpsCreateItemsPlugin from "../../../../desktop/fixtures/ajour-plugins-azure-devops-create-items-plugin.json";
 import type { AjourEvent } from "@ajour/wide-events/catalog.ts";
 import { createRecordingSink } from "@ajour/wide-events/sinks.ts";
 
@@ -7800,6 +7801,119 @@ describe("an agent's creates in a tracker (#1091)", () => {
         error:
           "blocked_by links items in a tracker: give source to create it there, or leave out blocked_by.",
       });
+    });
+  });
+
+  it("refuses area and iteration on a tracker that doesn't place items by them, creating nothing (#1092)", async () => {
+    const { call } = await setupGitHub();
+
+    await expect(
+      call("create_spec", {
+        in: "acme/api",
+        title: "PDF export",
+        description: "",
+        area: "Payments",
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error:
+        "GitHub doesn't place items by area or iteration. Leave out area and iteration.",
+    });
+    expect(createBacklogItemInSource).not.toHaveBeenCalled();
+  });
+
+  it("refuses area and iteration on create_work_item rather than dropping them, creating nothing (#1092)", async () => {
+    const { call, localStore } = await setupGitHub();
+    const refusal = {
+      ok: false,
+      error:
+        "create_work_item doesn't take area or iteration: an item under a parent takes its parent's, and one at the top goes in the project's root. Leave out area and iteration, or give them to create_spec.",
+    };
+
+    await expect(
+      call("create_work_item", {
+        title: "Render the PDF",
+        parentWorkItemId: "acme/api#1",
+        source: true,
+        area: "Payments",
+      }),
+    ).resolves.toMatchObject(refusal);
+    await expect(
+      call("create_work_item", {
+        title: "Triage me",
+        source: "acme/api",
+        type: "Issue",
+        iteration: "Sprint 13",
+      }),
+    ).resolves.toMatchObject(refusal);
+    expect(createBacklogItemInSource).not.toHaveBeenCalled();
+    const before = localStore.snapshot().workItems.length;
+    await expect(
+      call("create_work_item", { title: "Only here", area: "Payments" }),
+    ).resolves.toMatchObject(refusal);
+    expect(localStore.snapshot().workItems).toHaveLength(before);
+  });
+
+  it("creates a spec on Azure DevOps in the area and iteration asked for (#1092)", async () => {
+    const plugin = azureDevOpsCreateItemsPlugin as unknown as ReturnType<
+      typeof gitHubOverview
+    >["plugins"][number];
+    const built = {
+      ...gitHubOverview(),
+      plugins: [plugin],
+      connectionGroups: [
+        {
+          plugin,
+          enabled: true,
+          connectionAccess: azureDevOpsCreateItemsPlugin.connectionAccess,
+          connections: [
+            {
+              ...gitHubOverview().connectionGroups[0]!.connections[0]!,
+              id: "ado-1",
+              pluginId: "azure_devops",
+              label: "Contoso",
+              access: ["createWorkItems"],
+            },
+          ],
+        },
+      ],
+    } as unknown as ReturnType<typeof gitHubOverview>;
+    getCachedPluginsOverview.mockReturnValue(built);
+    fetchPluginsOverview.mockResolvedValue(built);
+    const { call, localStore } = await setup();
+    localStore.setProcessSettings("ado-1", {
+      profileIds: ["feature-pbi-task"],
+    });
+    createBacklogItemInSource.mockResolvedValue({
+      sourceId: "https://dev.azure.com/contoso/Mercury/_workitems/edit/42",
+      externalId: "42",
+      url: "https://dev.azure.com/contoso/Mercury/_workitems/edit/42",
+    });
+    syncBacklogConnection.mockResolvedValue({});
+
+    const result = await call("create_spec", {
+      in: "Mercury",
+      title: "Checkout v2",
+      description: "Pay in one step.",
+      area: "Payments",
+      iteration: "Release 3\\Sprint 13",
+    });
+
+    expect(createBacklogItemInSource).toHaveBeenCalledExactlyOnceWith(
+      "azure_devops",
+      "ado-1",
+      {
+        sourceProject: "Mercury",
+        itemType: "Feature",
+        title: "Checkout v2",
+        description: "Pay in one step.",
+        area: "Payments",
+        iteration: "Release 3\\Sprint 13",
+      },
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      output: { externalId: "42", trackerWrite: { outcome: "written" } },
     });
   });
 });

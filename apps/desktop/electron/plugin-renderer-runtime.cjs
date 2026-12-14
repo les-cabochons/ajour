@@ -98,6 +98,7 @@ const HTTP_REQUEST_KEYS = [
   "query",
   "headers",
   "body",
+  "redirect",
 ];
 
 const delay = (ms) =>

@@ -3534,7 +3534,7 @@ describe("backlog create item route", () => {
     "  if (request.title === 'Garbled') return { externalId: 7 };",
     "  return {",
     "    sourceId: 'NEW-' + request.sourceProject,",
-    "    externalId: 'NEW-1',",
+    "    externalId: request.area ? 'NEW-1 in ' + request.area + ', ' + request.iteration : 'NEW-1',",
     "    ...(request.parentSourceId ? { missing: ['The link to ' + request.parentSourceId + ' failed.'] } : {}),",
     "  };",
     "}",
@@ -3557,11 +3557,13 @@ describe("backlog create item route", () => {
     choice = true,
     blockers,
     editChoice = false,
+    placement = false,
   }: {
     capability?: boolean;
     choice?: boolean;
     blockers?: { write?: boolean };
     editChoice?: boolean;
+    placement?: boolean;
   } = {}) {
     const root = await mkdtemp(path.join(os.tmpdir(), "ajour-create-api-"));
     tempDirs.push(root);
@@ -3573,7 +3575,9 @@ describe("backlog create item route", () => {
         capabilities: {
           connector: {
             settle: true,
-            ...(capability ? { createItem: {} } : {}),
+            ...(capability
+              ? { createItem: placement ? { areaAndIteration: true } : {} }
+              : {}),
             ...(blockers ? { blockers } : {}),
           },
         },
@@ -3697,6 +3701,49 @@ describe("backlog create item route", () => {
       status: 200,
       body: { sourceId: "NEW-PAY", externalId: "NEW-1" },
     });
+  });
+
+  it("sends area and iteration only to a plugin that places items by them (#1092)", async () => {
+    const request = {
+      sourceProject: "PAY",
+      title: "Export as PDF",
+      area: "PAY\\Billing",
+      iteration: "PAY\\Sprint 4",
+    };
+    const placing = await createServer({ placement: true });
+    expect((await placing.save("readWrite", ["createWorkItems"])).status).toBe(
+      200,
+    );
+    await expect(placing.create(request)).resolves.toEqual({
+      status: 200,
+      body: {
+        sourceId: "NEW-PAY",
+        externalId: "NEW-1 in PAY\\Billing, PAY\\Sprint 4",
+      },
+    });
+
+    const other = await createServer();
+    expect((await other.save("readWrite", ["createWorkItems"])).status).toBe(
+      200,
+    );
+    for (const placed of [
+      { area: request.area },
+      { iteration: request.iteration },
+    ]) {
+      await expect(
+        other.create({
+          sourceProject: "PAY",
+          title: "Export as PDF",
+          ...placed,
+        }),
+      ).resolves.toEqual({
+        status: 409,
+        body: {
+          error:
+            "Jira doesn't place items by area or iteration. Leave out area and iteration.",
+        },
+      });
+    }
   });
 
   it("refuses without Read and write agent access, and without Create work items, never holding it", async () => {

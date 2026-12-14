@@ -22,7 +22,7 @@
   },
   "website": "https://github.com/les-cabochons/ajour-plugins/tree/main/plugins/azure-devops#readme",
   "status": "available",
-  "commit": "75b21691a2b6d1e2728a0c64978a1232765f44cf",
+  "commit": "72c3c49cda4618208aaa47ade694fec5deb007f4",
   "path": "plugins/azure-devops",
   "files": [
     {
@@ -37,8 +37,8 @@
     },
     {
       "path": "plugin.json",
-      "sha256": "474518f56454a5404a599a3a1ad860d967b801ea47f5f341b08622c7566f30ba",
-      "size": 31349
+      "sha256": "0046530aa09a825f86b0217c88abfd30d431c60604a43baf8c8747c7cc56ef9d",
+      "size": 32169
     },
     {
       "path": "src/activity.ts",
@@ -47,8 +47,8 @@
     },
     {
       "path": "src/azure-devops.ts",
-      "sha256": "3306da1892880393542b5cb67cabc0cb62d788a6cfd8b0d7afea77ce9e2beae9",
-      "size": 82847
+      "sha256": "6d63b9871d21549a973b15d6eb29c26a360545c52d5c055723d95417ae045e37",
+      "size": 84613
     },
     {
       "path": "src/blockers.ts",
@@ -57,13 +57,18 @@
     },
     {
       "path": "src/comments.ts",
-      "sha256": "fcd4430e2860a389b9e186b0a0c666e43d8d822cfbe76cfb1f1ee3de952d8bfb",
-      "size": 34367
+      "sha256": "d3dd123f8e950ab5cd031551604b02f4f751ca3352c5508b44a05eb63e185039",
+      "size": 33809
     },
     {
       "path": "src/contract.ts",
-      "sha256": "a86826395b66f2445df0c278e5afc69a44e1840c7f447b1680db62e49913d3e4",
-      "size": 25290
+      "sha256": "73a59d1dda11c7d7f1a240d944b4c20af4e2acf875c5255df189bba157355c1f",
+      "size": 27127
+    },
+    {
+      "path": "src/create.ts",
+      "sha256": "ca62d195001bf4d701f1e72ac4449173420f830ce53dd37e6fd208b0cdb19e87",
+      "size": 16631
     },
     {
       "path": "src/description-patch.ts",
@@ -127,8 +132,8 @@
     },
     {
       "path": "src/plugin.ts",
-      "sha256": "ace7a15e45db28c0f5ec7af4b3e060b9d4bdac0b728b0906ee04a01d6984d977",
-      "size": 20181
+      "sha256": "3585bc64a89bd9653b2814f6a0e75f307730a20c1fdb8c82a610734ad95cd302",
+      "size": 21134
     },
     {
       "path": "src/priority-levels.ts",
@@ -172,13 +177,13 @@
     },
     {
       "path": "src/settle.ts",
-      "sha256": "5cc7acecec516d08ccd140b512507abbdea417c24577585de18345258b2f7390",
-      "size": 9718
+      "sha256": "2926cc8eda338b9f469b5bb84440a5403d32c0bc2e180d671143cdb84845b76f",
+      "size": 9725
     },
     {
       "path": "src/spec-trees.ts",
-      "sha256": "801c4ac6833195119fb8ed33b7278e99e86cde0ff59d28dcfcad31d6a1dd67fe",
-      "size": 4164
+      "sha256": "362b5f44f920f383f0c0ace78211859abea5660bd03277643919af7882e428b6",
+      "size": 4512
     },
     {
       "path": "src/state-categories.ts",

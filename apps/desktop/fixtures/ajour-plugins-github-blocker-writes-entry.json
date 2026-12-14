@@ -17,7 +17,7 @@
   },
   "website": "https://github.com/les-cabochons/ajour-plugins/tree/main/plugins/github#readme",
   "status": "available",
-  "commit": "75b21691a2b6d1e2728a0c64978a1232765f44cf",
+  "commit": "72c3c49cda4618208aaa47ade694fec5deb007f4",
   "path": "plugins/github",
   "files": [
     {
@@ -52,8 +52,8 @@
     },
     {
       "path": "src/comments.ts",
-      "sha256": "be0933361f15bf8818fe32ce1540f342915471b2d5fe151339850c5237c8feea",
-      "size": 7603
+      "sha256": "44672f1f064f0fb06fa14552734ad5f3c200456b867d7103bf3582d506e0d794",
+      "size": 8276
     },
     {
       "path": "src/config.ts",
@@ -82,13 +82,13 @@
     },
     {
       "path": "src/github.ts",
-      "sha256": "ff1a9bc4d41da001108bb4001b2517cc1da0bf462cfad441e601deed2435f1ee",
-      "size": 37771
+      "sha256": "53541fc56f1dd3b060d5c39312207b6c07d64767dbb7fee3685ce470e3809ba4",
+      "size": 38336
     },
     {
       "path": "src/issues.ts",
-      "sha256": "0065ae3fd05135b06398ad4dffae6205798e0f7258dc6b478fc81ec7773dc3db",
-      "size": 63477
+      "sha256": "2f963a9f5bae59f6003e3e620c05e44b7a5524deada5470863f167a356d927cf",
+      "size": 65361
     },
     {
       "path": "src/plugin.ts",

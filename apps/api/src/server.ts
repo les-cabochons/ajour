@@ -268,6 +268,7 @@ import {
   CREATE_ITEM_OPERATION,
   backlogCreateItemRequestSchema,
   backlogCreateItemResultSchema,
+  placementRefusalOf,
 } from "../../../packages/shared/backlog-create.ts";
 import {
   catalog,
@@ -5872,8 +5873,9 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
      * since a held change belongs to an item that exists. Both are checked
      * again at the plugin's admission, so a change saved meanwhile stops it.
      * A plugin that declares no choice gating `createItem` can't create at
-     * all, so the user always decides. A failed create says whether the
-     * tracker may have made the item (`created`).
+     * all, so the user always decides. `area` and `iteration` go only to a
+     * plugin that places items by them (#1092). A failed create says whether
+     * the tracker may have made the item (`created`).
      */
     itemCreate: async (context) => {
       const target = await backlogTarget(
@@ -5898,8 +5900,16 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           state_sent: createRequest.state !== undefined,
           description_length: createRequest.description?.length ?? 0,
           blocker_count: createRequest.blockedBy?.length ?? 0,
+          area_sent: createRequest.area !== undefined,
+          iteration_sent: createRequest.iteration !== undefined,
         },
       });
+      const unplaceable = placementRefusalOf(target.plugin, createRequest);
+      if (unplaceable) {
+        unit.refuse("not_supported");
+        writeJson(response, 409, { error: unplaceable });
+        return;
+      }
       const linksBlockers = createRequest.blockedBy !== undefined;
       if (
         linksBlockers &&

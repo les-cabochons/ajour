@@ -3,6 +3,7 @@ import {
   connectionAgentAccess,
   CREATE_ITEM_OPERATION,
   isCapabilityActive,
+  placementRefusalOf,
   pluginHasBacklog,
   type BacklogCreateItemRequest,
   type BacklogCreateItemResult,
@@ -14,6 +15,7 @@ import {
 } from "@ajour/shared/connection-access";
 import { resolveBlockers } from "@/features/agents/agent-blockers";
 import {
+  CREATE_WORK_ITEM_PLACEMENT_REFUSAL,
   isTrackerCreate,
   writeToolInputSchemas,
   type AgentClientRef,
@@ -308,6 +310,9 @@ interface CreateAsk {
   type?: string;
   /** References to the items that block it (#1093). */
   blockedBy?: readonly string[];
+  /** Where the tracker files it, for a plugin that declares `areaAndIteration`. */
+  area?: string;
+  iteration?: string;
 }
 
 function readAsk(tool: CreateTool, rawInput: unknown): CreateAsk {
@@ -322,9 +327,14 @@ function readAsk(tool: CreateTool, rawInput: unknown): CreateAsk {
       with: input.with,
       process: input.process,
       type: input.type,
+      area: input.area,
+      iteration: input.iteration,
     };
   }
   const input = writeToolInputSchemas.create_work_item.parse(rawInput);
+  if (input.area !== undefined || input.iteration !== undefined) {
+    throw new AgentToolRefusal(CREATE_WORK_ITEM_PLACEMENT_REFUSAL);
+  }
   for (const [field, editTool] of LOCAL_ONLY_FIELDS) {
     if (input[field] !== undefined) {
       throw new AgentToolRefusal(
@@ -490,6 +500,8 @@ export async function runCreateInTracker(
     ? placeOfParent(overview, parent)
     : placeForProject(overview, ask.project!, ask.connection);
   requireCreateAccess(place);
+  const unplaceable = placementRefusalOf(place.group.plugin, ask);
+  if (unplaceable) throw new AgentToolRefusal(unplaceable);
   const { group, connection } = place;
   const tracker = group.plugin.displayName;
   const sourceProject =
@@ -522,6 +534,8 @@ export async function runCreateInTracker(
     ...(plan.assignee ? { assignee: plan.assignee.id } : {}),
     ...(plan.state ? { state: plan.state } : {}),
     ...(blockedBy.length > 0 ? { blockedBy } : {}),
+    ...(ask.area ? { area: ask.area } : {}),
+    ...(ask.iteration ? { iteration: ask.iteration } : {}),
   };
   let created: BacklogCreateItemResult;
   try {
