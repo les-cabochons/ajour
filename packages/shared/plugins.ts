@@ -1861,8 +1861,13 @@ export const backlogSettleWriteRequestSchema = z
     "A settle write needs a state, a priority, an assignee, a title, labels or blockers.",
   )
   .refine(
+    // Trackers match label names without case, so "Bug" and "bug" are one label.
     (request) =>
-      !request.addLabels?.some((name) => request.removeLabels?.includes(name)),
+      !request.addLabels?.some((name) =>
+        request.removeLabels?.some(
+          (removed) => removed.toLowerCase() === name.toLowerCase(),
+        ),
+      ),
     "A settle write can't add and remove the same label.",
   )
   .refine(

@@ -17,6 +17,7 @@ import {
   type SourceWriteResult,
 } from "@/features/backlog/backlog-source-writes";
 import {
+  appApiErrorStatus,
   fetchPluginsOverview,
   getCachedPluginsOverview,
   postItemComment,
@@ -415,6 +416,17 @@ export async function postCommentAtOnce(
 }
 
 /**
+ * Whether a comment post that failed surely posted nothing: Ajour's API
+ * refused it, with a status under 500, before the tracker saw it. A lost
+ * answer or the tracker's own failure may follow a comment it posted, as a
+ * create's does (#1091), so the agent checks before it posts again.
+ */
+function commentNotPosted(error: unknown) {
+  const status = appApiErrorStatus(error);
+  return status !== undefined && status < 500;
+}
+
+/**
  * A settle's comment, after its write (`settleWrite`, none for a settle that
  * stays in Ajour), and where both went. A held write holds the comment with
  * it, and a failed one posts nothing, since the settle didn't stand.
@@ -452,9 +464,19 @@ export async function postSettleCommentAtOnce(
   try {
     posted = await postCommentAtOnce(item, source, body, client);
   } catch (error) {
+    const reason = error instanceof Error ? error.message : "Unknown error";
+    if (commentNotPosted(error)) {
+      return {
+        outcome: "failed",
+        message: `${settleWrite ? `Written to ${tracker}, but the comment wasn't posted` : `The comment wasn't posted to ${tracker}`}: ${reason}`,
+      };
+    }
+    const check = /before you post it again/i.test(reason)
+      ? ""
+      : ` Check the item in ${tracker} before you post it again.`;
     return {
       outcome: "failed",
-      message: `${settleWrite ? `Written to ${tracker}, but the comment wasn't posted` : `The comment wasn't posted to ${tracker}`}: ${error instanceof Error ? error.message : "Unknown error"}`,
+      message: `${settleWrite ? `Written to ${tracker}, but Ajour couldn't confirm the comment, so it may have been posted` : `Ajour couldn't confirm the comment, so ${tracker} may have posted it`}: ${reason.replace(/[.\s]*$/, ".")}${check}`,
     };
   }
   if (!settleWrite) return posted;

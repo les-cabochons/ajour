@@ -3047,6 +3047,71 @@ describe("agent comment tools", () => {
     );
   });
 
+  it.each([
+    [
+      "the tracker didn't confirm it",
+      "Azure DevOps may have posted the comment. Its answer doesn't name the comment. Check the item in Azure DevOps before you post it again.",
+      "Written to Azure DevOps, but Ajour couldn't confirm the comment, so it may have been posted: Azure DevOps may have posted the comment. Its answer doesn't name the comment. Check the item in Azure DevOps before you post it again.",
+    ],
+    [
+      "its answer was lost",
+      undefined,
+      "Written to Azure DevOps, but Ajour couldn't confirm the comment, so it may have been posted: Failed to fetch. Check the item in Azure DevOps before you post it again.",
+    ],
+  ])(
+    "says a settle's comment may have been posted when %s",
+    async (_case, uncertain, message) => {
+      const { call, localStore } = await setup();
+      const workItemId = importSyncedItem(localStore);
+      fetchPluginsOverview.mockResolvedValue(pluginsOverview("readWrite"));
+      const { AppApiError } = await import("@/lib/app-api");
+      postItemComment.mockRejectedValue(
+        uncertain
+          ? new AppApiError(uncertain, 502)
+          : new TypeError("Failed to fetch"),
+      );
+
+      const result = await call("settle_work_item", {
+        item: workItemId,
+        sourceState: "In QA",
+        comment: "Waiting on QA",
+      });
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: { trackerWrite: { outcome: "failed", message } },
+      });
+      expect(JSON.stringify(result)).not.toContain("wasn't posted");
+    },
+  );
+
+  it("says a settle's comment wasn't posted when Ajour refused it before the tracker saw it", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    fetchPluginsOverview.mockResolvedValue(pluginsOverview("readWrite"));
+    const { AppApiError } = await import("@/lib/app-api");
+    postItemComment.mockRejectedValue(
+      new AppApiError("This plugin does not provide comments.", 404),
+    );
+
+    expect(
+      await call("settle_work_item", {
+        item: workItemId,
+        sourceState: "In QA",
+        comment: "Waiting on QA",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        trackerWrite: {
+          outcome: "failed",
+          message:
+            "Written to Azure DevOps, but the comment wasn't posted: This plugin does not provide comments.",
+        },
+      },
+    });
+  });
+
   it("holds a settle's comment with its held write, posting nothing", async () => {
     const { call, localStore } = await setup();
     const workItemId = importSyncedItem(localStore);
@@ -6284,6 +6349,10 @@ describe("agents change who has an item (#1085)", () => {
       [
         { add: ["bug"], remove: ["bug"] },
         "A label can't be both added and removed: bug.",
+      ],
+      [
+        { add: ["Bug", "BUG"], remove: ["bug"] },
+        "A label can't be both added and removed: Bug.",
       ],
     ])("refuses %j", async (input, error) => {
       const { call, idOf } = await setupItems();

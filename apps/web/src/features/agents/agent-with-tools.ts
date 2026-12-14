@@ -341,10 +341,16 @@ async function setWorkItemLabels(
   if (input.add.length === 0 && input.remove.length === 0) {
     throw new AgentToolRefusal("Name at least one label to add or remove.");
   }
-  const both = input.add.filter((name) => input.remove.includes(name));
-  if (both.length > 0) {
+  // Label names match without case, as the backlog's labelKey compares them.
+  const removing = new Set(input.remove.map((name) => name.toLowerCase()));
+  const both = new Map<string, string>();
+  for (const name of input.add) {
+    const key = name.toLowerCase();
+    if (removing.has(key) && !both.has(key)) both.set(key, name);
+  }
+  if (both.size > 0) {
     throw new AgentToolRefusal(
-      `A label can't be both added and removed: ${[...new Set(both)].join(", ")}.`,
+      `A label can't be both added and removed: ${[...both.values()].join(", ")}.`,
     );
   }
   const seen = findWorkItemOrRefuse(localStore.snapshot(), input.item);

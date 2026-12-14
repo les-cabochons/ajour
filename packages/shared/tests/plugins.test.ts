@@ -313,6 +313,8 @@ describe("label writes (#1082)", () => {
       { sourceId: "42", addLabels: [] },
       { sourceId: "42", addLabels: ["  "] },
       { sourceId: "42", addLabels: ["x"], removeLabels: ["x"] },
+      // Labels are names compared without case, as trackers match them.
+      { sourceId: "42", addLabels: ["Bug"], removeLabels: ["bug"] },
     ]) {
       expect(() => backlogSettleWriteRequestSchema.parse(request)).toThrow();
     }
