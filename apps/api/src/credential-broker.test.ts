@@ -1350,6 +1350,35 @@ describe("the credential broker", () => {
       expect(sent).toHaveLength(1);
     });
 
+    it("refuses every 3xx from a secret address under manual redirects, even one with no Location whose body names the next address", async () => {
+      for (const status of [300, 304, 305, 306, 399]) {
+        const { operation, sent } = setup({
+          manifest: ics,
+          connections: { "ajc-jira": [feed()] },
+          respond: () => ({
+            status,
+            headers: { "content-type": "text/html" },
+            body: bytes(
+              '<a href="https://cdn.example.net/signed/5f2a9c.ics">Choose</a>',
+            ),
+          }),
+        });
+
+        const error = await refusal(
+          operation().http({
+            connectionId: "jira_1",
+            method: "GET",
+            path: "",
+            redirect: "manual",
+          }),
+        );
+
+        expect(error.reason, String(status)).toBe("redirect_refused");
+        expect(error.message, String(status)).not.toMatch(/example|5f2a9c/);
+        expect(sent, String(status)).toHaveLength(1);
+      }
+    });
+
     it("refuses a saved address that holds a user name or password, whatever its scheme, before any request, without naming it", async () => {
       for (const address of [
         "https://me:pw@calendar.example.org/feeds/9d1c4b7e/basic.ics",

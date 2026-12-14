@@ -20,7 +20,8 @@
  * - follows same-origin redirects with the credential, up to 3, and hands a
  *   cross-origin one back; a secret address follows https redirects to any
  *   host and never gives its final address away; a request that asks for
- *   `redirect: "manual"` follows none;
+ *   `redirect: "manual"` follows none, and a secret address refuses every
+ *   3xx then;
  * - removes every secret, in its common changed forms, from the answer;
  * - caps request and response size, rate, concurrency and time;
  * - emits a `plugin.request` event per request, with no header, body or
@@ -770,6 +771,20 @@ export class CredentialBroker implements CredentialBrokerPort {
           code: "response_too_large",
         });
       }
+      // Under manual redirects, a secret address's 3xx goes back to no one,
+      // whatever its status and headers: its Location, or its body, as a
+      // 300 lists its choices, would give the next address away.
+      if (
+        target.secretAddress &&
+        !plan.followsRedirects &&
+        response.status >= 300 &&
+        response.status < 400
+      ) {
+        throw refused(
+          "redirect_refused",
+          "The connection's secret address redirected, and the request asked to follow no redirect.",
+        );
+      }
       const location = response.headers.location;
       if (REDIRECT_STATUSES.has(response.status) && location !== undefined) {
         let next: URL | undefined;
@@ -817,15 +832,13 @@ export class CredentialBroker implements CredentialBrokerPort {
           // Handing the 3xx back would give the address away.
           throw refused(
             "redirect_refused",
-            !plan.followsRedirects
-              ? "The connection's secret address redirected, and the request asked to follow no redirect."
-              : follow
-                ? "The connection's secret address redirected more than 3 times."
-                : next !== undefined && next.href.length > MAX_REDIRECT_ADDRESS
-                  ? "The connection's secret address redirected to an address too long to check."
-                  : hasUserinfo
-                    ? "The connection's secret address redirected to an address that holds a user name or password."
-                    : "The connection's secret address redirected to an address that isn't https.",
+            follow
+              ? "The connection's secret address redirected more than 3 times."
+              : next !== undefined && next.href.length > MAX_REDIRECT_ADDRESS
+                ? "The connection's secret address redirected to an address too long to check."
+                : hasUserinfo
+                  ? "The connection's secret address redirected to an address that holds a user name or password."
+                  : "The connection's secret address redirected to an address that isn't https.",
           );
         }
       }
