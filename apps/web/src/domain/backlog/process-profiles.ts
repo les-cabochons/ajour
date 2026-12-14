@@ -61,6 +61,16 @@ function emptyRecord<T>(): Record<string, T> {
   return Object.create(null) as Record<string, T>;
 }
 
+/**
+ * Label names compare without case, as both trackers compare them and as
+ * the backlog's writes do (`labelKey`), so a rule's `ready-for-human`
+ * reads an item's `Ready-For-Human`.
+ */
+function hasLabel(labels: readonly string[] | undefined, name: string) {
+  const wanted = name.toLowerCase();
+  return labels?.some((label) => label.toLowerCase() === wanted) ?? false;
+}
+
 /** Tracker ids compare without case: Azure DevOps writes them as typed. */
 function sameAccount(left: string, right: string) {
   return left.toLowerCase() === right.toLowerCase();
@@ -526,7 +536,7 @@ function specRuleRefusal(
   if (itemTypes && (itemType === undefined || !itemTypes.includes(itemType))) {
     return `${profile.name} reads a spec from its type (${itemTypes.join(", ")}), so ${itemType === undefined ? "an item without a type" : withArticle(itemType)} wouldn't be a spec. ${another}`;
   }
-  if (specLabels && !labels.some((label) => specLabels.includes(label))) {
+  if (specLabels && !labels.some((label) => hasLabel(specLabels, label))) {
     return `${profile.name} reads a spec from its label (${specLabels.join(", ")}), which the new item wouldn't have. Name another process.`;
   }
   return undefined;
@@ -557,7 +567,7 @@ function matchesSpecRule(
     );
   }
   if (labels) {
-    return (item.labels ?? []).some((label) => labels.includes(label.name));
+    return (item.labels ?? []).some((label) => hasLabel(labels, label.name));
   }
   return (
     treeTop === true &&
@@ -970,10 +980,10 @@ export function readProcess(input: {
 
     const known = item.labels?.map((label) => label.name);
     const addLabels = (change.addLabels ?? []).filter(
-      (name) => !known?.includes(name),
+      (name) => known === undefined || !hasLabel(known, name),
     );
     const removeLabels = (change.removeLabels ?? []).filter(
-      (name) => known === undefined || known.includes(name),
+      (name) => known === undefined || hasLabel(known, name),
     );
     const written: ProcessHandBackChange = {
       ...(addLabels.length > 0 ? { addLabels } : {}),
@@ -2428,7 +2438,7 @@ export function withUnderRules(
   item: ProcessWithFacts,
 ): ProcessWith {
   const rule = profile.with.find(({ when }) => {
-    if (when.labels && !when.labels.some((l) => item.labels.includes(l))) {
+    if (when.labels && !when.labels.some((l) => hasLabel(item.labels, l))) {
       return false;
     }
     if (when.states && !when.states.includes(item.state)) return false;
@@ -2476,11 +2486,11 @@ function applyWithChange(
   stateDone: ProcessStateDone | undefined,
 ): ProcessWithFacts {
   const kept = item.labels.filter(
-    (label) => !change.removeLabels?.includes(label),
+    (label) => !hasLabel(change.removeLabels, label),
   );
   const labels = [
     ...kept,
-    ...(change.addLabels ?? []).filter((label) => !kept.includes(label)),
+    ...(change.addLabels ?? []).filter((label) => !hasLabel(kept, label)),
   ];
   const assignee: ProcessAssigneeFact =
     change.assignee === "unassigned"

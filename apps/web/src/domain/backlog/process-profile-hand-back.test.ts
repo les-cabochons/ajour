@@ -112,6 +112,31 @@ describe("what Settle hands back", () => {
     });
   });
 
+  it("reads and writes labels without case, as the trackers compare them", () => {
+    // The rule says ready-for-human; the tracker kept the spelling typed.
+    const { child, items } = tree({
+      labels: labelled("Ready-For-Human", "bug"),
+    });
+    const process = readProcess({ connections: [github()], items });
+    expect(process.withOf(child)?.with).toBe("you");
+    expect(process.handBackOf(child)).toEqual({
+      kind: "handBack",
+      change: {
+        addLabels: ["ready-for-agent"],
+        removeLabels: ["ready-for-human"],
+      },
+    });
+    // A label the item has in another case isn't added again.
+    expect(
+      handBackOf(github(), {
+        labels: labelled("ready-for-human", "READY-FOR-AGENT"),
+      }),
+    ).toEqual({
+      kind: "handBack",
+      change: { removeLabels: ["ready-for-human"] },
+    });
+  });
+
   it("hands back nothing for an item that isn't with the user", () => {
     for (const labels of [
       labelled("ready-for-agent"),

@@ -32,6 +32,11 @@ export interface PendingSettleComment {
    * right after that snooze.
    */
   snoozedUntil?: number;
+  /**
+   * A reply (#1083): it goes before its settle's write, which waits for it
+   * (`afterReply`), and nothing of that write goes when it can't.
+   */
+  reply?: boolean;
 }
 
 /**
@@ -50,7 +55,9 @@ function toPendingComment(value: unknown): PendingSettleComment | undefined {
     (entry.settleId !== undefined && typeof entry.settleId !== "string") ||
     (entry.agentClient !== undefined &&
       typeof entry.agentClient !== "string") ||
-    (entry.snoozedUntil !== undefined && typeof entry.snoozedUntil !== "number")
+    (entry.snoozedUntil !== undefined &&
+      typeof entry.snoozedUntil !== "number") ||
+    (entry.reply !== undefined && typeof entry.reply !== "boolean")
   ) {
     return undefined;
   }
@@ -87,6 +94,11 @@ export function markSettleCommentReady(id: string) {
 /** At launch, the session that could undo them is gone. */
 export function markSettleCommentsReady() {
   queue.write(queue.read().map((entry) => ({ ...entry, ready: true })));
+}
+
+/** The queued comment with this id, if it still waits. */
+export function findSettleComment(id: string) {
+  return queue.read().find((entry) => entry.id === id);
 }
 
 export function settleCommentsOf(itemId: string) {

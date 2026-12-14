@@ -1,5 +1,6 @@
 import { applyLoggedTimeToWorkItems } from "@/domain/backlog/work-item-estimates";
 import { completeSourceWrite } from "@/domain/backlog/backlog-item-lifecycle";
+import { holdSourceWrite } from "@/domain/backlog/held-edits";
 import type { DeckSectionDefinition } from "@/domain/deck/deck-sections";
 import type {
   LocalAppState,
@@ -146,6 +147,35 @@ export function completeSourceWriteInUndo(
             before: acknowledge(change.before),
             after: acknowledge(change.after),
           }
+        : change,
+    ),
+  };
+}
+
+/**
+ * The item's write was held after the action, as when a late answer says
+ * editing is off: each snapshot that carries a write holds it too, so Undo
+ * still finds the item as the action left it, and a write it puts back
+ * stays held for Sync review.
+ */
+export function holdSourceWriteInUndo(
+  undo: LocalStateUndo,
+  workItemId: string,
+  heldAt: number,
+): LocalStateUndo {
+  const hold = (record: LocalWorkItem | undefined) =>
+    record?.pendingSourceWrite && record.pendingSourceWrite.heldAt === undefined
+      ? holdSourceWrite(
+          { workItems: [record] } as LocalAppState,
+          workItemId,
+          heldAt,
+        ).workItems[0]
+      : record;
+  return {
+    ...undo,
+    workItems: undo.workItems.map((change) =>
+      change.key === workItemId
+        ? { ...change, before: hold(change.before), after: hold(change.after) }
         : change,
     ),
   };

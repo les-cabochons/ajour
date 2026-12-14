@@ -1,5 +1,8 @@
 import { commentSourceOf, type CommentSource } from "@/domain/backlog/comments";
-import type { ProcessHandBackChange } from "@/domain/backlog/process-profiles";
+import type {
+  ProcessHandBackChange,
+  ProcessReading,
+} from "@/domain/backlog/process-profiles";
 import type { LocalWorkItem } from "@/domain/local-state";
 import { canWriteSettle } from "@/features/backlog/backlog-source-writes";
 import {
@@ -8,15 +11,18 @@ import {
 } from "@/features/backlog/settle-dialog";
 import {
   CANT_WRITE_SOURCE,
+  readProcessNow,
   readSettleHandBack,
 } from "@/features/backlog/settle-hand-back";
 import { getCachedPluginsOverview } from "@/lib/app-api";
+import { localStore } from "@/lib/local-store";
 
 /**
  * Whether Reply and hand back (#1083) can answer the item now: what the
  * hand-back writes and what the reply's comments take, or why it can't.
- * Undefined while the item isn't with the user under a profile that hands
- * back, so nothing offers it.
+ * `thread` while a live handoff waits on the user: they answer in its
+ * thread, not in the tracker. Undefined while the item isn't with the
+ * user, so nothing offers it.
  */
 export type ReplyHandBack =
   | {
@@ -25,18 +31,42 @@ export type ReplyHandBack =
       /** Where the reply goes, with what its comments take. */
       comments: CommentSource;
     }
-  | { kind: "refused"; reason: string };
+  | { kind: "refused"; reason: string }
+  | { kind: "thread" };
 
+/**
+ * Reads Reply and hand back on the item. `process` is a reading the caller
+ * already has of the same items, such as the shared one the page renders
+ * from (`useNeedsYou`), with the item from it; without one, it reads the
+ * stored items now.
+ */
 export function readReplyHandBack(
   workItem: LocalWorkItem,
+  process?: ProcessReading,
 ): ReplyHandBack | undefined {
-  const plan = readSettleHandBack(workItem);
-  if (!plan) return undefined;
+  const reading = process ?? readProcessNow();
+  const item = process
+    ? workItem
+    : (localStore
+        .snapshot()
+        .workItems.find((candidate) => candidate._id === workItem._id) ??
+      workItem);
+  const withReading = reading.withOf(item);
+  if (withReading?.with !== "you") return undefined;
+  if (withReading.by === "handoff") return { kind: "thread" };
+  const plan = readSettleHandBack(item, {}, reading);
+  if (!plan) {
+    const name = reading.specOf(item)?.profile.name ?? "Its process";
+    return {
+      kind: "refused",
+      reason: `${name} doesn't say how to put an item with an agent.`,
+    };
+  }
   if (plan.kind === "refused") return plan;
-  if (!canWriteSettle(workItem)) {
+  if (!canWriteSettle(item)) {
     return { kind: "refused", reason: CANT_WRITE_SOURCE };
   }
-  const comments = commentSourceOf(workItem, getCachedPluginsOverview());
+  const comments = commentSourceOf(item, getCachedPluginsOverview());
   if (!comments) {
     return {
       kind: "refused",
@@ -47,14 +77,31 @@ export function readReplyHandBack(
 }
 
 /**
+ * Whether a row, a menu or the sidebar offers Reply on the item: it is
+ * with the user by its profile's rules, not by a live handoff, and the
+ * profile says how to put an item with an agent. Cheap enough for every
+ * row: the reading caches each item's With.
+ */
+export function offersReply(process: ProcessReading, item: LocalWorkItem) {
+  const withReading = process.withOf(item);
+  return (
+    withReading?.with === "you" &&
+    withReading.by === "rules" &&
+    process.specOf(item)?.profile.withChanges?.agent !== undefined
+  );
+}
+
+/**
  * Reply and hand back (#1083): settles the item with the reply as its
  * comment and the profile's hand-back, as Settle with a comment does, so
  * the item leaves Needs you at once. Both are the user's writes: they go
- * when the Undo toast closes, the hand-back first, and Undo cancels both,
- * keeping the reply as the item's draft. The hand-back says what to
- * write: no settle rule joins it and no dialog asks, so a rule's state
- * can't keep the item with the user. Only the item is settled: its
- * subitems keep their own With. An item already settled is settled again.
+ * when the Undo toast closes, the reply first and the hand-back once it
+ * lands, and Undo cancels both, keeping the reply as the item's draft. A
+ * reply that can't be posted stays the draft, and nothing is handed back
+ * (ADR 0008). The hand-back says what to write: no settle rule joins it
+ * and no dialog asks, so a rule's state can't keep the item with the user.
+ * Only the item is settled: its subitems keep their own With. An item
+ * already settled is settled again.
  */
 export function replyAndHandBack(
   workItem: LocalWorkItem,

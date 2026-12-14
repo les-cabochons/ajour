@@ -84,6 +84,7 @@ import { SPEC_PROGRESS_WORDS } from "@/features/backlog/backlog-spec-group";
 import { useProcessReading } from "@/features/backlog/use-process-reading";
 import { useWaitingSince } from "@/lib/needs-you-since";
 import { NeedsYouCard } from "@/features/backlog/needs-you-card";
+import { NeedsYouReply } from "@/features/backlog/reply-and-hand-back";
 import { useWatchBacklog } from "@/lib/backlog-watch";
 import { useHandoffMarks } from "@/lib/handoffs";
 import { useItemHandoffs } from "@/features/backlog/use-item-handoffs";
@@ -133,6 +134,8 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
     };
   }, [itemId]);
   const [editingTitle, setEditingTitle] = useState(false);
+  // Set when the sidebar or a narrow row asked to reply (#1083).
+  const [replyFocus, setReplyFocus] = useState<number | undefined>();
   const [addingSubitem, setAddingSubitem] = useState(false);
   // The item whose visit last closed the inline fields.
   const visitedItemRef = useRef<string | undefined>(undefined);
@@ -183,6 +186,7 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
       visitedItemRef.current = itemId;
       setEditingTitle(false);
       setAddingSubitem(false);
+      setReplyFocus(undefined);
       setSpecTab("overview");
     }
     focusRef.current?.focus({ preventScroll: true });
@@ -195,6 +199,12 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
   // `?action=`. Only enabled actions of the item run: Edit renames the item,
   // Add subitem opens the Subitems card on its name field.
   useActionRequest(({ action }) => {
+    // Reply focuses the Needs you reply, which shows only while the item
+    // is with the user.
+    if (action === "reply-hand-back") {
+      setReplyFocus(Date.now());
+      return;
+    }
     if (action !== "edit" && action !== "add-subitem") return;
     const currentState = localStore.snapshot();
     const current = currentState.workItems.find(
@@ -534,6 +544,9 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
           {notice ? (
             <p className="text-xs text-muted-foreground">{notice}</p>
           ) : null}
+          {readOnly ? null : (
+            <NeedsYouReply item={item} focusRequest={replyFocus} />
+          )}
 
           <div className="backlog-item-page-columns">
             {/* The key resets the description editor and the comment drafts

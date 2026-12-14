@@ -22,20 +22,31 @@ import {
 } from "@/lib/app-api";
 import { isSourceWriteHeld } from "@/domain/backlog/held-edits";
 import { announceHeldEdit } from "@/lib/held-edit-notice";
-import { holdRefusedComment } from "@/lib/held-edits";
+import {
+  findHeldReply,
+  holdCommentEdit,
+  holdRefusedComment,
+} from "@/lib/held-edits";
 import {
   agentAccessAllows,
   readAgentCommentAccess,
 } from "@/lib/agent-comment-access";
-import { keepCommentAsDraft } from "@/lib/comment-drafts";
+import {
+  draftWithout,
+  getCommentDraft,
+  keepCommentAsDraft,
+  setCommentDraft,
+} from "@/lib/comment-drafts";
 import { localStore } from "@/lib/local-store";
 import type { AjourCatalog } from "@ajour/wide-events/catalog.ts";
 import type { Unit } from "@ajour/wide-events";
 import { wideEvents } from "@/lib/wide-events";
 import {
   type PendingSettleComment,
+  findSettleComment,
   markSettleCommentReady,
   markSettleCommentsReady,
+  queueSettleComment,
   settleCommentItemIds,
   settleCommentsOf,
   takeSettleComment,
@@ -45,6 +56,21 @@ import {
 const sending = new Set<string>();
 /** The send on its way for each item, for a caller that waits for it. */
 const inFlight = new Map<string, Promise<SourceWriteResult>>();
+/** Replies being posted now, off the queue but not yet landed (#1083). */
+const postingReplies = new Set<string>();
+
+/**
+ * Whether the reply a write waits on may still land (#1083): it is queued,
+ * held for Sync review, or being posted. One that is none of these was
+ * lost, as when Ajour quit while it was posted: its write doesn't go.
+ */
+function replyMayLand(replyId: string) {
+  return (
+    postingReplies.has(replyId) ||
+    findSettleComment(replyId) !== undefined ||
+    findHeldReply(replyId) !== undefined
+  );
+}
 
 /**
  * Whether the item is synced and its active plugin can write to the source.
@@ -172,6 +198,15 @@ function sendSourceWrite(
 ): Promise<SourceWriteResult> {
   const write = workItem.pendingSourceWrite;
   if (!write) return Promise.resolve({ kind: "none" });
+  // A reply goes first (#1083): its write waits until it lands, which
+  // sends it, and goes without it never.
+  if (write.afterReply !== undefined) {
+    if (replyMayLand(write.afterReply)) {
+      return Promise.resolve({ kind: "deferred" });
+    }
+    localStore.dropReplyWrite(workItem._id, write.afterReply);
+    return Promise.resolve({ kind: "none" });
+  }
   const sent = wideEvents.run(
     "backlog.write_source",
     { kind: "job", trigger: "system", detached: true },
@@ -339,14 +374,32 @@ function isOfSnooze(
   );
 }
 
-/** Keeps these queued comments as the item's draft, each at most once. */
+/**
+ * Keeps these queued comments as the item's draft, each at most once, and
+ * returns those it took. A reply's write then doesn't go (#1083).
+ */
 function keepAsDrafts(
   workItemId: string,
   entries: readonly Pick<PendingSettleComment, "id">[],
 ) {
+  const taken: PendingSettleComment[] = [];
   for (const { id } of entries) {
     const entry = takeSettleComment(id);
-    if (entry) keepCommentAsDraft(workItemId, entry.body);
+    if (!entry) continue;
+    taken.push(entry);
+    keepAsDraft(workItemId, entry);
+  }
+  return taken;
+}
+
+/**
+ * Keeps a comment that didn't go as the item's draft. A reply's write,
+ * which waited for it, doesn't go either (#1083).
+ */
+function keepAsDraft(workItemId: string, entry: PendingSettleComment) {
+  keepCommentAsDraft(workItemId, entry.body);
+  if (entry.reply) {
+    localStore.dropReplyWrite(workItemId, entry.id, entry.settleId);
   }
 }
 
@@ -363,9 +416,13 @@ export async function sendSettleComments(workItemId: string) {
     localStore
       .snapshot()
       .workItems.find((workItem) => workItem._id === workItemId);
-  // The item's write goes first and sends the comments once it lands.
-  if (itemNow()?.pendingSourceWrite) return;
-  const ready = settleCommentsOf(workItemId).filter((entry) => entry.ready);
+  // The item's write goes first and sends the comments once it lands, but
+  // a reply goes before the write that waits for it (#1083).
+  const write = itemNow()?.pendingSourceWrite;
+  const ready = settleCommentsOf(workItemId).filter(
+    (entry) => entry.ready && (!write || write.afterReply === entry.id),
+  );
+  if (ready.length === 0) return;
   await Promise.all(
     ready.map((queued) =>
       wideEvents.run(
@@ -392,10 +449,6 @@ async function sendSettleComment(
       for_agent: queued.agentClient !== undefined,
     },
   });
-  const keptAsDraft = (
-    reason:
-      "settle_ended" | "access_check_failed" | "agent_access" | "post_failed",
-  ) => job.set({ comment: { result: "kept_as_draft", draft_reason: reason } });
   // An agent's comment: read its access before taking the comment, so
   // what the item does meanwhile is checked below.
   let agentCheck: { allowed: boolean } | { error: unknown } | undefined;
@@ -411,11 +464,33 @@ async function sendSettleComment(
       agentCheck = { error };
     }
   }
-  // A write that started meanwhile goes first and sends it after.
-  if (itemNow()?.pendingSourceWrite) {
+  // A write that started meanwhile goes first and sends it after, unless
+  // it waits for this reply.
+  const waiting = itemNow()?.pendingSourceWrite;
+  if (waiting && waiting.afterReply !== queued.id) {
     job.set({ comment: { result: "deferred" } }).end("noop");
     return;
   }
+  // Marked before it leaves the queue, so its write never finds it lost.
+  if (queued.reply) postingReplies.add(queued.id);
+  try {
+    await postSettleComment(job, workItemId, queued, itemNow, agentCheck);
+  } finally {
+    postingReplies.delete(queued.id);
+  }
+}
+
+async function postSettleComment(
+  job: Unit<AjourCatalog, "settle_comment.send">,
+  workItemId: string,
+  queued: PendingSettleComment,
+  itemNow: () => LocalWorkItem | undefined,
+  agentCheck: { allowed: boolean } | { error: unknown } | undefined,
+) {
+  const keptAsDraft = (
+    reason:
+      "settle_ended" | "access_check_failed" | "agent_access" | "post_failed",
+  ) => job.set({ comment: { result: "kept_as_draft", draft_reason: reason } });
   const entry = takeSettleComment(queued.id);
   const item = itemNow();
   if (!entry || !item) {
@@ -424,7 +499,29 @@ async function sendSettleComment(
   }
   if (!commentActionStands(item, entry)) {
     keptAsDraft("settle_ended").cancel("settle_ended");
-    keepCommentAsDraft(workItemId, entry.body);
+    keepAsDraft(workItemId, entry);
+    return;
+  }
+  const held = {
+    kind: "comment" as const,
+    itemId: workItemId,
+    pluginId: entry.pluginId,
+    connectionId: entry.connectionId,
+    sourceId: entry.sourceId,
+    body: entry.body,
+    ...(entry.agentClient ? { agentClient: entry.agentClient } : {}),
+    ...(entry.reply ? { replyId: entry.id } : {}),
+  };
+  // A reply whose hand-back is held is held with it: neither goes until
+  // the user approves them in Sync review, the reply first (#1083).
+  const replyWrite =
+    entry.reply && item.pendingSourceWrite?.afterReply === entry.id
+      ? item.pendingSourceWrite
+      : undefined;
+  if (replyWrite?.heldAt !== undefined) {
+    holdCommentEdit(held);
+    announceHeldEdit(item);
+    job.set({ comment: { result: "held" } }).refuse("access_off");
     return;
   }
   const author = entry.agentClient ? `${entry.agentClient}'s` : "your";
@@ -459,27 +556,31 @@ async function sendSettleComment(
     );
     job.set({ comment: { result: "posted" } });
     announcePostedComment(entry, comment);
+    // The reply landed: its hand-back goes now.
+    if (entry.reply) {
+      job.enter(() => localStore.releaseReplyWrite(workItemId, entry.id));
+      void sendPendingSourceWrites([workItemId]);
+    }
   } catch (error) {
-    // Editing work items is off: the comment is held for review.
-    if (
-      holdRefusedComment(error, {
-        kind: "comment",
-        itemId: workItemId,
-        pluginId: entry.pluginId,
-        connectionId: entry.connectionId,
-        sourceId: entry.sourceId,
-        body: entry.body,
-        ...(entry.agentClient ? { agentClient: entry.agentClient } : {}),
-      })
-    ) {
+    // Editing work items is off: the comment is held for review, and a
+    // reply's hand-back with it.
+    if (holdRefusedComment(error, held)) {
       job.set({ comment: { result: "held" } }).refuse("access_off");
+      if (
+        entry.reply &&
+        itemNow()?.pendingSourceWrite?.afterReply === entry.id
+      ) {
+        job.enter(() => localStore.holdSourceWrite(workItemId));
+      }
       return;
     }
     keptAsDraft("post_failed").fail(error);
-    keepCommentAsDraft(workItemId, entry.body);
+    job.enter(() => keepAsDraft(workItemId, entry));
     showErrorToast({
-      title: `Couldn't post ${author} comment on "${item.title}"`,
-      description: `${error instanceof Error ? error.message : "Unknown error"} It's kept as a draft on the item.`,
+      title: entry.reply
+        ? `Couldn't post your reply on "${item.title}"`
+        : `Couldn't post ${author} comment on "${item.title}"`,
+      description: `${error instanceof Error ? error.message : "Unknown error"} It's kept as a draft on the item${entry.reply ? ", which wasn't handed back" : ""}.`,
     });
   }
 }
@@ -504,9 +605,19 @@ function commentActionStands(item: LocalWorkItem, entry: PendingSettleComment) {
  * archive keeps them. So a later settle, of the item or of a parent carrying
  * it, never finds an earlier settle's comment. A snooze's comments turn into
  * drafts the same way when its snooze ends early: undone, unsnoozed, replaced
- * by another snooze, or ended by a settle. Returns the unsubscribe.
+ * by another snooze, or ended by a settle.
+ *
+ * A settle that ends because the item took another, as Reply and hand
+ * back's settle again does (#1083), keeps its comments in memory too: when
+ * Undo puts that settle back, they wait in the queue again and leave the
+ * draft, unless the user edited the draft meanwhile. Returns the
+ * unsubscribe.
  */
 export function watchSettleEnds() {
+  /** The comments of settles another settle replaced, by item and settle. */
+  const replaced = new Map<string, PendingSettleComment[]>();
+  const replacedKey = (itemId: string, settleId: string | undefined) =>
+    `${itemId}\n${settleId ?? ""}`;
   const lifecyclesOf = () =>
     new Map(
       localStore.snapshot().workItems.map((workItem) => [
@@ -523,12 +634,21 @@ export function watchSettleEnds() {
     const now = lifecyclesOf();
     const ended: {
       id: string;
-      settle?: { id: string | undefined };
+      settle?: { id: string | undefined; replaced: boolean };
       snoozedUntil?: number;
     }[] = [];
+    const returned: { id: string; settleId: string | undefined }[] = [];
     for (const [id, current] of now) {
       const previous = before.get(id);
       if (!previous) continue;
+      if (
+        replaced.size > 0 &&
+        current.status !== "active" &&
+        current.settleId !== previous.settleId &&
+        replaced.has(replacedKey(id, current.settleId))
+      ) {
+        returned.push({ id, settleId: current.settleId });
+      }
       // The settle ended: the item was settled or archived, now active, or
       // it took another settle, as Reply and hand back's settle again does
       // and its Undo puts back. An earlier settle's comment still waiting
@@ -546,19 +666,38 @@ export function watchSettleEnds() {
       if (settleEnded || snoozeEnded) {
         ended.push({
           id,
-          settle: settleEnded ? { id: previous.settleId } : undefined,
+          settle: settleEnded
+            ? {
+                id: previous.settleId,
+                replaced: current.status !== "active",
+              }
+            : undefined,
           snoozedUntil: snoozeEnded ? previous.snoozedUntil : undefined,
         });
       }
+      // Back on the user's plate: no replaced settle comes back.
+      if (current.status === "active" && previous.status !== "active") {
+        for (const key of replaced.keys()) {
+          if (key.startsWith(`${id}\n`)) replaced.delete(key);
+        }
+      }
     }
     before = now;
+    // A replaced settle came back first, so its comments leave the draft
+    // before the newer settle's go into it.
+    for (const { id, settleId } of returned) {
+      const key = replacedKey(id, settleId);
+      const entries = replaced.get(key) ?? [];
+      replaced.delete(key);
+      requeue(id, entries);
+    }
     if (ended.length === 0) return;
     const queued = new Set(settleCommentItemIds());
     for (const { id, settle, snoozedUntil } of ended) {
       if (!queued.has(id)) continue;
       // Only that action's: a newer one's comments, queued meanwhile in
       // another window, keep waiting.
-      keepAsDrafts(
+      const drafted = keepAsDrafts(
         id,
         settleCommentsOf(id).filter(
           (entry) =>
@@ -566,8 +705,33 @@ export function watchSettleEnds() {
             isOfSnooze(entry, snoozedUntil),
         ),
       );
+      const ofSettle = drafted.filter(
+        (entry) => entry.snoozedUntil === undefined,
+      );
+      if (settle?.replaced && ofSettle.length > 0) {
+        replaced.set(replacedKey(id, settle.id), ofSettle);
+      }
     }
   });
+}
+
+/**
+ * Queues again the comments of a settle Undo put back (#1083), each that
+ * the item's draft still holds as it was, and sends those already ready.
+ */
+function requeue(itemId: string, entries: readonly PendingSettleComment[]) {
+  const before = getCommentDraft(itemId) ?? "";
+  let draft = before;
+  let ready = false;
+  for (const entry of entries) {
+    const rest = draftWithout(draft, entry.body);
+    if (rest === undefined) continue;
+    draft = rest;
+    queueSettleComment(entry);
+    ready ||= entry.ready === true;
+  }
+  if (draft !== before) setCommentDraft(itemId, draft);
+  if (ready) void sendSettleComments(itemId);
 }
 
 /**

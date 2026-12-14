@@ -163,7 +163,7 @@ What settling does to a backlog item that is with the user under a process profi
 _Avoid_: Return, give back, reassign (alone)
 
 **Reply and hand back**:
-One action on a backlog item that is with the user: it settles the item with the user's reply as its comment, so the reply goes to the tracker and the item goes back to the agent, after the Undo window. An item already settled is settled again.
+One action on a backlog item that is with the user: it settles the item with the user's reply as its comment, so the reply goes to the tracker and the item goes back to the agent, after the Undo window. The reply goes first, and the item goes back only once it landed. An item already settled is settled again. Not offered while a live handoff waits on the user, who answers in its thread.
 _Avoid_: Answer, respond and return
 
 **Settled**:

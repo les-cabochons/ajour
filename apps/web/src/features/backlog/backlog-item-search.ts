@@ -5,14 +5,16 @@ import { getAppSection, type AppSection } from "@/features/layout/app-section";
 
 /** The search params of the backlog item page at /backlog/$itemId. */
 export interface BacklogItemSearch {
-  action?: HostedBacklogItemActionId;
+  /** Edit and Add subitem, or Reply, which focuses the Needs you reply (#1083). */
+  action?: HostedBacklogItemActionId | "reply-hand-back";
   /** The page the item was opened from, when outside Backlog. */
   from?: string;
 }
 
-const hostedActionIds: readonly HostedBacklogItemActionId[] = [
+const hostedActionIds: readonly NonNullable<BacklogItemSearch["action"]>[] = [
   "edit",
   "add-subitem",
+  "reply-hand-back",
 ];
 
 /**

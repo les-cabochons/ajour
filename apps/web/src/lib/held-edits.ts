@@ -37,6 +37,11 @@ export type HeldCommentEdit =
       body: string;
       /** The agent client that wrote it, if one did. */
       agentClient?: string;
+      /**
+       * A reply whose hand-back waits for it (#1083): the item's write
+       * with this `afterReply` goes only once the reply lands.
+       */
+      replyId?: string;
     })
   | (HeldCommentBase & { kind: "commentEdit"; commentId: string; body: string })
   | (HeldCommentBase & { kind: "commentDelete"; commentId: string });
@@ -58,7 +63,8 @@ function toHeldComment(value: unknown): HeldCommentEdit | undefined {
     case "comment":
       return typeof entry.body === "string" &&
         (entry.agentClient === undefined ||
-          typeof entry.agentClient === "string")
+          typeof entry.agentClient === "string") &&
+        (entry.replyId === undefined || typeof entry.replyId === "string")
         ? (entry as unknown as HeldCommentEdit)
         : undefined;
     case "commentEdit":
@@ -147,6 +153,16 @@ export function holdRefusedComment(
 /** The held change as saved now, as another window may have sent it. */
 export function findHeldCommentEdit(id: string): HeldCommentEdit | undefined {
   return queue.read().find((candidate) => candidate.id === id);
+}
+
+/** The held reply a hand-back waits on (#1083), if it is held. */
+export function findHeldReply(replyId: string) {
+  return queue
+    .read()
+    .find(
+      (candidate) =>
+        candidate.kind === "comment" && candidate.replyId === replyId,
+    );
 }
 
 /**

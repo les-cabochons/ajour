@@ -126,8 +126,9 @@ export function seedScript(options = {}) {
   // The large workspace's specs read through a turned-on profile, kept as
   // the user's copy so no plugin needs to ship it. Its With rules put Tasks
   // with the user and PBIs with an agent, so rows show You and Agent and
-  // every PBI and spec header counts "n need you" (#1079).
-  const featureProfile = { id:"feature-pbi-task", name:"Feature → PBI → Task", spec:{ itemTypes:["Feature"] }, levels:{ subitemTypes:["Task"] }, with:[{ when:{ itemTypes:["Task"] }, with:"you" }, { when:{ itemTypes:["Product Backlog Item"] }, with:"agent" }], stateBuckets:{ New:"notStarted", Active:"inProgress", Resolved:"inReview", Closed:"done", Removed:"dropped" } };
+  // every PBI and spec header counts "n need you" (#1079). Its With
+  // changes let the Tasks with the user offer Reply and hand back (#1083).
+  const featureProfile = { id:"feature-pbi-task", name:"Feature → PBI → Task", spec:{ itemTypes:["Feature"] }, levels:{ subitemTypes:["Task"] }, with:[{ when:{ itemTypes:["Task"] }, with:"you" }, { when:{ itemTypes:["Product Backlog Item"] }, with:"agent" }], withChanges:{ you:{ assignee:"me" }, agent:{ assignee:"unassigned" }, nobody:{ assignee:"unassigned" } }, stateBuckets:{ New:"notStarted", Active:"inProgress", Resolved:"inReview", Closed:"done", Removed:"dropped" } };
   const processProfiles = options.large ? { "ado-work": { profileIds:["copy:feature-pbi-task"], copies:[{ from:"feature-pbi-task", base:featureProfile, profile:{ ...featureProfile, id:"copy:feature-pbi-task" } }] } } : undefined;
   localStorage.setItem("ajour.local-state.v2", JSON.stringify({ projects, workflowStates, workItems, timesheetEntries, timesheetTombstones, timers, userPreferences, ...(processProfiles ? { processProfiles } : {}), revision: "seed" }));
   localStorage.setItem("ajour.local-state.revision", "seed");

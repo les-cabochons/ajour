@@ -294,6 +294,7 @@ const OBJECT_ACTION_IDS = new Set([
   "open-in-source",
   "paste",
   "pin",
+  "reply-hand-back",
   "restore",
   "settle",
   "snooze",

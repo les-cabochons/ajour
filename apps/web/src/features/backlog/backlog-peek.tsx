@@ -45,7 +45,7 @@ import { getSubitemProgress } from "@/domain/backlog/subitem-progress";
 import { SubitemRow, toSubitemRowEntry } from "@/features/backlog/subitem-row";
 import { activitySourceOf } from "@/domain/backlog/item-activity";
 import { BacklogItemActivity } from "@/features/backlog/backlog-item-activity";
-import { PeekReplyAndHandBack } from "@/features/backlog/reply-and-hand-back";
+import { NeedsYouReply } from "@/features/backlog/reply-and-hand-back";
 import { usePluginsOverview } from "@/lib/use-plugins-overview";
 
 /**
@@ -165,7 +165,7 @@ export function BacklogPeek({
       {notice ? (
         <p className="text-xs text-muted-foreground">{notice}</p>
       ) : null}
-      <PeekReplyAndHandBack item={item} focusRequest={replyFocusRequest} />
+      <NeedsYouReply item={item} focusRequest={replyFocusRequest} />
       <div className="flex flex-wrap gap-2">
         {stopAction ? (
           <Button variant="outline" onClick={() => onAction("stop-entry")}>

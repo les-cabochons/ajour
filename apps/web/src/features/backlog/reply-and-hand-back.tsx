@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import type { Handoff } from "@ajour/shared/handoffs";
 import { MarkdownEditor } from "@/components/markdown-editor";
 import { SectionHeading } from "@/components/section-heading";
 import { Button } from "@/components/ui/button";
@@ -12,6 +13,7 @@ import {
   readReplyHandBack,
   replyAndHandBack,
 } from "@/features/backlog/reply-hand-back";
+import { openHandoffThread } from "@/features/backlog/handoff-workflow";
 import { describeHandBack } from "@/features/backlog/settle-draft";
 import { useNeedsYou } from "@/features/backlog/use-process-reading";
 import {
@@ -20,17 +22,21 @@ import {
   setCommentDraft,
   subscribeCommentDrafts,
 } from "@/lib/comment-drafts";
+import { useAllHandoffTools } from "@/lib/handoff-tools";
+import { useHandoffs } from "@/lib/handoffs";
 import { useNow } from "@/lib/use-now";
 import { usePluginsOverview } from "@/lib/use-plugins-overview";
 
 /**
- * The peek's Needs you section (#1083), shown while the item is with the
- * user: why the agent asked and how long it waited, a reply, and **Reply
- * and hand back**, which posts the reply as a tracker comment and applies
- * the profile's hand-back in one action, with Undo. `focusRequest` changes
- * when a row's menu asked to reply, and the reply takes the focus.
+ * The Needs you section of the peek and the item page (#1083), shown while
+ * the item is with the user: why the agent asked and how long it waited, a
+ * reply, and **Reply and hand back**, which posts the reply as a tracker
+ * comment and then applies the profile's hand-back, in one action with
+ * Undo. While a live handoff waits on the user, they answer in its thread
+ * instead. `focusRequest` changes when a row's menu or the sidebar asked to
+ * reply, and the reply takes the focus.
  */
-export function PeekReplyAndHandBack({
+export function NeedsYouReply({
   item,
   focusRequest,
 }: {
@@ -64,10 +70,10 @@ function ReplyAndHandBack({
   const overview = usePluginsOverview();
   const now = useNow(60_000);
   const toolName = useSourceToolName(item);
-  // The reading changes with the items, the plugins and the handoffs,
-  // which is all the hand-back reads from the store.
+  // The shared reading changes with the items, the settings and the
+  // handoffs; the plugins' flags say what it can write.
   const plan = useMemo(
-    () => readReplyHandBack(item),
+    () => readReplyHandBack(item, process),
     [item, process, overview],
   );
   const asked = useMemo(() => [item], [item]);
@@ -104,6 +110,16 @@ function ReplyAndHandBack({
     }
   };
   const age = waitLabel(since[item._id], now);
+
+  if (plan?.kind === "thread") {
+    return (
+      <section aria-label="Needs you" className="flex flex-col gap-2">
+        <SectionHeading trailing={age}>Needs you</SectionHeading>
+        {reason ? <p className="text-sm">{reason}</p> : null}
+        <AnswerInThread item={item} />
+      </section>
+    );
+  }
 
   return (
     <section aria-label="Needs you" className="flex flex-col gap-2">
@@ -150,4 +166,50 @@ function ReplyAndHandBack({
       </div>
     </section>
   );
+}
+
+/**
+ * A live handoff waits on the user (#1083): they answer in its thread,
+ * which the button opens, and the thread hands the item back itself.
+ */
+function AnswerInThread({ item }: { item: LocalWorkItem }) {
+  const handoffs = useHandoffs(item._id);
+  const tools = useAllHandoffTools();
+  const waiting = newestWaiting(handoffs);
+  const tool = waiting
+    ? tools.find(
+        (candidate) =>
+          candidate.pluginId === waiting.pluginId &&
+          candidate.toolId === waiting.toolId,
+      )
+    : undefined;
+  const toolName = tool?.label ?? waiting?.toolId;
+  return (
+    <div className="flex items-center gap-2">
+      <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+        {toolName
+          ? `Answer in ${toolName}'s thread.`
+          : "Answer in the agent's thread."}
+      </p>
+      {waiting ? (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => void openHandoffThread(waiting.id)}
+        >
+          Open thread
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+/** The newest handoff waiting on the user, whose thread has the question. */
+function newestWaiting(handoffs: readonly Handoff[]) {
+  let newest: Handoff | undefined;
+  for (const handoff of handoffs) {
+    if (handoff.paused || handoff.state !== "needs-you") continue;
+    if (!newest || handoff.startedAt > newest.startedAt) newest = handoff;
+  }
+  return newest;
 }

@@ -218,7 +218,8 @@ export async function settleBacklogItemWithUndo(
  * its hand-back, the comment and the Undo toast. `behavior: "reply"` is
  * Reply and hand back (#1083), which also settles an item already settled
  * again, so its reply and hand-back share one Undo, and names the toast
- * for the reply.
+ * for the reply. Its comment is the reply, which goes first: the write
+ * waits until it lands, and doesn't go when it can't (ADR 0008).
  */
 export function settleWithUndo(
   workItem: LocalWorkItem,
@@ -244,6 +245,8 @@ export function settleWithUndo(
     : undefined;
   const settleChange =
     plan?.kind === "handBack" ? { ...change, ...plan.change } : change;
+  const reply = behavior === "reply" && Boolean(comment?.trim());
+  const commentId = crypto.randomUUID();
 
   // The settle's event takes what only this workflow knows: what chose the
   // change, and the comment's length, never its text.
@@ -255,8 +258,9 @@ export function settleWithUndo(
       {
         includeSubitems,
         // A reply settles an item already settled again; the store reads
-        // the item's status itself.
+        // the item's status itself. Its write waits for the reply.
         ...(behavior === "reply" ? { again: true } : {}),
+        ...(reply ? { replyId: commentId } : {}),
       },
     ],
     (unit, token) => {
@@ -275,10 +279,11 @@ export function settleWithUndo(
       commentQueued = afterSettle(
         workItem,
         token,
+        commentId,
         comment,
         settleChange?.assignee,
         plan,
-        behavior === "reply",
+        reply,
       ).commentQueued;
       unit.set({
         comment: {
@@ -315,6 +320,7 @@ function planHandBack(
 function afterSettle(
   workItem: LocalWorkItem,
   token: string,
+  commentId: string,
   comment?: string,
   assignee?: BacklogPerson | null,
   handBack?: ProcessHandBack,
@@ -327,9 +333,9 @@ function afterSettle(
   const commentSource = body
     ? commentSourceOf(workItem, getCachedPluginsOverview())
     : undefined;
-  const commentId = crypto.randomUUID();
   if (body && commentSource) {
     queueSettleComment({
+      ...(reply ? { reply: true } : {}),
       id: commentId,
       settleId: settled?.settleId,
       itemId: workItem._id,
@@ -359,7 +365,8 @@ function afterSettle(
       settled?.pendingSourceWrite || commentSource
         ? () => {
             void sendPendingSourceWrites([workItem._id]);
-            // This settle's own comment only; it waits for the write above.
+            // This settle's own comment only; it waits for the write above,
+            // or, a reply, goes first while the write waits for it.
             if (commentSource) {
               void releaseSettleComment(commentId, workItem._id);
             }

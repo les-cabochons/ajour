@@ -1067,18 +1067,19 @@ Then("nothing reached the tracker", async ({ page }) => {
 });
 
 Then(
-  "the tracker was asked to add {string} and remove {string} on {string}, then received the comment {string}",
+  "the tracker received the comment {string}, then was asked to add {string} and remove {string} on {string}",
   async (
     { page },
+    reply: string,
     added: string,
     removed: string,
     title: string,
-    reply: string,
   ) => {
     expect(title).toBe("Pick the paper size");
     await expect
       .poll(() => trackerWrites.get(page), { timeout: 15_000 })
       .toEqual([
+        { comment: reply },
         {
           settle: {
             sourceId: "3",
@@ -1086,8 +1087,20 @@ Then(
             removeLabels: [removed],
           },
         },
-        { comment: reply },
       ]);
+  },
+);
+
+When(
+  "I press Reply on the sidebar's Needs you row {string}",
+  async ({ page }, title: string) => {
+    // Only the row under the pointer mounts Reply.
+    await needsYouSection(page)
+      .getByRole("link", { name: new RegExp(title) })
+      .hover();
+    await needsYouSection(page)
+      .getByRole("button", { name: `Reply to ${title}` })
+      .click();
   },
 );
 

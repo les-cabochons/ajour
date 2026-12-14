@@ -54,9 +54,15 @@ export interface SettleOptions extends CloseSubitemsOptions {
   /**
    * Lets an item already settled be settled again, as Reply and hand back
    * does (#1083): it takes a new settle, so its comment and Undo are its
-   * own. Its subitems stay as they are. An active item settles as usual.
+   * own. Its subitems stay as they are, and a subitem leaves the settle
+   * that carried it. An active item settles as usual.
    */
   again?: boolean;
+  /**
+   * The reply that goes before the settle's write (#1083): the write
+   * waits for it (`afterReply`).
+   */
+  replyId?: string;
 }
 
 export interface MoveBacklogItemOptions extends CloseSubitemsOptions {
@@ -112,7 +118,7 @@ function keptMarks(
   },
 ): Pick<
   LocalPendingSourceWrite,
-  "heldAt" | "priorityInFlight" | "titleInFlight"
+  "heldAt" | "priorityInFlight" | "titleInFlight" | "afterReply"
 > {
   if (!pending) return {};
   const carriesHeldValue =
@@ -131,6 +137,10 @@ function keptMarks(
       : {}),
     ...(pending.titleInFlight !== undefined
       ? { titleInFlight: pending.titleInFlight }
+      : {}),
+    // A reply still on its way goes first, whatever joins its write.
+    ...(pending.afterReply !== undefined
+      ? { afterReply: pending.afterReply }
       : {}),
   };
 }
@@ -1517,8 +1527,26 @@ export function settleBacklogItem(
   }
 
   const sourceChange = getSourceWrite(target, change);
-  const sourceWrite = sourceChange?.write
-    ? { ...sourceChange.write, readyAt: factories.now() + UNDO_WINDOW_MS }
+  const again = target.status === "settled";
+  const sourceWrite: LocalPendingSourceWrite | undefined = sourceChange?.write
+    ? {
+        ...sourceChange.write,
+        readyAt: factories.now() + UNDO_WINDOW_MS,
+        ...(options.replyId !== undefined
+          ? { afterReply: options.replyId }
+          : {}),
+        // Settled again with nothing waiting, a failed write puts back the
+        // settle the item had, not the item to active (ADR 0001). A write
+        // still waiting keeps its first `previous`.
+        ...(again && !target.pendingSourceWrite
+          ? {
+              previous: {
+                ...sourceChange.write.previous,
+                lifecycle: moveLifecycleSnapshot(target),
+              },
+            }
+          : {}),
+      }
     : undefined;
   const selectedWorkflowStateId = getSettleWorkflowStateId(
     state,
@@ -1575,18 +1603,23 @@ export function settleBacklogItem(
           ? withSourceWrite(workItem, sourceChange, sourceWrite)
           : workItem;
         // Only a state the settle writes moves the item: a pending move's
-        // state keeps the workflow state it already set.
-        return settle(
-          sourceChange?.state !== undefined
-            ? {
-                ...written,
-                importedWorkflowStateId: selectedWorkflowStateId,
-                workflowStateId: archives
-                  ? written.workflowStateId
-                  : selectedWorkflowStateId,
-              }
-            : written,
-        );
+        // state keeps the workflow state it already set. A subitem settled
+        // on its own leaves its parent's settle, so unsettling the parent
+        // leaves it in its own.
+        return {
+          ...settle(
+            sourceChange?.state !== undefined
+              ? {
+                  ...written,
+                  importedWorkflowStateId: selectedWorkflowStateId,
+                  workflowStateId: archives
+                    ? written.workflowStateId
+                    : selectedWorkflowStateId,
+                }
+              : written,
+          ),
+          settledWithParentId: undefined,
+        };
       }
 
       return carriedIds.has(workItem._id)
@@ -2013,6 +2046,15 @@ export function reconcileSourceWriteMappings(
 export function failSourceWrite(
   state: LocalAppState,
   workItemId: string,
+  {
+    keepLifecycle = false,
+  }: {
+    /**
+     * Puts back only the source values: the item's settle already ended
+     * some other way, as when the user unsettled it.
+     */
+    keepLifecycle?: boolean;
+  } = {},
 ): LocalAppState {
   const target = state.workItems.find(
     (workItem) => workItem._id === workItemId,
@@ -2046,6 +2088,16 @@ export function failSourceWrite(
       ? { blockedBy: sourceWrite.previous.blockedBy }
       : {}),
   }));
+  if (keepLifecycle) {
+    return sourceWrite.state !== undefined ||
+      "workflowStateId" in sourceWrite.previous
+      ? updateOne(restored, workItemId, (workItem) => ({
+          ...workItem,
+          workflowStateId: sourceWrite.previous.workflowStateId,
+          importedWorkflowStateId: sourceWrite.previous.importedWorkflowStateId,
+        }))
+      : restored;
+  }
   const returned =
     sourceWrite.previous.lifecycle &&
     sourceWrite.previous.lifecycle.status !== target.status
@@ -2099,6 +2151,48 @@ export function failSourceWrite(
       return { ...item, ...child.before };
     }),
   };
+}
+
+/**
+ * The reply a write waited on landed (#1083): the write goes as any other,
+ * unless it is held. A write that waits on another reply stays as it is.
+ */
+export function releaseReplyWrite(
+  state: LocalAppState,
+  workItemId: string,
+  replyId: string,
+): LocalAppState {
+  const write = state.workItems.find(
+    (item) => item._id === workItemId,
+  )?.pendingSourceWrite;
+  if (write?.afterReply !== replyId) return state;
+  return updateOne(state, workItemId, (workItem) => {
+    const { afterReply: _landed, ...rest } = write;
+    return { ...workItem, pendingSourceWrite: rest };
+  });
+}
+
+/**
+ * The reply a write waited on didn't go (#1083): it failed, the user undid
+ * or discarded it, or its settle ended. Nothing of the write goes, as after
+ * a write that failed: while the reply's settle stands, the item goes back
+ * to where it was; once it ended, only the source values go back. A write
+ * that waits on another reply stays as it is.
+ */
+export function dropReplyWrite(
+  state: LocalAppState,
+  workItemId: string,
+  replyId: string,
+  replySettleId?: string,
+): LocalAppState {
+  const item = state.workItems.find(
+    (candidate) => candidate._id === workItemId,
+  );
+  if (item?.pendingSourceWrite?.afterReply !== replyId) return state;
+  const settleStands =
+    item.status !== "active" &&
+    (replySettleId === undefined || item.settleId === replySettleId);
+  return failSourceWrite(state, workItemId, { keepLifecycle: !settleStands });
 }
 
 /**

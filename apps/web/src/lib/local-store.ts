@@ -155,6 +155,8 @@ import {
   completeSourceWrite as applyCompleteSourceWrite,
   reconcileSourceWriteMappings,
   failSourceWrite as applyFailSourceWrite,
+  dropReplyWrite as applyDropReplyWrite,
+  releaseReplyWrite as applyReleaseReplyWrite,
   markBacklogItemOpened as applyMarkBacklogItemOpened,
   markSourceWriteSent as applyMarkSourceWriteSent,
   readySourceWritesNow,
@@ -240,6 +242,7 @@ import {
   captureUndo,
   getUndoProjectIds,
   completeSourceWriteInUndo,
+  holdSourceWriteInUndo,
   restoreUndo,
   type LocalStateUndo,
   type LocalStateUndoResult,
@@ -3804,7 +3807,31 @@ const store = {
    * editing work items is off. The item stays as the user left it.
    */
   holdSourceWrite(workItemId: string) {
-    updateState((state) => applyHoldSourceWrite(state, workItemId, Date.now()));
+    const heldAt = Date.now();
+    updateState((state) => applyHoldSourceWrite(state, workItemId, heldAt));
+    // A late answer can hold a write an open Undo left: its snapshots hold
+    // it too, so that Undo still works and what it puts back stays held.
+    undoStack = undoStack.map((kept) => ({
+      ...kept,
+      undo: holdSourceWriteInUndo(kept.undo, workItemId, heldAt),
+    }));
+  },
+  /** The reply the item's write waited on landed: the write may go (#1083). */
+  releaseReplyWrite(workItemId: string, replyId: string) {
+    updateState((state) => applyReleaseReplyWrite(state, workItemId, replyId));
+  },
+  /**
+   * The reply the item's write waited on didn't go (#1083): nothing of the
+   * write goes, and the item goes back as after a write that failed.
+   */
+  dropReplyWrite(workItemId: string, replyId: string, replySettleId?: string) {
+    updateState((state) =>
+      reconcileSourceWriteMappings(
+        state,
+        applyDropReplyWrite(state, workItemId, replyId, replySettleId),
+        { createId, now: Date.now },
+      ),
+    );
   },
   /** The user approved the held write; it goes as any pending write. */
   releaseHeldSourceWrite(workItemId: string) {
@@ -4922,6 +4949,16 @@ export const STORE_COMMANDS = {
   },
   markSourceWriteSent: {
     ...backlogItemCommand("backlog_item.send_source_write"),
+    trigger: "system",
+  },
+  // A reply landed, so its hand-back goes now (#1083).
+  releaseReplyWrite: {
+    ...backlogItemCommand("backlog_item.send_source_write"),
+    trigger: "system",
+  },
+  // A reply didn't go, so its hand-back doesn't either: as a failed write.
+  dropReplyWrite: {
+    ...backlogItemCommand("backlog_item.fail_source_write"),
     trigger: "system",
   },
   writeSourceAtOnce: {

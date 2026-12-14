@@ -118,6 +118,7 @@ import {
 } from "@/lib/backlog-view-settings";
 import { useNow } from "@/lib/use-now";
 import { useIsNarrowView } from "@/lib/use-narrow-view";
+import { offersReply } from "@/features/backlog/reply-hand-back";
 import { useActionRequest } from "@/lib/action-request";
 import {
   BACKLOG_ITEM_ROW_KEYS,
@@ -252,14 +253,22 @@ export function BacklogPage() {
   // only for the rows that show, and not for a review, which needs none,
   // nor on the board, whose cards show no reason (ADR 0008).
   const showsReasons = withYou && !board;
-  const withYouSet = useMemo(
-    () => (processOn ? new Set(process.needsYou()) : undefined),
+  const needingYou = useMemo(
+    () => (showsReasons ? new Set(process.needsYou()) : undefined),
+    [showsReasons, process],
+  );
+  // Rows with the user by their profile's rules offer Reply and hand
+  // back… (#1083), which the peek answers, or the item page in the narrow
+  // view. A live handoff's question is answered in its thread.
+  const repliable = useMemo(
+    () =>
+      processOn
+        ? new Set(
+            process.needsYou().filter((item) => offersReply(process, item)),
+          )
+        : undefined,
     [processOn, process],
   );
-  const needingYou = showsReasons ? withYouSet : undefined;
-  // Rows with the user offer Reply and hand back…, which the peek answers
-  // (#1083): not in the narrow view, which has no peek.
-  const repliable = narrow ? undefined : withYouSet;
   // The peek's reply takes the focus when a row's menu asked for it.
   const [replyRequest, setReplyRequest] = useState<{
     itemId: string;
@@ -532,6 +541,14 @@ export function BacklogPage() {
     if (!(await leaveDraft())) return;
     if (id === "reply-hand-back") {
       closeEditor();
+      if (narrow) {
+        void navigate({
+          to: "/backlog/$itemId",
+          params: { itemId: item._id },
+          search: { action: "reply-hand-back" },
+        });
+        return;
+      }
       if (peekId !== item._id) showPeek(item._id);
       setReplyRequest({ itemId: item._id, at: Date.now() });
       return;
@@ -800,6 +817,11 @@ export function BacklogPage() {
     }
     const item = state.workItems.find((i) => i._id === itemId);
     if (!item || !itemId) return;
+    // The sidebar's Reply (#1083): the peek opens on the reply.
+    if (requested === "reply-hand-back") {
+      if (offersReply(process, item)) void action(item, "reply-hand-back");
+      return;
+    }
     if (requested === "move-up" || requested === "move-down") {
       const group = groupsByLane
         .flatMap((l) => l.groups)

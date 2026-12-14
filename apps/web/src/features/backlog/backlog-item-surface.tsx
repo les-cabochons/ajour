@@ -361,7 +361,7 @@ export function getBacklogSurfaceActions(
   item: LocalWorkItem,
   state: LocalAppState,
   now: number,
-  /** The item is with the user, so Reply and hand back… opens the peek. */
+  /** The item is with the user, so Reply and hand back… opens its reply. */
   needsYou = false,
 ) {
   return getBacklogItemActions(
@@ -415,7 +415,8 @@ export function BacklogItemSurface({
   reasonLine?: string;
   /**
    * The item is with the user (#1083): its menu offers Reply and hand
-   * back…, which the page answers in the peek.
+   * back…, which the page answers in the peek, or on the item page in the
+   * narrow view.
    */
   offersReply?: boolean;
   /**

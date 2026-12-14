@@ -105,7 +105,8 @@ export function runBacklogItemAction(
         localStore.restoreWorkItem(workItem._id);
         return;
       case "reply-hand-back":
-        // Only the Backlog page offers it, and answers it in its peek.
+        // Only Backlog offers it, and opens the peek or the item page on
+        // the reply itself (#1083).
         return;
       case "choose-handoff-tools":
         requestChooseHandoffTools();

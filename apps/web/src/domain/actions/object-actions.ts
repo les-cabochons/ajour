@@ -628,8 +628,9 @@ export interface BacklogItemActionOptions {
   /** A hand off of this item is on its way, so Hand off waits. */
   handoffStarting?: boolean;
   /**
-   * The item is with the user under a process profile, on a surface whose
-   * peek answers it: Reply and hand back… opens the peek's reply (#1083).
+   * The item is with the user by its profile's rules, on a surface that
+   * answers it: Reply and hand back… opens the peek's reply, or the item
+   * page's in the narrow view (#1083).
    */
   needsYou?: boolean;
 }
