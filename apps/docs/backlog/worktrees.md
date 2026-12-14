@@ -26,6 +26,14 @@ An item that already has a worktree starts there again, so a second tool sees th
 
 A project with several repository folders asks which folder first. A folder that is not a git repository, or a computer without git, always starts in the main folder.
 
+### Hand off a spec
+
+**Hand off** on a spec sends the spec, not one item. The tool's **Spec** templates fill its prompt, title and branch. With a process profile on, the prompt defaults to the profile's, such as `/implement-spec` and the spec's link, and an item's to `/implement` and its link. The prompt you saved in the tool's templates wins: in the hand-off plugin's settings, **Handoff templates** has an **Item / Spec** switch. Add `{{spec.items}}` to a template to list the spec's open items, in the order they block each other. The first hand off that sends them asks you once more, and a spec whose items don't all fit in the prompt isn't handed off: shorten the prompt or split the spec.
+
+While the spec's thread works, the spec is with an agent, and its items follow their own rules. When the thread waits on you, the spec shows in **Needs you** with the agent's `Needs you:` comment written while the thread waits, else the question the tool asks, such as what Claude Code waits for. Its page lists the threads on the spec and its items in the **Agents** card, those that wait on you first.
+
+Handing off an item while its spec's thread works is fine: the toast says so in one line.
+
 ### One project, another place
 
 A project can use another place than the default. Open the project's page and find **Repositories**. **Hand offs start in** reads **Settings (New worktree)** until you choose for the project. Pick **Main folder**, **New worktree** or **Ask each time** to override the default for this project on this computer. Pick **Settings** to follow the default again.

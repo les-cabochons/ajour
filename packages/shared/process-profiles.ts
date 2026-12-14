@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { HANDOFF_SLOTS, unfilledSlotOf } from "./handoff-templates.ts";
 
 /**
  * Process profiles (ADR 0035): how Ajour reads one way of working out of
@@ -108,6 +109,33 @@ const processCreateAsSchema = z
   })
   .strict();
 
+const handoffPromptsObjectSchema = z
+  .object({
+    spec: z.string().trim().min(1).max(2000).optional(),
+    item: z.string().trim().min(1).max(2000).optional(),
+  })
+  .strict();
+
+/**
+ * A process's hand off prompts use only the slots and filters a hand off
+ * fills (#1088), as an agent task's week link does.
+ */
+function checkHandoffPrompts(
+  prompts: z.infer<typeof handoffPromptsObjectSchema>,
+  context: z.RefinementCtx,
+) {
+  for (const level of ["spec", "item"] as const) {
+    const prompt = prompts[level];
+    const slot = prompt ? unfilledSlotOf(prompt, HANDOFF_SLOTS) : undefined;
+    if (slot !== undefined)
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [level],
+        message: `The template uses {{${slot}}}, which Ajour does not fill.`,
+      });
+  }
+}
+
 export const processProfileSchema = z
   .object({
     /** Stable across plugin versions: the user's turned-on lists name it. */
@@ -150,16 +178,20 @@ export const processProfileSchema = z
       .strict()
       .optional(),
     /** The default handoff prompt per level. The user's template wins. */
-    handoffPrompts: z
-      .object({
-        spec: z.string().trim().min(1).max(2000).optional(),
-        item: z.string().trim().min(1).max(2000).optional(),
-      })
-      .strict()
+    handoffPrompts: handoffPromptsObjectSchema
+      .superRefine(checkHandoffPrompts)
       .optional(),
   })
   .strict();
 export type ProcessProfile = z.infer<typeof processProfileSchema>;
+/**
+ * A profile as a stored copy reads (#1088): a hand off prompt saved before
+ * Ajour checked its slots keeps the copy, and a hand off uses the Item
+ * prompt in its place.
+ */
+export const storedProcessProfileSchema = processProfileSchema.extend({
+  handoffPrompts: handoffPromptsObjectSchema.optional(),
+});
 
 /** `capabilities.connector.processProfiles`: 1 to 10 profiles, ids unique. */
 export const processProfilesCapabilitySchema = z

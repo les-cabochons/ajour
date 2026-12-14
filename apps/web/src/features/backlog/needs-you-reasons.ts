@@ -2,7 +2,10 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { BacklogComment } from "@ajour/shared";
 import { commentSourceOf, type CommentSource } from "@/domain/backlog/comments";
 import { needYouReasonLine } from "@/domain/backlog/needs-you";
-import type { ProcessReading } from "@/domain/backlog/process-profiles";
+import type {
+  ProcessReading,
+  ThreadQuestion,
+} from "@/domain/backlog/process-profiles";
 import type { LocalWorkItem } from "@/domain/local-state";
 import {
   commentThreadKey,
@@ -23,6 +26,7 @@ import {
   subscribeCommentDeletes,
   waitingCommentDeletes,
 } from "@/lib/comment-deletes";
+import { threadQuestionOf } from "@/domain/handoffs/handoff-process";
 import { useHandoffs } from "@/lib/handoffs";
 import { subscribeHeldComments } from "@/lib/held-edits";
 import { useNow } from "@/lib/use-now";
@@ -246,8 +250,8 @@ const NO_WAITS: Waits = {};
 /**
  * Each row's reason line while `enabled`: the agent's marked comment, read
  * only for `items` whose reason needs comments and never from before the
- * row's wait began (`since`, by work item id), or the review's line with
- * its pull request.
+ * row's wait began (`since`, by work item id), else its waiting thread's
+ * question (#1088), or the review's line with its pull request.
  */
 export function useNeedYouReasonLines(
   process: ProcessReading,
@@ -255,6 +259,8 @@ export function useNeedYouReasonLines(
   enabled: boolean,
   since: Waits,
 ): (item: LocalWorkItem) => string | undefined {
+  const { pullRequests, questions } = useHandoffFacts(enabled);
+  // A marked comment comes before a thread's question, so both are read.
   const asking = useMemo(
     () =>
       enabled
@@ -264,41 +270,59 @@ export function useNeedYouReasonLines(
   );
   // Disabled, a wait that changes asks nothing again.
   const commentsOf = useNeedYouComments(asking, enabled ? since : NO_WAITS);
-  const pullRequestOf = useHandoffPullRequests(enabled);
   return useCallback(
     (item: LocalWorkItem) =>
       needYouReasonLine(
-        process.reasonOf(item, commentsOf(item)),
-        pullRequestOf.get(item._id),
+        process.reasonOf(item, commentsOf(item), questions.get(item._id)),
+        pullRequests.get(item._id),
       ),
-    [process, commentsOf, pullRequestOf],
+    [process, commentsOf, pullRequests, questions],
   );
 }
 
-const NO_PULL_REQUESTS: ReadonlyMap<string, string> = new Map();
+const NO_FACTS = {
+  pullRequests: new Map<string, string>(),
+  questions: new Map<string, ThreadQuestion>(),
+} as const;
 
 /**
- * The pull request each item's newest handoff opened, by work item id, for
- * a review's line ("Review · PR !211"); none when that handoff opened none.
- * Empty while `enabled` is false.
+ * What each item's handoffs say, by work item id, while `enabled`: the
+ * pull request its newest opened, for a review's line ("Review · PR !211"),
+ * and the question its newest waiting thread asks (`threadQuestionOf`,
+ * #1088), which leaves out a tool's bare status such as "Waiting for you".
  */
-function useHandoffPullRequests(enabled: boolean): ReadonlyMap<string, string> {
+function useHandoffFacts(enabled: boolean): {
+  pullRequests: ReadonlyMap<string, string>;
+  questions: ReadonlyMap<string, ThreadQuestion>;
+} {
   const records = useHandoffs();
   return useMemo(() => {
-    if (!enabled) return NO_PULL_REQUESTS;
+    if (!enabled) return NO_FACTS;
     // The newest handoff of each item first: an older handoff's pull
-    // request isn't the one in review.
+    // request isn't the one in review. The question is the newest waiting
+    // thread's: any waiting thread puts the item with the user.
     const newest = new Map<string, Handoff>();
+    const newestAsking = new Map<
+      string,
+      { at: number; question: ThreadQuestion }
+    >();
     for (const record of records) {
       const seen = newest.get(record.workItemId);
       if (!seen || record.changedAt > seen.changedAt)
         newest.set(record.workItemId, record);
+      const question = threadQuestionOf(record);
+      const asked = newestAsking.get(record.workItemId);
+      if (question && (!asked || record.changedAt > asked.at))
+        newestAsking.set(record.workItemId, { at: record.changedAt, question });
     }
-    const urls = new Map<string, string>();
+    const pullRequests = new Map<string, string>();
     for (const [workItemId, record] of newest) {
       const url = record.pullRequests?.at(-1)?.url;
-      if (url) urls.set(workItemId, url);
+      if (url) pullRequests.set(workItemId, url);
     }
-    return urls;
+    const questions = new Map<string, ThreadQuestion>();
+    for (const [workItemId, { question }] of newestAsking)
+      questions.set(workItemId, question);
+    return { pullRequests, questions };
   }, [enabled, records]);
 }

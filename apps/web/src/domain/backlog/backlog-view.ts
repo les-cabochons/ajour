@@ -600,6 +600,7 @@ const NO_PROCESS: ProcessReading = {
   needYouCount: () => 0,
   needsYou: () => [],
   reasonOf: () => undefined,
+  handoffOf: () => undefined,
   reasonNeedsComments: () => false,
   specProgressOf: () => undefined,
   stateBucketOf: () => undefined,

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   handoffTemplateSchema,
+  MAX_HANDOFF_PROMPT_CHARS,
   reviewTemplateSchema,
 } from "./handoff-templates.ts";
 import {
@@ -70,7 +71,7 @@ export const startHandoffRequestSchema = z
       .object({ id, name: z.string().min(1).max(500) })
       .strict()
       .optional(),
-    prompt: z.string().min(1).max(1_048_576),
+    prompt: z.string().min(1).max(MAX_HANDOFF_PROMPT_CHARS),
     title: z.string().min(1).max(500),
     /**
      * The branch the thread works on. In a worktree Ajour made, it is
@@ -378,6 +379,11 @@ export const handoffStartAnswerSchema = handoffRecordSchema.extend({
   worktree: worktreeSchema.optional(),
   source: z.string().min(1).max(500).optional(),
   sourceStale: z.literal(true).optional(),
+  /**
+   * The process's prompt couldn't be used, so the Item prompt was (#1088):
+   * the window says so with the start.
+   */
+  notice: z.string().min(1).max(500).optional(),
 });
 export type HandoffStartAnswer = z.infer<typeof handoffStartAnswerSchema>;
 /**
@@ -413,6 +419,12 @@ export const handoffRefreshResultSchema = z.object({
     }),
   ),
 });
+/**
+ * The most open items a spec's hand off carries (#1088): far past what a
+ * spec holds. The prompt's own limit decides how many `{{spec.items}}`
+ * fits (`resolveHandoff`).
+ */
+export const MAX_SPEC_HANDOFF_ITEMS = 10_000;
 export const handoffStartRouteSchema = z
   .object({
     pluginId: id,
@@ -440,12 +452,51 @@ export const handoffStartRouteSchema = z
       })
       .strict(),
     /**
+     * The process profile's prompt for the item's level (#1088): its spec
+     * prompt for a spec, its item prompt for a backlog item. It stands in
+     * for a template the user didn't write. Absent outside a process.
+     */
+    profilePrompt: z.string().trim().min(1).max(2000).optional(),
+    /**
+     * Present when the item is a spec (#1088): the Spec set fills, and
+     * `{{spec.items}}` lists these open items in blocking order, every one
+     * of them or the start is refused.
+     */
+    spec: z
+      .object({
+        items: z
+          .array(
+            z
+              .object({
+                key: z.string().max(500),
+                title: z.string().max(500),
+                url: z.string().max(2000),
+              })
+              .strict(),
+          )
+          .max(MAX_SPEC_HANDOFF_ITEMS),
+      })
+      .strict()
+      .optional(),
+    /**
      * Where this hand off starts (#861), with the source and the branch of
      * a new worktree. Absent, the API decides: the item's newest worktree
      * in the folder, else what Settings › Worktrees says.
      */
     startIn: handoffStartInSchema.optional(),
-    promptOverride: z.string().min(1).max(1_048_576).optional(),
+    promptOverride: z.string().min(1).max(MAX_HANDOFF_PROMPT_CHARS).optional(),
+    /**
+     * The user agreed to send a spec's open items to this tool (#1088). A
+     * start whose prompt, title or branch holds them is refused without it
+     * (`specItemsConsent` in the refusal), whatever the window thought.
+     */
+    specItemsConsent: z.literal(true).optional(),
+    /**
+     * Review prompt's text began from templates that sent the spec's open
+     * items (#1088): the start needs `specItemsConsent` for it, whatever
+     * this start fills.
+     */
+    promptOverrideSendsSpecItems: z.literal(true).optional(),
     settings: startHandoffRequestSchema.shape.settings,
   })
   .strict();
@@ -495,7 +546,7 @@ export const deckReviewHandoffStartSchema = z
         headRef: z.string().trim().min(1).max(400).optional(),
       })
       .strict(),
-    promptOverride: z.string().min(1).max(1_048_576).optional(),
+    promptOverride: z.string().min(1).max(MAX_HANDOFF_PROMPT_CHARS).optional(),
     /**
      * The review policy's instructions for this pull request (#986), which
      * fill `{{review.policy}}`: the window keeps the policy.
@@ -525,6 +576,12 @@ export const handoffStartRefusalSchema = z.object({
    */
   cloneNotChosen: z.literal(true).optional(),
   branchExists: z.literal(true).optional(),
+  /**
+   * What the start sends holds a spec's open items, and the user hasn't
+   * agreed to send them to this tool (#1088): the window asks, then starts
+   * again.
+   */
+  specItemsConsent: z.literal(true).optional(),
   setting: z
     .object({
       id: z.string().min(1).max(120),
