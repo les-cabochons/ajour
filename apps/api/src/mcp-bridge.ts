@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import {
   BRIDGE_CALL_TIMEOUT_MS,
+  BRIDGE_CALL_TIMEOUTS_MS,
   BRIDGE_CLAIMED_CALL_TIMEOUT_MS,
   BRIDGE_TIMEOUT_MESSAGE,
   BRIDGE_UNAVAILABLE_MESSAGE,
@@ -161,7 +162,11 @@ export class McpBridge {
       this.pending.set(requestId, {
         resolve,
         reject,
-        timer: this.timeOut(requestId, this.timeoutMs),
+        // A tool that reads trackers may take longer (#1087).
+        timer: this.timeOut(
+          requestId,
+          Math.max(this.timeoutMs, BRIDGE_CALL_TIMEOUTS_MS[tool] ?? 0),
+        ),
         ...(claim ? { claim } : {}),
         claimed: false,
         ...(turn ? { turn } : {}),

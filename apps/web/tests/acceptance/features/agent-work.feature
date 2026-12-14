@@ -103,6 +103,16 @@ Feature: Agent work in Backlog
     Then the spec's Needs you card lists "Pick the paper size" with "A4 or Letter?"
     And the spec's Needs you card says "Pick the paper size" has waited "Just now"
 
+  Scenario: A spec whose thread waits on me is in Needs you with the thread's question, and its page lists the thread under Agents
+    Given the connection turns on the Wayfinder and Matt Pocock skills profiles
+    And a thread on the spec "Invoice export to PDF" waits on me, asking "Split the export by customer?"
+    And a thread works on "Export one invoice"
+    When I open the Backlog grouped by spec
+    And I open the page of the spec "Invoice export to PDF"
+    Then the spec's Agents card lists "Invoice export to PDF" with "t3 · Needs you", then "Export one invoice" with "t3 · Working"
+    When I click the sidebar's Needs you heading
+    Then the row "Invoice export to PDF" says "Split the export by customer? · Just now" on its second line
+
   Scenario: An agent puts an item with you at once, and the peek's Activity marks the assignment "via Ajour MCP"
     Given the connection turns on the Azure DevOps "Feature → PBI → Task" profile, with "Invoice export to PDF" a Feature and "Export one invoice" tagged "ready-for-agent"
     And its plugin's activity shows my assignment to "Alex" when it happens

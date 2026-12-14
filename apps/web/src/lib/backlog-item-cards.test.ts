@@ -12,6 +12,7 @@ describe("parseBacklogItemCards", () => {
       sourceOpen: true,
       handoffsOpen: true,
       needsYouOpen: true,
+      agentsOpen: true,
     });
   });
 
@@ -24,6 +25,7 @@ describe("parseBacklogItemCards", () => {
       sourceOpen: true,
       handoffsOpen: true,
       needsYouOpen: true,
+      agentsOpen: true,
     });
     expect(parseBacklogItemCards('{"subitemsOpen":false}')).toEqual({
       subitemsOpen: false,
@@ -31,6 +33,7 @@ describe("parseBacklogItemCards", () => {
       sourceOpen: true,
       handoffsOpen: true,
       needsYouOpen: true,
+      agentsOpen: true,
     });
     expect(parseBacklogItemCards('{"sourceOpen":false}')).toEqual({
       subitemsOpen: undefined,
@@ -38,12 +41,16 @@ describe("parseBacklogItemCards", () => {
       sourceOpen: false,
       handoffsOpen: true,
       needsYouOpen: true,
+      agentsOpen: true,
     });
     expect(parseBacklogItemCards('{"handoffsOpen":false}')).toMatchObject({
       handoffsOpen: false,
     });
     expect(parseBacklogItemCards('{"needsYouOpen":false}')).toMatchObject({
       needsYouOpen: false,
+    });
+    expect(parseBacklogItemCards('{"agentsOpen":false}')).toMatchObject({
+      agentsOpen: false,
     });
   });
 
@@ -54,6 +61,7 @@ describe("parseBacklogItemCards", () => {
       sourceOpen: true,
       handoffsOpen: true,
       needsYouOpen: true,
+      agentsOpen: true,
     });
     for (const broken of ["not json", "null", "[true]", '"open"']) {
       expect(parseBacklogItemCards(broken)).toEqual({
@@ -62,6 +70,7 @@ describe("parseBacklogItemCards", () => {
         sourceOpen: true,
         handoffsOpen: true,
         needsYouOpen: true,
+        agentsOpen: true,
       });
     }
   });

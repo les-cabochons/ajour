@@ -86,17 +86,20 @@ const process = {
   reasonOf: (
     workItem: LocalWorkItem,
     comments?: readonly { body: string; createdAt: string }[],
+    threadQuestion?: { text: string; since: number },
   ) => {
     if (workItem.title === "review") return { kind: "review" };
     const marked = [...(comments ?? [])]
       .reverse()
       .find((comment) => comment.body.startsWith("Needs you:"));
-    return marked
-      ? {
-          kind: "asked",
-          text: marked.body.slice("Needs you:".length).trim(),
-          at: marked.createdAt,
-        }
+    if (marked)
+      return {
+        kind: "asked",
+        text: marked.body.slice("Needs you:".length).trim(),
+        at: marked.createdAt,
+      };
+    return threadQuestion
+      ? { kind: "thread", text: threadQuestion.text }
       : undefined;
   },
 } as unknown as ProcessReading;
@@ -345,6 +348,118 @@ describe("a deleted comment", () => {
     await waitFor(() => expect(reads.length).toBe(readsBefore + 1));
     await act(async () => reads.at(-1)!.resolve(page("Needs you: Letter?")));
     expect(result.current(asked)).toBe("Letter?");
+  });
+});
+
+describe("a waiting thread's line (#1088)", () => {
+  it("is the question the item's newest thread asks while it waits on the user", async () => {
+    const { useNeedYouReasonLines, handoffs } = await load();
+    const spec = item("1", "Week grid");
+    const handoff = (
+      id: string,
+      changedAt: number,
+      state: string,
+      label?: string,
+      paused?: boolean,
+    ) =>
+      ({
+        id,
+        workItemId: spec._id,
+        changedAt,
+        state,
+        ...(paused ? { paused: { reason: "Off", since: 1 } } : {}),
+        history: [{ state, at: changedAt, ...(label ? { label } : {}) }],
+      }) as unknown as Handoff;
+    act(() =>
+      handoffs.setHandoffs([
+        handoff("old", 1, "needs-you", "An old question?"),
+        handoff("new", 2, "needs-you", "Approve running pnpm install?"),
+      ]),
+    );
+    const { result } = renderHook(() =>
+      useNeedYouReasonLines(process, [spec], true, {}),
+    );
+    expect(result.current(spec)).toBe("Approve running pnpm install?");
+    // A thread that runs again, or is paused, asks nothing.
+    act(() => handoffs.setHandoffs([handoff("new", 3, "working", "Working")]));
+    expect(result.current(spec)).toBeUndefined();
+    act(() =>
+      handoffs.setHandoffs([handoff("new", 4, "needs-you", "Stale?", true)]),
+    );
+    expect(result.current(spec)).toBeUndefined();
+  });
+
+  it("is the tool's current question when it asks another while still waiting", async () => {
+    const { useNeedYouReasonLines, handoffs } = await load();
+    const spec = item("1", "Week grid");
+    // A refresh that keeps the state updates `native`, not the history.
+    const record = (native: Record<string, unknown>) =>
+      ({
+        id: "thread",
+        workItemId: spec._id,
+        changedAt: 1,
+        state: "needs-you",
+        native,
+        history: [{ state: "needs-you", at: 1, label: "First question?" }],
+      }) as unknown as Handoff;
+    act(() => handoffs.setHandoffs([record({ label: "Second question?" })]));
+    const { result } = renderHook(() =>
+      useNeedYouReasonLines(process, [spec], true, {}),
+    );
+    expect(result.current(spec)).toBe("Second question?");
+    // A tool that reports no label now keeps the one it gave on the way in.
+    act(() => handoffs.setHandoffs([record({})]));
+    expect(result.current(spec)).toBe("First question?");
+  });
+
+  it("is no line when the tool only says it waits, and keeps the marked comment", async () => {
+    const { useNeedYouReasonLines, handoffs } = await load();
+    const spec = item("1", "Week grid");
+    const record = (label: string) =>
+      ({
+        id: "thread",
+        workItemId: spec._id,
+        changedAt: 1,
+        state: "needs-you",
+        native: { state: "needs-you", label },
+        history: [{ state: "needs-you", at: 1, label }],
+      }) as unknown as Handoff;
+    // T3 Code's, OpenCode's and Codex's label while a thread waits.
+    act(() => handoffs.setHandoffs([record("Waiting for you")]));
+    const { result } = renderHook(() =>
+      useNeedYouReasonLines(process, [spec], true, {}),
+    );
+    expect(result.current(spec)).toBeUndefined();
+    // The marked comment of the wait is still read and gives the reason.
+    await waitFor(() => expect(reads).toHaveLength(1));
+    await act(async () => reads[0]!.resolve(page("Needs you: A4 or Letter?")));
+    expect(result.current(spec)).toBe("A4 or Letter?");
+    // And it stays ahead of a real question from the tool.
+    act(() => handoffs.setHandoffs([record("Approve running pnpm install?")]));
+    expect(result.current(spec)).toBe("A4 or Letter?");
+  });
+
+  it("is a waiting thread's question while a newer thread works", async () => {
+    const { useNeedYouReasonLines, handoffs } = await load();
+    const spec = item("1", "Week grid");
+    const handoff = (id: string, changedAt: number, state: string) =>
+      ({
+        id,
+        workItemId: spec._id,
+        changedAt,
+        state,
+        history: [{ state, at: changedAt, label: `${id} asks?` }],
+      }) as unknown as Handoff;
+    act(() =>
+      handoffs.setHandoffs([
+        handoff("waiting", 1, "needs-you"),
+        handoff("working", 2, "working"),
+      ]),
+    );
+    const { result } = renderHook(() =>
+      useNeedYouReasonLines(process, [spec], true, {}),
+    );
+    expect(result.current(spec)).toBe("waiting asks?");
   });
 });
 

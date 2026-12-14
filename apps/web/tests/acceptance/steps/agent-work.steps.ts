@@ -900,6 +900,83 @@ Given("Ajour runs no handoffs", async ({ page }) => {
   );
 });
 
+/** The handoffs the window lists, as the local API would answer them. */
+const handoffsOf = new WeakMap<object, Record<string, unknown>[]>();
+function routeHandoffs(page: import("@playwright/test").Page) {
+  let records = handoffsOf.get(page);
+  if (records) return records;
+  records = [];
+  handoffsOf.set(page, records);
+  const listed = records;
+  void page.route(/\/api\/handoffs(\?.*)?$/, (route) =>
+    route.fulfill({ json: listed, headers: cors }),
+  );
+  return records;
+}
+function handoffOn(
+  title: string,
+  state: "working" | "needs-you",
+  label: string,
+  index: number,
+) {
+  const id = { "Invoice export to PDF": "1", "Export one invoice": "2" }[title];
+  expect(id, `no seeded item "${title}"`).toBeTruthy();
+  const now = Date.now();
+  return {
+    id: `thread-${index}`,
+    pluginId: "agent-handoff",
+    toolId: "t3",
+    workItemId: `issue-${id}`,
+    projectId: "project-1",
+    folderId: "folder-1",
+    threadId: `thread-${index}`,
+    title,
+    startedAt: now - 60_000,
+    state,
+    checkedAt: now,
+    changedAt: now - index,
+    native: {},
+    history: [{ state, label, at: now - index }],
+  };
+}
+
+Given(
+  "a thread on the spec {string} waits on me, asking {string}",
+  async ({ page }, title: string, question: string) => {
+    const records = routeHandoffs(page);
+    records.push(handoffOn(title, "needs-you", question, records.length));
+  },
+);
+
+Given("a thread works on {string}", async ({ page }, title: string) => {
+  const records = routeHandoffs(page);
+  records.push(handoffOn(title, "working", "Working", records.length));
+});
+
+Then(
+  "the spec's Agents card lists {string} with {string}, then {string} with {string}",
+  async (
+    { page },
+    first: string,
+    firstLine: string,
+    second: string,
+    secondLine: string,
+  ) => {
+    const card = page
+      .locator(".backlog-item-side-cards")
+      .getByRole("region", { name: "Agents", exact: true });
+    const links = card.getByRole("link");
+    await expect(links.locator(".backlog-item-row-title")).toHaveText([
+      first,
+      second,
+    ]);
+    await expect(links.locator(".backlog-item-reason")).toHaveText([
+      firstLine,
+      secondLine,
+    ]);
+  },
+);
+
 Given("the app sidebar starts hidden", async ({ page }) => {
   await page.addInitScript(() =>
     localStorage.setItem("ajour.app-sidebar", "hidden"),

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { fillHandoffTemplates } from "@ajour/shared/handoff-templates";
 import type { HandoffThreadOffer } from "@ajour/shared/handoff-threads";
 import {
   handoffStartRefusalSchema,
@@ -36,7 +35,17 @@ import {
   type HandoffCloseAction,
   type HandoffTool,
 } from "@/domain/handoffs/handoffs";
+import {
+  handoffStartProcess,
+  prepareHandoff,
+  specThreadLine,
+} from "@/domain/handoffs/handoff-process";
 import { defaultStartPlace } from "@/domain/handoffs/start-in";
+import {
+  PROCESS_UNREAD,
+  readHandoffProcess,
+  useHandoffProcess,
+} from "@/features/backlog/handoff-process-read";
 import { repositoryFolderSelection } from "@/domain/projects/repository-folders";
 import type { LocalWorkItem } from "@/domain/local-state";
 import {
@@ -48,6 +57,7 @@ import {
   getProjectStartIn,
   listRepositoryFolders,
   openHandoff,
+  getHandoffTemplates,
   refreshHandoffs,
   removeHandoff,
   startHandoff,
@@ -119,6 +129,11 @@ interface Job {
   place?: HandoffPlace;
   /** Start in is Ask each time: a start without a place asks for it first. */
   ask?: boolean;
+  /**
+   * The user agreed in the notice to send the spec's open items: carried
+   * on this start and its reruns, even when storage can't remember it.
+   */
+  specItemsConsent?: true;
 }
 
 /**
@@ -128,6 +143,8 @@ interface Job {
  */
 interface StartEdits {
   promptOverride?: string;
+  /** Review prompt's text began from templates that sent the spec's items. */
+  promptOverrideSendsSpecItems?: true;
   startIn?: HandoffStartIn;
   settings?: Record<string, string>;
 }
@@ -136,7 +153,17 @@ type RefusedSetting = NonNullable<HandoffStartRefusal["setting"]>;
 
 type Step =
   | { kind: "idle" }
-  | { kind: "notice"; job: Job }
+  /**
+   * The first-time notice; `specItems` when it names a spec's items.
+   * `resume` is the start the local API refused for want of that consent
+   * (#1088), which starts again once the user agrees.
+   */
+  | {
+      kind: "notice";
+      job: Job;
+      specItems: boolean;
+      resume?: { folder: RepositoryFolder; edits: StartEdits };
+    }
   | { kind: "picker"; job: Job }
   | { kind: "review"; job: Job }
   // Start in is Ask each time: where does this hand off start (#861)?
@@ -159,6 +186,50 @@ const jobOf = (step: Step) => (step.kind === "idle" ? undefined : step.job);
 
 let nextJobId = 0;
 
+/**
+ * The consent a hand off that sends a spec's open items asks for, apart from
+ * the tool's own (#1088): versioned, so the notice shows again when what it
+ * covers grows.
+ */
+const specItemsNoticeKey = (toolKey: string) => `spec-items-v1:${toolKey}`;
+
+/** The job's tool as its plugin names it, whose limit the prompt keeps to. */
+const toolRefOf = (job: Job) => ({
+  pluginId: job.tool.pluginId,
+  toolId: job.tool.toolId,
+});
+
+/**
+ * Whether the job's start will send its spec's open items, asked before it
+ * starts: the item is a spec with open items and what fills, prompt, title
+ * or branch, holds them. Templates that can't be read leave it unknown,
+ * which asks. The start itself asks again (`specItemsConsent`): the spec
+ * may gain items, or its process be read only then.
+ */
+async function sendsSpecItems(job: Job): Promise<boolean> {
+  const read = await readHandoffProcess(job.item._id);
+  // An unread process refuses the start, which sends nothing.
+  if (!read.read) return false;
+  const process = read.handoff;
+  if (process?.level !== "spec" || !process.openItems?.length) return false;
+  const templates = await getHandoffTemplates(job.tool.pluginId).catch(
+    () => undefined,
+  );
+  if (!templates) return true;
+  const state = localStore.snapshot();
+  return prepareHandoff({
+    templates,
+    process,
+    defaultPrompt: job.tool.defaultPrompt,
+    context: {
+      item: getHandoffItem(job.item, state.workItems),
+      projectName: getHandoffProjectName(job.item, state.projects),
+      repoName: "",
+    },
+    tool: toolRefOf(job),
+  }).sendsSpecItems;
+}
+
 /** The job's item as the store holds it now. */
 function currentItem(job: Job) {
   return (
@@ -175,21 +246,38 @@ async function start(
 ) {
   const { tool, projectId } = job;
   const { settings = {}, ...overrides } = edits;
-  const state = localStore.snapshot();
-  const current = currentItem(job);
-  // The Handoffs card names the tool while it starts the thread.
-  setHandoffLaunching(current._id, tool.key);
-  const { worktree, source, sourceStale, ...record } = await startHandoff({
-    pluginId: tool.pluginId,
-    toolId: tool.toolId,
-    folderId: folder.id,
-    projectId,
-    workItemId: current._id,
-    projectName: getHandoffProjectName(current, state.projects),
-    item: getHandoffItem(current, state.workItems),
-    ...overrides,
-    settings,
-  }).finally(() => setHandoffLaunching(current._id));
+  const itemId = job.item._id;
+  // The Handoffs card names the tool while it starts the thread, from the
+  // click on: reading the item's process can wait on the plugins overview.
+  setHandoffLaunching(itemId, tool.key);
+  const { process, started } = await (async () => {
+    // A spec never goes off as an item because its process went unread.
+    const read = await readHandoffProcess(itemId);
+    if (!read.read) throw new Error(PROCESS_UNREAD);
+    const process = read.handoff;
+    const state = localStore.snapshot();
+    const current = currentItem(job);
+    const started = await startHandoff({
+      pluginId: tool.pluginId,
+      toolId: tool.toolId,
+      folderId: folder.id,
+      projectId,
+      workItemId: current._id,
+      projectName: getHandoffProjectName(current, state.projects),
+      item: getHandoffItem(current, state.workItems),
+      ...handoffStartProcess(process),
+      // The local API refuses a start that sends a spec's open items
+      // without it, deciding from what it fills (#1088).
+      ...(job.specItemsConsent ||
+      hasSeenHandoffNotice(specItemsNoticeKey(tool.key))
+        ? { specItemsConsent: true as const }
+        : {}),
+      ...overrides,
+      settings,
+    });
+    return { process, started };
+  })().finally(() => setHandoffLaunching(itemId));
+  const { worktree, source, sourceStale, notice, ...record } = started;
   upsertHandoff(record);
   // The Handoffs card names the worktree on the thread's branch line.
   if (worktree) upsertWorktree(worktree);
@@ -198,15 +286,21 @@ async function start(
   // worktree's name, and that its source couldn't be fetched when so. A
   // tool that made its own worktree has `source` to name it (#863).
   const staleSource = sourceStale ? (worktree?.source ?? source) : undefined;
+  // Its spec's live thread is said, quietly: the two run side by side.
+  const description = [
+    staleSource
+      ? `Couldn't fetch ${staleSource}. The worktree starts from the last fetched copy.`
+      : undefined,
+    notice,
+    specThreadLine(process),
+  ]
+    .filter(Boolean)
+    .join(" ");
   showActionToast({
     title: worktree
       ? `Handed off to ${tool.label} in ${worktree.name}`
       : `Handed off to ${tool.label}`,
-    ...(staleSource
-      ? {
-          description: `Couldn't fetch ${staleSource}. The worktree starts from the last fetched copy.`,
-        }
-      : {}),
+    ...(description ? { description } : {}),
     actionLabel: "Open",
     onAction: () => void openHandoffThread(record.id),
     timeout: UNDO_TOAST_TIMEOUT_MS,
@@ -240,6 +334,15 @@ async function followUpOf(
   error: unknown,
 ): Promise<Step | undefined> {
   const refusal = refusalOf(error);
+  // What it sends holds a spec's open items the user hasn't agreed to
+  // send: the notice asks, then the same start goes again.
+  if (refusal?.specItemsConsent)
+    return {
+      kind: "notice",
+      job,
+      specItems: true,
+      resume: { folder, edits },
+    };
   if (refusal?.setting)
     return {
       kind: "setting",
@@ -490,14 +593,42 @@ export function HandoffHost() {
       };
       owners.current.set(item._id, job.id);
       setHandoffStarting(item._id, true);
-      if (!hasSeenHandoffNotice(tool.key)) {
-        show({ kind: "notice", job });
-        return;
-      }
-      void proceed(job);
+      void askFirst(job);
     });
     // The listener reads only refs and setters, so the first one serves.
   }, []);
+
+  /**
+   * Shows the first-time notice when the job needs one, else goes on: once
+   * per tool, and once more the first time a hand off sends a spec's open
+   * items (#1088).
+   */
+  async function askFirst(job: Job) {
+    const seenTool = hasSeenHandoffNotice(job.tool.key);
+    let specItems = false;
+    // Without process settings no profile is on, so no item is a spec, and
+    // the hand off goes on at once.
+    const anySettings =
+      Object.keys(localStore.snapshot().processProfiles ?? {}).length > 0;
+    if (
+      anySettings &&
+      !job.specItemsConsent &&
+      !hasSeenHandoffNotice(specItemsNoticeKey(job.tool.key))
+    ) {
+      running.current.add(job.id);
+      specItems = await sendsSpecItems(job);
+      running.current.delete(job.id);
+      if (!mounted.current) {
+        release(job);
+        return;
+      }
+    }
+    if (!seenTool || specItems) {
+      show({ kind: "notice", job, specItems });
+      return;
+    }
+    void proceed(job);
+  }
 
   /** Closes the dialog of `kind` if it still shows. */
   const dismiss = (kind: Step["kind"]) => {
@@ -514,10 +645,12 @@ export function HandoffHost() {
           if (!open) dismiss("notice");
         }}
         question={
-          job
+          job && step.kind === "notice"
             ? {
                 title: `Hand off to ${job.tool.label}?`,
-                body: `${job.tool.label} receives this item's title, description and link, and sends them to its model provider. Ajour itself sends them nowhere else. This shows once per tool.`,
+                body: step.specItems
+                  ? `${job.tool.label} receives this spec's title, description and link, and the keys, titles and links of its open items, as its templates list them, and sends them to its model provider. Ajour itself sends them nowhere else. This shows once per tool.`
+                  : `${job.tool.label} receives this item's title, description and link, and sends them to its model provider. Ajour itself sends them nowhere else. This shows once per tool.`,
                 action: "Hand off",
               }
             : null
@@ -526,11 +659,25 @@ export function HandoffHost() {
           const current = shown.current;
           if (current.kind !== "notice") return;
           markHandoffNoticeSeen(current.job.tool.key);
-          // The job goes on to its lookup, so closing the notice keeps it.
-          running.current.add(current.job.id);
+          if (current.specItems)
+            markHandoffNoticeSeen(specItemsNoticeKey(current.job.tool.key));
+          // The answer goes with the job, so a storage that can't keep it
+          // never asks again for this start or its reruns.
+          const agreed: Job = current.specItems
+            ? { ...current.job, specItemsConsent: true }
+            : current.job;
+          // The job goes on to its lookup, or to the start it asked for, so
+          // closing the notice keeps it.
+          running.current.add(agreed.id);
           show(IDLE);
-          running.current.delete(current.job.id);
-          void proceed(current.job);
+          running.current.delete(agreed.id);
+          if (current.resume)
+            void startInBackground(
+              agreed,
+              current.resume.folder,
+              current.resume.edits,
+            );
+          else void proceed(agreed);
         }}
       />
       <RepositoryPicker
@@ -752,13 +899,24 @@ function ReviewPromptContent({
   onFolder: (folder: RepositoryFolder) => void;
   onStart: (
     folder: RepositoryFolder,
-    overrides: { promptOverride: string; startIn: HandoffStartIn },
+    overrides: {
+      promptOverride: string;
+      promptOverrideSendsSpecItems?: true;
+      startIn: HandoffStartIn;
+    },
   ) => Promise<void>;
   onCancel: () => void;
 }) {
   const { tool, item, projectId, folder } = job;
   const { templates, loadError } = useHandoffTemplates(tool.pluginId);
+  const process = useHandoffProcess(item._id);
   const [prompt, setPrompt] = useState<string>();
+  /**
+   * Whether the text the user edited began from templates that sent the
+   * spec's open items: it keeps their need for the user's consent (#1088),
+   * whatever the start fills by then.
+   */
+  const [editedFromSpecItems, setEditedFromSpecItems] = useState(false);
   /** The place the user chose, in the sheet or here. */
   const [chosen, setChosen] = useState<HandoffPlace | undefined>(job.place);
   const [busy, setBusy] = useState(false);
@@ -785,14 +943,29 @@ function ReviewPromptContent({
   }, [folder, found]);
 
   const state = localStore.snapshot();
-  const filled = templates
-    ? fillHandoffTemplates(templates, {
-        item: getHandoffItem(item, state.workItems),
-        projectName: getHandoffProjectName(item, state.projects),
-        repoName: folder?.name ?? "",
-      })
-    : undefined;
+  // A spec fills the Spec set, and the profile's prompt stands in for one
+  // the user didn't write, as the start does (#1088).
+  const prepared =
+    templates && process?.read
+      ? prepareHandoff({
+          templates,
+          process: process.handoff,
+          defaultPrompt: tool.defaultPrompt,
+          context: {
+            item: getHandoffItem(item, state.workItems),
+            projectName: getHandoffProjectName(item, state.projects),
+            repoName: folder?.name ?? "",
+          },
+          tool: { pluginId: tool.pluginId, toolId: tool.toolId },
+        })
+      : undefined;
+  const filled = prepared?.refusal ? undefined : prepared?.filled;
+  const refusal = process && !process.read ? PROCESS_UNREAD : prepared?.refusal;
   const promptValue = prompt ?? filled?.prompt ?? "";
+  const sendsSpecItems =
+    prompt === undefined
+      ? Boolean(prepared?.sendsSpecItems)
+      : editedFromSpecItems;
 
   const settings = found?.options?.startIn;
   const options = found?.options?.folders;
@@ -810,7 +983,7 @@ function ReviewPromptContent({
     place = byDefault.kind === "ask" ? { kind: "new" } : byDefault;
   }
   const canStart =
-    Boolean(folder && templates && promptValue.trim() && place) && !busy;
+    Boolean(folder && filled && promptValue.trim() && place) && !busy;
 
   return (
     <DialogContent className="sm:max-w-2xl">
@@ -825,7 +998,13 @@ function ReviewPromptContent({
           if (!canStart || !folder || !place) return;
           setBusy(true);
           setError("");
-          void onStart(folder, { promptOverride: promptValue, startIn: place })
+          void onStart(folder, {
+            promptOverride: promptValue,
+            ...(sendsSpecItems
+              ? { promptOverrideSendsSpecItems: true as const }
+              : {}),
+            startIn: place,
+          })
             .catch((error: unknown) =>
               setError(errorMessage(error, "The tool refused the hand off.")),
             )
@@ -839,13 +1018,25 @@ function ReviewPromptContent({
             rows={10}
             className="max-h-[50vh] font-mono text-xs"
             value={promptValue}
-            disabled={!templates || busy}
-            onChange={(event) => setPrompt(event.target.value)}
+            disabled={!filled || busy}
+            onChange={(event) => {
+              // The first edit keeps what the filled text sent.
+              if (prompt === undefined)
+                setEditedFromSpecItems(Boolean(prepared?.sendsSpecItems));
+              setPrompt(event.target.value);
+            }}
           />
           {loadError ? (
             <FieldDescription role="alert" className="text-destructive">
               {loadError} The default template is shown.
             </FieldDescription>
+          ) : null}
+          {refusal ? (
+            <FieldDescription role="alert" className="text-destructive">
+              {refusal}
+            </FieldDescription>
+          ) : prepared?.notice ? (
+            <FieldDescription>{prepared.notice}</FieldDescription>
           ) : null}
           <HandoffPlaceButtons
             folders={options}

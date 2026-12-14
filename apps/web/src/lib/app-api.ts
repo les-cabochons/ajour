@@ -2360,7 +2360,12 @@ export function syncBacklogConnection(
   input?: Partial<
     Pick<
       BacklogSyncRequest,
-      "trigger" | "refresh" | "sourceId" | "externalId" | "changedSince"
+      | "trigger"
+      | "refresh"
+      | "sourceId"
+      | "externalId"
+      | "sourceIds"
+      | "changedSince"
     >
   >,
   options?: { byAgent?: boolean },
@@ -2375,6 +2380,7 @@ export function syncBacklogConnection(
           pluginId,
           connectionId,
           sourceId: input?.sourceId,
+          ...(input?.sourceIds ? { sourceIds: input.sourceIds } : {}),
           trigger,
           check: input?.changedSince === true,
         });
@@ -2448,7 +2454,7 @@ async function runBacklogSync(
   trigger: BacklogSyncRequest["trigger"],
   input?: Pick<
     BacklogSyncRequest,
-    "refresh" | "sourceId" | "externalId" | "changedSince"
+    "refresh" | "sourceId" | "externalId" | "sourceIds" | "changedSince"
   >,
 ): Promise<SyncBacklogConnectionResult> {
   const generation = connectionGeneration(pluginId, connectionId);
@@ -2459,6 +2465,7 @@ async function runBacklogSync(
   };
   backlogSyncOrder.set(orderKey, order);
   const sequence = ++order.started;
+  const named = input?.sourceIds ? new Set(input.sourceIds) : undefined;
   const syncedWorkItems = localStore
     .snapshot()
     .workItems.filter(
@@ -2466,7 +2473,9 @@ async function runBacklogSync(
         workItem.source === pluginId &&
         workItem.sourceConnectionId === connectionId &&
         typeof workItem.sourceId === "string" &&
-        (!input?.sourceId || workItem.sourceId === input.sourceId),
+        (named
+          ? named.has(workItem.sourceId)
+          : !input?.sourceId || workItem.sourceId === input.sourceId),
     )
     .map(
       (workItem) =>
@@ -2543,7 +2552,7 @@ async function runBacklogSync(
     return { ...result, backlogImportedCount: 0, backlogUpdatedCount: 0 };
   }
   // A sync of the whole connection replaces its set of items.
-  if (!payload.sourceId && !payload.changedSince)
+  if (!payload.sourceId && !payload.sourceIds && !payload.changedSince)
     order.fullApplied = Math.max(order.fullApplied, sequence);
   job.set({
     backlog_sync: {
@@ -2620,6 +2629,7 @@ async function runBacklogSync(
               payload.trigger === "auto" &&
               !payload.refresh &&
               !payload.sourceId &&
+              !payload.sourceIds &&
               !payload.changedSince
                 ? connectionId
                 : undefined,
@@ -2653,7 +2663,9 @@ async function runBacklogSync(
         {
           source: pluginId,
           connectionId,
-          scoped: Boolean(payload.sourceId) || payload.changedSince === true,
+          scoped:
+            Boolean(payload.sourceId || payload.sourceIds) ||
+            payload.changedSince === true,
         },
         result.sourceItems,
       );

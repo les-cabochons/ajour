@@ -1,8 +1,9 @@
 import {
-  fillHandoffTemplates,
   handoffTemplateDefaults,
+  handoffPromptFits,
   handoffTitle,
   isValidHandoffBranch,
+  resolveHandoff,
 } from "../../../packages/shared/handoff-templates.ts";
 import {
   DECK_REVIEW_PROJECT_ID,
@@ -443,10 +444,41 @@ export class Handoffs {
     const templates =
       (await this.options.storage.getHandoffTemplates(input.pluginId)) ??
       handoffTemplateDefaults(plugin.capabilities.handoff.promptTemplate);
-    const filled = fillHandoffTemplates(templates, {
-      ...input,
-      repoName: folder.name,
-    });
+    // A spec fills the Spec set; the profile's prompt stands in for the
+    // one the user didn't write (#1088), as Review prompt shows it.
+    const toolRef = { pluginId: input.pluginId, toolId: tool.id };
+    const { filled, refusal, notice, sendsSpecItems } = resolveHandoff(
+      templates,
+      {
+        level: input.spec ? "spec" : "item",
+        ...(input.profilePrompt ? { profilePrompt: input.profilePrompt } : {}),
+        defaultPrompt: handoffTemplateDefaults(
+          plugin.capabilities.handoff.promptTemplate,
+        ).prompt,
+        context: { ...input, repoName: folder.name },
+        tool: toolRef,
+      },
+    );
+    // Review prompt's own text replaces the filled prompt; the tool's
+    // limit holds for it too.
+    if (input.promptOverride === undefined) {
+      if (refusal) throw new HandoffTemplateRefused(refusal);
+    } else if (!handoffPromptFits(input.promptOverride, toolRef))
+      throw new HandoffTemplateRefused(
+        "The prompt is longer than Ajour can send, which is 1 MB. Shorten the prompt.",
+      );
+    // A spec's open items go to the tool only once the user agreed (#1088),
+    // decided from what this start fills. Review prompt's text began as the
+    // filled prompt, so it counts as the prompt does, and it keeps the need
+    // of the templates it began from, which may have sent them.
+    const overrideSendsSpecItems =
+      input.promptOverride !== undefined &&
+      input.promptOverrideSendsSpecItems === true;
+    if ((sendsSpecItems || overrideSendsSpecItems) && !input.specItemsConsent)
+      throw new HandoffRefused(
+        `Hand off sends this spec's open items to ${tool.label ?? "the tool"}. Agree to send them first.`,
+        { specItemsConsent: true },
+      );
     // The branch a new worktree gets, and the one a tool is told where
     // Ajour makes none: the name the start gave, else the template's. An
     // empty one is no longer a choice of place (#861): a new worktree then
@@ -656,6 +688,8 @@ export class Handoffs {
       ...(place.created?.sourceStale || place.ownSourceStale
         ? { sourceStale: true as const }
         : {}),
+      // Review prompt's own text sent no template, so nothing to say.
+      ...(notice && input.promptOverride === undefined ? { notice } : {}),
     };
   }
   /**

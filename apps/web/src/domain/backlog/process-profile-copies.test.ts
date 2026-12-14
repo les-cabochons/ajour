@@ -159,6 +159,44 @@ describe("editing a copy", () => {
   });
 });
 
+describe("a copy's hand off prompts (#1088)", () => {
+  const copied = () =>
+    copyProfile({ profileIds: ["wayfinder"] }, shipped, "wayfinder");
+  it("refuses a prompt with a slot a hand off doesn't fill, saying where", () => {
+    const { settings, copyId } = copied();
+    expect(
+      editCopy(settings, copyId, {
+        name: "Wayfinder",
+        description: "",
+        rules: JSON.stringify({
+          spec: { labels: ["wayfinder:map"] },
+          handoffPrompts: { item: "/implement {{item.nope}}" },
+        }),
+      }),
+    ).toEqual({
+      kind: "invalid",
+      problems: [
+        {
+          field: "rules",
+          message:
+            "handoffPrompts.item: The template uses {{item.nope}}, which Ajour does not fill.",
+        },
+      ],
+    });
+  });
+
+  it("keeps a copy saved before Ajour checked its prompts", () => {
+    const { settings, copyId } = copied();
+    const stored = JSON.parse(JSON.stringify({ c: settings }));
+    stored.c.copies[0].profile.handoffPrompts = { item: "{{item.nope}}" };
+    const restored = normalizeProcessSettings(stored)!.c!;
+    expect(restored.copies?.[0]?.profile).toMatchObject({
+      id: copyId,
+      handoffPrompts: { item: "{{item.nope}}" },
+    });
+  });
+});
+
 describe("when the plugin changes a profile the user copied", () => {
   const wayfinderV2: ProcessProfile = {
     ...wayfinder,

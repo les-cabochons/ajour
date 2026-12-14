@@ -7,6 +7,7 @@ import {
 import {
   getBacklogSyncSnapshot,
   nextBacklogSyncChange,
+  syncCoversItem,
   type BacklogSyncStatus,
 } from "@/lib/backlog-sync-status";
 
@@ -64,15 +65,17 @@ export async function refreshBacklog({
       // A running sync of the whole connection, or of this same item, serves
       // the refresh. An upload of one item's estimates brings back no item,
       // so it serves none.
-      // A changed-since check fetches only changed items, so it serves none.
+      // A changed-since check fetches only changed items, so it serves none,
+      // nor does a refresh of named items, such as a spec's tree.
       const serves = (s: BacklogSyncStatus) =>
         s.trigger !== "source_write" &&
         !s.check &&
+        s.sourceIds === undefined &&
         (s.sourceId === undefined || s.sourceId === source?.sourceId);
       // A running sync that sends some of the same items: the refresh waits
       // for its answer, so it never sends a change a second time.
       const overlaps = (s: BacklogSyncStatus) =>
-        !source || s.sourceId === undefined || s.sourceId === source.sourceId;
+        !source || syncCoversItem(s, source.sourceId);
       // Another entry point can also start this connection meanwhile. The
       // sync it waited for may have paused the connection, as a rejected
       // token does, or its plugin may have turned off: it reads the
