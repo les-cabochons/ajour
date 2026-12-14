@@ -305,6 +305,8 @@ export const workItemReferenceShape = {
 export const MAX_SPECS_PER_PAGE = 200;
 /** The most rows of a spec's tree get_spec gives at once. */
 export const MAX_SPEC_ROWS_PER_PAGE = 200;
+/** The most items one refresh_work_items call names (#1087). */
+export const MAX_REFRESHED_ITEMS = 50;
 /** The most blockers a read lists for one item; `blockerCount` has them all. */
 export const MAX_LISTED_BLOCKERS = 20;
 /** The most specs inside a spec's tree that get_spec names. */
@@ -669,6 +671,21 @@ export const writeToolInputSchemas = {
     ...workItemReferenceShape,
     add: z.array(labelNameSchema).max(100).default([]),
     remove: z.array(labelNameSchema).max(100).default([]),
+  }),
+  /**
+   * Brings items up to date from their trackers now (#1087), after an edit
+   * made there directly, such as with `az boards` or `gh`. A spec brings
+   * its whole tree.
+   */
+  refresh_work_items: z.object({
+    items: z
+      .array(workItemReferenceShape.item)
+      .min(1)
+      .max(MAX_REFRESHED_ITEMS)
+      .describe(
+        "The backlog items: Ajour's workItemIds, or their trackers' references, such as AB#4123, owner/repo#12 or a URL. A spec refreshes with its whole tree.",
+      ),
+    connection: workItemReferenceShape.connection,
   }),
   unsettle_work_item: workItemReferenceInput,
   snooze_work_item: z.object({
@@ -1201,6 +1218,31 @@ const agentWithWriteResultSchema = agentWorkItemSchema.extend({
 });
 
 /**
+ * What a refresh says of each item it was named (#1087), in the order
+ * asked: the item, whether it refreshed the item alone or a spec with its
+ * tree, and `failed` with the reason when the item couldn't refresh.
+ */
+const agentRefreshedItemSchema = agentWorkItemSchema
+  .pick({
+    workItemId: true,
+    title: true,
+    externalId: true,
+    sourceUrl: true,
+  })
+  .partial()
+  .extend({
+    /** The reference as the call gave it. */
+    item: z.string(),
+    /** `spec` refreshed the spec and every open item of its tree. */
+    scope: z.enum(["item", "spec"]).optional(),
+    /** For a spec: the open items of its tree refreshed with it. */
+    treeItemCount: z.number().optional(),
+    outcome: z.enum(["refreshed", "failed"]),
+    /** Why it couldn't refresh. */
+    message: z.string().optional(),
+  });
+
+/**
  * What a create returns (#1091): the item as the other tools give it. A
  * create in a tracker adds where it went (`trackerWrite`, partial when a
  * step after the create failed) and what's `missing`, and, in a spec, who
@@ -1294,6 +1336,7 @@ export const writeToolResultSchemas = {
   set_work_item_with: agentWithWriteResultSchema,
   assign_work_item: agentWithWriteResultSchema,
   set_work_item_labels: agentWithWriteResultSchema,
+  refresh_work_items: z.object({ items: z.array(agentRefreshedItemSchema) }),
   unsettle_work_item: agentWorkItemSchema,
   snooze_work_item: agentWorkItemSchema,
   unsnooze_work_item: agentWorkItemSchema,

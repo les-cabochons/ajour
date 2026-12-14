@@ -1150,10 +1150,10 @@ describe("MCP endpoint", () => {
     const agent = await connectAgent(baseUrl, token);
 
     const { tools } = await agent.listTools();
-    // 46 data, session and log tools, Deck's eight for a client the user
+    // 48 data, session and log tools, Deck's eight for a client the user
     // created (#981, #982, #988), and the four the API answers itself
     // (#1023, #1024).
-    expect(tools).toHaveLength(59);
+    expect(tools).toHaveLength(60);
     expect(tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         "list_pull_requests",
@@ -1180,6 +1180,7 @@ describe("MCP endpoint", () => {
         "assign_work_item",
         "set_work_item_labels",
         "create_spec",
+        "refresh_work_items",
       ]),
     );
     expect(tools.map((tool) => tool.name)).not.toContain("get_submit_lines");
@@ -1472,6 +1473,70 @@ describe("MCP endpoint", () => {
         { title: "Render it", parentWorkItemId: "acme/api#1", source: true },
       ],
     ]);
+  });
+
+  it("hands refresh_work_items to the window, and gives the agent each item's outcome (#1087)", async () => {
+    const { baseUrl } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl);
+    const calls: BridgeToolCall[] = [];
+    const output = {
+      items: [
+        {
+          item: "AB#100",
+          workItemId: "w100",
+          title: "Invoice export",
+          externalId: "100",
+          scope: "spec",
+          treeItemCount: 4,
+          outcome: "refreshed",
+        },
+        {
+          item: "acme/api#3",
+          outcome: "failed",
+          message: "Ajour found no backlog item acme/api#3.",
+        },
+      ],
+      undoToken: null,
+    };
+    await openFakeRenderer(baseUrl, (call) => {
+      calls.push(call);
+      return { requestId: call.requestId, ok: true, output };
+    });
+    const agent = await connectAgent(baseUrl, token);
+    const { tools } = await agent.listTools();
+    expect(
+      tools.find((tool) => tool.name === "refresh_work_items")?.description,
+    ).toMatch(/az boards/);
+
+    const result = await agent.callTool({
+      name: "refresh_work_items",
+      arguments: { items: ["AB#100", "acme/api#3"] },
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toEqual(output);
+    expect(calls.map((call) => [call.tool, call.input])).toEqual([
+      ["refresh_work_items", { items: ["AB#100", "acme/api#3"] }],
+    ]);
+  });
+
+  it("refuses refresh_work_items with no items before the window runs it (#1087)", async () => {
+    const { baseUrl } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl);
+    const calls: BridgeToolCall[] = [];
+    await openFakeRenderer(baseUrl, (call) => {
+      calls.push(call);
+      return { requestId: call.requestId, ok: true, output: {} };
+    });
+    const agent = await connectAgent(baseUrl, token);
+
+    const result = await agent.callTool({
+      name: "refresh_work_items",
+      arguments: { items: [] },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(calls).toEqual([]);
   });
 
   it("refuses a create_spec without a description before the window runs it (#1091)", async () => {

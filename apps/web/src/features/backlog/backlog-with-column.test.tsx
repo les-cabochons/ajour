@@ -18,6 +18,8 @@ import { WITH_YOU_FILTER } from "@/domain/backlog/backlog-view";
 import { createSidebarMatcher } from "@/domain/backlog/sidebar-filter";
 import { SidebarNeedsYou } from "@/features/layout/sidebar-needs-you";
 import { cachePluginsOverview } from "@/lib/app-api";
+import { isBacklogWatched } from "@/lib/backlog-watch";
+import { updateSidebarLayout } from "@/lib/sidebar-layout";
 import { readBacklogSearch, updateBacklogSearch } from "@/lib/backlog-search";
 import {
   readBacklogView,
@@ -377,6 +379,43 @@ describe("With: You's reasons", () => {
     await renderBacklog("Pick the paper size");
     await waitFor(() => expect(commentReads().length).toBeGreaterThan(0));
   });
+});
+
+it("keeps the backlog at the 1-minute tier while Needs you rows are on screen, and not while the section is folded (#1087)", async () => {
+  localStore.setProcessSettings("github-1", {
+    profileIds: ["matt-pocock-skills"],
+  });
+  updateSidebarLayout({ needsYouOpen: true });
+  const matcher = createSidebarMatcher({ query: "" }, []);
+  const Shell = ({ children }: { children: ReactNode }) => (
+    <ShortcutProvider>
+      <SidebarNeedsYou pathname="/" matcher={matcher} />
+      {children}
+    </ShortcutProvider>
+  );
+  try {
+    await renderRoutes({
+      shell: Shell,
+      routes: { "/": () => null },
+      path: "/",
+    });
+    await waitFor(() =>
+      expect(
+        document.querySelectorAll("[data-needs-you-item-id]").length,
+      ).toBeGreaterThan(0),
+    );
+    expect(isBacklogWatched()).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Collapse Needs you" }));
+    await waitFor(() =>
+      expect(
+        document.querySelectorAll("[data-needs-you-item-id]"),
+      ).toHaveLength(0),
+    );
+    expect(isBacklogWatched()).toBe(false);
+  } finally {
+    updateSidebarLayout({ needsYouOpen: true });
+  }
 });
 
 it("lists equal waits in the sidebar's section in the order Backlog lists them", async () => {

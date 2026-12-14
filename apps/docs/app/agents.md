@@ -68,6 +68,12 @@ They go to the tracker at once, with no Undo, like the agent's other changes to 
 
 Ajour refuses, with the reason, rather than leave the item half done: when the item is done in Ajour or isn't in a spec, when no process is on, when the plugin can't write labels or assignees or post comments, or when the process's own rules would leave the item with someone else, such as a research item that stays an agent's whoever claims it.
 
+### Refreshing items
+
+When an agent changes your tracker directly, with `az boards` or `gh` rather than through Ajour, it calls `refresh_work_items` so Ajour shows the change at once. It names up to 50 items: Ajour reads each one again from its tracker, and a spec with every open item under it. It changes nothing in the tracker, and the agent hears which items refreshed and why any didn't, such as an item only in Ajour.
+
+When a coding tool you handed an item to finishes a turn, Ajour refreshes that item's spec on its own, so the spec is current when you look.
+
 ### Creating specs and items
 
 An agent can create a spec, and the items under it, in your tracker, as the connection's process creates them, such as a GitHub issue labelled `ready-for-agent`:

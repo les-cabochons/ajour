@@ -82,6 +82,8 @@ export function BacklogRefresh({
       (s) =>
         s.pluginId === row.pluginId &&
         s.connectionId === row.connection.id &&
+        // A refresh of named items, such as a spec's tree, is neither.
+        s.sourceIds === undefined &&
         (!source ? !s.sourceId : !s.sourceId || s.sourceId === source.sourceId),
     );
     const lastSuccessAt =

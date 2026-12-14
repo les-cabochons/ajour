@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { Handoff } from "@ajour/shared/handoffs";
 import {
+  endedTurns,
   getHandoffMarks,
   sameHandoffMarks,
   type HandoffMark,
@@ -14,6 +15,7 @@ let marks: ReadonlyMap<string, HandoffMark> = new Map();
 const listeners = new Set<() => void>();
 const markListeners = new Set<() => void>();
 const readyListeners = new Set<() => void>();
+const turnEndListeners = new Set<(records: readonly Handoff[]) => void>();
 let loaded = false;
 /** The API's list arrived once, so an empty list means none (#987). */
 let ready = false;
@@ -38,6 +40,7 @@ export function setHandoffs(records: Handoff[]) {
     stable.every((record, i) => record === current[i])
   )
     return;
+  const ended = endedTurns(current, stable);
   current = stable;
   const next = new Map<string, readonly Handoff[]>();
   for (const record of stable) {
@@ -61,6 +64,20 @@ export function setHandoffs(records: Handoff[]) {
     marks = nextMarks;
     markListeners.forEach((listener) => listener());
   }
+  if (ended.length > 0) turnEndListeners.forEach((listener) => listener(ended));
+}
+
+/**
+ * Calls `listener` with the handoffs whose turn ended, each time a new list
+ * shows some (#1087). The first list ends none: Ajour didn't see them work.
+ */
+export function subscribeEndedTurns(
+  listener: (records: readonly Handoff[]) => void,
+) {
+  turnEndListeners.add(listener);
+  return () => {
+    turnEndListeners.delete(listener);
+  };
 }
 
 /** Adds or replaces one record, such as a handoff just started. */

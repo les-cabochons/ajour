@@ -70,6 +70,7 @@ import {
 import { TimeEntryModal } from "@/features/timer/time-entry-modal";
 import { WeekTargetPromptHost } from "@/features/time/week-target-prompt";
 import { RecordsNeedsYou } from "@/features/backlog/use-process-reading";
+import { RefreshesSpecsAfterTurns } from "@/features/backlog/handoff-turn-refresh";
 import {
   MAIN_CONTENT_ID,
   SkipToContent,
@@ -682,6 +683,7 @@ export function AppShell() {
       {isDesktopShell && <DesktopTrayState />}
       {isDesktopShell && <DesktopTrayPanel />}
       <BacklogAutoSyncScheduler />
+      <RefreshesSpecsAfterTurns />
       {hasScheduledTasks() && <ScheduledTaskScheduler />}
       {hasScheduledTasks() && <ScheduledRunNotices />}
       <PendingSourceWritesFlush />

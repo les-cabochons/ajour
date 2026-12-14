@@ -4800,6 +4800,102 @@ describe("backlog sync context items", () => {
     expect(body.contextSourceIds).toEqual([]);
   });
 
+  // A plugin that reads only the issues it is named, as both trackers' do.
+  const namedPluginSource = contextPluginSource
+    .replace(
+      "export async function syncConnection(connection) {",
+      "export async function syncConnection(connection, workItems, options) {",
+    )
+    .replace(
+      "].map((item) => ({ connectionId: connection.id, ...item })),",
+      "].filter((item) => !options?.sourceIds || options.sourceIds.includes(item.sourceId))" +
+        ".map((item) => ({ connectionId: connection.id, ...item })),",
+    );
+
+  it("refreshes several named items in one sync, such as a spec's tree, and names no context (#1087)", async () => {
+    const { server, connectionId } = await createServer({
+      pluginSource: namedPluginSource,
+    });
+
+    const body = (await sync(server, connectionId, {
+      refresh: true,
+      sourceIds: ["TASK-1", "TASK-2", "GONE-9"],
+    })) as SyncBody & { contextSourceIds: string[] };
+
+    // GONE-9 isn't returned: it stays as it is, and the sync still answers.
+    expect(sourceIds(body.items)).toEqual(["TASK-1", "TASK-2"]);
+    // The plugin read only what it was named, so OLD-1 never came.
+    expect(sourceIds(body.sourceItems)).toEqual([
+      "STORY-1",
+      "SUB-1",
+      "TASK-1",
+      "TASK-2",
+    ]);
+    expect(body.contextSourceIds).toEqual([]);
+  });
+
+  it("keeps only the named items and their own parents and children from a plugin that answers with everything", async () => {
+    const { server, connectionId } = await createServer();
+
+    const body = await sync(server, connectionId, {
+      refresh: true,
+      sourceIds: ["TASK-2"],
+    });
+
+    expect(sourceIds(body.items)).toEqual(["TASK-2"]);
+    expect(sourceIds(body.sourceItems)).toEqual(["OLD-1", "TASK-2"]);
+  });
+
+  it("doesn't count a refresh of named items as a sync of the connection", async () => {
+    const { server, connectionId } = await createServer();
+
+    await sync(server, connectionId, {
+      refresh: true,
+      sourceIds: ["TASK-1"],
+    });
+
+    const overview = await dispatchJsonRequest(server, {
+      method: "GET",
+      path: "/api/plugins",
+    });
+    const connection = (
+      overview.body as {
+        connectionGroups: {
+          connections: { id: string; backlogLastSyncAt?: number }[];
+        }[];
+      }
+    ).connectionGroups
+      .flatMap((group) => group.connections)
+      .find((entry) => entry.id === connectionId)!;
+    expect(connection.backlogLastSyncAt).toBeUndefined();
+  });
+
+  it.each([
+    ["without a refresh", { sourceIds: ["TASK-1"] }],
+    [
+      "with a one-item scope",
+      { refresh: true, sourceIds: ["TASK-1"], sourceId: "TASK-2" },
+    ],
+    [
+      "with a check",
+      { refresh: true, sourceIds: ["TASK-1"], changedSince: true },
+    ],
+    [
+      "with an upload",
+      { refresh: true, sourceIds: ["TASK-1"], trigger: "source_write" },
+    ],
+  ])("refuses named items %s", async (_name, body) => {
+    const { server, connectionId } = await createServer();
+
+    const response = await dispatchJsonRequest(server, {
+      method: "POST",
+      path: `/api/plugins/jira/connections/${connectionId}/sync`,
+      body: JSON.stringify({ workItems: [], ...body }),
+    });
+
+    expect(response.status).toBe(400);
+  });
+
   it("passes source items with a source write sync, which commits nothing", async () => {
     const { server, connectionId } = await createServer();
 

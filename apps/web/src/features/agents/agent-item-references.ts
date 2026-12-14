@@ -48,13 +48,23 @@ function knownConnections(): KnownConnection[] {
 export async function resolveAgentItem(
   input: ItemReferenceInput,
 ): Promise<LocalWorkItem> {
+  return (await resolveAgentItemRefreshing(input)).item;
+}
+
+/**
+ * As `resolveAgentItem`, and whether finding the item took its refresh, so
+ * a caller that refreshes items anyway needn't refresh it twice.
+ */
+export async function resolveAgentItemRefreshing(
+  input: ItemReferenceInput,
+): Promise<{ item: LocalWorkItem; refreshed: boolean }> {
   const known = knownConnections();
   const stored = resolveItemReference(
     localStore.snapshot().workItems,
     input,
     known,
   );
-  if (stored.kind === "found") return stored.item;
+  if (stored.kind === "found") return { item: stored.item, refreshed: false };
   if (stored.kind === "refused") throw new AgentToolRefusal(stored.reason);
   const { refresh } = stored;
   try {
@@ -78,7 +88,8 @@ export async function resolveAgentItem(
     input,
     known,
   );
-  if (refreshed.kind === "found") return refreshed.item;
+  if (refreshed.kind === "found")
+    return { item: refreshed.item, refreshed: true };
   throw new AgentToolRefusal(
     `Ajour refreshed ${input.item} from ${refresh.label} and still found no open item: it may be closed, or out of that connection's reach.`,
   );

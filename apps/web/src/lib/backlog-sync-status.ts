@@ -4,6 +4,12 @@ export interface BacklogSyncStatus {
   pluginId: string;
   connectionId: string;
   sourceId?: string;
+  /**
+   * A refresh of named items (#1087), such as a spec's tree: neither the
+   * whole connection nor one item, so it serves no other refresh, and the
+   * connection's status leaves it out.
+   */
+  sourceIds?: readonly string[];
   running: number;
   trigger: BacklogSyncRequest["trigger"];
   /**
@@ -38,12 +44,30 @@ export function subscribeBacklogSync(listener: () => void) {
   };
 }
 
+/** Whether the status is a sync of the whole connection, not of some items. */
+export function isConnectionSync(status: BacklogSyncStatus) {
+  return status.sourceId === undefined && status.sourceIds === undefined;
+}
+
+/** Whether the status's sync sends the item, by its source id. */
+export function syncCoversItem(status: BacklogSyncStatus, sourceId: string) {
+  return (
+    isConnectionSync(status) ||
+    status.sourceId === sourceId ||
+    status.sourceIds?.includes(sourceId) === true
+  );
+}
+
+const namedKey = (sourceIds: readonly string[] | undefined) =>
+  sourceIds?.join("\n");
+
 /** All entry points, including the scheduler, publish through the same status. */
 export function startBacklogSync(status: Omit<BacklogSyncStatus, "running">) {
   const matches = (s: BacklogSyncStatus) =>
     s.pluginId === status.pluginId &&
     s.connectionId === status.connectionId &&
-    s.sourceId === status.sourceId;
+    s.sourceId === status.sourceId &&
+    namedKey(s.sourceIds) === namedKey(status.sourceIds);
   const update = (
     change: (previous: BacklogSyncStatus) => BacklogSyncStatus,
   ) => {

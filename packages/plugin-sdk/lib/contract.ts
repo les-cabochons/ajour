@@ -268,6 +268,7 @@ export type PluginManifest = {
               | "set_work_item_with"
               | "assign_work_item"
               | "set_work_item_labels"
+              | "refresh_work_items"
               | "unsettle_work_item"
               | "snooze_work_item"
               | "unsnooze_work_item"

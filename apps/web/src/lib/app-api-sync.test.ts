@@ -627,6 +627,65 @@ describe("backlog refresh status", () => {
     });
   });
 
+  it("refreshes named items in one sync, never archives another, and keeps the connection's own status (#1087)", async () => {
+    const { localStore, syncBacklogConnection } = await setup();
+    const { getBacklogSyncSnapshot } =
+      await import("@/lib/backlog-sync-status");
+    localStore.importSyncedWorkItems([
+      { ...candidate, id: "candidate-2", sourceId: "s2", title: "Tree item" },
+      { ...candidate, id: "candidate-3", sourceId: "s3", title: "Elsewhere" },
+    ]);
+    const fetch = vi.fn(async (_url: string, _init?: RequestInit) =>
+      Response.json(
+        answer(
+          { author: "Ana", at: "2026-10-18T10:30:00Z" },
+          {
+            mode: "backlog",
+            items: [
+              {
+                ...candidate,
+                id: "candidate-2",
+                sourceId: "s2",
+                title: "Closed by an agent? No: renamed",
+                pushedAt: Date.now(),
+              },
+            ],
+            commentFacts: [],
+          },
+        ),
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    await syncBacklogConnection("azure_devops", "c1", {
+      refresh: true,
+      sourceIds: ["s1", "s2"],
+    });
+
+    const request = JSON.parse(fetch.mock.calls[0]![1]!.body as string);
+    expect(request).toMatchObject({ refresh: true, sourceIds: ["s1", "s2"] });
+    expect(
+      request.workItems
+        .map((item: { sourceId: string }) => item.sourceId)
+        .sort(),
+    ).toEqual(["s1", "s2"]);
+    const byId = (sourceId: string) =>
+      localStore.snapshot().workItems.find((i) => i.sourceId === sourceId);
+    expect(byId("s2")?.title).toBe("Closed by an agent? No: renamed");
+    // s1 was named but not returned, and s3 wasn't named: both stay.
+    expect(byId("s1")?.status).toBe("settled");
+    expect(byId("s3")).toMatchObject({ title: "Elsewhere", status: "active" });
+    // It isn't a sync of the whole connection, so its status stays apart.
+    expect(
+      getBacklogSyncSnapshot().filter(
+        (s) => s.sourceId === undefined && !s.sourceIds,
+      ),
+    ).toEqual([]);
+    expect(getBacklogSyncSnapshot()).toEqual([
+      expect.objectContaining({ sourceIds: ["s1", "s2"], running: 0 }),
+    ]);
+  });
+
   it("refreshes only the requested item and never archives another item missing from the answer", async () => {
     const { localStore, syncBacklogConnection, itemId } = await setup();
     localStore.importSyncedWorkItems([

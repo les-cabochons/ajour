@@ -1420,6 +1420,9 @@ export type BacklogSyncRequestWorkItem = z.infer<
   typeof backlogSyncRequestWorkItemSchema
 >;
 
+/** The most source items one refresh of named items asks for (#1087). */
+export const BACKLOG_REFRESH_SOURCE_IDS_MAX = 500;
+
 export const backlogSyncRequestSchema = z.object({
   /** Import source values into the backlog now, without a review step. Uploads pending local edits like any sync. */
   refresh: z.boolean().optional(),
@@ -1432,6 +1435,17 @@ export const backlogSyncRequestSchema = z.object({
    * could only guess.
    */
   externalId: z.string().trim().min(1).max(400).optional(),
+  /**
+   * With `refresh`: refresh only these source items, in one sync, such as a
+   * spec and its whole tree, or the items an agent names (#1087). Never
+   * archives other items, and a named item the source doesn't return stays
+   * as it is. Not with `sourceId`, a check or an upload.
+   */
+  sourceIds: z
+    .array(z.string().trim().min(1).max(400))
+    .min(1)
+    .max(BACKLOG_REFRESH_SOURCE_IDS_MAX)
+    .optional(),
   /**
    * A changed-since check: the plugin lists only the items changed since
    * the last full sync, and the answer archives nothing. Needs a plugin with
