@@ -41,6 +41,18 @@ function knownConnections(): KnownConnection[] {
 }
 
 /**
+ * What `input` names among the stored items, without refreshing: the item,
+ * the one-item refresh that may find it, or why not.
+ */
+export function findStoredItem(input: ItemReferenceInput) {
+  return resolveItemReference(
+    localStore.snapshot().workItems,
+    input,
+    knownConnections(),
+  );
+}
+
+/**
  * The backlog item `input` names. A reference no stored item matches
  * refreshes once, as a one-item sync of the connection it points to, and
  * refuses with the reason when the item still isn't there.

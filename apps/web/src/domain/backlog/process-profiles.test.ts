@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ProcessProfile } from "@ajour/shared";
 import {
+  createdTopApplies,
   moveTurnedOnProfile,
   normalizeProcessSettings,
   overridableSourceProjects,
@@ -499,6 +500,29 @@ describe("the spec trees a sync asks for (ADR 0036)", () => {
         copies: [{ from: skills.id, base: skills, profile: copy }],
       }),
     ).toEqual(["pdf"]);
+  });
+
+  it("counts a created spec's profile only while the plugin still ships it, as the sync's scope does (#1091)", () => {
+    const pdf = {
+      sourceId: "pdf",
+      profileId: skills.id,
+      sourceProject: "acme/api",
+    };
+    const map = {
+      sourceId: "map",
+      profileId: wayfinder.id,
+      sourceProject: "acme/api",
+    };
+    // Both are still turned on, but the plugin no longer ships Wayfinder.
+    const connection = {
+      ...gitHub({ profileIds: [skills.id, wayfinder.id] }),
+      available: [skills],
+    };
+
+    expect(createdTopApplies(connection, pdf)).toBe(true);
+    expect(createdTopApplies(connection, map)).toBe(false);
+    expect(specTreeScopeOf(connection, [pdf, map])?.created).toEqual(["pdf"]);
+    expect(createdTopApplies(gitHub(), pdf)).toBe(false);
   });
 
   it("matches a created spec's project to the connection's per-project profiles without case (#1091)", () => {

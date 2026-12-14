@@ -1657,18 +1657,31 @@ function projectKeyOf(
 
 /**
  * Whether the profile that created a kept tree top still applies to its
- * source project, by the connection's settings alone (#1091). Past the
- * kept limit, those it no longer applies to leave before one it does.
+ * source project (#1091): it is on there and the connection's plugin still
+ * ships it, the rule the sync's `created` follows. Past the kept limit,
+ * those it no longer applies to leave before one it does.
  */
 export function createdTopApplies(
-  settings: ProcessSettings | undefined,
+  connection: ProcessConnection,
   top: AgentCreatedTop,
 ) {
-  if (!settings) return false;
-  const ids =
-    projectOverride(settings, projectKeyOf(settings, top.sourceProject)) ??
-    settings.profileIds;
-  return ids.some((id) => profileOriginOf(settings, id) === top.profileId);
+  return appliesIn(readProcess({ connections: [connection] }), connection, top);
+}
+
+function appliesIn(
+  process: ProcessReading,
+  connection: ProcessConnection,
+  top: AgentCreatedTop,
+) {
+  return process
+    .profilesFor({
+      sourceConnectionId: connection.connectionId,
+      sourceProjectName: projectKeyOf(connection.settings, top.sourceProject),
+    })
+    .some(
+      (profile) =>
+        profileOriginOf(connection.settings, profile.id) === top.profileId,
+    );
 }
 
 /**
@@ -1686,17 +1699,7 @@ export function specTreeScopeOf(
   const process = readProcess({ connections: [connection] });
   if (!process.isOn(connection.connectionId)) return undefined;
   const createdSourceIds = created.flatMap((top) =>
-    process
-      .profilesFor({
-        sourceConnectionId: connection.connectionId,
-        sourceProjectName: projectKeyOf(connection.settings, top.sourceProject),
-      })
-      .some(
-        (profile) =>
-          profileOriginOf(connection.settings, profile.id) === top.profileId,
-      )
-      ? [top.sourceId]
-      : [],
+    appliesIn(process, connection, top) ? [top.sourceId] : [],
   );
   const rulesOf = (sourceProjectName?: string) => {
     const seen = new Set<string>();

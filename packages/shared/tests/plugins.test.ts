@@ -26,6 +26,7 @@ import {
   backlogItemTypesResultSchema,
 } from "../plugins";
 import { pluginApi4ManifestSchema } from "../plugin-api-4";
+import { backlogCreateItemRequestSchema } from "../backlog-create";
 import {
   azureDevOpsManifest,
   timeSyncManifest,
@@ -312,9 +313,65 @@ describe("label writes (#1082)", () => {
       { sourceId: "42", addLabels: [] },
       { sourceId: "42", addLabels: ["  "] },
       { sourceId: "42", addLabels: ["x"], removeLabels: ["x"] },
+      // Labels are names compared without case, as trackers match them.
+      { sourceId: "42", addLabels: ["Bug"], removeLabels: ["bug"] },
     ]) {
       expect(() => backlogSettleWriteRequestSchema.parse(request)).toThrow();
     }
+  });
+});
+
+describe("blocker writes (#1093)", () => {
+  it("lets a backlog plugin declare that it writes blocking links, beside reading them", () => {
+    expect(
+      pluginManifestSchema.parse({
+        ...validManifest,
+        capabilities: {
+          connector: { settle: true, blockers: { write: true } },
+        },
+      }).capabilities.connector?.blockers,
+    ).toEqual({ write: true });
+  });
+
+  it("adds and removes blockers by source id on the settle write, alone", () => {
+    expect(
+      backlogSettleWriteRequestSchema.parse({
+        sourceId: "42",
+        addBlockedBy: [" 41 "],
+        removeBlockedBy: ["40"],
+      }),
+    ).toEqual({
+      sourceId: "42",
+      addBlockedBy: ["41"],
+      removeBlockedBy: ["40"],
+    });
+  });
+
+  it("refuses an empty blocker list, an item blocking itself and a blocker both added and removed", () => {
+    for (const request of [
+      { sourceId: "42", addBlockedBy: [] },
+      { sourceId: "42", addBlockedBy: ["42"] },
+      { sourceId: "42", addBlockedBy: ["41"], removeBlockedBy: ["41"] },
+    ]) {
+      expect(() => backlogSettleWriteRequestSchema.parse(request)).toThrow();
+    }
+  });
+
+  it("links blockers in the same create", () => {
+    expect(
+      backlogCreateItemRequestSchema.parse({
+        sourceProject: "acme/api",
+        title: "Parse dates",
+        blockedBy: ["https://github.com/acme/api/issues/1"],
+      }).blockedBy,
+    ).toEqual(["https://github.com/acme/api/issues/1"]);
+    expect(() =>
+      backlogCreateItemRequestSchema.parse({
+        sourceProject: "acme/api",
+        title: "Parse dates",
+        blockedBy: [],
+      }),
+    ).toThrow();
   });
 });
 
@@ -375,7 +432,7 @@ describe("assignees", () => {
     ).toEqual({ sourceId: "42", assignee: null });
     expect(() =>
       backlogSettleWriteRequestSchema.parse({ sourceId: "42" }),
-    ).toThrow(/state, a priority, an assignee, a title or labels/);
+    ).toThrow(/state, a priority, an assignee, a title, labels or blockers/);
   });
 
   it("searches assignees with an optional query and returns at most 20 people", () => {
