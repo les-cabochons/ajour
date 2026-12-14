@@ -1,12 +1,16 @@
 import { connectionAccessAllows } from "@ajour/shared/connection-access";
 import type { PluginsOverview } from "@ajour/shared";
 import { showErrorToast } from "@/components/ui/toast";
+import { hasSameSourceWriteRequest } from "@/domain/backlog/backlog-item-lifecycle";
 import {
   announcePostedComment,
   commentThreadKey,
   forgetFirstCommentPage,
 } from "@/features/backlog/comment-threads";
-import { sendPendingSourceWrites } from "@/features/backlog/backlog-source-writes";
+import {
+  commentActionStands,
+  sendPendingSourceWrites,
+} from "@/features/backlog/backlog-source-writes";
 import {
   deleteItemComment,
   editItemComment,
@@ -21,6 +25,7 @@ import { announceHeldEdit } from "@/lib/held-edit-notice";
 import {
   dropHeldCommentEdit,
   findHeldCommentEdit,
+  findHeldReply,
   heldEditCount,
   listHeldEdits,
   type HeldCommentEdit,
@@ -95,10 +100,25 @@ const errorText = (error: unknown) =>
 /** Sends one held change, as the user approved it. */
 export async function sendHeldEdit(edit: HeldEdit): Promise<void> {
   switch (edit.kind) {
-    case "settle":
+    case "settle": {
+      // A hand-back waits for its reply (#1083): sending it sends the held
+      // reply first, and the hand-back only once the reply landed.
+      const approved = itemOf(edit.itemId)?.pendingSourceWrite;
+      const replyId = approved?.afterReply;
+      const reply = replyId ? findHeldReply(replyId) : undefined;
+      if (reply) {
+        await sendHeldComment(reply);
+        // Still held, or kept as a draft: the hand-back waits, or is gone.
+        if (findHeldCommentEdit(reply.id)) return;
+        // A change made while the reply was posted joined the write: the
+        // user approved the write without it, so it waits for review again.
+        const now = itemOf(edit.itemId)?.pendingSourceWrite;
+        if (!hasSameSourceWriteRequest(now, approved)) return;
+      }
       localStore.releaseHeldSourceWrite(edit.itemId);
       await sendPendingSourceWrites([edit.itemId]);
       return;
+    }
     case "estimate": {
       localStore.releaseHeldEstimate(edit.itemId, edit.field);
       const sourceId = itemOf(edit.itemId)?.sourceId;
@@ -175,12 +195,16 @@ async function sendHeldComment(edit: HeldCommentEdit) {
       return;
     }
     if (entry.kind === "comment") {
-      // The draft keeps it now, where the user can fix and post it.
+      // The draft keeps it now, where the user can fix and post it. A
+      // reply's hand-back doesn't go without it (#1083).
       keepCommentAsDraft(entry.itemId, entry.body);
       dropHeldCommentEdit(entry.id);
+      if (entry.replyId) {
+        localStore.dropReplyWrite(entry.itemId, entry.replyId, entry.settleId);
+      }
       showErrorToast({
         title: `Couldn't post the comment on "${title}"`,
-        description: `${errorText(error)} It's kept as a draft on the item.`,
+        description: `${errorText(error)} It's kept as a draft on the item${entry.replyId ? ", which wasn't handed back" : ""}.`,
       });
     } else {
       // Never lost: it waits here.
@@ -199,6 +223,16 @@ async function sendHeldComment(edit: HeldCommentEdit) {
   // The source took it: nothing after this may keep a draft, which would
   // post the comment a second time.
   dropHeldCommentEdit(entry.id);
+  // A reply landed: its hand-back may go, once the user approves it too,
+  // unless its settle ended while it was posted.
+  if (entry.kind === "comment" && entry.replyId) {
+    const item = itemOf(entry.itemId);
+    if (item && commentActionStands(item, entry)) {
+      localStore.releaseReplyWrite(entry.itemId, entry.replyId);
+    } else {
+      localStore.dropReplyWrite(entry.itemId, entry.replyId, entry.settleId);
+    }
+  }
   if (posted) announcePostedComment(entry, posted);
   // A deleted one leaves the threads, and its cached page goes with it.
   else if (entry.kind === "commentDelete") announceCommentDeleted(entry);
@@ -221,6 +255,10 @@ export function discardHeldEdit(edit: HeldEdit) {
       return;
     default:
       dropHeldCommentEdit(edit.id);
+      // A discarded reply takes its hand-back with it (#1083).
+      if (edit.kind === "comment" && edit.replyId) {
+        localStore.dropReplyWrite(edit.itemId, edit.replyId, edit.settleId);
+      }
   }
 }
 

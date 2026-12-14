@@ -994,3 +994,216 @@ Then(
     ).toContainText(age);
   },
 );
+
+/** Reply and hand back (#1083): what each page's tracker received, in order. */
+const trackerWrites = new WeakMap<Page, unknown[]>();
+
+Given(
+  "the connection's Matt Pocock skills profile hands items back to the agent",
+  async ({ page }) => {
+    const overview = structuredClone(commentsOverview);
+    const comments =
+      overview.connectionGroups[0]!.plugin.capabilities.connector!.comments;
+    overview.connectionGroups[0]!.plugin.capabilities.connector = {
+      settle: true,
+      labels: { write: true },
+      comments,
+      processProfiles: [
+        {
+          ...skills,
+          reasonMarker: "Needs you:",
+          withChanges: {
+            you: { addLabels: ["ready-for-human"] },
+            agent: {
+              addLabels: ["ready-for-agent"],
+              removeLabels: ["ready-for-human"],
+            },
+            nobody: { removeLabels: ["ready-for-human"] },
+          },
+        },
+      ],
+    } as never;
+    overview.plugins = overview.connectionGroups.map((group) => group.plugin);
+    const sent: unknown[] = [];
+    trackerWrites.set(page, sent);
+    // Registered last, so they answer before the background's routes.
+    await page.route("**/api/plugins", (route) =>
+      route.fulfill({ json: overview, headers: cors }),
+    );
+    await page.route("**/connections/fixture/settle", (route) => {
+      sent.push({ settle: route.request().postDataJSON() });
+      return route.fulfill({ json: { state: "Open" }, headers: cors });
+    });
+    await page.route(
+      "**/api/backlog-comments/example/connections/fixture/postItemComment",
+      (route) => {
+        const { body } = route.request().postDataJSON() as { body: string };
+        sent.push({ comment: body });
+        return route.fulfill({
+          json: {
+            comment: {
+              id: "reply",
+              author: { id: "me", displayName: "Alex" },
+              body,
+              createdAt: new Date().toISOString(),
+            },
+          },
+          headers: cors,
+        });
+      },
+    );
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem("agent-work-hand-back")) return;
+      sessionStorage.setItem("agent-work-hand-back", "true");
+      const state = JSON.parse(localStorage.getItem("ajour.local-state.v2")!);
+      state.processProfiles = {
+        fixture: { profileIds: ["matt-pocock-skills"] },
+      };
+      localStorage.setItem("ajour.local-state.v2", JSON.stringify(state));
+    });
+  },
+);
+
+const peekPanel = (page: Page) =>
+  page.getByRole("complementary", { name: "Backlog item peek" });
+const peekNeedsYou = (page: Page) =>
+  peekPanel(page).getByRole("region", { name: "Needs you" });
+
+When(
+  "I choose {string} in the menu of {string}",
+  async ({ page }, action: string, title: string) => {
+    await row(page, title)
+      .locator(".backlog-item-title")
+      .first()
+      .click({ button: "right" });
+    await page.getByRole("menuitem", { name: action, exact: true }).click();
+  },
+);
+
+Then(
+  "the peek's Needs you asks {string} and says the hand-back {string}",
+  async ({ page }, reason: string, handBack: string) => {
+    await expect(
+      peekNeedsYou(page).getByText(reason, { exact: true }),
+    ).toBeVisible();
+    await expect(
+      peekNeedsYou(page).getByText(handBack, { exact: true }),
+    ).toBeVisible();
+    // The row's menu asked to reply: the reply has the focus.
+    await expect(
+      peekNeedsYou(page).getByRole("textbox", { name: "Reply" }),
+    ).toBeFocused();
+  },
+);
+
+When(
+  "I type the reply {string} and press Reply and hand back",
+  async ({ page }, reply: string) => {
+    const field = peekNeedsYou(page).getByRole("textbox", { name: "Reply" });
+    await field.click();
+    await page.keyboard.type(reply);
+    await peekNeedsYou(page)
+      .getByRole("button", { name: "Reply and hand back", exact: true })
+      .click();
+  },
+);
+
+const pageNeedsYou = (page: Page) =>
+  page.getByRole("main").getByRole("region", { name: "Needs you" });
+
+When(
+  "I type the reply {string} on the item page",
+  async ({ page }, reply: string) => {
+    await pageNeedsYou(page).getByRole("textbox", { name: "Reply" }).click();
+    await page.keyboard.type(reply);
+  },
+);
+
+Then("the item page's comment editor shows no draft", async ({ page }) => {
+  await expect(
+    page.getByRole("button", { name: "Leave a comment…" }),
+  ).toBeVisible();
+  await expect(page.getByText("Draft:", { exact: true })).toHaveCount(0);
+  await expect(
+    pageNeedsYou(page).getByRole("textbox", { name: "Reply" }),
+  ).toContainText("Use A4.");
+});
+
+When("I press Undo", async ({ page }) => {
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+});
+
+Then(
+  "the peek shows no Needs you, and {string} is settled",
+  async ({ page }, title: string) => {
+    await expect(peekNeedsYou(page)).toHaveCount(0);
+    await expect(
+      peekPanel(page).getByRole("heading", { name: title }),
+    ).toBeVisible();
+    await expect(peekPanel(page).getByText(/^Settled /)).toBeVisible();
+  },
+);
+
+Then("the sidebar shows no Needs you", async ({ page }) => {
+  await expect(needsYouSection(page)).toHaveCount(0);
+});
+
+Then(
+  "nothing reached the tracker while Undo is available",
+  async ({ page }) => {
+    await expect(
+      page.getByRole("button", { name: "Undo", exact: true }),
+    ).toBeVisible();
+    expect(trackerWrites.get(page)).toEqual([]);
+  },
+);
+
+Then("nothing reached the tracker", async ({ page }) => {
+  // Give a write that shouldn't go the time it would take.
+  await page.waitForTimeout(500);
+  expect(trackerWrites.get(page)).toEqual([]);
+});
+
+Then(
+  "the tracker received the comment {string}, then was asked to add {string} and remove {string} on {string}",
+  async (
+    { page },
+    reply: string,
+    added: string,
+    removed: string,
+    title: string,
+  ) => {
+    expect(title).toBe("Pick the paper size");
+    await expect
+      .poll(() => trackerWrites.get(page), { timeout: 15_000 })
+      .toEqual([
+        { comment: reply },
+        {
+          settle: {
+            sourceId: "3",
+            addLabels: [added],
+            removeLabels: [removed],
+          },
+        },
+      ]);
+  },
+);
+
+When(
+  "I press Reply on the sidebar's Needs you row {string}",
+  async ({ page }, title: string) => {
+    // Only the row under the pointer mounts Reply.
+    await needsYouSection(page)
+      .getByRole("link", { name: new RegExp(title) })
+      .hover();
+    await needsYouSection(page)
+      .getByRole("button", { name: `Reply to ${title}` })
+      .click();
+  },
+);
+
+Then("the peek's reply reads {string}", async ({ page }, reply: string) => {
+  await expect(
+    peekNeedsYou(page).getByRole("textbox", { name: "Reply" }),
+  ).toHaveText(reply);
+});

@@ -175,9 +175,15 @@ export function BacklogItemComments({
   itemId,
   source,
   prepareOpenNext,
+  draftInReply = false,
 }: {
   itemId: string;
   source: CommentSource;
+  /**
+   * The Needs you reply above shows the item's draft (#1083): the editor
+   * then leaves it there, and holds only a plain comment of its own.
+   */
+  draftInReply?: boolean;
   /**
    * Called as the comment editor starts a settle or a snooze; what it returns
    * runs once the item is settled or snoozed, as the item page opening the
@@ -528,6 +534,7 @@ export function BacklogItemComments({
           source={source}
           onPosted={appendComment}
           prepareOpenNext={prepareOpenNext}
+          draftInReply={draftInReply}
         />
       ) : null}
     </section>
@@ -543,19 +550,42 @@ export function BacklogItemComments({
  * item, snoozes it, or does nothing more, and says which. The arrow lists
  * the three. ⌘/Ctrl+Enter runs the button, Shift settles and Alt snoozes
  * whatever it says, and the last outcome used is the button's next one.
+ *
+ * While the Needs you reply shows the draft (`draftInReply`, #1083), the
+ * editor neither shows nor saves it: what it holds is a plain comment of
+ * its own, kept until the page closes. That comment stays until it is sent
+ * or discarded, even once the reply leaves or Undo brings it back.
  */
 function CommentComposer({
   itemId,
   source,
   onPosted,
   prepareOpenNext,
+  draftInReply,
 }: {
   itemId: string;
   source: CommentSource;
   onPosted: (comment: BacklogComment) => void;
   prepareOpenNext?: () => () => void;
+  draftInReply: boolean;
 }) {
-  const [text, setText] = useState(() => getCommentDraft(itemId) ?? "");
+  const [text, setText] = useState(() =>
+    draftInReply ? "" : (getCommentDraft(itemId) ?? ""),
+  );
+  // The editor's latest text, which a post that lands reads.
+  const latest = useRef(text);
+  const show = useCallback((value: string) => {
+    latest.current = value;
+    setText(value);
+  }, []);
+  // Whether the text is the editor's own plain comment, typed while the
+  // Needs you reply showed the draft (#1083), and so never the draft.
+  const own = useRef(false);
+  // The sends still in flight that Discard hasn't dropped: one that lands
+  // after Discard takes nothing from what the editor or the draft holds now.
+  const liveSends = useRef(new Set<number>());
+  const nextSend = useRef(0);
+  const inReply = useRef(draftInReply);
   const [open, setOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string>();
@@ -564,14 +594,27 @@ function CommentComposer({
   const [held, setHeld] = useState<CommentOutcome>();
   const workItem = useLocalWorkItems().find((item) => item._id === itemId);
 
-  // A settle that was undone or failed puts its comment back here.
-  useEffect(
-    () =>
-      subscribeCommentDrafts((draftItemId, value) => {
-        if (draftItemId === itemId) setText(value);
-      }),
-    [itemId],
-  );
+  // A settle that was undone or failed puts its comment back here. While
+  // the Needs you reply shows the draft, it goes there instead; once the
+  // reply is gone, the draft comes back here. The editor's own comment
+  // stays through both.
+  useEffect(() => {
+    inReply.current = draftInReply;
+    if (draftInReply) {
+      if (!own.current) show("");
+      return undefined;
+    }
+    if (!own.current) show(getCommentDraft(itemId) ?? "");
+    return subscribeCommentDrafts((draftItemId, value) => {
+      if (draftItemId === itemId && !own.current) show(value);
+    });
+  }, [itemId, draftInReply, show]);
+  // Its own comment sent or discarded, the editor shows the draft again,
+  // unless the Needs you reply shows it.
+  const leaveOwn = () => {
+    own.current = false;
+    show(inReply.current ? "" : (getCommentDraft(itemId) ?? ""));
+  };
 
   const limit = source.capability.maxLength;
   const length = text.length;
@@ -602,14 +645,20 @@ function CommentComposer({
 
   // Saved on every change, so a reload or a crash keeps what was typed.
   const change = (value: string) => {
-    setText(value);
+    show(value);
     setError(undefined);
-    setCommentDraft(itemId, value);
+    if (draftInReply) own.current = true;
+    if (!own.current) setCommentDraft(itemId, value);
   };
 
   const discard = () => {
-    setCommentDraft(itemId, "");
-    setText("");
+    liveSends.current.clear();
+    if (own.current) {
+      leaveOwn();
+    } else {
+      setCommentDraft(itemId, "");
+      show("");
+    }
     setError(undefined);
     setOpen(false);
   };
@@ -622,22 +671,43 @@ function CommentComposer({
     setSaved(outcome);
   };
 
-  // Only what went out leaves the draft; text added meanwhile stays.
-  const clearSent = (value: string) => {
+  // Only what went out leaves the draft, or the editor's own comment; text
+  // added meanwhile stays. `sentOwn` is whose text went, read when it was
+  // sent: the editor's own comment, discarded while it posted, takes
+  // nothing from the draft, which is the Needs you reply's.
+  const clearSent = (value: string, sentOwn: boolean, sendId: number) => {
+    if (!liveSends.current.delete(sendId)) return;
+    if (sentOwn) {
+      if (!own.current) return;
+      const rest = draftAfterSend(latest.current, value);
+      if (rest) {
+        show(rest);
+      } else {
+        leaveOwn();
+        setOpen(false);
+      }
+      return;
+    }
     const rest = draftAfterSend(getCommentDraft(itemId) ?? "", value);
     setCommentDraft(itemId, rest);
-    setText(rest);
+    // The editor shows its own comment, or nothing while the reply holds
+    // the draft.
+    if (own.current || inReply.current) return;
+    show(rest);
     if (!rest) setOpen(false);
   };
 
   const send = async (value: string) => {
+    const sentOwn = own.current;
+    const sendId = (nextSend.current += 1);
+    liveSends.current.add(sendId);
     setSending(true);
     setError(undefined);
     try {
       // A held comment, as editing work items is off, leaves the composer
       // as a sent one does.
       const comment = await postThreadComment(source, itemId, value);
-      clearSent(value);
+      clearSent(value, sentOwn, sendId);
       remember("comment");
       if (comment !== "held") onPosted(comment);
     } catch (failure) {
@@ -647,6 +717,7 @@ function CommentComposer({
           : "The comment couldn't be sent.",
       );
     } finally {
+      liveSends.current.delete(sendId);
       setSending(false);
     }
   };
@@ -665,13 +736,17 @@ function CommentComposer({
       return;
     }
     const openNext = prepareOpenNext?.();
+    const sentOwn = own.current;
+    const sendId = (nextSend.current += 1);
+    liveSends.current.add(sendId);
     // A comment that couldn't go, as when the item's comments went away
     // meanwhile, stays as the draft.
     const done = ({ commentQueued }: { commentQueued: boolean }) => {
       remember(outcome);
       if (commentQueued) {
-        clearSent(value);
+        clearSent(value, sentOwn, sendId);
       } else {
+        liveSends.current.delete(sendId);
         showErrorToast({
           title: "Your comment wasn't posted",
           description:

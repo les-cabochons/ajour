@@ -7,6 +7,7 @@ import {
   changeBacklogItemPriority,
   changeBacklogItemSourceState,
   completeSourceWrite,
+  dropReplyWrite,
   failSourceWrite,
   getPriorityRefusal,
   sourceWriteListOverLimit,
@@ -19,6 +20,7 @@ import {
   patchBacklogItem,
   pinBacklogItem,
   readySourceWritesNow,
+  releaseReplyWrite,
   renameBacklogItemInSource,
   restoreBacklogItem,
   selectSidebarBacklogItems,
@@ -165,6 +167,197 @@ describe("settle ids", () => {
     expect(find(unsettled, "a")?.settleId).toBeUndefined();
     const again = settleBacklogItem(unsettled, "a", counting);
     expect(find(again, "a")?.settleId).not.toBe(firstId);
+  });
+
+  it("settles a settled item again only when asked, with a new id and time, leaving its subitems as they are (#1083)", () => {
+    let next = 0;
+    let time = 1_000;
+    const counting = {
+      createId: (prefix: string) => `${prefix}-${++next}`,
+      now: () => time,
+    };
+    const settled = settleBacklogItem(
+      createState({
+        workItems: [synced("a"), synced("b", { parentSourceId: "source-a" })],
+      }),
+      "a",
+      counting,
+    );
+    const firstId = find(settled, "a")?.settleId;
+    time = 2_000;
+
+    // Settle refuses a settled item, as before.
+    expect(settleBacklogItem(settled, "a", counting)).toBe(settled);
+
+    const again = settleBacklogItem(settled, "a", counting, undefined, {
+      again: true,
+      includeSubitems: true,
+    });
+    expect(find(again, "a")).toMatchObject({
+      status: "settled",
+      settledAt: 2_000,
+    });
+    expect(find(again, "a")?.settleId).not.toBe(firstId);
+    expect(find(again, "b")?.status).toBe("active");
+
+    // An archived item stays as it is.
+    const archived = archiveBacklogItem(settled, "a", counting);
+    expect(
+      settleBacklogItem(archived, "a", counting, undefined, { again: true }),
+    ).toBe(archived);
+  });
+});
+
+describe("settling a settled item again with a reply (#1083)", () => {
+  let next = 0;
+  let time = 1_000;
+  const counting = {
+    createId: (prefix: string) => `${prefix}-${++next}`,
+    now: () => time,
+  };
+  const handBack = {
+    addLabels: ["ready-for-agent"],
+    removeLabels: ["ready-for-human"],
+  };
+  const withTheUser = [{ name: "ready-for-human" }];
+
+  /** An item settled once, whose write landed, then settled again. */
+  function settledTwice(options: { replyId?: string } = {}) {
+    next = 0;
+    time = 1_000;
+    const first = settleBacklogItem(
+      createState({ workItems: [synced("a", { labels: withTheUser })] }),
+      "a",
+      counting,
+    );
+    time = 2_000;
+    return {
+      first,
+      again: settleBacklogItem(first, "a", counting, handBack, {
+        again: true,
+        ...options,
+      }),
+    };
+  }
+
+  it("puts the earlier settle back when its write fails, not the item to active", () => {
+    const { first, again } = settledTwice();
+    expect(find(again, "a")?.settleId).not.toBe(find(first, "a")?.settleId);
+
+    expect(find(failSourceWrite(again, "a"), "a")).toMatchObject({
+      status: "settled",
+      settleId: find(first, "a")?.settleId,
+      settledAt: 1_000,
+      labels: withTheUser,
+    });
+  });
+
+  it("takes a subitem out of the settle that carried it, and a failed write puts it back", () => {
+    next = 0;
+    const carried = settleBacklogItem(
+      createState({
+        workItems: [
+          synced("p"),
+          synced("s", { parentSourceId: "source-p", labels: withTheUser }),
+        ],
+      }),
+      "p",
+      counting,
+      undefined,
+      { includeSubitems: true },
+    );
+    expect(find(carried, "s")?.settledWithParentId).toBe("p");
+
+    const replied = settleBacklogItem(carried, "s", counting, handBack, {
+      again: true,
+    });
+    expect(find(replied, "s")?.settledWithParentId).toBeUndefined();
+    // Unsettling the parent leaves the subitem in its own settle.
+    expect(find(unsettleBacklogItem(replied, "p"), "s")?.status).toBe(
+      "settled",
+    );
+    expect(find(failSourceWrite(replied, "s"), "s")).toMatchObject({
+      status: "settled",
+      settledWithParentId: "p",
+    });
+  });
+
+  it("puts a carried subitem's settle back whole when a priority write still waits", () => {
+    next = 0;
+    time = 1_000;
+    const carried = settleBacklogItem(
+      createState({
+        workItems: [
+          synced("p"),
+          synced("s", { parentSourceId: "source-p", labels: withTheUser }),
+        ],
+      }),
+      "p",
+      counting,
+      undefined,
+      { includeSubitems: true },
+    );
+    const earlier = find(carried, "s")!;
+    // A priority change, not sent yet, records only part of the settle.
+    const prioritized = changeBacklogItemPriority(carried, "s", 1, {
+      writesToSource: true,
+      now: 1_500,
+    });
+    time = 2_000;
+    const replied = settleBacklogItem(prioritized, "s", counting, handBack, {
+      again: true,
+      replyId: "reply-1",
+    });
+
+    expect(find(dropReplyWrite(replied, "s", "reply-1"), "s")).toMatchObject({
+      status: "settled",
+      settleId: earlier.settleId,
+      settledAt: earlier.settledAt,
+      settledWithParentId: "p",
+      labels: withTheUser,
+      pendingSourceWrite: undefined,
+    });
+  });
+
+  it("holds the hand-back until its reply lands, through later changes", () => {
+    const { again } = settledTwice({ replyId: "reply-1" });
+    expect(find(again, "a")?.pendingSourceWrite?.afterReply).toBe("reply-1");
+    const assigned = writeBacklogItemToSource(
+      again,
+      "a",
+      { assignee: { id: "bot", displayName: "Bot" } },
+      3_000,
+    );
+    expect(find(assigned, "a")?.pendingSourceWrite?.afterReply).toBe("reply-1");
+
+    // Another reply's landing doesn't release it.
+    expect(releaseReplyWrite(again, "a", "reply-2")).toBe(again);
+    const released = releaseReplyWrite(again, "a", "reply-1");
+    expect(find(released, "a")?.pendingSourceWrite).toMatchObject({
+      addLabels: ["ready-for-agent"],
+    });
+    expect(find(released, "a")?.pendingSourceWrite?.afterReply).toBeUndefined();
+  });
+
+  it("drops the hand-back when its reply didn't go: the earlier settle while it stands, else only the values", () => {
+    const { first, again } = settledTwice({ replyId: "reply-1" });
+    expect(dropReplyWrite(again, "a", "reply-2")).toBe(again);
+
+    expect(find(dropReplyWrite(again, "a", "reply-1"), "a")).toMatchObject({
+      status: "settled",
+      settleId: find(first, "a")?.settleId,
+      labels: withTheUser,
+      pendingSourceWrite: undefined,
+    });
+
+    // The user unsettled the item meanwhile: it stays active.
+    const unsettled = unsettleBacklogItem(again, "a");
+    expect(find(dropReplyWrite(unsettled, "a", "reply-1"), "a")).toMatchObject({
+      status: "active",
+      settleId: undefined,
+      labels: withTheUser,
+      pendingSourceWrite: undefined,
+    });
   });
 });
 

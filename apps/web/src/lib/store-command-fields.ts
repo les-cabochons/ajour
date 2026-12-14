@@ -1,7 +1,7 @@
 import type { AjourCatalog, CounterName } from "@ajour/wide-events/catalog.ts";
 import type {
   BacklogSettleChange,
-  CloseSubitemsOptions,
+  SettleOptions,
   MoveBacklogItemOptions,
 } from "@/domain/backlog/backlog-item-lifecycle";
 import type {
@@ -386,7 +386,7 @@ export function describeSettle(
   after: LocalAppState,
   workItemId: string,
   change: BacklogSettleChange | undefined,
-  options: CloseSubitemsOptions | undefined,
+  options: SettleOptions | undefined,
 ) {
   const settled = after.workItems.find((item) => item._id === workItemId);
   describeStoreCommand("backlog_item.settle", {
@@ -399,6 +399,11 @@ export function describeSettle(
       subitem_count: otherItemsChanged(before, after, workItemId),
       settle_id: settled?.settleId,
       archived: settled?.status === "archived",
+      // Only an item that was settled settles again.
+      again:
+        options?.again === true &&
+        before.workItems.find((item) => item._id === workItemId)?.status ===
+          "settled",
     },
   });
 }

@@ -134,7 +134,7 @@ export function useHandoffs(workItemId?: string): readonly Handoff[] {
  * snapshots, and the item page's card loads the list.
  */
 export function useHandoffMarks(): ReadonlyMap<string, HandoffMark> {
-  return useSyncExternalStore(subscribeMarks, getMarks);
+  return useSyncExternalStore(subscribeMarks, getMarks, getMarks);
 }
 function subscribeMarks(listener: () => void) {
   markListeners.add(listener);

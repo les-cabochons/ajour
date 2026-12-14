@@ -361,10 +361,13 @@ export function getBacklogSurfaceActions(
   item: LocalWorkItem,
   state: LocalAppState,
   now: number,
+  /** The item is with the user, so Reply and hand back… opens its reply. */
+  needsYou = false,
 ) {
   return getBacklogItemActions(
     item,
     readBacklogItemActionOptions(item, state, now, {
+      needsYou,
       otherSourceStateCount: getOtherSourceStates(item).length,
       settleOpensDialog: settleOpensDialog(item),
       handoffTools: getHandOffActionTools(),
@@ -394,6 +397,7 @@ export function BacklogItemSurface({
   withColumn,
   needYou = 0,
   reasonLine,
+  offersReply = false,
 }: {
   item: LocalWorkItem;
   /**
@@ -409,6 +413,12 @@ export function BacklogItemSurface({
    * With: You filter (#1081): the agent's reason, or "Review · PR !211".
    */
   reasonLine?: string;
+  /**
+   * The item is with the user (#1083): its menu offers Reply and hand
+   * back…, which the page answers in the peek, or on the item page in the
+   * narrow view.
+   */
+  offersReply?: boolean;
   /**
    * The item's handoff mark from the page's one map: Working or Needs you
    * while a handed-off thread runs or waits. Rows subscribe to nothing.
@@ -448,7 +458,7 @@ export function BacklogItemSurface({
   const progress = getWorkItemSubitemProgress(
     getDirectChildWorkItems(item, state.workItems),
   );
-  const actions = getBacklogSurfaceActions(item, state, now);
+  const actions = getBacklogSurfaceActions(item, state, now, offersReply);
   const running = Boolean(findWorkItemTimer(state.timers, item._id));
   // The running item's button is Stop, like its action set.
   const startAction = running ? "stop-entry" : "start-entry";

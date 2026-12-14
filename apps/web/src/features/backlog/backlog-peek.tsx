@@ -45,11 +45,13 @@ import { getSubitemProgress } from "@/domain/backlog/subitem-progress";
 import { SubitemRow, toSubitemRowEntry } from "@/features/backlog/subitem-row";
 import { activitySourceOf } from "@/domain/backlog/item-activity";
 import { BacklogItemActivity } from "@/features/backlog/backlog-item-activity";
+import { NeedsYouReply } from "@/features/backlog/reply-and-hand-back";
 import { usePluginsOverview } from "@/lib/use-plugins-overview";
 
 /**
  * The peek on the right of the backlog page: a smaller item page. It keeps the
- * page's header, estimate figures, properties, description and subitems, then
+ * page's header, then Needs you with Reply and hand back while the item is
+ * with the user, the estimate figures, properties, description and subitems, then
  * the item's Activity when its plugin reads it, and lets
  * state, priority, project and task change in place. The row's context menu
  * and the item page carry the other actions. See "Peek" in docs/agents/ux-spec.md.
@@ -63,6 +65,7 @@ export function BacklogPeek({
   onOpen,
   onAction,
   onSelect,
+  replyFocusRequest,
 }: {
   item: LocalWorkItem;
   state: LocalAppState;
@@ -73,6 +76,8 @@ export function BacklogPeek({
   onOpen: () => void;
   onAction: (action: BacklogItemActionId) => void;
   onSelect: (item: LocalWorkItem) => void;
+  /** Changes when a row's Reply and hand back… asks the reply for the focus. */
+  replyFocusRequest?: number;
 }) {
   useEffect(() => {
     const close = (e: KeyboardEvent) => {
@@ -160,6 +165,7 @@ export function BacklogPeek({
       {notice ? (
         <p className="text-xs text-muted-foreground">{notice}</p>
       ) : null}
+      <NeedsYouReply item={item} focusRequest={replyFocusRequest} />
       <div className="flex flex-wrap gap-2">
         {stopAction ? (
           <Button variant="outline" onClick={() => onAction("stop-entry")}>

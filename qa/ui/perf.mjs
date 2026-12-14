@@ -1,11 +1,12 @@
 // Measures the renderer on the large seeded workspace (600 backlog items in
 // 10 specs, 1,800 entries): cold load, a Start click, a store write on the
 // Backlog page, the same grouped by spec, the same on a spec's page with its
-// Items tab open, and the work per second while a timer runs. Run it on the base branch and on
-// the change, with `just ui-perf`, and compare the two: the dev server serves
-// unbundled modules and React's development build, so the absolute numbers sit
-// well above the production figures in docs/agents/code-standards.md. Medians of `RUNS`
-// runs; compare runs on the same machine, with nothing else running.
+// Items tab open, pointing at a sidebar Needs you row, and the work per
+// second while a timer runs. Run it on the base branch and on the change,
+// with `just ui-perf`, and compare the two: the dev server serves unbundled
+// modules and React's development build, so the absolute numbers sit well
+// above the production figures in docs/agents/code-standards.md. Medians of
+// `RUNS` runs; compare runs on the same machine, with nothing else running.
 import { chromium } from "playwright";
 import { emptyPluginsOverview, seedScript } from "./seed.mjs";
 import { BASE_URL, ensureServer } from "./server.mjs";
@@ -208,6 +209,29 @@ const storeWriteSpecPage = await measureAction(
     await page.locator(".backlog-spec-items-row").first().waitFor();
   },
 );
+// Pointing at the sidebar's first Needs you row mounts its Reply (#1083):
+// the only cost the action adds, as the rows at rest carry none. The
+// Backlog page still runs long tasks a second after it loads, so this waits
+// for one quiet second first, or it would measure them instead.
+const needsYouHover = await measureAction(
+  "/backlog",
+  `(async () => {
+  await new Promise((resolve) => {
+    let quiet = setTimeout(resolve, 1000);
+    new PerformanceObserver(() => {
+      clearTimeout(quiet);
+      quiet = setTimeout(resolve, 1000);
+    }).observe({ type: "longtask" });
+    setTimeout(resolve, 10000);
+  });
+  const row = document.querySelector(".sidebar-needs-you-row");
+  await new Promise(requestAnimationFrame);
+  const started = performance.now();
+  row.dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+  const done = await ${settle};
+  return done - started;
+})()`,
+);
 const timer = await measureTimerRenderer();
 
 await browser.close();
@@ -234,6 +258,9 @@ console.log(
 );
 console.log(
   `  store write, spec page with Items open:   ${fmt(storeWriteSpecPage)}`,
+);
+console.log(
+  `  pointing at a sidebar Needs you row:      ${fmt(needsYouHover)}`,
 );
 console.log(
   `  renderer work per second, timer running:  ${fmt(timer.task)}  (script ${fmt(timer.script)}, style ${fmt(timer.style)}, layout ${fmt(timer.layout)})`,

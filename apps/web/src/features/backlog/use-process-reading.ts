@@ -147,15 +147,18 @@ function useNeedsYouProcess(): ProcessReading {
 
 /**
  * Needs you (#1081): the items with the user, and when each started
- * waiting, for the sidebar's section. `RecordsNeedsYou` records the waits.
+ * waiting, for the sidebar's section and the peek's reply, with the reading
+ * they come from, for their reasons. `RecordsNeedsYou` records the waits.
  */
 export function useNeedsYou(): {
   items: readonly LocalWorkItem[];
   since: Readonly<Record<string, number>>;
+  process: ProcessReading;
 } {
-  const items = useNeedsYouProcess().needsYou();
+  const process = useNeedsYouProcess();
+  const items = process.needsYou();
   const since = useWaitingSince();
-  return { items, since };
+  return { items, since, process };
 }
 
 /**

@@ -638,7 +638,8 @@ export const rendererEvents = {
   "backlog_item.settle": command({
     backlog_item: {
       id: operational(),
-      behavior: operational<"local" | "rule" | "ask">(),
+      /** What chose the change; "reply" is Reply and hand back (#1083). */
+      behavior: operational<"local" | "rule" | "ask" | "reply">(),
       state_changed: operational<boolean>(),
       priority_changed: operational<boolean>(),
       /** Whether the settle assigns or unassigns the item. Never who. */
@@ -652,6 +653,8 @@ export const rendererEvents = {
       subitem_count: operational<number>(),
       settle_id: operational(),
       archived: operational<boolean>(),
+      /** Settled again: Reply and hand back on an item already settled. */
+      again: operational<boolean>(),
     },
     comment: {
       queued: operational<boolean>(),

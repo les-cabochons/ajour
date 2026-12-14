@@ -3,10 +3,15 @@ import {
   useCallback,
   useMemo,
   useState,
+  type FocusEvent,
   type KeyboardEvent,
+  type PointerEvent,
 } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { RiArrowDownSLine as ChevronDown } from "@remixicon/react";
+import {
+  RiArrowDownSLine as ChevronDown,
+  RiReplyLine as ReplyIcon,
+} from "@remixicon/react";
 import { TooltipButton } from "@/components/tooltip-button";
 import {
   WITH_YOU_FILTER,
@@ -17,6 +22,8 @@ import type { SidebarMatcher } from "@/domain/backlog/sidebar-filter";
 import { getParentWorkItem } from "@/domain/backlog/work-item-hierarchy";
 import type { LocalWorkItem } from "@/domain/local-state";
 import { getBacklogItemOriginFor } from "@/features/backlog/backlog-item-search";
+import { preloadMarkdownEditor } from "@/components/markdown-editor";
+import { offersReply } from "@/features/backlog/reply-hand-back";
 import { useNeedsYou } from "@/features/backlog/use-process-reading";
 import {
   WorkItemIcon,
@@ -39,6 +46,7 @@ import {
   useSidebarLayoutField,
 } from "@/lib/sidebar-layout";
 import { openModifiedSourceClick } from "@/lib/source-navigation";
+import { useIsNarrowView } from "@/lib/use-narrow-view";
 import { useNow } from "@/lib/use-now";
 
 /** Rows shown before "Show more", as in Settled. */
@@ -54,10 +62,11 @@ function WatchesBacklog() {
 
 /**
  * One item with the user: its type icon, its title and how long it has
- * waited. No menu, tooltip or hover control: the row opens the item, so a
- * long section costs a plain row each on every page (`just ui-perf`). Its
- * keys are the work list's: ↑ and ↓ move between rows, Enter opens the
- * item and Shift+Enter its parent.
+ * waited. No menu or tooltip: the row opens the item, so a long section
+ * costs a plain row each on every page (`just ui-perf`). Only the row the
+ * pointer or the focus is on gets Reply (#1083), beside it, where its
+ * wait was. Its keys are the work list's: ↑ and ↓ move between rows, Enter
+ * opens the item and Shift+Enter its parent.
  */
 const NeedsYouRow = memo(function NeedsYouRow({
   item,
@@ -65,12 +74,15 @@ const NeedsYouRow = memo(function NeedsYouRow({
   selected,
   iconData,
   onOpen,
+  onReply,
 }: {
   item: LocalWorkItem;
   age: string | undefined;
   selected: boolean;
   iconData: IconData;
   onOpen: (item: LocalWorkItem) => void;
+  /** Set only on the row the pointer or the focus is on, when it replies. */
+  onReply?: (item: LocalWorkItem) => void;
 }) {
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
     // The parent is looked up at the key press, so a row re-renders for its
@@ -87,33 +99,62 @@ const NeedsYouRow = memo(function NeedsYouRow({
     });
   }
   return (
-    <div
-      role="link"
-      tabIndex={0}
-      data-focus-column="0"
-      data-needs-you-item-id={item._id}
-      aria-current={selected ? "page" : undefined}
-      className={
-        "sidebar-needs-you-row flex h-7 shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 text-sm outline-none hover:bg-foreground/5 focus-visible:ring-1 focus-visible:ring-ring" +
-        (selected ? " bg-foreground/[0.07]" : "")
-      }
-      onClick={(event) => {
-        if (!openModifiedSourceClick(event, item.sourceUrl)) onOpen(item);
-      }}
-      onKeyDown={onKeyDown}
-    >
-      <WorkItemIcon icon={resolveWorkItemIcon(item, iconData)} />
-      <span data-row-title className="min-w-0 flex-1 truncate">
-        {item.title}
-      </span>
-      {age ? (
-        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-          {age}
+    <div className="relative" data-needs-you-row={item._id}>
+      <div
+        role="link"
+        tabIndex={0}
+        data-focus-column="0"
+        data-needs-you-item-id={item._id}
+        aria-current={selected ? "page" : undefined}
+        className={
+          "sidebar-needs-you-row flex h-7 shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 text-sm outline-none hover:bg-foreground/5 focus-visible:ring-1 focus-visible:ring-ring" +
+          (selected ? " bg-foreground/[0.07]" : "")
+        }
+        onClick={(event) => {
+          if (!openModifiedSourceClick(event, item.sourceUrl)) onOpen(item);
+        }}
+        onKeyDown={onKeyDown}
+      >
+        <WorkItemIcon icon={resolveWorkItemIcon(item, iconData)} />
+        <span data-row-title className="min-w-0 flex-1 truncate">
+          {item.title}
         </span>
+        {age ? (
+          <span
+            className={
+              "shrink-0 text-xs text-muted-foreground tabular-nums" +
+              (onReply ? " invisible" : "")
+            }
+          >
+            {age}
+          </span>
+        ) : null}
+      </div>
+      {onReply ? (
+        <TooltipButton
+          label={`Reply to ${item.title}`}
+          side="right"
+          className="absolute top-0.5 right-1 flex size-6 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-foreground/5 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+          onClick={() => onReply(item)}
+          // The reply editor loads on first use: start it on the way.
+          onPointerEnter={preloadMarkdownEditor}
+          onFocus={preloadMarkdownEditor}
+        >
+          <ReplyIcon className="size-3.5" />
+        </TooltipButton>
       ) : null}
     </div>
   );
 });
+
+/** The row a pointer or focus event happened in, by its item id. */
+function rowIdOf(event: { target: EventTarget | null }) {
+  return event.target instanceof Element
+    ? (event.target
+        .closest("[data-needs-you-row]")
+        ?.getAttribute("data-needs-you-row") ?? undefined)
+    : undefined;
+}
 
 /**
  * The collapsible Needs you section of the sidebar work list (#1081): the
@@ -131,7 +172,11 @@ export const SidebarNeedsYou = memo(function SidebarNeedsYou({
   pathname: string;
   matcher: SidebarMatcher;
 }) {
-  const { items, since } = useNeedsYou();
+  const { items, since, process } = useNeedsYou();
+  const narrow = useIsNarrowView();
+  // The rows the pointer and the focus are on: only they mount Reply.
+  const [hovered, setHovered] = useState<string | undefined>();
+  const [focused, setFocused] = useState<string | undefined>();
   const expanded = useSidebarLayoutField("needsYouOpen");
   const now = useNow(60_000);
   const projects = useLocalStateField("projects");
@@ -161,12 +206,41 @@ export const SidebarNeedsYou = memo(function SidebarNeedsYou({
       }),
     [navigate, router],
   );
+  // Reply opens the item on its reply: the peek on Backlog, or the item
+  // page in the narrow view (#1083).
+  const reply = useCallback(
+    (item: LocalWorkItem) =>
+      void (narrow
+        ? navigate({
+            to: "/backlog/$itemId",
+            params: { itemId: item._id },
+            search: {
+              action: "reply-hand-back",
+              from: getBacklogItemOriginFor(router.state.location),
+            },
+          })
+        : navigate({
+            to: "/backlog",
+            search: { action: "reply-hand-back", target: item._id } as never,
+          })),
+    [navigate, router, narrow],
+  );
+  const repliesTo = (item: LocalWorkItem) =>
+    (item._id === hovered || item._id === focused) &&
+    offersReply(process, item);
   if (listed.length === 0) return null;
 
   return (
     <section
       aria-label="Backlog items that need you"
       className="flex shrink-0 flex-col"
+      onPointerOver={(event: PointerEvent) => setHovered(rowIdOf(event))}
+      onPointerLeave={() => setHovered(undefined)}
+      onFocus={(event: FocusEvent) => setFocused(rowIdOf(event))}
+      onBlur={(event: FocusEvent) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+          setFocused(undefined);
+      }}
     >
       <div className="flex w-full shrink-0 items-center gap-0.5 px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground">
         <TooltipButton
@@ -216,6 +290,7 @@ export const SidebarNeedsYou = memo(function SidebarNeedsYou({
               selected={pathname === `/backlog/${item._id}`}
               iconData={iconData}
               onOpen={open}
+              onReply={repliesTo(item) ? reply : undefined}
             />
           ))}
           {listed.length > shown ? (

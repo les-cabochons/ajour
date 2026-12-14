@@ -155,6 +155,9 @@ import {
   completeSourceWrite as applyCompleteSourceWrite,
   reconcileSourceWriteMappings,
   failSourceWrite as applyFailSourceWrite,
+  dropReplyWrite as applyDropReplyWrite,
+  dropHandBack as applyDropHandBack,
+  releaseReplyWrite as applyReleaseReplyWrite,
   markBacklogItemOpened as applyMarkBacklogItemOpened,
   markSourceWriteSent as applyMarkSourceWriteSent,
   readySourceWritesNow,
@@ -169,7 +172,7 @@ import {
   unpinBacklogItem as applyUnpinBacklogItem,
   type BacklogSettleChange,
   type ChangePriorityOptions,
-  type CloseSubitemsOptions,
+  type SettleOptions,
   type MoveBacklogItemOptions,
   changeBacklogItemSourceState as applyChangeBacklogItemSourceState,
   writeBacklogItemToSource as applyWriteBacklogItemToSource,
@@ -240,6 +243,8 @@ import {
   captureUndo,
   getUndoProjectIds,
   completeSourceWriteInUndo,
+  holdSourceWriteInUndo,
+  releaseReplyWriteInUndo,
   restoreUndo,
   type LocalStateUndo,
   type LocalStateUndoResult,
@@ -3633,12 +3638,13 @@ const store = {
   /**
    * Settles a backlog item: a manual item is archived, a synced item becomes
    * settled. `change` records a pending write to the source. Stops and saves
-   * its running entry. Returns an undo token, or null when nothing changed.
+   * its running entry. `again` settles a settled item anew (#1083). Returns
+   * an undo token, or null when nothing changed.
    */
   settleWorkItem(
     workItemId: string,
     change?: BacklogSettleChange,
-    options?: CloseSubitemsOptions,
+    options?: SettleOptions,
   ) {
     const before = readState();
     const token = updateStateWithUndo((state) =>
@@ -3803,7 +3809,49 @@ const store = {
    * editing work items is off. The item stays as the user left it.
    */
   holdSourceWrite(workItemId: string) {
-    updateState((state) => applyHoldSourceWrite(state, workItemId, Date.now()));
+    const heldAt = Date.now();
+    updateState((state) => applyHoldSourceWrite(state, workItemId, heldAt));
+    // A late answer can hold a write an open Undo left: its snapshots hold
+    // it too, so that Undo still works and what it puts back stays held.
+    undoStack = undoStack.map((kept) => ({
+      ...kept,
+      undo: holdSourceWriteInUndo(kept.undo, workItemId, heldAt),
+    }));
+  },
+  /** The reply the item's write waited on landed: the write may go (#1083). */
+  releaseReplyWrite(workItemId: string, replyId: string) {
+    updateState((state) => applyReleaseReplyWrite(state, workItemId, replyId));
+    // A change made while the reply was posted keeps its Undo.
+    undoStack = undoStack.map((kept) => ({
+      ...kept,
+      undo: releaseReplyWriteInUndo(kept.undo, workItemId, replyId),
+    }));
+  },
+  /**
+   * The reply the item's write waited on didn't go (#1083): nothing of the
+   * write goes, and the item goes back as after a write that failed.
+   */
+  dropReplyWrite(workItemId: string, replyId: string, replySettleId?: string) {
+    updateState((state) =>
+      reconcileSourceWriteMappings(
+        state,
+        applyDropReplyWrite(state, workItemId, replyId, replySettleId),
+        { createId, now: Date.now },
+      ),
+    );
+  },
+  /**
+   * The settle a held hand-back belongs to ended before the user sent it
+   * (#1083): the write is dropped, as after a write that failed.
+   */
+  dropHandBack(workItemId: string, settleId: string | undefined) {
+    updateState((state) =>
+      reconcileSourceWriteMappings(
+        state,
+        applyDropHandBack(state, workItemId, settleId),
+        { createId, now: Date.now },
+      ),
+    );
   },
   /** The user approved the held write; it goes as any pending write. */
   releaseHeldSourceWrite(workItemId: string) {
@@ -4921,6 +4969,21 @@ export const STORE_COMMANDS = {
   },
   markSourceWriteSent: {
     ...backlogItemCommand("backlog_item.send_source_write"),
+    trigger: "system",
+  },
+  // A reply landed, so its hand-back goes now (#1083).
+  releaseReplyWrite: {
+    ...backlogItemCommand("backlog_item.send_source_write"),
+    trigger: "system",
+  },
+  // A reply didn't go, so its hand-back doesn't either: as a failed write.
+  dropReplyWrite: {
+    ...backlogItemCommand("backlog_item.fail_source_write"),
+    trigger: "system",
+  },
+  // A held hand-back's settle ended before it was sent (#1083).
+  dropHandBack: {
+    ...backlogItemCommand("backlog_item.fail_source_write"),
     trigger: "system",
   },
   writeSourceAtOnce: {

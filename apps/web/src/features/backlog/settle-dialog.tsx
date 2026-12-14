@@ -51,7 +51,10 @@ import { commentMentionSearch } from "@/features/backlog/comment-threads";
 import { resolveIncludeSubitems } from "@/features/backlog/backlog-item-moves";
 import { formatPriorityInput } from "@/features/backlog/backlog-task-editor";
 import type { ProcessHandBack } from "@/domain/backlog/process-profiles";
-import { readSettleHandBack } from "@/features/backlog/settle-hand-back";
+import {
+  CANT_WRITE_SOURCE,
+  readSettleHandBack,
+} from "@/features/backlog/settle-hand-back";
 import {
   buildSettleChange,
   describeAssigneeChange,
@@ -77,6 +80,12 @@ import { useLocalState } from "@/lib/local-hooks";
  * subitem question never call it.
  */
 export type OnSettled = (result: { commentQueued: boolean }) => void;
+
+/**
+ * What chose a settle's change, for its wide event: a local settle, the
+ * rule, the dialog, or Reply and hand back (#1083).
+ */
+export type SettleBehavior = "local" | "rule" | "ask" | "reply";
 
 /** A settle that a caller asked for with a comment or a callback. */
 export interface SettleRequest {
@@ -184,7 +193,7 @@ export async function settleBacklogItemWithUndo(
   workItem: LocalWorkItem,
   change?: BacklogSettleChange,
   comment?: string,
-  behavior: "local" | "rule" | "ask" = change ? "rule" : "local",
+  behavior: Exclude<SettleBehavior, "reply"> = change ? "rule" : "local",
   /** The settle dialog's own answer, so no second dialog asks. */
   includeSubitemsChoice?: boolean,
   handBack = true,
@@ -194,18 +203,66 @@ export async function settleBacklogItemWithUndo(
   const includeSubitems =
     includeSubitemsChoice ?? (await resolveIncludeSubitems(workItem, "settle"));
   if (includeSubitems === null) return { settled: false };
+  return settleWithUndo(workItem, {
+    change,
+    comment,
+    behavior,
+    includeSubitems,
+    handBack,
+    settleStates,
+  });
+}
+
+/**
+ * The settle itself, once the subitem question is answered: the change with
+ * its hand-back, the comment and the Undo toast. `behavior: "reply"` is
+ * Reply and hand back (#1083), which also settles an item already settled
+ * again, so its reply and hand-back share one Undo, and names the toast
+ * for the reply. Its comment is the reply, which goes first: the write
+ * waits until it lands, and doesn't go when it can't (ADR 0008).
+ */
+export function settleWithUndo(
+  workItem: LocalWorkItem,
+  {
+    change,
+    comment,
+    behavior,
+    includeSubitems,
+    handBack = true,
+    settleStates,
+  }: {
+    change?: BacklogSettleChange;
+    comment?: string;
+    behavior: SettleBehavior;
+    includeSubitems: boolean;
+    handBack?: boolean;
+    settleStates?: readonly BacklogSettleState[];
+  },
+): SettleResult {
   let commentQueued = false;
   const plan = handBack
     ? planHandBack(workItem, change, behavior, settleStates)
     : undefined;
   const settleChange =
     plan?.kind === "handBack" ? { ...change, ...plan.change } : change;
+  const reply = behavior === "reply" && Boolean(comment?.trim());
+  const commentId = crypto.randomUUID();
 
   // The settle's event takes what only this workflow knows: what chose the
   // change, and the comment's length, never its text.
   const token = runStoreCommandWith(
     "settleWorkItem",
-    [workItem._id, settleChange, { includeSubitems }],
+    [
+      workItem._id,
+      settleChange,
+      {
+        includeSubitems,
+        // A reply settles an item already settled again; the store reads
+        // the item's status itself. Its write waits for the reply.
+        ...(behavior === "reply" ? { again: true } : {}),
+        ...(reply ? { replyId: commentId } : {}),
+      },
+    ],
     (unit, token) => {
       unit.set({
         backlog_item: {
@@ -222,9 +279,11 @@ export async function settleBacklogItemWithUndo(
       commentQueued = afterSettle(
         workItem,
         token,
+        commentId,
         comment,
         settleChange?.assignee,
         plan,
+        reply,
       ).commentQueued;
       unit.set({
         comment: {
@@ -244,7 +303,7 @@ export async function settleBacklogItemWithUndo(
 function planHandBack(
   workItem: LocalWorkItem,
   change: BacklogSettleChange | undefined,
-  behavior: "local" | "rule" | "ask",
+  behavior: SettleBehavior,
   states: readonly BacklogSettleState[] | undefined,
 ): ProcessHandBack | undefined {
   const plan = readSettleHandBack(workItem, {
@@ -253,7 +312,7 @@ function planHandBack(
     ...(states ? { states } : {}),
   });
   return plan?.kind === "handBack" && behavior === "local"
-    ? { kind: "refused", reason: "Its plugin can't write to the source now." }
+    ? { kind: "refused", reason: CANT_WRITE_SOURCE }
     : plan;
 }
 
@@ -261,9 +320,11 @@ function planHandBack(
 function afterSettle(
   workItem: LocalWorkItem,
   token: string,
+  commentId: string,
   comment?: string,
   assignee?: BacklogPerson | null,
   handBack?: ProcessHandBack,
+  reply = false,
 ) {
   const settled = localStore
     .snapshot()
@@ -272,9 +333,9 @@ function afterSettle(
   const commentSource = body
     ? commentSourceOf(workItem, getCachedPluginsOverview())
     : undefined;
-  const commentId = crypto.randomUUID();
   if (body && commentSource) {
     queueSettleComment({
+      ...(reply ? { reply: true } : {}),
       id: commentId,
       settleId: settled?.settleId,
       itemId: workItem._id,
@@ -287,12 +348,15 @@ function afterSettle(
   }
   const commented = Boolean(body && commentSource);
   offerUndo(token, {
-    title: settleToastTitle({
-      archived: settled?.status === "archived",
-      commented,
-      assignee,
-      handedBack: handBack?.kind === "handBack",
-    }),
+    title:
+      reply && commented && handBack?.kind === "handBack"
+        ? "Replied and handed back"
+        : settleToastTitle({
+            archived: settled?.status === "archived",
+            commented,
+            assignee,
+            handedBack: handBack?.kind === "handBack",
+          }),
     ...(handBack?.kind === "refused"
       ? { description: `Not handed back: ${handBack.reason}` }
       : {}),
@@ -301,7 +365,8 @@ function afterSettle(
       settled?.pendingSourceWrite || commentSource
         ? () => {
             void sendPendingSourceWrites([workItem._id]);
-            // This settle's own comment only; it waits for the write above.
+            // This settle's own comment only; it waits for the write above,
+            // or, a reply, goes first while the write waits for it.
             if (commentSource) {
               void releaseSettleComment(commentId, workItem._id);
             }
