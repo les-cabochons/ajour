@@ -581,6 +581,10 @@ function CommentComposer({
   // Whether the text is the editor's own plain comment, typed while the
   // Needs you reply showed the draft (#1083), and so never the draft.
   const own = useRef(false);
+  // The sends still in flight that Discard hasn't dropped: one that lands
+  // after Discard takes nothing from what the editor or the draft holds now.
+  const liveSends = useRef(new Set<number>());
+  const nextSend = useRef(0);
   const inReply = useRef(draftInReply);
   const [open, setOpen] = useState(false);
   const [sending, setSending] = useState(false);
@@ -648,6 +652,7 @@ function CommentComposer({
   };
 
   const discard = () => {
+    liveSends.current.clear();
     if (own.current) {
       leaveOwn();
     } else {
@@ -670,7 +675,8 @@ function CommentComposer({
   // added meanwhile stays. `sentOwn` is whose text went, read when it was
   // sent: the editor's own comment, discarded while it posted, takes
   // nothing from the draft, which is the Needs you reply's.
-  const clearSent = (value: string, sentOwn: boolean) => {
+  const clearSent = (value: string, sentOwn: boolean, sendId: number) => {
+    if (!liveSends.current.delete(sendId)) return;
     if (sentOwn) {
       if (!own.current) return;
       const rest = draftAfterSend(latest.current, value);
@@ -693,13 +699,15 @@ function CommentComposer({
 
   const send = async (value: string) => {
     const sentOwn = own.current;
+    const sendId = (nextSend.current += 1);
+    liveSends.current.add(sendId);
     setSending(true);
     setError(undefined);
     try {
       // A held comment, as editing work items is off, leaves the composer
       // as a sent one does.
       const comment = await postThreadComment(source, itemId, value);
-      clearSent(value, sentOwn);
+      clearSent(value, sentOwn, sendId);
       remember("comment");
       if (comment !== "held") onPosted(comment);
     } catch (failure) {
@@ -709,6 +717,7 @@ function CommentComposer({
           : "The comment couldn't be sent.",
       );
     } finally {
+      liveSends.current.delete(sendId);
       setSending(false);
     }
   };
@@ -728,13 +737,16 @@ function CommentComposer({
     }
     const openNext = prepareOpenNext?.();
     const sentOwn = own.current;
+    const sendId = (nextSend.current += 1);
+    liveSends.current.add(sendId);
     // A comment that couldn't go, as when the item's comments went away
     // meanwhile, stays as the draft.
     const done = ({ commentQueued }: { commentQueued: boolean }) => {
       remember(outcome);
       if (commentQueued) {
-        clearSent(value, sentOwn);
+        clearSent(value, sentOwn, sendId);
       } else {
+        liveSends.current.delete(sendId);
         showErrorToast({
           title: "Your comment wasn't posted",
           description:

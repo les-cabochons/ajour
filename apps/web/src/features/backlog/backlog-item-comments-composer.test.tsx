@@ -460,6 +460,93 @@ describe("the draft", () => {
     expect(getCommentDraft("item-1")).toBe("Yes, use A4.");
   });
 
+  it("takes nothing from a new comment when one discarded while it posted lands (#1083)", async () => {
+    let land!: () => void;
+    mocks.post.mockReturnValue(
+      new Promise((resolve) => {
+        land = () =>
+          resolve({
+            id: "c4",
+            author: viewer,
+            body: "Yes",
+            createdAt: "2026-11-02T10:00:00Z",
+          });
+      }),
+    );
+    const source: CommentSource = {
+      pluginId: "azure_devops",
+      connectionId: "ado-1",
+      sourceId: `source-${(thread += 1)}`,
+      capability: {},
+    };
+    render(
+      <BacklogItemComments itemId="item-1" source={source} draftInReply />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Leave a comment…" }),
+    );
+    let editor = screen.getByRole("textbox", { name: "New comment" });
+    fireEvent.change(editor, { target: { value: "Yes" } });
+
+    submit(editor);
+    await waitFor(() => expect(mocks.post).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Leave a comment…" }),
+    );
+    editor = screen.getByRole("textbox", { name: "New comment" });
+    fireEvent.change(editor, { target: { value: "Yes, use A3." } });
+    land();
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(editor).toHaveProperty("value", "Yes, use A3.");
+  });
+
+  it("takes nothing from the draft when a draft comment discarded while it posted lands (#1083)", async () => {
+    const { getCommentDraft, setCommentDraft } =
+      await import("@/lib/comment-drafts");
+    let land!: () => void;
+    mocks.post.mockReturnValue(
+      new Promise((resolve) => {
+        land = () =>
+          resolve({
+            id: "c5",
+            author: viewer,
+            body: "Yes",
+            createdAt: "2026-11-02T10:00:00Z",
+          });
+      }),
+    );
+    const source: CommentSource = {
+      pluginId: "azure_devops",
+      connectionId: "ado-1",
+      sourceId: `source-${(thread += 1)}`,
+      capability: {},
+    };
+    render(
+      <BacklogItemComments
+        itemId="item-1"
+        source={source}
+        draftInReply={false}
+      />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Leave a comment…" }),
+    );
+    const editor = screen.getByRole("textbox", { name: "New comment" });
+    fireEvent.change(editor, { target: { value: "Yes" } });
+
+    submit(editor);
+    await waitFor(() => expect(mocks.post).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    // An Undo puts a reply back in the draft meanwhile.
+    setCommentDraft("item-1", "Yes, use A4.");
+    land();
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(getCommentDraft("item-1")).toBe("Yes, use A4.");
+  });
+
   it("keeps a plain comment while the reply leaves and Undo brings it back (#1083)", async () => {
     const { getCommentDraft, setCommentDraft } =
       await import("@/lib/comment-drafts");
