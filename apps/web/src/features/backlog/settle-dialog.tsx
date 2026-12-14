@@ -51,7 +51,10 @@ import { commentMentionSearch } from "@/features/backlog/comment-threads";
 import { resolveIncludeSubitems } from "@/features/backlog/backlog-item-moves";
 import { formatPriorityInput } from "@/features/backlog/backlog-task-editor";
 import type { ProcessHandBack } from "@/domain/backlog/process-profiles";
-import { readSettleHandBack } from "@/features/backlog/settle-hand-back";
+import {
+  CANT_WRITE_SOURCE,
+  readSettleHandBack,
+} from "@/features/backlog/settle-hand-back";
 import {
   buildSettleChange,
   describeAssigneeChange,
@@ -77,6 +80,12 @@ import { useLocalState } from "@/lib/local-hooks";
  * subitem question never call it.
  */
 export type OnSettled = (result: { commentQueued: boolean }) => void;
+
+/**
+ * What chose a settle's change, for its wide event: a local settle, the
+ * rule, the dialog, or Reply and hand back (#1083).
+ */
+export type SettleBehavior = "local" | "rule" | "ask" | "reply";
 
 /** A settle that a caller asked for with a comment or a callback. */
 export interface SettleRequest {
@@ -184,7 +193,7 @@ export async function settleBacklogItemWithUndo(
   workItem: LocalWorkItem,
   change?: BacklogSettleChange,
   comment?: string,
-  behavior: "local" | "rule" | "ask" = change ? "rule" : "local",
+  behavior: Exclude<SettleBehavior, "reply"> = change ? "rule" : "local",
   /** The settle dialog's own answer, so no second dialog asks. */
   includeSubitemsChoice?: boolean,
   handBack = true,
@@ -223,7 +232,7 @@ export function settleWithUndo(
   }: {
     change?: BacklogSettleChange;
     comment?: string;
-    behavior: "local" | "rule" | "ask" | "reply";
+    behavior: SettleBehavior;
     includeSubitems: boolean;
     handBack?: boolean;
     settleStates?: readonly BacklogSettleState[];
@@ -245,9 +254,9 @@ export function settleWithUndo(
       settleChange,
       {
         includeSubitems,
-        ...(behavior === "reply" && workItem.status === "settled"
-          ? { again: true }
-          : {}),
+        // A reply settles an item already settled again; the store reads
+        // the item's status itself.
+        ...(behavior === "reply" ? { again: true } : {}),
       },
     ],
     (unit, token) => {
@@ -289,7 +298,7 @@ export function settleWithUndo(
 function planHandBack(
   workItem: LocalWorkItem,
   change: BacklogSettleChange | undefined,
-  behavior: "local" | "rule" | "ask" | "reply",
+  behavior: SettleBehavior,
   states: readonly BacklogSettleState[] | undefined,
 ): ProcessHandBack | undefined {
   const plan = readSettleHandBack(workItem, {
@@ -298,7 +307,7 @@ function planHandBack(
     ...(states ? { states } : {}),
   });
   return plan?.kind === "handBack" && behavior === "local"
-    ? { kind: "refused", reason: "Its plugin can't write to the source now." }
+    ? { kind: "refused", reason: CANT_WRITE_SOURCE }
     : plan;
 }
 

@@ -399,7 +399,11 @@ export function describeSettle(
       subitem_count: otherItemsChanged(before, after, workItemId),
       settle_id: settled?.settleId,
       archived: settled?.status === "archived",
-      again: options?.again === true,
+      // Only an item that was settled settles again.
+      again:
+        options?.again === true &&
+        before.workItems.find((item) => item._id === workItemId)?.status ===
+          "settled",
     },
   });
 }

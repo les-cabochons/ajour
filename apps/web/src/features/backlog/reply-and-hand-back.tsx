@@ -85,6 +85,13 @@ function ReplyAndHandBack({
   const limit =
     plan?.kind === "ready" ? plan.comments.capability.maxLength : undefined;
   const tooLong = limit !== undefined && text.length > limit;
+  const refusal =
+    plan?.kind === "refused" ? `Can't hand back: ${plan.reason}` : undefined;
+  // A row's menu asked to reply just now: the reply takes the focus. The
+  // section coming back later, as after Undo, leaves the focus where it is.
+  const [mountedAt] = useState(Date.now);
+  const autoFocus =
+    focusRequest !== undefined && focusRequest >= mountedAt - 2_000;
   const canSend = plan?.kind === "ready" && text.trim() !== "" && !tooLong;
   const send = (value: string) => {
     if (!canSend) return;
@@ -114,35 +121,29 @@ function ReplyAndHandBack({
         onSubmit={send}
         placeholder={`Reply in ${toolName}…`}
         minLines={2}
-        autoFocus={focusRequest !== undefined}
+        autoFocus={autoFocus}
         mentions={
           plan?.kind === "ready"
             ? commentMentionSearch(plan.comments, item._id)
             : undefined
         }
       />
-      {tooLong ? (
+      {tooLong && limit !== undefined ? (
         <p className="text-xs text-destructive" role="alert">
-          {toolName} takes up to {limit!.toLocaleString()} characters.
+          {toolName} takes up to {limit.toLocaleString()} characters.
         </p>
       ) : null}
       <div className="flex items-center gap-2">
         <p className="min-w-0 flex-1 text-xs text-muted-foreground">
           {plan?.kind === "ready"
             ? describeHandBack(plan.change, item)
-            : plan?.kind === "refused"
-              ? `Can't hand back: ${plan.reason}`
-              : null}
+            : refusal}
         </p>
         <Button
           size="sm"
           disabled={!canSend}
           onClick={() => send(text)}
-          aria-description={
-            plan?.kind === "refused"
-              ? `Can't hand back: ${plan.reason}`
-              : undefined
-          }
+          aria-description={refusal}
         >
           Reply and hand back
         </Button>

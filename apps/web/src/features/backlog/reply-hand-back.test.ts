@@ -8,6 +8,8 @@ import {
   vi,
 } from "vitest";
 import type { BacklogImportCandidate, ProcessProfile } from "@ajour/shared";
+import type { AjourEvent } from "@ajour/wide-events/catalog.ts";
+import { createRecordingSink } from "@ajour/wide-events/sinks.ts";
 
 /*
  * Reply and hand back (#1083), through the real workflow, store, write
@@ -173,6 +175,8 @@ function fakeApi({
 
 /** Ajour on the fake API, with a spec and an item under it with the user. */
 async function load() {
+  const sink = createRecordingSink<AjourEvent>();
+  (await import("@/lib/wide-events")).replaceEventSink(sink);
   const { localStore } = await import("@/lib/local-store");
   const { getPluginsOverview } = await import("@/lib/app-api");
   const { replyAndHandBack, readReplyHandBack } =
@@ -192,7 +196,15 @@ async function load() {
   const stopWatching = watchSettleEnds();
   const item = () =>
     localStore.snapshot().workItems.find((entry) => entry.sourceId === "2")!;
+  /** Each settle event's backlog item fields, in order. */
+  const settles = () =>
+    sink.events
+      .filter((event) => event.name === "backlog_item.settle")
+      .map(
+        (event) => (event as unknown as Record<string, unknown>).backlog_item,
+      );
   return {
+    settles,
     localStore,
     replyAndHandBack,
     readReplyHandBack,
@@ -235,7 +247,7 @@ describe("Reply and hand back", () => {
 
   it("hands the item back and posts the reply once the Undo toast closes", async () => {
     const api = fakeApi();
-    const { replyAndHandBack, item, stopWatching } = await load();
+    const { replyAndHandBack, item, settles, stopWatching } = await load();
     stop = stopWatching;
 
     await replyAndHandBack(item(), "Use A4.");
@@ -243,11 +255,56 @@ describe("Reply and hand back", () => {
       status: "settled",
       labels: [{ name: "bug" }, { name: "ready-for-agent" }],
     });
+    expect(settles()).toEqual([
+      expect.objectContaining({
+        behavior: "reply",
+        hand_back: "written",
+        again: false,
+        subitems_included: false,
+      }),
+    ]);
     expect(toasts.undo.map(({ title }) => title)).toEqual([
       "Replied and handed back",
     ]);
     expect(api.sent).toEqual([]);
 
+    closeUndoToast();
+    await vi.waitFor(() =>
+      expect(api.sent).toEqual([
+        {
+          settle: {
+            sourceId: "2",
+            addLabels: ["ready-for-agent"],
+            removeLabels: ["ready-for-human"],
+          },
+        },
+        { comment: "Use A4." },
+      ]),
+    );
+  });
+
+  it("writes the hand-back, not a settle rule's change, so a rule can't keep the item with the user", async () => {
+    const api = fakeApi();
+    const { replyAndHandBack, localStore, item, stopWatching } = await load();
+    stop = stopWatching;
+    // Closed reads as done: With would be nobody, and the hand-back refused.
+    localStore.applySettleRule({
+      source: "github",
+      connectionId: "gh",
+      sourceProjectName: "acme/site",
+      state: { name: "Closed", done: true },
+    });
+
+    expect(replyAndHandBack(item(), "Use A4.")).toEqual({
+      settled: true,
+      commentQueued: true,
+    });
+    expect(toasts.undo).toEqual([
+      expect.objectContaining({
+        title: "Replied and handed back",
+        description: undefined,
+      }),
+    ]);
     closeUndoToast();
     await vi.waitFor(() =>
       expect(api.sent).toEqual([
@@ -305,7 +362,7 @@ describe("Reply and hand back", () => {
 
     it("hands it back and settles it again, posting the reply after the Undo window", async () => {
       const api = fakeApi();
-      const { replyAndHandBack, item, stopWatching } =
+      const { replyAndHandBack, item, settles, stopWatching } =
         await settledWithTheUser();
       stop = stopWatching;
       const before = item().settleId;
@@ -323,6 +380,12 @@ describe("Reply and hand back", () => {
         labels: [{ name: "bug" }, { name: "ready-for-agent" }],
       });
       expect(item().settleId).not.toBe(before);
+      expect(settles().at(-1)).toMatchObject({
+        behavior: "reply",
+        hand_back: "written",
+        again: true,
+        settle_id: item().settleId,
+      });
       expect(toasts.undo.map(({ title }) => title)).toEqual([
         "Replied and handed back",
       ]);

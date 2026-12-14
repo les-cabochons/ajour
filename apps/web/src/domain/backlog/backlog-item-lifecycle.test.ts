@@ -166,6 +166,44 @@ describe("settle ids", () => {
     const again = settleBacklogItem(unsettled, "a", counting);
     expect(find(again, "a")?.settleId).not.toBe(firstId);
   });
+
+  it("settles a settled item again only when asked, with a new id and time, leaving its subitems as they are (#1083)", () => {
+    let next = 0;
+    let time = 1_000;
+    const counting = {
+      createId: (prefix: string) => `${prefix}-${++next}`,
+      now: () => time,
+    };
+    const settled = settleBacklogItem(
+      createState({
+        workItems: [synced("a"), synced("b", { parentSourceId: "source-a" })],
+      }),
+      "a",
+      counting,
+    );
+    const firstId = find(settled, "a")?.settleId;
+    time = 2_000;
+
+    // Settle refuses a settled item, as before.
+    expect(settleBacklogItem(settled, "a", counting)).toBe(settled);
+
+    const again = settleBacklogItem(settled, "a", counting, undefined, {
+      again: true,
+      includeSubitems: true,
+    });
+    expect(find(again, "a")).toMatchObject({
+      status: "settled",
+      settledAt: 2_000,
+    });
+    expect(find(again, "a")?.settleId).not.toBe(firstId);
+    expect(find(again, "b")?.status).toBe("active");
+
+    // An archived item stays as it is.
+    const archived = archiveBacklogItem(settled, "a", counting);
+    expect(
+      settleBacklogItem(archived, "a", counting, undefined, { again: true }),
+    ).toBe(archived);
+  });
 });
 
 describe("enabling Done on an occupied workflow state", () => {

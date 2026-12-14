@@ -397,7 +397,7 @@ export function BacklogItemSurface({
   withColumn,
   needYou = 0,
   reasonLine,
-  needsYou = false,
+  offersReply = false,
 }: {
   item: LocalWorkItem;
   /**
@@ -417,7 +417,7 @@ export function BacklogItemSurface({
    * The item is with the user (#1083): its menu offers Reply and hand
    * back…, which the page answers in the peek.
    */
-  needsYou?: boolean;
+  offersReply?: boolean;
   /**
    * The item's handoff mark from the page's one map: Working or Needs you
    * while a handed-off thread runs or waits. Rows subscribe to nothing.
@@ -457,7 +457,7 @@ export function BacklogItemSurface({
   const progress = getWorkItemSubitemProgress(
     getDirectChildWorkItems(item, state.workItems),
   );
-  const actions = getBacklogSurfaceActions(item, state, now, needsYou);
+  const actions = getBacklogSurfaceActions(item, state, now, offersReply);
   const running = Boolean(findWorkItemTimer(state.timers, item._id));
   // The running item's button is Stop, like its action set.
   const startAction = running ? "stop-entry" : "start-entry";

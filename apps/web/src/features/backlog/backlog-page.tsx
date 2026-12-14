@@ -252,16 +252,14 @@ export function BacklogPage() {
   // only for the rows that show, and not for a review, which needs none,
   // nor on the board, whose cards show no reason (ADR 0008).
   const showsReasons = withYou && !board;
-  const needingYou = useMemo(
-    () => (showsReasons ? new Set(process.needsYou()) : undefined),
-    [showsReasons, process],
+  const withYouSet = useMemo(
+    () => (processOn ? new Set(process.needsYou()) : undefined),
+    [processOn, process],
   );
+  const needingYou = showsReasons ? withYouSet : undefined;
   // Rows with the user offer Reply and hand back…, which the peek answers
   // (#1083): not in the narrow view, which has no peek.
-  const repliable = useMemo(
-    () => (processOn && !narrow ? new Set(process.needsYou()) : undefined),
-    [processOn, narrow, process],
-  );
+  const repliable = narrow ? undefined : withYouSet;
   // The peek's reply takes the focus when a row's menu asked for it.
   const [replyRequest, setReplyRequest] = useState<{
     itemId: string;
@@ -1058,7 +1056,7 @@ export function BacklogPage() {
               ? needYouRowLine(reasonLineOf(item), since[item._id], now)
               : undefined
           }
-          needsYou={repliable?.has(item)}
+          offersReply={repliable?.has(item)}
           board={asCard}
           column={asCard ? place.column : 0}
           now={now}

@@ -531,7 +531,9 @@ export function watchSettleEnds() {
       if (!previous) continue;
       // The settle ended: the item was settled or archived, now active, or
       // it took another settle, as Reply and hand back's settle again does
-      // and its Undo puts back.
+      // and its Undo puts back. An earlier settle's comment still waiting
+      // then turns into a draft, as it would at its send, since a comment
+      // goes only with the settle it was typed with.
       const settleEnded =
         previous.status !== "active" &&
         (current.status === "active" || current.settleId !== previous.settleId);

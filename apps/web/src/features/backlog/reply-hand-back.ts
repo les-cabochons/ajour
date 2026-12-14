@@ -3,11 +3,13 @@ import type { ProcessHandBackChange } from "@/domain/backlog/process-profiles";
 import type { LocalWorkItem } from "@/domain/local-state";
 import { canWriteSettle } from "@/features/backlog/backlog-source-writes";
 import {
-  getSettleBehavior,
   settleWithUndo,
   type SettleResult,
 } from "@/features/backlog/settle-dialog";
-import { readSettleHandBack } from "@/features/backlog/settle-hand-back";
+import {
+  CANT_WRITE_SOURCE,
+  readSettleHandBack,
+} from "@/features/backlog/settle-hand-back";
 import { getCachedPluginsOverview } from "@/lib/app-api";
 
 /**
@@ -32,10 +34,7 @@ export function readReplyHandBack(
   if (!plan) return undefined;
   if (plan.kind === "refused") return plan;
   if (!canWriteSettle(workItem)) {
-    return {
-      kind: "refused",
-      reason: "Its plugin can't write to the source now.",
-    };
+    return { kind: "refused", reason: CANT_WRITE_SOURCE };
   }
   const comments = commentSourceOf(workItem, getCachedPluginsOverview());
   if (!comments) {
@@ -52,10 +51,10 @@ export function readReplyHandBack(
  * comment and the profile's hand-back, as Settle with a comment does, so
  * the item leaves Needs you at once. Both are the user's writes: they go
  * when the Undo toast closes, the hand-back first, and Undo cancels both,
- * keeping the reply as the item's draft. A settle rule that applies a
- * change joins it; one that asks opens no dialog, since the hand-back says
- * what to write. Only the item is settled: its subitems keep their own
- * With. An item already settled is settled again.
+ * keeping the reply as the item's draft. The hand-back says what to
+ * write: no settle rule joins it and no dialog asks, so a rule's state
+ * can't keep the item with the user. Only the item is settled: its
+ * subitems keep their own With. An item already settled is settled again.
  */
 export function replyAndHandBack(
   workItem: LocalWorkItem,
@@ -64,9 +63,7 @@ export function replyAndHandBack(
   if (readReplyHandBack(workItem)?.kind !== "ready" || !reply.trim()) {
     return { settled: false };
   }
-  const rule = getSettleBehavior(workItem);
   return settleWithUndo(workItem, {
-    change: rule.kind === "apply" ? rule.change : undefined,
     comment: reply,
     behavior: "reply",
     includeSubitems: false,

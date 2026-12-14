@@ -52,9 +52,9 @@ export interface CloseSubitemsOptions {
 
 export interface SettleOptions extends CloseSubitemsOptions {
   /**
-   * Settles an item already settled again, as Reply and hand back does
-   * (#1083): it takes a new settle, so its comment and Undo are its own.
-   * Its subitems stay as they are.
+   * Lets an item already settled be settled again, as Reply and hand back
+   * does (#1083): it takes a new settle, so its comment and Undo are its
+   * own. Its subitems stay as they are. An active item settles as usual.
    */
   again?: boolean;
 }
@@ -1529,7 +1529,7 @@ export function settleBacklogItem(
 
   const now = factories.now();
   const carriedIds = new Set(
-    options.includeSubitems && !options.again
+    options.includeSubitems && target.status === "active"
       ? getOpenSubitems(state, workItemId, "settle").map((child) => child._id)
       : [],
   );

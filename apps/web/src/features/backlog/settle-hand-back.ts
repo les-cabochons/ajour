@@ -11,6 +11,9 @@ import { getCachedPluginsOverview } from "@/lib/app-api";
 import { readHandoffMarks } from "@/lib/handoffs";
 import { localStore } from "@/lib/local-store";
 
+/** Why a settle that stays local hands nothing back. */
+export const CANT_WRITE_SOURCE = "Its plugin can't write to the source now.";
+
 /**
  * What Settle would hand back on the item now (#1082), from the stored
  * items, the user's process settings, the plugins' flags and the live
