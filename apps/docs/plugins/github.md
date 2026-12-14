@@ -55,6 +55,7 @@ Press **Sync** on the connection: open issues assigned to you wait in [Sync revi
 - The owner Ajour shows is the issue's first assignee, by display name, or by login when they have none.
 - When an issue closes on GitHub, Ajour archives it.
 - When you settle an issue, Ajour can close it, as completed or as not planned, or reopen it, change its assignee, and add or remove labels, as a process profile's hand-back does. Ajour assigns by login and never creates a label: a label the repository doesn't have fails the settle. An issue assigned to several people shows you when you are one of them, and a settle replaces only the person Ajour shows: the others stay assigned. Needs GitHub plugin 0.28.0.
+- An [agent](/app/agents#who-has-an-item) can add and remove the issues that block one, as GitHub issue dependencies, among the connection's issues, and name them when it creates an issue. Needs GitHub plugin 0.30.0.
 - GitHub issues have no estimates or priorities, so Ajour writes none back.
 - Comments stay on GitHub. The item page shows none for an issue.
 

@@ -123,6 +123,7 @@ import {
 import type {
   CodeHostSyncResult,
   PluginsOverview,
+  ProcessProfile,
   TimeSyncResult,
 } from "@ajour/shared";
 import type {
@@ -2078,9 +2079,15 @@ const store = {
   /**
    * Keeps a tree top an agent created in the connection's tracker (#1091),
    * so full syncs keep it while its profile applies. Past the limit, those
-   * done in Ajour go first. No Undo: the create went at once.
+   * done in Ajour go first, after those whose profile no longer applies:
+   * `available` is the profiles the connection's plugin ships. No Undo:
+   * the create went at once.
    */
-  keepAgentCreatedSourceId(connectionId: string, top: AgentCreatedTop) {
+  keepAgentCreatedSourceId(
+    connectionId: string,
+    top: AgentCreatedTop,
+    available: readonly ProcessProfile[],
+  ) {
     return updateState((state) => {
       const settings =
         state.processProfiles &&
@@ -2105,7 +2112,8 @@ const store = {
           top,
           {
             isDone: (sourceId) => done.has(sourceId),
-            applies: (entry) => createdTopApplies(settings, entry),
+            applies: (entry) =>
+              createdTopApplies({ connectionId, available, settings }, entry),
           },
         ),
       };

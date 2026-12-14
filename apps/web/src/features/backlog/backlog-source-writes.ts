@@ -4,7 +4,10 @@ import {
   type BacklogSettleWriteResult,
 } from "@ajour/shared";
 import type { LocalWorkItem } from "@/domain/local-state";
-import { hasSameSourceWriteRequest } from "@/domain/backlog/backlog-item-lifecycle";
+import {
+  hasSameSourceWriteRequest,
+  writesBlockers,
+} from "@/domain/backlog/backlog-item-lifecycle";
 import { isCommentSourceOf } from "@/domain/backlog/comments";
 import {
   getPriorityLevelName,
@@ -185,6 +188,7 @@ function sendSourceWrite(
           labels_sent: Boolean(
             write.addLabels?.length || write.removeLabels?.length,
           ),
+          blockers_sent: writesBlockers(write),
         },
       });
       const delay = (write.readyAt ?? 0) - Date.now();
@@ -210,7 +214,8 @@ function sendSourceWrite(
 
       sending.add(workItem._id);
       // From here its level and title may land, even if a newer change
-      // replaces it.
+      // replaces it. A newer write keeps its labels and links until the
+      // source takes them, so those need no mark.
       if (write.priority !== undefined || write.title !== undefined) {
         job.enter(() => localStore.markSourceWriteSent(workItem._id));
       }
@@ -235,6 +240,13 @@ function sendSourceWrite(
             ...(write.removeLabels?.length
               ? { removeLabels: write.removeLabels }
               : {}),
+            // By source id: the item's other links stay as the source has them.
+            ...(write.addBlockedBy?.length
+              ? { addBlockedBy: write.addBlockedBy }
+              : {}),
+            ...(write.removeBlockedBy?.length
+              ? { removeBlockedBy: write.removeBlockedBy }
+              : {}),
           },
         );
         job.set({ source_write: { result: "sent" } });
@@ -250,7 +262,14 @@ function sendSourceWrite(
         if (!stillCurrent()) {
           job.set({ source_write: { result: "superseded" } });
           job.cancel("superseded");
-          // A newer change replaced it; the newer write goes after this one.
+          // A newer change replaced it, and the newer write already carries
+          // the last intent for each label and link this one had: it goes
+          // next. Refused because editing is off, the newer write is held
+          // too, so nothing this one had goes without the user's approval.
+          if (isAccessOffError(error)) {
+            job.enter(() => localStore.holdSourceWrite(workItem._id));
+            announceHeldEdit(workItem);
+          }
           return { kind: "superseded" };
         }
         // Editing work items is off on the connection: the write is held,

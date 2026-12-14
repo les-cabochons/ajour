@@ -5,7 +5,10 @@ import {
 } from "@ajour/shared";
 import type { TrackerWrite } from "@ajour/shared/agent-tools";
 import { AgentToolRefusal } from "@/domain/agents/agent-tool-refusal";
-import { hasSourceWriteInUndoWindow } from "@/domain/backlog/backlog-item-lifecycle";
+import {
+  hasSourceWriteInUndoWindow,
+  writesBlockers,
+} from "@/domain/backlog/backlog-item-lifecycle";
 import type { CommentSource } from "@/domain/backlog/comments";
 import type { LocalWorkItem } from "@/domain/local-state";
 import { announcePostedComment } from "@/features/backlog/comment-threads";
@@ -14,6 +17,7 @@ import {
   type SourceWriteResult,
 } from "@/features/backlog/backlog-source-writes";
 import {
+  appApiErrorStatus,
   fetchPluginsOverview,
   getCachedPluginsOverview,
   postItemComment,
@@ -53,19 +57,25 @@ export function trackerNameOf(item: TrackerItem): string {
 
 /**
  * Says that the write is held for Sync review, so the tracker is unchanged:
- * for the items `titled`, when only some of a write's items are held.
+ * for the items `titled`, when only some of a write's items are held. A
+ * write that joined an earlier held change (`behindHeld`) waits with it
+ * for the user's approval, whether or not editing is still off.
  */
 export function heldMessage(
   item: TrackerItem | undefined,
   {
     withComment = false,
     titled,
-  }: { withComment?: boolean; titled?: string } = {},
+    behindHeld = false,
+  }: { withComment?: boolean; titled?: string; behindHeld?: boolean } = {},
 ) {
   const connection = item?.sourceConnectionLabel
     ? `the "${item.sourceConnectionLabel}" connection`
     : "its connection";
-  return `Held for Sync review${withComment ? ", with the comment" : ""}: editing work items is off on ${connection}, so ${item ? trackerNameOf(item) : "its tracker"} is unchanged${titled ? ` for ${titled}` : ""}.`;
+  const why = behindHeld
+    ? "an earlier change to the item waits there for the user's approval"
+    : `editing work items is off on ${connection}`;
+  return `Held for Sync review${withComment ? ", with the comment" : ""}: ${why}, so ${item ? trackerNameOf(item) : "its tracker"} is unchanged${titled ? ` for ${titled}` : ""}.`;
 }
 
 /** The items' titles in quotes, for a sentence: "A", "B". */
@@ -167,6 +177,7 @@ function changesOf(item: LocalWorkItem): McpWriteChange[] {
     ...(write.addLabels?.length || write.removeLabels?.length
       ? (["labels"] as const)
       : []),
+    ...(writesBlockers(write) ? (["blockers"] as const) : []),
   ];
 }
 
@@ -248,6 +259,12 @@ export async function writeToTrackerAtOnce(
 ): Promise<TrackerWrite | undefined> {
   localStore.writeSourceAtOnce(undoToken, workItemIds);
   const before = localStore.snapshot().workItems;
+  // A write that joined a change already held stays held with it.
+  const behindHeld = new Set(
+    before
+      .filter((item) => item.pendingSourceWrite?.heldAt !== undefined)
+      .map((item) => item._id),
+  );
   const results = await sendSourceWritesNow(workItemIds);
   const first = before.find((item) => item._id === workItemIds[0]);
   const tracker = first ? trackerNameOf(first) : "its tracker";
@@ -296,7 +313,13 @@ export async function writeToTrackerAtOnce(
     return { outcome: "written", message: `Written to ${tracker}.`, ...lists };
   }
   if (written.length === 0 && held.length === all.length) {
-    return { outcome: "held", message: heldMessage(first), ...lists };
+    return {
+      outcome: "held",
+      message: heldMessage(first, {
+        behindHeld: held.every(({ item }) => behindHeld.has(item._id)),
+      }),
+      ...lists,
+    };
   }
   if (written.length === 0 && failed.length === all.length) {
     const { result } = failed[0]!;
@@ -323,8 +346,14 @@ export async function writeToTrackerAtOnce(
     ),
     ...groupBy(
       held,
-      ({ item }) => `${item.source} ${item.sourceConnectionId ?? ""}`,
-    ).map((group) => heldMessage(group[0]!.item, { titled: items(group) })),
+      ({ item }) =>
+        `${item.source} ${item.sourceConnectionId ?? ""} ${behindHeld.has(item._id)}`,
+    ).map((group) =>
+      heldMessage(group[0]!.item, {
+        titled: items(group),
+        behindHeld: behindHeld.has(group[0]!.item._id),
+      }),
+    ),
     ...failed.map(
       ({ item, result }) =>
         `Not written to ${trackerNameOf(item)} for "${item.title}": ${result.message} ${result.recovered}`,
@@ -387,6 +416,17 @@ export async function postCommentAtOnce(
 }
 
 /**
+ * Whether a comment post that failed surely posted nothing: Ajour's API
+ * refused it, with a status under 500, before the tracker saw it. A lost
+ * answer or the tracker's own failure may follow a comment it posted, as a
+ * create's does (#1091), so the agent checks before it posts again.
+ */
+function commentNotPosted(error: unknown) {
+  const status = appApiErrorStatus(error);
+  return status !== undefined && status < 500;
+}
+
+/**
  * A settle's comment, after its write (`settleWrite`, none for a settle that
  * stays in Ajour), and where both went. A held write holds the comment with
  * it, and a failed one posts nothing, since the settle didn't stand.
@@ -424,9 +464,19 @@ export async function postSettleCommentAtOnce(
   try {
     posted = await postCommentAtOnce(item, source, body, client);
   } catch (error) {
+    const reason = error instanceof Error ? error.message : "Unknown error";
+    if (commentNotPosted(error)) {
+      return {
+        outcome: "failed",
+        message: `${settleWrite ? `Written to ${tracker}, but the comment wasn't posted` : `The comment wasn't posted to ${tracker}`}: ${reason}`,
+      };
+    }
+    const check = /before you post it again/i.test(reason)
+      ? ""
+      : ` Check the item in ${tracker} before you post it again.`;
     return {
       outcome: "failed",
-      message: `${settleWrite ? `Written to ${tracker}, but the comment wasn't posted` : `The comment wasn't posted to ${tracker}`}: ${error instanceof Error ? error.message : "Unknown error"}`,
+      message: `${settleWrite ? `Written to ${tracker}, but Ajour couldn't confirm the comment, so it may have been posted` : `Ajour couldn't confirm the comment, so ${tracker} may have posted it`}: ${reason.replace(/[.\s]*$/, ".")}${check}`,
     };
   }
   if (!settleWrite) return posted;

@@ -193,6 +193,27 @@ const cases: Record<string, Case> = {
     ],
     expected: { refused: /several connections \(New boards, Contoso boards\)/ },
   },
+  "AB# with a GitHub connection holding an issue of that number": {
+    world: "one",
+    item: "AB#12",
+    connection: "GitHub",
+    expected: {
+      refused:
+        /AB#12 names an Azure DevOps work item, and GitHub names its items like acme\/api#12/,
+    },
+  },
+  "AB# with a Jira connection": {
+    world: "one",
+    item: "AB#12",
+    connection: "Jira",
+    expected: { refused: /AB#12 names an Azure DevOps work item/ },
+  },
+  "#number with a GitHub connection holding one repository": {
+    world: "one",
+    item: "#12",
+    connection: "GitHub",
+    expected: { found: "gh:acme/api#12" },
+  },
   "AB# beside a connection of a plugin with no synced item": {
     world: "one",
     item: "AB#4123",

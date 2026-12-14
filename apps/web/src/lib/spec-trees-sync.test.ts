@@ -54,6 +54,9 @@ const wayfinder: ProcessProfile = {
   with: [],
 };
 
+/** The profiles the plugin ships. */
+const shipped = [skills, wayfinder];
+
 /** A spec an agent created on c1 in acme/api, under `profileId`. */
 const top = (sourceId: string, profileId = skills.id) => ({
   sourceId,
@@ -343,7 +346,7 @@ describe("the items agents create, in a full sync (#1091)", () => {
     cachePluginsOverview(gitHubOverview());
     localStore.setProcessSettings("c1", { profileIds: [skills.id] });
     // The create keeps its source id, then its refresh brings it in.
-    localStore.keepAgentCreatedSourceId("c1", top("new"));
+    localStore.keepAgentCreatedSourceId("c1", top("new"), shipped);
     await syncBacklogConnection("github", "c1", {
       trigger: "auto",
       refresh: true,
@@ -366,7 +369,7 @@ describe("the items agents create, in a full sync (#1091)", () => {
     const { requests } = fakeLocalApi();
     cachePluginsOverview(gitHubOverview());
     localStore.setProcessSettings("c1", { profileIds: [skills.id] });
-    localStore.keepAgentCreatedSourceId("c1", top("new"));
+    localStore.keepAgentCreatedSourceId("c1", top("new"), shipped);
     await syncBacklogConnection("github", "c1", { trigger: "auto" });
     expect(item("new")).toMatchObject({ status: "active" });
 
@@ -389,8 +392,12 @@ describe("the items agents create, in a full sync (#1091)", () => {
     localStore.setProcessSettings("c1", {
       profileIds: [skills.id, wayfinder.id],
     });
-    localStore.keepAgentCreatedSourceId("c1", top("pdf", skills.id));
-    localStore.keepAgentCreatedSourceId("c1", top("map", wayfinder.id));
+    localStore.keepAgentCreatedSourceId("c1", top("pdf", skills.id), shipped);
+    localStore.keepAgentCreatedSourceId(
+      "c1",
+      top("map", wayfinder.id),
+      shipped,
+    );
 
     await syncBacklogConnection("github", "c1", { trigger: "auto" });
     // Matt Pocock skills off, Wayfinder still on: its created spec leaves.
@@ -427,7 +434,7 @@ describe("the items agents create, in a full sync (#1091)", () => {
       },
     ]);
     for (let index = 1; index <= 501; index += 1) {
-      localStore.keepAgentCreatedSourceId("c1", top(`s${index}`));
+      localStore.keepAgentCreatedSourceId("c1", top(`s${index}`), shipped);
     }
     const keptIds = () =>
       localStore
@@ -436,7 +443,7 @@ describe("the items agents create, in a full sync (#1091)", () => {
     // The 501st drops the done one, not the oldest.
     expect(keptIds()).toContain("s1");
     expect(keptIds()).not.toContain("s2");
-    localStore.keepAgentCreatedSourceId("c1", top("s502"));
+    localStore.keepAgentCreatedSourceId("c1", top("s502"), shipped);
 
     await syncBacklogConnection("github", "c1", { trigger: "auto" });
 
@@ -455,16 +462,17 @@ describe("the items agents create, in a full sync (#1091)", () => {
     localStore.setProcessSettings("c1", {
       profileIds: [skills.id, wayfinder.id],
     });
-    localStore.keepAgentCreatedSourceId("c1", top("pdf"));
+    localStore.keepAgentCreatedSourceId("c1", top("pdf"), shipped);
     for (let index = 1; index <= 499; index += 1) {
       localStore.keepAgentCreatedSourceId(
         "c1",
         top(`map${index}`, wayfinder.id),
+        shipped,
       );
     }
     // Wayfinder off: its 499 maps are no longer sent, and the next spec comes.
     localStore.setProcessSettings("c1", { profileIds: [skills.id] });
-    localStore.keepAgentCreatedSourceId("c1", top("new"));
+    localStore.keepAgentCreatedSourceId("c1", top("new"), shipped);
 
     await syncBacklogConnection("github", "c1", { trigger: "auto" });
 
@@ -479,7 +487,7 @@ describe("the items agents create, in a full sync (#1091)", () => {
       await load();
     fakeLocalApi();
     cachePluginsOverview(gitHubOverview());
-    localStore.keepAgentCreatedSourceId("c1", top("new"));
+    localStore.keepAgentCreatedSourceId("c1", top("new"), shipped);
 
     await deletePluginConnection("github", "c1");
 
@@ -503,7 +511,7 @@ describe("the items agents create, in a full sync (#1091)", () => {
     const older = syncBacklogConnection("github", "c1", { trigger: "auto" });
     await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
     // An agent creates a spec meanwhile, and its refresh brings it in.
-    localStore.keepAgentCreatedSourceId("c1", top("new"));
+    localStore.keepAgentCreatedSourceId("c1", top("new"), shipped);
     await syncBacklogConnection("github", "c1", {
       trigger: "auto",
       refresh: true,

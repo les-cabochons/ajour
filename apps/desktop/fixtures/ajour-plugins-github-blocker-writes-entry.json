@@ -1,0 +1,129 @@
+{
+  "id": "github",
+  "name": "GitHub",
+  "description": "Bring your GitHub issues into Ajour's backlog, and the pull requests you wrote or were asked to review.",
+  "version": "0.30.0",
+  "pluginApiVersion": 4,
+  "capabilities": ["connector", "codeHost"],
+  "features": ["work-item-sync", "pull-requests", "process-profiles"],
+  "tags": ["github", "code-review", "pull-requests"],
+  "author": {
+    "name": "Alex Trépanier",
+    "url": "https://github.com/alextrepa"
+  },
+  "license": {
+    "name": "MIT License",
+    "spdxId": "MIT"
+  },
+  "website": "https://github.com/les-cabochons/ajour-plugins/tree/main/plugins/github#readme",
+  "status": "available",
+  "commit": "8f170186a162f47e3c6b3502dd058c5ed64fdb62",
+  "path": "plugins/github",
+  "files": [
+    {
+      "path": "LICENSE",
+      "sha256": "cefb70dc3a5e34281052cacce4e03396f3f4b6eb36312f96d56e8091e559e21d",
+      "size": 1069
+    },
+    {
+      "path": "package.json",
+      "sha256": "4b2e4c3dadc84dc322e7cd0712fb9fc412d4adf5abef48c45cf180522491ec0c",
+      "size": 1205
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "52e3e95a6964585f86c0a547006f181f9bb96038880898afa74ce6e65bb12356",
+      "size": 11670
+    },
+    {
+      "path": "src/activity.ts",
+      "sha256": "4961ca500720a0814c0a2219d08092ff3f3ca0e646de58ecc6e3a99593f887b4",
+      "size": 5194
+    },
+    {
+      "path": "src/assignees.ts",
+      "sha256": "0bf81cd9e7da4acea3cb5870e347cf6cfe574e8eece72277b949d4304a9dab63",
+      "size": 1429
+    },
+    {
+      "path": "src/blockers.ts",
+      "sha256": "e0ff369640209b0f4b564bf99115a14bf54b62f3e44c8b66f45415ae6e12ea33",
+      "size": 10234
+    },
+    {
+      "path": "src/comments.ts",
+      "sha256": "44672f1f064f0fb06fa14552734ad5f3c200456b867d7103bf3582d506e0d794",
+      "size": 8276
+    },
+    {
+      "path": "src/config.ts",
+      "sha256": "f12a6bea8b01cdff378c70780c5f1ffa4d235990115db82133659413308bd604",
+      "size": 3213
+    },
+    {
+      "path": "src/contract.ts",
+      "sha256": "a74be7924f35998c5f76caed0ff9509f262f733f84eae221fc34115f4b8e62ba",
+      "size": 23598
+    },
+    {
+      "path": "src/create.ts",
+      "sha256": "01f7d55f5f31daa8c12a9630f414f3a97bbd57cac9dd663312248bd7fbbeef43",
+      "size": 10744
+    },
+    {
+      "path": "src/description-source.ts",
+      "sha256": "0412798abf99addebb523a79ff8150fe1e99c45714e53f561914cf91f9e141c2",
+      "size": 3969
+    },
+    {
+      "path": "src/description.ts",
+      "sha256": "2a16f6d19efa821f75f12868a06eacc25ed679de852124b31d6c17c177f6b977",
+      "size": 6191
+    },
+    {
+      "path": "src/github.ts",
+      "sha256": "53541fc56f1dd3b060d5c39312207b6c07d64767dbb7fee3685ce470e3809ba4",
+      "size": 38336
+    },
+    {
+      "path": "src/issues.ts",
+      "sha256": "2f963a9f5bae59f6003e3e620c05e44b7a5524deada5470863f167a356d927cf",
+      "size": 65361
+    },
+    {
+      "path": "src/plugin.ts",
+      "sha256": "f3e2753b77e3f55cf7abec6d986b7392261bd7dd25aa3741965a3cfcb6a920bb",
+      "size": 10606
+    },
+    {
+      "path": "src/pull-request-author.ts",
+      "sha256": "fd11f7626e9b3c86ea030af8497f15c222cfadb00c9744010784dfeba21ea8f9",
+      "size": 5002
+    },
+    {
+      "path": "src/pull-request-content.ts",
+      "sha256": "d7d25c37c30fff94b0b955eb3ac1c9826899b3f130cd43978fa6e80663bb494f",
+      "size": 10904
+    },
+    {
+      "path": "src/pull-request-review.ts",
+      "sha256": "6d81207f515d77f4336c3d23a1f2226552abfc84f20818e25f7b70b6b324e78c",
+      "size": 24590
+    },
+    {
+      "path": "src/pull-request-versions.ts",
+      "sha256": "2c20a30a8d90f59445dcd7a68d25d46601b8813d15ff66c310da2dc20c9a9409",
+      "size": 8426
+    },
+    {
+      "path": "src/pull-request-writes.ts",
+      "sha256": "01da81224aae864d1fec4cd127a6ab5ec33457e34ec8e220bfe45c8b1123c1c0",
+      "size": 18313
+    },
+    {
+      "path": "src/spec-trees.ts",
+      "sha256": "a8763513dc5ea6a9654165239c3d3639a84092e4e6e2a1d5fe00c24fa1e33df4",
+      "size": 4286
+    }
+  ]
+}

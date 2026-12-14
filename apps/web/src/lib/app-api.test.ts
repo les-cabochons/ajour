@@ -8,6 +8,7 @@ import {
   isPluginApiMissing,
   subscribePluginsOverview,
   claimMcpBridgeCall,
+  postItemComment,
 } from "./app-api";
 
 const overview: PluginsOverview = {
@@ -164,6 +165,28 @@ describe("claiming a bridge call", () => {
     }).catch((error: unknown) => error);
     await vi.runAllTimersAsync();
     expect(await claim).toBeInstanceOf(Error);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("posting an item comment", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("posts once: a lost answer reaches the caller as a failure, never as a second comment", async () => {
+    vi.useFakeTimers();
+    const fetchImpl = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    vi.stubGlobal("fetch", fetchImpl);
+    const post = postItemComment("github", "connection-1", {
+      sourceId: "https://github.com/acme/api/issues/7",
+      body: "Picked this up.",
+    }).catch((error: unknown) => error);
+    await vi.runAllTimersAsync();
+    expect(await post).toBeInstanceOf(Error);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 });

@@ -25,6 +25,8 @@ import {
   type LocalWorkItem,
 } from "@/domain/local-state";
 import { getDirectChildWorkItems } from "@/domain/backlog/work-item-hierarchy";
+import { findSourceItem, type SourceItem } from "@/domain/backlog/source-items";
+import { sourceIdentityKey } from "@ajour/shared/source-identity";
 import { getCommitTarget } from "@/domain/projects/commit-target";
 import {
   resolvePluginProperties,
@@ -384,6 +386,58 @@ export function sourceReferenceOf(
     ...(item.sourceExternalId ? { externalId: item.sourceExternalId } : {}),
     ...(item.sourceUrl ? { sourceUrl: item.sourceUrl } : {}),
   };
+}
+
+/** One item that blocks another, as `set_blockers` names it back. */
+export interface AgentBlockerRef {
+  reference: string;
+  workItemId?: string;
+  title?: string;
+  sourceUrl?: string;
+}
+
+/**
+ * The items that block a synced item, in the tracker's order (#1093): a
+ * backlog item of its connection by its tracker reference, a source item
+ * the sync returned by its own, else the bare source id. Undefined while
+ * its plugin never said.
+ */
+export function agentBlockersOf(
+  item: LocalWorkItem,
+  workItems: readonly LocalWorkItem[],
+  sourceItems: readonly SourceItem[],
+): AgentBlockerRef[] | undefined {
+  return item.blockedBy?.map((sourceId) => {
+    const stored = workItems.find(
+      (candidate) =>
+        candidate.source === item.source &&
+        candidate.sourceConnectionId === item.sourceConnectionId &&
+        candidate.sourceId === sourceId,
+    );
+    if (stored) {
+      return {
+        reference: stored.sourceExternalId ?? sourceId,
+        workItemId: stored._id,
+        title: stored.title,
+        ...(stored.sourceUrl ? { sourceUrl: stored.sourceUrl } : {}),
+      };
+    }
+    const source = findSourceItem(
+      sourceItems,
+      sourceIdentityKey({
+        source: item.source,
+        connectionId: item.sourceConnectionId,
+        sourceId,
+      }),
+    );
+    return source
+      ? {
+          reference: source.externalId,
+          title: source.title,
+          ...(source.sourceUrl ? { sourceUrl: source.sourceUrl } : {}),
+        }
+      : { reference: sourceId };
+  });
 }
 
 /**
