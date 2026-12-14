@@ -390,6 +390,29 @@ describe("a waiting thread's line (#1088)", () => {
     expect(result.current(spec)).toBeUndefined();
   });
 
+  it("is the tool's current question when it asks another while still waiting", async () => {
+    const { useNeedYouReasonLines, handoffs } = await load();
+    const spec = item("1", "Week grid");
+    // A refresh that keeps the state updates `native`, not the history.
+    const record = (native: Record<string, unknown>) =>
+      ({
+        id: "thread",
+        workItemId: spec._id,
+        changedAt: 1,
+        state: "needs-you",
+        native,
+        history: [{ state: "needs-you", at: 1, label: "First question?" }],
+      }) as unknown as Handoff;
+    act(() => handoffs.setHandoffs([record({ label: "Second question?" })]));
+    const { result } = renderHook(() =>
+      useNeedYouReasonLines(process, [spec], true, {}),
+    );
+    expect(result.current(spec)).toBe("Second question?");
+    // A tool that reports no label now keeps the one it gave on the way in.
+    act(() => handoffs.setHandoffs([record({})]));
+    expect(result.current(spec)).toBe("First question?");
+  });
+
   it("is a waiting thread's question while a newer thread works, and reads no comment", async () => {
     const { useNeedYouReasonLines, handoffs } = await load();
     const spec = item("1", "Week grid");

@@ -323,11 +323,15 @@ function useHandoffFacts(enabled: boolean): {
 
 /**
  * The question a thread that waits on the user asks: the label its tool
- * gave the latest Needs you, such as "Approve running pnpm install?".
- * None while it runs or is paused, or when its tool gave no label.
+ * reports now, such as "Approve running pnpm install?", else the one it gave
+ * on the latest Needs you. A refresh that keeps the state updates the
+ * record's `native`, not its history. None while it runs or is paused, or
+ * when its tool gave no label.
  */
 function threadQuestionOf(record: Handoff): string | undefined {
   if (record.paused || record.state !== "needs-you") return undefined;
+  const current = record.native?.label;
+  if (typeof current === "string" && current.trim()) return current.trim();
   const latest = record.history.at(-1);
   return latest?.state === "needs-you"
     ? latest.label?.trim() || undefined
