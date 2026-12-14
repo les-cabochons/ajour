@@ -491,6 +491,12 @@ export const handoffStartRouteSchema = z
      * (`specItemsConsent` in the refusal), whatever the window thought.
      */
     specItemsConsent: z.literal(true).optional(),
+    /**
+     * Review prompt's text began from templates that sent the spec's open
+     * items (#1088): the start needs `specItemsConsent` for it, whatever
+     * this start fills.
+     */
+    promptOverrideSendsSpecItems: z.literal(true).optional(),
     settings: startHandoffRequestSchema.shape.settings,
   })
   .strict();

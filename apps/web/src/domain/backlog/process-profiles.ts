@@ -352,12 +352,15 @@ export type NeedYouReason =
 
 /**
  * The question a handoff thread waiting on the user asks (#1088), and when
- * the thread began to wait: a marked comment from before then answers an
- * earlier ask, never this one.
+ * the thread began the turn that ended in this wait: a marked comment from
+ * before then answers an earlier ask, never this one.
  */
 export interface ThreadQuestion {
   text: string;
-  /** When the thread's state became Needs you (`changedAt`), ms. */
+  /**
+   * When the thread last went to working before its latest Needs you, else
+   * its start, ms: the agent posts its marked comment before it stops.
+   */
   since: number;
 }
 
@@ -427,7 +430,8 @@ export interface ProcessReading {
     /**
      * The question its handoff thread asks (`threadQuestionOf`): the
      * reason, when a thread is why the item is with the user and no marked
-     * comment written since the thread began to wait says why (#1088).
+     * comment written since the thread began the turn that ended in its
+     * wait says why (#1088).
      */
     threadQuestion?: ThreadQuestion,
   ): NeedYouReason | undefined;
@@ -684,28 +688,41 @@ function progressFrom(buckets: readonly ProcessStateBucket[]) {
 }
 
 /**
- * The tracker slots a hand off fills from the item itself, and whether the
- * item has what each names: `{{item.url}}` its link, `{{item.key}}` its key.
+ * The tracker slots a hand off fills, and whether the item has what each
+ * names: `{{item.url}}` its link, `{{item.key}}` its key, and
+ * `{{item.parent.key}}` its parent's key. A local item has no link or key
+ * of its own, and a hand off sends its parent's tracker key alone.
  */
-const TRACKER_SLOTS: Record<string, (item: LocalWorkItem) => boolean> = {
-  "item.url": (item) => Boolean(item.sourceUrl?.trim()),
-  "item.key": (item) => Boolean(item.sourceExternalId?.trim()),
+const TRACKER_SLOTS: Record<
+  string,
+  (item: LocalWorkItem, parent: LocalWorkItem | undefined) => boolean
+> = {
+  "item.url": (item) =>
+    item.source !== "manual" && Boolean(item.sourceUrl?.trim()),
+  "item.key": (item) =>
+    item.source !== "manual" && Boolean(item.sourceExternalId?.trim()),
+  "item.parent.key": (_, parent) => Boolean(parent?.sourceExternalId?.trim()),
 };
 
 /**
  * The profile's prompt, when a hand off of the item fills every tracker
  * slot it uses: `/implement {{item.url}}` names nothing for an item with
- * a key but no link, or a local subitem, which keep the Item prompt.
+ * a key but no link, or a local subitem, and `{{item.parent.key}}` nothing
+ * for a subitem whose parent has no key, which keep the Item prompt.
  */
 function fillablePrompt(
   prompt: string | undefined,
   item: LocalWorkItem,
+  parentOf: (item: LocalWorkItem) => LocalWorkItem | undefined,
 ): string | undefined {
   if (!prompt) return undefined;
   const fills = listTemplateSlots(prompt).every(
     (slot) =>
       !(slot in TRACKER_SLOTS) ||
-      (item.source !== "manual" && TRACKER_SLOTS[slot]!(item)),
+      TRACKER_SLOTS[slot]!(
+        item,
+        slot === "item.parent.key" ? parentOf(item) : undefined,
+      ),
   );
   return fills ? prompt : undefined;
 }
@@ -1443,8 +1460,9 @@ export function readProcess(input: {
     if (bucketOf(profile, item) === "inReview") return { kind: "review" };
     // The agent's marked comment of the current wait first (#1081), else
     // its thread's question (#1088). While a thread asks, only a comment
-    // written since it began to wait is of this wait: an older one is an
-    // ask the user may have answered before the thread asked again.
+    // written since it began the turn that ended in this wait is of this
+    // wait: an older one is an ask the user may have answered before the
+    // thread asked again.
     const question = threadAsks(item, threadQuestion);
     const asked = markedReason(profile.reasonMarker, comments, question?.since);
     if (asked) return asked;
@@ -1478,6 +1496,9 @@ export function readProcess(input: {
       : undefined;
   }
 
+  const parentOf = (item: LocalWorkItem) =>
+    hierarchyOf().parentOf(item) ?? undefined;
+
   function handoffOf(item: LocalWorkItem): ProcessHandoff | undefined {
     const place = placeOf(item);
     if (!place) return undefined;
@@ -1488,14 +1509,14 @@ export function readProcess(input: {
     const prompts = profile.handoffPrompts;
     if (place.depth === 0) {
       const order = blockingOrderOf(item);
-      const prompt = fillablePrompt(prompts?.spec, item);
+      const prompt = fillablePrompt(prompts?.spec, item, parentOf);
       return {
         level: "spec",
         ...(prompt ? { prompt } : {}),
         openItems: order ? [...order.start, ...order.then, ...order.last] : [],
       };
     }
-    const prompt = fillablePrompt(prompts?.item, item);
+    const prompt = fillablePrompt(prompts?.item, item, parentOf);
     const mark = input.handoffs?.get(spec._id);
     return {
       level: "item",

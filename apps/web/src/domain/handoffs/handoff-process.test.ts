@@ -150,6 +150,7 @@ describe("the question a waiting thread asks (#1088)", () => {
     ({
       id: "thread",
       workItemId: "item-1",
+      startedAt: 1,
       changedAt: 1,
       state: "needs-you",
       native,
@@ -215,10 +216,39 @@ describe("the question a waiting thread asks (#1088)", () => {
       ).toBeUndefined();
   });
 
-  it("dates the question from when its thread began to wait", () => {
+  it("dates the question from when its thread began the turn that ended in the wait", () => {
+    // It went to working at 30 and Ajour noticed the wait at 42: the agent
+    // posts its marked comment before it stops, so the wait counts from 30.
     expect(
-      threadQuestionOf(record({ label: "Approve?" }, { changedAt: 42 })),
-    ).toEqual({ text: "Approve?", since: 42 });
+      threadQuestionOf(
+        record(
+          { label: "Approve?" },
+          {
+            startedAt: 5,
+            changedAt: 42,
+            history: [
+              { state: "needs-you", at: 10 },
+              { state: "working", at: 30 },
+              { state: "unknown", at: 35 },
+              { state: "needs-you", at: 42 },
+            ] as Handoff["history"],
+          },
+        ),
+      ),
+    ).toEqual({ text: "Approve?", since: 30 });
+    // Its first wait counts from its start.
+    expect(
+      threadQuestionOf(
+        record(
+          { label: "Approve?" },
+          {
+            startedAt: 5,
+            changedAt: 42,
+            history: [{ state: "needs-you", at: 42 }] as Handoff["history"],
+          },
+        ),
+      ),
+    ).toEqual({ text: "Approve?", since: 5 });
   });
 
   it("falls back to the question given on the latest Needs you", () => {

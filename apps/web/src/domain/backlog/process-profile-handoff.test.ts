@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { ProcessProfile } from "@ajour/shared";
+import type { Handoff } from "@ajour/shared/handoffs";
 import {
   readProcess,
   type ProcessConnection,
 } from "@/domain/backlog/process-profiles";
+import { threadQuestionOf } from "@/domain/handoffs/handoff-process";
 import type { LocalWorkItem } from "@/domain/local-state";
 
 /**
@@ -117,6 +119,58 @@ describe("what a hand off takes from the process", () => {
       items: [...items, local],
     });
     expect(process.handoffOf(local)).toEqual({ level: "item" });
+  });
+
+  it("gives the profile's prompt to a subitem only when its parent has the key {{item.parent.key}} names", () => {
+    const { first, task, items } = tree();
+    const byParent = {
+      ...featurePbiTask,
+      handoffPrompts: {
+        ...featurePbiTask.handoffPrompts,
+        item: "/implement {{item.url}} under {{item.parent.key}}",
+      },
+    } as ProcessProfile;
+    const keyed = { ...first, sourceExternalId: "101" };
+    const withParent = (parent: LocalWorkItem) =>
+      readProcess({
+        connections: [ado(byParent)],
+        items: items.map((item) => (item === first ? parent : item)),
+      });
+    expect(withParent(keyed).handoffOf(task)).toEqual({
+      level: "item",
+      prompt: "/implement {{item.url}} under {{item.parent.key}}",
+    });
+    // Its parent has no key, so the slot would fill empty.
+    expect(
+      withParent({ ...first, sourceExternalId: "  " }).handoffOf(task),
+    ).toEqual({ level: "item" });
+    // A local subitem under a keyed parent has what a parent-only prompt
+    // names.
+    const parentOnly = {
+      ...featurePbiTask,
+      handoffPrompts: { item: "/implement under {{item.parent.key}}" },
+    } as ProcessProfile;
+    const local = {
+      _id: "local-1",
+      title: "Write the migration",
+      status: "active",
+      source: "manual",
+      parentWorkItemId: first._id,
+      createdAt: 0,
+    } as LocalWorkItem;
+    const under = (parent: LocalWorkItem) =>
+      readProcess({
+        connections: [ado(parentOnly)],
+        items: [
+          ...items.map((item) => (item === first ? parent : item)),
+          local,
+        ],
+      }).handoffOf(local);
+    expect(under(keyed)).toEqual({
+      level: "item",
+      prompt: "/implement under {{item.parent.key}}",
+    });
+    expect(under(first)).toEqual({ level: "item" });
   });
 
   it("gives the profile's prompt only when the item has what its tracker slots name", () => {
@@ -278,6 +332,49 @@ describe("a spec's thread waiting on the user", () => {
         asks,
       ),
     ).toMatchObject({ kind: "asked", text: "Which printer?" });
+  });
+
+  it("counts a marked comment written in the turn that ended in the wait, not one from an earlier wait", () => {
+    const { feature, items } = tree();
+    const process = readProcess({
+      connections: [ado()],
+      items,
+      handoffs: new Map([[feature._id, "needs-you" as const]]),
+    });
+    const at = (time: string) => Date.parse(time);
+    // An earlier wait at 09:00, answered; the thread went back to working
+    // at 09:30, posted its marked comment at 09:59 and stopped; Ajour saw
+    // the new wait at 10:00.
+    const question = threadQuestionOf({
+      id: "thread",
+      workItemId: feature._id,
+      state: "needs-you",
+      native: { label: "Approve running pnpm install?" },
+      startedAt: at("2026-12-01T08:00:00Z"),
+      changedAt: at("2026-12-01T10:00:00Z"),
+      history: [
+        { state: "needs-you", at: at("2026-12-01T09:00:00Z") },
+        { state: "working", at: at("2026-12-01T09:30:00Z") },
+        { state: "needs-you", at: at("2026-12-01T10:00:00Z") },
+      ],
+    } as unknown as Handoff);
+    const earlier = {
+      body: "Needs you: A4 or Letter?",
+      createdAt: "2026-12-01T08:59:00Z",
+    };
+    const current = {
+      body: "Needs you: Which printer?",
+      createdAt: "2026-12-01T09:59:00Z",
+    };
+    expect(process.reasonOf(feature, [earlier, current], question)).toEqual({
+      kind: "asked",
+      text: "Which printer?",
+      at: current.createdAt,
+    });
+    expect(process.reasonOf(feature, [earlier], question)).toEqual({
+      kind: "thread",
+      text: "Approve running pnpm install?",
+    });
   });
 
   it("keeps a review's line over the thread's question", () => {

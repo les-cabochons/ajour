@@ -276,7 +276,7 @@ it("asks again before a spec's open items first go to a tool, once", async () =>
   act(() => requestHandoff({ itemId: idOf("1"), toolKey: "agent-handoff:t3" }));
   const notice = await screen.findByRole("alertdialog");
   expect(notice.textContent).toContain(
-    "T3 Code receives this spec's title, description and link, and the keys, titles and links of its open items, as its prompt lists them",
+    "T3 Code receives this spec's title, description and link, and the keys, titles and links of its open items, as its templates list them",
   );
   expect(api.startHandoff).not.toHaveBeenCalled();
   fireEvent.click(within(notice).getByRole("button", { name: "Hand off" }));
@@ -396,6 +396,63 @@ it("asks at the start when the first read of the spec's process failed and the n
   );
 });
 
+/** Storage that saves nothing, as a full or blocked one. */
+function failStorage() {
+  return vi
+    .spyOn(window.localStorage, "setItem")
+    .mockImplementation((key: string) => {
+      if (key === "ajour.handoff-notices")
+        throw new DOMException("Full", "QuotaExceededError");
+    });
+}
+
+it("carries the user's consent on the start when storage can't save it", async () => {
+  listSpecItems();
+  refuseSpecItemsWithoutConsent();
+  const storage = failStorage();
+  try {
+    await renderHost();
+    act(() =>
+      requestHandoff({ itemId: idOf("1"), toolKey: "agent-handoff:t3" }),
+    );
+    const notice = await screen.findByRole("alertdialog");
+    fireEvent.click(within(notice).getByRole("button", { name: "Hand off" }));
+    await screen.findByText("Handed off to T3 Code");
+    expect(api.startHandoff).toHaveBeenCalledTimes(1);
+    expect(api.startHandoff).toHaveBeenCalledWith(
+      expect.objectContaining({ specItemsConsent: true }),
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  } finally {
+    storage.mockRestore();
+  }
+});
+
+it("carries the consent the refused start asked for on its rerun when storage can't save it", async () => {
+  listSpecItems();
+  refuseSpecItemsWithoutConsent();
+  const storage = failStorage();
+  // The first read fails, so the notice comes from the refused start.
+  vi.mocked(agentProcess.readAgentProcess).mockRejectedValueOnce(
+    new Error("offline"),
+  );
+  try {
+    await renderHost();
+    act(() =>
+      requestHandoff({ itemId: idOf("1"), toolKey: "agent-handoff:t3" }),
+    );
+    const notice = await screen.findByRole("alertdialog");
+    fireEvent.click(within(notice).getByRole("button", { name: "Hand off" }));
+    await screen.findByText("Handed off to T3 Code");
+    expect(api.startHandoff).toHaveBeenLastCalledWith(
+      expect.objectContaining({ specItemsConsent: true }),
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  } finally {
+    storage.mockRestore();
+  }
+});
+
 it("doesn't ask again for a spec whose prompt lists none of its items", async () => {
   await renderHost();
   act(() => requestHandoff({ itemId: idOf("1"), toolKey: "agent-handoff:t3" }));
@@ -461,6 +518,45 @@ it("previews a spec's Spec set in Review prompt", async () => {
     expect(
       (within(dialog).getByRole("textbox") as HTMLTextAreaElement).value,
     ).toBe(SPEC_ITEMS),
+  );
+});
+
+it("keeps the need to agree with Review prompt's edited text that began listing the spec's items", async () => {
+  window.localStorage.setItem(
+    "ajour.handoff-notices",
+    JSON.stringify(["agent-handoff:t3", "spec-items-v1:agent-handoff:t3"]),
+  );
+  listSpecItems();
+  await renderHost();
+  act(() =>
+    requestHandoff({
+      itemId: idOf("1"),
+      toolKey: "agent-handoff:t3",
+      review: true,
+    }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  const prompt = within(dialog).getByRole("textbox") as HTMLTextAreaElement;
+  await vi.waitFor(() => expect(prompt.value).toBe(SPEC_ITEMS));
+  fireEvent.change(prompt, { target: { value: `${SPEC_ITEMS}\nGo.` } });
+  // The spec's items close while the dialog is open: the text still lists
+  // them.
+  act(() =>
+    localStore.importSyncedWorkItems([
+      issue("2", "Lay out the grid", { parentSourceId: "1", state: "Closed" }),
+      issue("3", "Drag entries", { parentSourceId: "1", state: "Closed" }),
+    ]),
+  );
+  const start = within(dialog).getByRole("button", { name: "Start" });
+  await vi.waitFor(() => expect(start.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(start);
+  await screen.findByText("Handed off to T3 Code");
+  expect(api.startHandoff).toHaveBeenCalledWith(
+    expect.objectContaining({
+      promptOverride: `${SPEC_ITEMS}\nGo.`,
+      promptOverrideSendsSpecItems: true,
+      specItemsConsent: true,
+    }),
   );
 });
 

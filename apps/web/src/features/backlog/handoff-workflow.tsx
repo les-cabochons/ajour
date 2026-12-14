@@ -129,6 +129,11 @@ interface Job {
   place?: HandoffPlace;
   /** Start in is Ask each time: a start without a place asks for it first. */
   ask?: boolean;
+  /**
+   * The user agreed in the notice to send the spec's open items: carried
+   * on this start and its reruns, even when storage can't remember it.
+   */
+  specItemsConsent?: true;
 }
 
 /**
@@ -138,6 +143,8 @@ interface Job {
  */
 interface StartEdits {
   promptOverride?: string;
+  /** Review prompt's text began from templates that sent the spec's items. */
+  promptOverrideSendsSpecItems?: true;
   startIn?: HandoffStartIn;
   settings?: Record<string, string>;
 }
@@ -261,7 +268,8 @@ async function start(
       ...handoffStartProcess(process),
       // The local API refuses a start that sends a spec's open items
       // without it, deciding from what it fills (#1088).
-      ...(hasSeenHandoffNotice(specItemsNoticeKey(tool.key))
+      ...(job.specItemsConsent ||
+      hasSeenHandoffNotice(specItemsNoticeKey(tool.key))
         ? { specItemsConsent: true as const }
         : {}),
       ...overrides,
@@ -604,6 +612,7 @@ export function HandoffHost() {
       Object.keys(localStore.snapshot().processProfiles ?? {}).length > 0;
     if (
       anySettings &&
+      !job.specItemsConsent &&
       !hasSeenHandoffNotice(specItemsNoticeKey(job.tool.key))
     ) {
       running.current.add(job.id);
@@ -640,7 +649,7 @@ export function HandoffHost() {
             ? {
                 title: `Hand off to ${job.tool.label}?`,
                 body: step.specItems
-                  ? `${job.tool.label} receives this spec's title, description and link, and the keys, titles and links of its open items, as its prompt lists them, and sends them to its model provider. Ajour itself sends them nowhere else. This shows once per tool.`
+                  ? `${job.tool.label} receives this spec's title, description and link, and the keys, titles and links of its open items, as its templates list them, and sends them to its model provider. Ajour itself sends them nowhere else. This shows once per tool.`
                   : `${job.tool.label} receives this item's title, description and link, and sends them to its model provider. Ajour itself sends them nowhere else. This shows once per tool.`,
                 action: "Hand off",
               }
@@ -652,18 +661,23 @@ export function HandoffHost() {
           markHandoffNoticeSeen(current.job.tool.key);
           if (current.specItems)
             markHandoffNoticeSeen(specItemsNoticeKey(current.job.tool.key));
+          // The answer goes with the job, so a storage that can't keep it
+          // never asks again for this start or its reruns.
+          const agreed: Job = current.specItems
+            ? { ...current.job, specItemsConsent: true }
+            : current.job;
           // The job goes on to its lookup, or to the start it asked for, so
           // closing the notice keeps it.
-          running.current.add(current.job.id);
+          running.current.add(agreed.id);
           show(IDLE);
-          running.current.delete(current.job.id);
+          running.current.delete(agreed.id);
           if (current.resume)
             void startInBackground(
-              current.job,
+              agreed,
               current.resume.folder,
               current.resume.edits,
             );
-          else void proceed(current.job);
+          else void proceed(agreed);
         }}
       />
       <RepositoryPicker
@@ -885,7 +899,11 @@ function ReviewPromptContent({
   onFolder: (folder: RepositoryFolder) => void;
   onStart: (
     folder: RepositoryFolder,
-    overrides: { promptOverride: string; startIn: HandoffStartIn },
+    overrides: {
+      promptOverride: string;
+      promptOverrideSendsSpecItems?: true;
+      startIn: HandoffStartIn;
+    },
   ) => Promise<void>;
   onCancel: () => void;
 }) {
@@ -893,6 +911,12 @@ function ReviewPromptContent({
   const { templates, loadError } = useHandoffTemplates(tool.pluginId);
   const process = useHandoffProcess(item._id);
   const [prompt, setPrompt] = useState<string>();
+  /**
+   * Whether the text the user edited began from templates that sent the
+   * spec's open items: it keeps their need for the user's consent (#1088),
+   * whatever the start fills by then.
+   */
+  const [editedFromSpecItems, setEditedFromSpecItems] = useState(false);
   /** The place the user chose, in the sheet or here. */
   const [chosen, setChosen] = useState<HandoffPlace | undefined>(job.place);
   const [busy, setBusy] = useState(false);
@@ -938,6 +962,10 @@ function ReviewPromptContent({
   const filled = prepared?.refusal ? undefined : prepared?.filled;
   const refusal = process && !process.read ? PROCESS_UNREAD : prepared?.refusal;
   const promptValue = prompt ?? filled?.prompt ?? "";
+  const sendsSpecItems =
+    prompt === undefined
+      ? Boolean(prepared?.sendsSpecItems)
+      : editedFromSpecItems;
 
   const settings = found?.options?.startIn;
   const options = found?.options?.folders;
@@ -970,7 +998,13 @@ function ReviewPromptContent({
           if (!canStart || !folder || !place) return;
           setBusy(true);
           setError("");
-          void onStart(folder, { promptOverride: promptValue, startIn: place })
+          void onStart(folder, {
+            promptOverride: promptValue,
+            ...(sendsSpecItems
+              ? { promptOverrideSendsSpecItems: true as const }
+              : {}),
+            startIn: place,
+          })
             .catch((error: unknown) =>
               setError(errorMessage(error, "The tool refused the hand off.")),
             )
@@ -985,7 +1019,12 @@ function ReviewPromptContent({
             className="max-h-[50vh] font-mono text-xs"
             value={promptValue}
             disabled={!filled || busy}
-            onChange={(event) => setPrompt(event.target.value)}
+            onChange={(event) => {
+              // The first edit keeps what the filled text sent.
+              if (prompt === undefined)
+                setEditedFromSpecItems(Boolean(prepared?.sendsSpecItems));
+              setPrompt(event.target.value);
+            }}
           />
           {loadError ? (
             <FieldDescription role="alert" className="text-destructive">

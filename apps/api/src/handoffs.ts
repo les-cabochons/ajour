@@ -469,8 +469,12 @@ export class Handoffs {
       );
     // A spec's open items go to the tool only once the user agreed (#1088),
     // decided from what this start fills. Review prompt's text began as the
-    // filled prompt, so it counts as the prompt does.
-    if (sendsSpecItems && !input.specItemsConsent)
+    // filled prompt, so it counts as the prompt does, and it keeps the need
+    // of the templates it began from, which may have sent them.
+    const overrideSendsSpecItems =
+      input.promptOverride !== undefined &&
+      input.promptOverrideSendsSpecItems === true;
+    if ((sendsSpecItems || overrideSendsSpecItems) && !input.specItemsConsent)
       throw new HandoffRefused(
         `Hand off sends this spec's open items to ${tool.label ?? "the tool"}. Agree to send them first.`,
         { specItemsConsent: true },

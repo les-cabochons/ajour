@@ -166,17 +166,34 @@ function questionText(record: Handoff): string | undefined {
 }
 
 /**
+ * When the thread began the turn that ended in its current wait: the last
+ * time before its latest Needs you that it went to working, else its
+ * start. An agent posts its marked comment before it stops, so a wait
+ * dated from when Ajour noticed it would hide the agent's own reason.
+ */
+function turnStartOf(record: Handoff): number {
+  const { history } = record;
+  let index = history.length - 1;
+  while (index >= 0 && history[index]!.state !== "needs-you") index -= 1;
+  for (index -= 1; index >= 0; index -= 1) {
+    if (history[index]!.state === "working") return history[index]!.at;
+  }
+  return record.startedAt;
+}
+
+/**
  * The question a thread that waits on the user asks (#1088): the label its
  * tool reports now, else the one it gave on the latest Needs you (a
  * refresh that keeps the state updates `native`, not the history), when
  * that label is a question rather than a status word; for Claude Code,
- * only what it says it waits for. With it, when the thread began to wait.
- * None while it runs, is paused, or reports only that it waits.
+ * only what it says it waits for. With it, when the thread began the turn
+ * that ended in this wait (`turnStartOf`). None while it runs, is paused,
+ * or reports only that it waits.
  */
 export function threadQuestionOf(record: Handoff): ThreadQuestion | undefined {
   if (record.paused || record.state !== "needs-you") return undefined;
   const text = questionText(record);
-  return text ? { text, since: record.changedAt } : undefined;
+  return text ? { text, since: turnStartOf(record) } : undefined;
 }
 
 /**

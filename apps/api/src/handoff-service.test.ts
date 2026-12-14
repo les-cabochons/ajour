@@ -782,6 +782,28 @@ it("starts a spec whose start sends its open items only once the user agreed to 
     expect(received.at(-1)).toMatchObject({
       title: "AJ-1 1. AJ-2 Lay out the grid u2",
     });
+    // Review prompt's text began from templates that sent them: it keeps
+    // that need, even when what this start fills sends none.
+    await storage.setHandoffTemplates("agent", {
+      prompt: "Plugin {{item.title}}",
+      title: "{{item.title}}",
+      branch: "",
+    });
+    const edited = {
+      ...spec,
+      spec: { items: [] },
+      promptOverride: "Week grid\n1. AJ-2 Lay out the grid u2",
+      promptOverrideSendsSpecItems: true as const,
+    };
+    const sent = received.length;
+    await expect(service.start(edited)).rejects.toMatchObject({
+      refusal: { specItemsConsent: true },
+    });
+    expect(received).toHaveLength(sent);
+    await service.start({ ...edited, specItemsConsent: true });
+    expect(received.at(-1)).toMatchObject({
+      prompt: "Week grid\n1. AJ-2 Lay out the grid u2",
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
