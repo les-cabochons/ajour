@@ -15,6 +15,18 @@ export function useLocalState() {
   );
 }
 
+/**
+ * One field of the local app state. Unlike `useLocalState`, it re-renders
+ * only when that field changes, so a component mounted on every page, such
+ * as the sidebar's Needs you section, costs nothing on other writes.
+ */
+export function useLocalStateField<
+  Key extends keyof ReturnType<typeof localStore.snapshot>,
+>(key: Key): ReturnType<typeof localStore.snapshot>[Key] {
+  const read = () => localStore.snapshot()[key];
+  return useSyncExternalStore(localStore.subscribe, read, read);
+}
+
 export function useLocalTeam() {
   const state = useLocalState();
   return state.team

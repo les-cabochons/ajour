@@ -608,3 +608,312 @@ Then(
     await expect(section.getByText(`Waits on ${blocker}`)).toBeVisible();
   },
 );
+
+/** Needs you: the sidebar's section, With: You and reasons (#1081). */
+
+Given(
+  "the profiles mark reasons with {string} and count {string} as a review",
+  async ({ page }, marker: string, reviewState: string) => {
+    const stateBuckets = { [reviewState]: "inReview" };
+    const overview = structuredClone(commentsOverview);
+    const comments =
+      overview.connectionGroups[0]!.plugin.capabilities.connector!.comments;
+    overview.connectionGroups[0]!.plugin.capabilities.connector = {
+      processProfiles: [
+        { ...skills, reasonMarker: marker, stateBuckets },
+        { ...wayfinder, reasonMarker: marker, stateBuckets },
+      ],
+      comments,
+    } as never;
+    overview.plugins = overview.connectionGroups.map((group) => group.plugin);
+    // Registered last, so it answers before the background's route.
+    await page.route("**/api/plugins", (route) =>
+      route.fulfill({ json: overview, headers: cors }),
+    );
+  },
+);
+
+Given("{string} is with me too, In review", async ({ page }, title: string) => {
+  await page.addInitScript((title) => {
+    if (sessionStorage.getItem("agent-work-in-review")) return;
+    sessionStorage.setItem("agent-work-in-review", "true");
+    const state = JSON.parse(localStorage.getItem("ajour.local-state.v2")!);
+    for (const item of state.workItems) {
+      if (item.title !== title) continue;
+      item.labels = [{ name: "ready-for-human" }];
+      item.sourceStatusKey = "in review";
+      item.sourceStatusLabel = "In review";
+    }
+    localStorage.setItem("ajour.local-state.v2", JSON.stringify(state));
+  }, title);
+});
+
+Given(
+  "{string} has waited {int} day(s)",
+  async ({ page }, title: string, days: number) => {
+    await page.addInitScript(
+      ({ title, days }) => {
+        const seeded = `agent-work-waited:${title}`;
+        if (sessionStorage.getItem(seeded)) return;
+        sessionStorage.setItem(seeded, "true");
+        const state = JSON.parse(localStorage.getItem("ajour.local-state.v2")!);
+        const item = state.workItems.find(
+          (workItem: { title: string }) => workItem.title === title,
+        );
+        const since = JSON.parse(
+          localStorage.getItem("ajour.needs-you-since") ?? "{}",
+        );
+        since[item._id] = Date.now() - (days * 24 + 2) * 3_600_000;
+        localStorage.setItem("ajour.needs-you-since", JSON.stringify(since));
+      },
+      { title, days },
+    );
+  },
+);
+
+Given(
+  "the tracker's newest comment on {string} reads {string}",
+  async ({ page }, title: string, body: string) => {
+    const sourceIds: Record<string, string> = {
+      "Pick the paper size": "3",
+      "Export one invoice": "2",
+    };
+    const viewer = { id: "me", displayName: "Alex" };
+    const agent = { id: "agent", displayName: "Build agent" };
+    await page.route(
+      "**/api/backlog-comments/example/connections/fixture/listItemComments",
+      async (route) => {
+        const request = route.request().postDataJSON() as { sourceId: string };
+        const comments =
+          request.sourceId === sourceIds[title]
+            ? [
+                {
+                  id: "older",
+                  author: agent,
+                  body: "Needs you: which client?",
+                  createdAt: "2026-12-01T10:00:00Z",
+                },
+                {
+                  id: "newest",
+                  author: agent,
+                  body,
+                  createdAt: "2026-12-02T10:00:00Z",
+                },
+              ]
+            : [];
+        await route.fulfill({ json: { viewer, comments }, headers: cors });
+      },
+    );
+  },
+);
+
+When("I open the Time page", async ({ page }) => {
+  await page.goto("/");
+});
+
+const needsYouSection = (page: Page) =>
+  page
+    .getByRole("navigation", { name: "Primary navigation" })
+    .getByRole("region", { name: "Backlog items that need you" });
+
+Then(
+  "the sidebar's Needs you lists {string} waiting {string}, then {string}",
+  async ({ page }, first: string, age: string, second: string) => {
+    const rows = needsYouSection(page).getByRole("link");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0)).toHaveText(new RegExp(`^${first}${age}$`));
+    await expect(rows.nth(1)).toContainText(second);
+    await expect(
+      needsYouSection(page).getByRole("button", { name: /^Needs you/ }),
+    ).toHaveText("Needs you2");
+  },
+);
+
+When("I click the sidebar's Needs you heading", async ({ page }) => {
+  await needsYouSection(page)
+    .getByRole("button", { name: /^Needs you/ })
+    .click();
+});
+
+Then("the Backlog filters to With: You", async ({ page }) => {
+  await expect(page).toHaveURL(/\/backlog$/);
+  await expect(
+    page.getByRole("button", { name: "Edit With filter", exact: true }),
+  ).toContainText("You");
+});
+
+Then("the Backlog lists {string}", async ({ page }, titles: string) => {
+  await expect(
+    page.locator(".backlog-workspace .backlog-item-title"),
+  ).toHaveText(titles.split(", "));
+});
+
+Then(
+  "the row {string} says {string} on its second line",
+  async ({ page }, title: string, reason: string) => {
+    await expect(row(page, title).locator(".backlog-item-reason")).toHaveText(
+      reason,
+    );
+  },
+);
+
+Then(
+  "the sidebar's Needs you chevron says {string} on hover",
+  async ({ page }, label: string) => {
+    const chevron = needsYouSection(page).getByRole("button", {
+      name: label,
+      exact: true,
+    });
+    await chevron.hover();
+    await expect(
+      page.locator('[data-slot="tooltip-content"][data-open]'),
+    ).toHaveText(label);
+    // Leave the pointer off the sidebar, so the tooltip closes.
+    await page.mouse.move(0, 0);
+  },
+);
+
+When("the window is {int}px wide", async ({ page }, width: number) => {
+  await page.setViewportSize({ width, height: 844 });
+});
+
+Then(
+  "the row {string} shows its title over {string}",
+  async ({ page }, title: string, reason: string) => {
+    const item = row(page, title);
+    const titleBox = item.locator(".backlog-item-title");
+    const reasonLine = item.locator(".backlog-item-reason");
+    await expect(titleBox).toBeVisible();
+    await expect(reasonLine).toHaveText(reason);
+    const rowBox = (await item.boundingBox())!;
+    const titleRect = (await titleBox.boundingBox())!;
+    const reasonRect = (await reasonLine.boundingBox())!;
+    expect(rowBox.height).toBe(52);
+    expect(titleRect.y + titleRect.height).toBeLessThanOrEqual(
+      reasonRect.y + 1,
+    );
+    expect(titleRect.x).toBeCloseTo(reasonRect.x, 0);
+    expect(
+      await item.evaluate(
+        (element) => element.scrollWidth <= element.clientWidth,
+      ),
+    ).toBe(true);
+  },
+);
+
+When(
+  "{string} goes back to the agent in another window",
+  async ({ page }, title: string) => {
+    await page.evaluate((title) => {
+      const key = "ajour.local-state.v2";
+      const before = localStorage.getItem(key);
+      const state = JSON.parse(before!);
+      for (const item of state.workItems) {
+        if (item.title === title) item.labels = [{ name: "ready-for-agent" }];
+      }
+      const after = JSON.stringify(state);
+      localStorage.setItem(key, after);
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key,
+          oldValue: before,
+          newValue: after,
+          storageArea: localStorage,
+        }),
+      );
+    }, title);
+  },
+);
+
+Then(
+  "the sidebar's Needs you lists only {string}",
+  async ({ page }, title: string) => {
+    const rows = needsYouSection(page).getByRole("link");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText(title);
+  },
+);
+
+Then(
+  "the spec's Needs you card lists {string} with {string}",
+  async ({ page }, title: string, reason: string) => {
+    // The sidebar's section has the same name; the card is the page's.
+    const card = page
+      .locator(".backlog-item-side-cards")
+      .getByRole("region", { name: "Needs you", exact: true });
+    const link = card.getByRole("link");
+    await expect(link).toHaveCount(1);
+    await expect(link.locator(".backlog-item-row-title")).toHaveText(title);
+    await expect(link.locator(".backlog-item-reason")).toHaveText(reason);
+  },
+);
+
+Given("Backlog is saved as a board with subitems hidden", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("agent-work-board")) return;
+    sessionStorage.setItem("agent-work-board", "true");
+    localStorage.setItem(
+      "ajour.backlog-view",
+      JSON.stringify({ layout: "board", showSubitems: false }),
+    );
+  });
+});
+
+const needsYouRow = (page: Page, title: string) =>
+  needsYouSection(page).locator("[data-needs-you-item-id]", {
+    hasText: title,
+  });
+
+When(
+  "I press {string} on the sidebar's Needs you row {string}",
+  async ({ page }, key: string, title: string) => {
+    await needsYouRow(page, title).focus();
+    await page.keyboard.press(key);
+  },
+);
+
+Then(
+  "the sidebar's Needs you row {string} has focus",
+  async ({ page }, title: string) => {
+    await expect(needsYouRow(page, title)).toBeFocused();
+  },
+);
+
+Then("the page of {string} opens", async ({ page }, title: string) => {
+  await expect(
+    page.getByRole("heading", { name: title, level: 1 }),
+  ).toBeVisible();
+});
+
+Then("Backlog shows a list with its subitems", async ({ page }) => {
+  const view = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem("ajour.backlog-view") ?? "{}"),
+  );
+  expect(view).toMatchObject({ layout: "list", showSubitems: true });
+});
+
+// Waits are recorded only once the handoff list is known, which the
+// acceptance server has no route for.
+Given("Ajour runs no handoffs", async ({ page }) => {
+  await page.route(/\/api\/handoffs(\?.*)?$/, (route) =>
+    route.fulfill({ json: [], headers: cors }),
+  );
+});
+
+Given("the app sidebar starts hidden", async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("ajour.app-sidebar", "hidden"),
+  );
+});
+
+Then(
+  "the spec's Needs you card says {string} has waited {string}",
+  async ({ page }, title: string, age: string) => {
+    const card = page
+      .locator(".backlog-item-side-cards")
+      .getByRole("region", { name: "Needs you", exact: true });
+    await expect(
+      card.getByRole("link", { name: new RegExp(title) }),
+    ).toContainText(age);
+  },
+);

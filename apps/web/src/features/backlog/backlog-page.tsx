@@ -79,6 +79,9 @@ import {
   TurnOnProcessNotice,
 } from "@/features/backlog/backlog-spec-group";
 import { useProcessReading } from "@/features/backlog/use-process-reading";
+import { useWaitingSince } from "@/lib/needs-you-since";
+import { useNeedYouReasonLines } from "@/features/backlog/needs-you-reasons";
+import { needYouRowLine, orderByWait } from "@/domain/backlog/needs-you";
 import { useHandoffMarks } from "@/lib/handoffs";
 import { useWatchBacklog } from "@/lib/backlog-watch";
 import { moveBacklogItemWithUndo } from "@/features/backlog/backlog-item-moves";
@@ -89,6 +92,7 @@ import {
 } from "@/features/backlog/use-backlog-drag";
 import {
   ARCHIVED_STATE_FILTER,
+  filtersWithYou,
   getNewItemFilterPreset,
   getShownBacklogGrouping,
   groupBacklogItems,
@@ -159,6 +163,7 @@ type EditorRequest =
     };
 /** Rows deeper than this keep its indent, so a deep tree's titles still fit. */
 const MAX_INDENTED_DEPTH = 8;
+const NO_ITEMS: readonly LocalWorkItem[] = [];
 
 export function BacklogPage() {
   useBacklogRefreshOnOpen();
@@ -188,12 +193,16 @@ export function BacklogPage() {
   const editorRef = useRef<BacklogItemEditorFormHandle>(null);
   const draft = useRef<BacklogTaskEditorFields | null>(null);
   const board = !narrow && view.layout === "board";
-  const grouping = getShownBacklogGrouping(view.grouping, board);
   const {
     process,
     offers: processOffers,
     anyOn: processOn,
   } = useProcessReading(state, handoffMarks);
+  // Needs you (#1081): the With: You filter, as the sidebar's heading
+  // applies it, lists by wait, longest first, in one list, and rows show
+  // why and how long.
+  const withYou = processOn && filtersWithYou(view.filters);
+  const grouping = getShownBacklogGrouping(view.grouping, board, withYou);
   // Group: Spec reads specs from turned-on profiles; with none on, the list
   // says so and links to each connection's Process section.
   const processOff = grouping === "spec" && !processOn;
@@ -205,31 +214,62 @@ export function BacklogPage() {
     () => createWorkItemSearch(query, state.projects),
     [query, state.projects],
   );
-  const items = useMemo(
-    () =>
-      orderBacklogItems(
-        selectBacklogViewItems(state, view, view.filters, {
-          now,
-          runningWorkItemId: state.timers[0]?.workItemId,
-        }).filter(search.matches),
-        state.workItems,
-        state.backlogSortMode,
-      ),
-    [state, view, now, search],
-  );
+  const since = useWaitingSince();
+  // Waits matter only to that order: other views ignore their changes.
+  const waitingSince = withYou ? since : undefined;
+  const filtersWith = view.filters.some((filter) => filter.field === "with");
+  const items = useMemo(() => {
+    const ordered = orderBacklogItems(
+      selectBacklogViewItems(state, view, view.filters, {
+        now,
+        runningWorkItemId: state.timers[0]?.workItemId,
+        // With is read only while a With filter asks for it.
+        ...(filtersWith
+          ? { withOf: (item: LocalWorkItem) => process.withOf(item)?.with }
+          : {}),
+      }).filter(search.matches),
+      state.workItems,
+      state.backlogSortMode,
+    );
+    return withYou ? orderByWait(ordered, (id) => waitingSince?.[id]) : ordered;
+  }, [state, view, now, search, filtersWith, withYou, process, waitingSince]);
   // Settled and archived items leave their groups for the shelves, so the
   // groups show only the work on the user's plate. On the board grouped by
   // state, the done columns keep the done window's items instead, and their
-  // headers lead to the archive.
+  // headers lead to the archive. Under With: You, a settled item still with
+  // the user keeps its place by wait, as the sidebar's section lists it.
   const doneInColumns = board && grouping === "state";
   const shelf = useMemo(
     () =>
       splitBacklogShelves(items, view.filters, {
         doneInGroups: doneInColumns,
+        settledInGroups: withYou,
       }),
-    [items, view.filters, doneInColumns],
+    [items, view.filters, doneInColumns, withYou],
   );
   const inArchive = showsArchiveFilter(view.filters);
+  // Each row with the user says why on a second line. Comments are fetched
+  // only for the rows that show, and not for a review, which needs none,
+  // nor on the board, whose cards show no reason (ADR 0008).
+  const showsReasons = withYou && !board;
+  const needingYou = useMemo(
+    () => (showsReasons ? new Set(process.needsYou()) : undefined),
+    [showsReasons, process],
+  );
+  // Under With: You the settled items list with the others: no shelf.
+  const needingRows = useMemo(
+    () =>
+      needingYou
+        ? shelf.grouped.filter((item) => needingYou.has(item))
+        : NO_ITEMS,
+    [needingYou, shelf.grouped],
+  );
+  const reasonLineOf = useNeedYouReasonLines(
+    process,
+    needingRows,
+    showsReasons,
+    since,
+  );
   // The Done shelf stays while anything is archived, even with nothing done
   // in the window, so View archive stays in reach. The state board's done
   // columns carry View archive instead, and None hides the shelf.
@@ -514,7 +554,8 @@ export function BacklogPage() {
     (itemId: string, draggedId: string) => {
       const item = workItemById.get(itemId);
       const dragged = workItemById.get(draggedId);
-      if (!item || !dragged) return false;
+      // Longest waiting first is no order to move items in.
+      if (!item || !dragged || withYou) return false;
       const landed =
         grouping === "priority"
           ? { ...dragged, priority: item.priority }
@@ -523,7 +564,7 @@ export function BacklogPage() {
         bySpec: grouping === "spec" ? process : undefined,
       });
     },
-    [grouping, process, state.backlogSortMode, workItemById],
+    [grouping, process, state.backlogSortMode, workItemById, withYou],
   );
   function reorder(itemId: string, group: BacklogGroup, step: -1 | 1) {
     if (!canReorderItem(itemId, itemId)) return;
@@ -673,7 +714,8 @@ export function BacklogPage() {
   const drag = useBacklogDrag({
     targets,
     canReorder: canReorderItem,
-    disabled: narrow,
+    // Longest waiting first is no order to drag into, on the board too.
+    disabled: narrow || withYou,
     // Grouped by spec, a drop never moves an item to another spec, so only
     // its own spec's group takes it.
     accepts: (itemId, key) => {
@@ -994,6 +1036,11 @@ export function BacklogPage() {
           }
           // The counts read the whole tree: only while With shows.
           needYou={showsWith ? process.needYouCount(item) : 0}
+          reasonLine={
+            needingYou?.has(item) && !asCard
+              ? needYouRowLine(reasonLineOf(item), since[item._id], now)
+              : undefined
+          }
           board={asCard}
           column={asCard ? place.column : 0}
           now={now}
@@ -1048,12 +1095,18 @@ export function BacklogPage() {
                 {syncStatus}
                 {unmappedLink}
                 <BacklogSearch />
-                <BacklogFilters state={state} view={view} part="button" />
+                <BacklogFilters
+                  state={state}
+                  view={view}
+                  part="button"
+                  withField={processOn}
+                />
                 <BacklogLayoutToggle view={view} />
                 <BacklogDisplay
                   view={view}
                   ordering={state.backlogSortMode}
                   narrow={narrow}
+                  byWait={withYou}
                 />
               </>
             }
@@ -1062,11 +1115,12 @@ export function BacklogPage() {
         {narrow ? (
           <div className="backlog-workspace-filterbar">
             <BacklogSearch />
-            <BacklogFilters state={state} view={view} />
+            <BacklogFilters state={state} view={view} withField={processOn} />
             <BacklogDisplay
               view={view}
               ordering={state.backlogSortMode}
               narrow={narrow}
+              byWait={withYou}
               className="backlog-narrow-display"
             />
             <div className="backlog-workspace-status">
@@ -1076,7 +1130,12 @@ export function BacklogPage() {
           </div>
         ) : view.filters.length > 0 ? (
           <div className="backlog-workspace-filterbar">
-            <BacklogFilters state={state} view={view} part="chips" />
+            <BacklogFilters
+              state={state}
+              view={view}
+              part="chips"
+              withField={processOn}
+            />
           </div>
         ) : null}
         <div

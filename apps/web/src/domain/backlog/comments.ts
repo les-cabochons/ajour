@@ -167,6 +167,26 @@ export function withPostedComments(
 }
 
 /**
+ * A first page without the comments deleted while it loaded: its answer may
+ * predate their delete.
+ */
+export function withoutDeletedComments(
+  page: BacklogListItemCommentsResult,
+  deleted: ReadonlySet<string>,
+): BacklogListItemCommentsResult {
+  if (deleted.size === 0) return page;
+  const comments = page.comments.filter((comment) => !deleted.has(comment.id));
+  const removed = page.comments.length - comments.length;
+  return removed === 0
+    ? page
+    : {
+        ...page,
+        comments,
+        total: page.total === undefined ? undefined : page.total - removed,
+      };
+}
+
+/**
  * The reactions after the user adds or removes theirs, shown before the
  * source tool confirms. Reactions keep their order; a new one goes last.
  */

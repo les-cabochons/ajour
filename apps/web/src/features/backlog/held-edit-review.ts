@@ -1,7 +1,11 @@
 import { connectionAccessAllows } from "@ajour/shared/connection-access";
 import type { PluginsOverview } from "@ajour/shared";
 import { showErrorToast } from "@/components/ui/toast";
-import { announcePostedComment } from "@/features/backlog/comment-threads";
+import {
+  announcePostedComment,
+  commentThreadKey,
+  forgetFirstCommentPage,
+} from "@/features/backlog/comment-threads";
 import { sendPendingSourceWrites } from "@/features/backlog/backlog-source-writes";
 import {
   deleteItemComment,
@@ -10,6 +14,7 @@ import {
   postItemComment,
   syncBacklogConnection,
 } from "@/lib/app-api";
+import { announceCommentDeleted } from "@/lib/comment-deletes";
 import { keepCommentAsDraft } from "@/lib/comment-drafts";
 import { saveSyncedDescription } from "@/lib/description-save";
 import { announceHeldEdit } from "@/lib/held-edit-notice";
@@ -195,6 +200,10 @@ async function sendHeldComment(edit: HeldCommentEdit) {
   // post the comment a second time.
   dropHeldCommentEdit(entry.id);
   if (posted) announcePostedComment(entry, posted);
+  // A deleted one leaves the threads, and its cached page goes with it.
+  else if (entry.kind === "commentDelete") announceCommentDeleted(entry);
+  // An edited comment leaves the cached page stale.
+  else forgetFirstCommentPage(commentThreadKey(entry));
 }
 
 /** Drops one held change: nothing is sent, and the source's side comes back. */

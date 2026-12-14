@@ -13,6 +13,7 @@ let byItem = new Map<string, readonly Handoff[]>();
 let marks: ReadonlyMap<string, HandoffMark> = new Map();
 const listeners = new Set<() => void>();
 const markListeners = new Set<() => void>();
+const readyListeners = new Set<() => void>();
 let loaded = false;
 /** The API's list arrived once, so an empty list means none (#987). */
 let ready = false;
@@ -23,6 +24,7 @@ export function setHandoffs(records: Handoff[]) {
   if (!ready) {
     ready = true;
     listeners.forEach((listener) => listener());
+    readyListeners.forEach((listener) => listener());
   }
   const previous = new Map(current.map((record) => [record.id, record]));
   const stable = records.map((record) => {
@@ -87,6 +89,21 @@ function subscribe(listener: () => void) {
 export function useHandoffsReady(): boolean {
   return useSyncExternalStore(subscribe, () => ready);
 }
+
+/**
+ * Whether the window has the API's list of handoffs yet, without asking for
+ * it: like the marks, it waits for the bridge's first snapshot.
+ */
+export function useHandoffListKnown(): boolean {
+  return useSyncExternalStore(subscribeReady, getReady, getReady);
+}
+function subscribeReady(listener: () => void) {
+  readyListeners.add(listener);
+  return () => {
+    readyListeners.delete(listener);
+  };
+}
+const getReady = () => ready;
 
 export function useHandoffs(workItemId?: string): readonly Handoff[] {
   return useSyncExternalStore(subscribe, () =>

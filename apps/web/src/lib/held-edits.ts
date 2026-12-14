@@ -160,25 +160,6 @@ export function dropHeldCommentEdit(id: string) {
   notify();
 }
 
-/** The thread's comments whose delete is held, so it keeps them hidden. */
-export function heldCommentDeleteIds(thread: {
-  pluginId: string;
-  connectionId: string;
-  sourceId: string;
-}) {
-  return new Set(
-    heldCommentEdits()
-      .filter(
-        (entry) =>
-          entry.kind === "commentDelete" &&
-          entry.pluginId === thread.pluginId &&
-          entry.connectionId === thread.connectionId &&
-          entry.sourceId === thread.sourceId,
-      )
-      .map((entry) => (entry as { commentId: string }).commentId),
-  );
-}
-
 export function subscribeHeldComments(listener: () => void) {
   listeners.add(listener);
   // Another window's change reaches this one through storage.

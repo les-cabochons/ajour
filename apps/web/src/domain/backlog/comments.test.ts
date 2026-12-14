@@ -7,6 +7,7 @@ import {
   isEditedComment,
   mergeEarlierComments,
   withPostedComments,
+  withoutDeletedComments,
   withViewerReaction,
 } from "@/domain/backlog/comments";
 
@@ -157,6 +158,26 @@ describe("comments posted while the first page loads", () => {
     expect(merged.comments.map((entry) => entry.id)).toEqual(["c1", "c2"]);
     expect(merged.total).toBe(2);
     expect(withPostedComments(page, [])).toBe(page);
+  });
+});
+
+describe("comments deleted while the first page loads", () => {
+  it("leaves the page without them, and lowers its total once each", () => {
+    const page = {
+      viewer,
+      comments: [
+        comment("c1", "2026-10-17T09:00:00Z"),
+        comment("c2", "2026-10-18T09:00:00Z"),
+      ],
+      total: 5,
+    };
+
+    const kept = withoutDeletedComments(page, new Set(["c1", "c9"]));
+
+    expect(kept.comments.map((entry) => entry.id)).toEqual(["c2"]);
+    expect(kept.total).toBe(4);
+    expect(withoutDeletedComments(page, new Set())).toBe(page);
+    expect(withoutDeletedComments(page, new Set(["c9"]))).toBe(page);
   });
 });
 

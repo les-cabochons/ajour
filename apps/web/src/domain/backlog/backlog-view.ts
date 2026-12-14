@@ -61,13 +61,15 @@ export const DEFAULT_BACKLOG_VIEW_SETTINGS: BacklogViewSettings = {
 };
 
 /**
- * The grouping the page shows: the board has no None or Spec columns, so it
- * groups by state instead.
+ * The grouping the page shows. The board has no None or Spec columns, and
+ * the list under With: You (`byWait`) is one list, longest waiting first.
  */
 export function getShownBacklogGrouping(
   grouping: BacklogGrouping,
   board: boolean,
+  byWait = false,
 ): BacklogGrouping {
+  if (byWait && !board) return "none";
   return board && (grouping === "none" || grouping === "spec")
     ? "state"
     : grouping;
@@ -93,9 +95,13 @@ export type BacklogFilterField =
   | "connection"
   | "type"
   | "hasEstimate"
-  | "running";
+  | "running"
+  | "with";
 
-/** One filter chip. Values are ids, "1" to "4" or "" for priority, and "yes" or "no" for flags. */
+/**
+ * One filter chip. Values are ids, "1" to "4" or "" for priority, "yes" or
+ * "no" for flags, and you, agent, someoneElse or nobody for With.
+ */
 export interface BacklogFilter {
   field: BacklogFilterField;
   value: string;
@@ -114,6 +120,27 @@ export interface BacklogViewContext {
   now: number;
   /** The item the running entry is on, if any. */
   runningWorkItemId?: string;
+  /**
+   * Who has each item, from the process reading, for the With filter.
+   * Without it, or for an item outside every spec, With matches nothing.
+   */
+  withOf?: (workItem: LocalWorkItem) => string | undefined;
+}
+
+/** The With: You filter, as the sidebar's Needs you heading applies it. */
+export const WITH_YOU_FILTER: BacklogFilter = { field: "with", value: "you" };
+
+/**
+ * Whether the filters ask for exactly the items with the user, as the
+ * sidebar's Needs you heading applies them (#1081): the With filter is on
+ * with You alone. The list then orders by wait, longest first, and rows
+ * show why.
+ */
+export function filtersWithYou(filters: readonly BacklogFilter[]) {
+  const withValues = filters.filter((filter) => filter.field === "with");
+  return (
+    withValues.length === 1 && withValues[0]!.value === WITH_YOU_FILTER.value
+  );
 }
 
 function hasEstimate(workItem: LocalWorkItem) {
@@ -170,6 +197,8 @@ function matchesFilter(
         (workItem._id === context.runningWorkItemId) ===
         (filter.value === "yes")
       );
+    case "with":
+      return context.withOf?.(workItem) === filter.value;
   }
 }
 
@@ -390,15 +419,20 @@ export function selectBacklogViewItems(
  * first, and archived items for the Done shelf, latest archived first, so the
  * groups hold only the work on the user's plate in every grouping. With
  * `doneInGroups`, as on the board grouped by state, archived items stay in
- * their done state's column instead and the Done shelf is empty. Under the
- * Archived state filter the page is the archive, so the groups keep every
- * item and both shelves are empty. "Shelves" under "Backlog" in
+ * their done state's column instead and the Done shelf is empty. With
+ * `settledInGroups`, as under With: You (#1081), settled items keep their
+ * place in the list's order, by wait, and the Settled shelf is empty. Under
+ * the Archived state filter the page is the archive, so the groups keep
+ * every item and both shelves are empty. "Shelves" under "Backlog" in
  * docs/agents/ux-spec.md.
  */
 export function splitBacklogShelves(
   items: readonly LocalWorkItem[],
   filters: readonly BacklogFilter[],
-  { doneInGroups = false }: { doneInGroups?: boolean } = {},
+  {
+    doneInGroups = false,
+    settledInGroups = false,
+  }: { doneInGroups?: boolean; settledInGroups?: boolean } = {},
 ): {
   /** The items that stay in the groups and columns. */
   grouped: LocalWorkItem[];
@@ -413,7 +447,8 @@ export function splitBacklogShelves(
   for (const workItem of items) {
     if (workItem.status === "archived")
       (doneInGroups ? grouped : done).push(workItem);
-    else if (workItem.status === "settled") settled.push(workItem);
+    else if (workItem.status === "settled" && !settledInGroups)
+      settled.push(workItem);
     else grouped.push(workItem);
   }
   // Array.prototype.sort is stable, so equal dates keep the page's order.
@@ -563,6 +598,9 @@ const NO_PROCESS: ProcessReading = {
   depthOf: () => undefined,
   withOf: () => undefined,
   needYouCount: () => 0,
+  needsYou: () => [],
+  reasonOf: () => undefined,
+  reasonNeedsComments: () => false,
   specProgressOf: () => undefined,
   stateBucketOf: () => undefined,
   handBackOf: () => undefined,

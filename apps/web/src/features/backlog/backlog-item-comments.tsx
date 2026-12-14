@@ -9,7 +9,6 @@ import {
 import type {
   BacklogComment,
   BacklogCommentsCapability,
-  BacklogListItemCommentsResult,
   BacklogPerson,
   BacklogReaction,
 } from "@ajour/shared";
@@ -40,6 +39,7 @@ import {
   isOwnComment,
   mergeEarlierComments,
   withPostedComments,
+  withoutDeletedComments,
   withViewerReaction,
   type CommentSource,
 } from "@/domain/backlog/comments";
@@ -68,6 +68,7 @@ import {
   pendingCommentDeleteIds,
   queueCommentDelete,
   sendCommentDelete,
+  subscribeCommentDeletes,
 } from "@/lib/comment-deletes";
 import {
   draftAfterSend,
@@ -81,6 +82,11 @@ import {
   postThreadComment,
   saveThreadCommentEdit,
   subscribePostedComments,
+  firstCommentPageGeneration,
+  forgetFirstCommentPage,
+  freshFirstCommentPage,
+  keepFirstCommentPage,
+  type FirstCommentPage,
 } from "@/features/backlog/comment-threads";
 import {
   getSavedCommentOutcome,
@@ -97,8 +103,6 @@ import type { LocalWorkItem } from "@/domain/local-state";
 export const FIRST_COMMENT_PAGE = 5;
 /** How many more each "Show earlier comments" loads. */
 export const EARLIER_COMMENT_PAGE = 20;
-/** How long the newest page stays in memory, so a quick return doesn't refetch. */
-const CACHE_MS = 5 * 60_000;
 
 const reactionEmoji: Record<BacklogReaction, string> = {
   like: "👍",
@@ -124,18 +128,6 @@ const reactionNames: Record<BacklogReaction, string> = {
 
 const commentActionClassName =
   "comment-action hover:bg-foreground/10 aria-expanded:bg-foreground/20 active:bg-foreground/20 dark:hover:bg-foreground/10 dark:aria-expanded:bg-foreground/20 dark:active:bg-foreground/20";
-
-/** The newest page of a thread, and when it was fetched. */
-type FirstPage = { at: number; result: BacklogListItemCommentsResult };
-// The text of the newest page, held in memory only (ADR 0008).
-const firstPages = new Map<string, FirstPage>();
-// A comment posted from elsewhere makes the item's cached page stale, and
-// so does any load that began before it, mounted or not.
-const pageGenerations = new Map<string, number>();
-subscribePostedComments((threadKey) => {
-  firstPages.delete(threadKey);
-  pageGenerations.set(threadKey, (pageGenerations.get(threadKey) ?? 0) + 1);
-});
 
 /** The thread with a posted comment at its end, once. */
 function withPostedComment(thread: Thread, comment: BacklogComment): Thread {
@@ -195,8 +187,8 @@ export function BacklogItemComments({
 }) {
   const key = commentThreadKey(source);
   const [thread, setThread] = useState<Thread>(() => {
-    const cached = firstPages.get(key);
-    return cached && Date.now() - cached.at < CACHE_MS
+    const cached = freshFirstCommentPage(key);
+    return cached
       ? { kind: "ready", ...cached.result, loadingEarlier: false }
       : { kind: "loading" };
   });
@@ -210,12 +202,21 @@ export function BacklogItemComments({
     key,
     comments: [],
   });
+  // Comments the tracker deleted during a load, which its answer may predate.
+  const deletedDuringLoad = useRef<{ key: string; ids: Set<string> }>({
+    key,
+    ids: new Set(),
+  });
 
   const loadFirstPage = useCallback(async () => {
     const current = sourceRef.current;
     const loadKey = commentThreadKey(current);
-    const generation = pageGenerations.get(loadKey) ?? 0;
+    const generation = firstCommentPageGeneration(loadKey);
+    // The page is dated by when its load began, as Needs you's are, so a
+    // load that outlives a new wait never passes for a fresh read.
+    const startedAt = Date.now();
     postedDuringLoad.current = { key: loadKey, comments: [] };
+    deletedDuringLoad.current = { key: loadKey, ids: new Set() };
     try {
       const page = await listItemComments(
         current.pluginId,
@@ -223,13 +224,15 @@ export function BacklogItemComments({
         { sourceId: current.sourceId, limit: FIRST_COMMENT_PAGE },
         { itemId, cacheHit: false },
       );
-      const result =
+      const posted =
         postedDuringLoad.current.key === loadKey
           ? withPostedComments(page, postedDuringLoad.current.comments)
           : page;
-      if ((pageGenerations.get(loadKey) ?? 0) === generation) {
-        firstPages.set(loadKey, { at: Date.now(), result });
-      }
+      const result =
+        deletedDuringLoad.current.key === loadKey
+          ? withoutDeletedComments(posted, deletedDuringLoad.current.ids)
+          : posted;
+      keepFirstCommentPage(loadKey, generation, result, startedAt);
       setThread({ kind: "ready", ...result, loadingEarlier: false });
     } catch (error) {
       setThread(
@@ -248,10 +251,10 @@ export function BacklogItemComments({
 
   // The cached page this thread last reported a hit for. StrictMode runs the
   // effect below twice on mount, and the second run must not report it again.
-  const reportedHit = useRef<FirstPage | undefined>(undefined);
+  const reportedHit = useRef<FirstCommentPage | undefined>(undefined);
   useEffect(() => {
-    const cached = firstPages.get(key);
-    if (cached && Date.now() - cached.at < CACHE_MS) {
+    const cached = freshFirstCommentPage(key);
+    if (cached) {
       // No request follows, so the hit is its own event.
       if (reportedHit.current !== cached) {
         reportedHit.current = cached;
@@ -318,18 +321,36 @@ export function BacklogItemComments({
 
   // Comments waiting for their delete stay hidden, even after a restart.
   const [hidden, setHidden] = useState(() => pendingCommentDeleteIds(source));
-  const unhide = (commentId: string) =>
-    setHidden((current) => {
-      const next = new Set(current);
-      next.delete(commentId);
-      return next;
+  // The thread hears how each delete ends, though another page sent it: a
+  // refused one shows again, and a deleted one leaves the thread.
+  useEffect(() => {
+    setHidden(pendingCommentDeleteIds(sourceRef.current));
+    return subscribeCommentDeletes((deleted) => {
+      setHidden(pendingCommentDeleteIds(sourceRef.current));
+      if (!deleted || commentThreadKey(deleted) !== key) return;
+      if (deletedDuringLoad.current.key === key) {
+        deletedDuringLoad.current.ids.add(deleted.commentId);
+      }
+      setThread((current) =>
+        current.kind === "ready"
+          ? {
+              ...current,
+              comments: current.comments.filter(
+                (candidate) => candidate.id !== deleted.commentId,
+              ),
+              total:
+                current.total === undefined ? undefined : current.total - 1,
+            }
+          : current,
+      );
     });
+  }, [key]);
 
   const updateComment = (
     commentId: string,
     change: (comment: BacklogComment) => BacklogComment,
   ) => {
-    firstPages.delete(key);
+    forgetFirstCommentPage(key);
     setThread((current) =>
       current.kind === "ready"
         ? {
@@ -356,7 +377,11 @@ export function BacklogItemComments({
     if (edited !== "held") updateComment(comment.id, () => edited);
   };
 
-  /** Hides the comment now and deletes it once the Undo toast closes. */
+  /**
+   * Hides the comment now and deletes it once the Undo toast closes. The
+   * thread's subscription to the deletes shows or drops it as that ends: a
+   * held delete keeps it hidden until Sync review sends or discards it.
+   */
   const deleteComment = (comment: BacklogComment) => {
     const ref = {
       pluginId: source.pluginId,
@@ -365,46 +390,22 @@ export function BacklogItemComments({
       commentId: comment.id,
     };
     queueCommentDelete({ ...ref, itemId, at: Date.now() });
-    setHidden((current) => new Set(current).add(comment.id));
-    firstPages.delete(key);
+    forgetFirstCommentPage(key);
     let undone = false;
     showUndoToast({
       title: "Comment deleted",
       onUndo: () => {
         undone = true;
         cancelCommentDelete(ref);
-        unhide(comment.id);
       },
       onClose: () => {
         if (undone) return;
-        sendCommentDelete(ref).then(
-          (result) =>
-            // A held delete keeps the comment hidden, as its pending delete
-            // did, until Sync review sends or discards it.
-            result === "held"
-              ? undefined
-              : setThread((current) =>
-                  current.kind === "ready"
-                    ? {
-                        ...current,
-                        comments: current.comments.filter(
-                          (candidate) => candidate.id !== comment.id,
-                        ),
-                        total:
-                          current.total === undefined
-                            ? undefined
-                            : current.total - 1,
-                      }
-                    : current,
-                ),
-          (error: unknown) => {
-            unhide(comment.id);
-            showErrorToast({
-              title: "The comment wasn't deleted",
-              description: error instanceof Error ? error.message : undefined,
-            });
-          },
-        );
+        sendCommentDelete(ref).catch((error: unknown) => {
+          showErrorToast({
+            title: "The comment wasn't deleted",
+            description: error instanceof Error ? error.message : undefined,
+          });
+        });
       },
     });
   };
@@ -448,7 +449,7 @@ export function BacklogItemComments({
 
   // A posted comment joins the thread; the cached page is stale now.
   const appendComment = (comment: BacklogComment) => {
-    firstPages.delete(key);
+    forgetFirstCommentPage(key);
     setThread((current) => withPostedComment(current, comment));
   };
 
