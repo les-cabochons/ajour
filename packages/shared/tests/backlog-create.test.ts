@@ -49,6 +49,36 @@ describe("the create item contract", () => {
     });
   });
 
+  it("takes an area and an iteration from a plugin that places items by them (#1092)", () => {
+    const capabilities = pluginCapabilitiesObjectSchema.parse({
+      connector: { createItem: { areaAndIteration: true } },
+    });
+    expect(capabilities.connector?.createItem).toEqual({
+      areaAndIteration: true,
+    });
+    expect(
+      backlogCreateItemRequestSchema.parse({
+        sourceProject: "Mercury",
+        title: "Checkout v2",
+        area: " Mercury\\Payments ",
+        iteration: "Sprint 13",
+      }),
+    ).toMatchObject({ area: "Mercury\\Payments", iteration: "Sprint 13" });
+    for (const placed of [
+      { area: " " },
+      { iteration: "" },
+      { area: "x".repeat(4_001) },
+    ]) {
+      expect(() =>
+        backlogCreateItemRequestSchema.parse({
+          sourceProject: "Mercury",
+          title: "Checkout v2",
+          ...placed,
+        }),
+      ).toThrow();
+    }
+  });
+
   it("refuses an item without a title or project, a description past 10,000 characters, and more than 100 labels", () => {
     const base = { sourceProject: "acme/api", title: "Export" };
     expect(() =>
