@@ -155,7 +155,9 @@ export type ItemActivityResult = Input<typeof backlogItemActivityResultSchema>;
  * `createItem`. Throw when nothing was created; once the item exists, answer
  * its `sourceId` and name each later step that failed in `missing`. When the
  * create may have happened but no answer confirmed it, throw an error with
- * `mayHaveStarted: true`, so Ajour tells the agent to look first.
+ * `mayHaveStarted: true`, so Ajour tells the agent to look first. `area`
+ * and `iteration` come only to a plugin that declares
+ * `connector.createItem.areaAndIteration`.
  */
 export type CreateItemRequest = Output<typeof backlogCreateItemRequestSchema>;
 export type CreateItemResult = Input<typeof backlogCreateItemResultSchema>;

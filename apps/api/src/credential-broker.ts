@@ -19,7 +19,9 @@
  *   tell;
  * - follows same-origin redirects with the credential, up to 3, and hands a
  *   cross-origin one back; a secret address follows https redirects to any
- *   host and never gives its final address away;
+ *   host and never gives its final address away; a request that asks for
+ *   `redirect: "manual"` follows none, and a secret address refuses every
+ *   3xx then;
  * - removes every secret, in its common changed forms, from the answer;
  * - caps request and response size, rate, concurrency and time;
  * - emits a `plugin.request` event per request, with no header, body or
@@ -536,6 +538,16 @@ export class CredentialBroker implements CredentialBrokerPort {
         if (request.body !== undefined && body === undefined) {
           throw refused("invalid_request", "A body is a string or bytes.");
         }
+        if (
+          request.redirect !== undefined &&
+          request.redirect !== "follow" &&
+          request.redirect !== "manual"
+        ) {
+          throw refused(
+            "invalid_request",
+            'A request\'s redirect is "follow" or "manual".',
+          );
+        }
         const connection = await this.connectionOf(
           caller,
           request.connectionId,
@@ -559,6 +571,7 @@ export class CredentialBroker implements CredentialBrokerPort {
             body,
             onPremises: connection.onPremises,
             secrets: connection.secrets,
+            followsRedirects: request.redirect !== "manual",
           },
           signal,
           exchange,
@@ -718,6 +731,8 @@ export class CredentialBroker implements CredentialBrokerPort {
       onPremises: boolean;
       /** The connection's secret values, scrubbed from the answer. */
       secrets: readonly string[];
+      /** False when the request asked for `redirect: "manual"`. */
+      followsRedirects: boolean;
     },
     signal: AbortSignal,
     exchange: Exchange,
@@ -756,6 +771,20 @@ export class CredentialBroker implements CredentialBrokerPort {
           code: "response_too_large",
         });
       }
+      // Under manual redirects, a secret address's 3xx goes back to no one,
+      // whatever its status and headers: its Location, or its body, as a
+      // 300 lists its choices, would give the next address away.
+      if (
+        target.secretAddress &&
+        !plan.followsRedirects &&
+        response.status >= 300 &&
+        response.status < 400
+      ) {
+        throw refused(
+          "redirect_refused",
+          "The connection's secret address redirected, and the request asked to follow no redirect.",
+        );
+      }
       const location = response.headers.location;
       if (REDIRECT_STATUSES.has(response.status) && location !== undefined) {
         let next: URL | undefined;
@@ -778,14 +807,16 @@ export class CredentialBroker implements CredentialBrokerPort {
         // Every redirect is held to the rule of the saved address too: no
         // user name or password, which would ride along.
         const hasUserinfo = Boolean(next?.username || next?.password);
-        const follow = target.secretAddress
-          ? next?.protocol === "https:" &&
-            !hasUserinfo &&
-            next.href.length <= MAX_REDIRECT_ADDRESS
-          : next !== undefined &&
-            !hasUserinfo &&
-            next.origin === origin &&
-            target.allows(nextMethod, next);
+        const follow =
+          plan.followsRedirects &&
+          (target.secretAddress
+            ? next?.protocol === "https:" &&
+              !hasUserinfo &&
+              next.href.length <= MAX_REDIRECT_ADDRESS
+            : next !== undefined &&
+              !hasUserinfo &&
+              next.origin === origin &&
+              target.allows(nextMethod, next));
         if (follow && exchange.redirects < this.limits.redirects) {
           exchange.redirects += 1;
           if (response.status === 303 || nextMethod !== method) {
@@ -916,6 +947,7 @@ export class CredentialBroker implements CredentialBrokerPort {
             body: undefined,
             onPremises: false,
             secrets: [],
+            followsRedirects: true,
           },
           signal,
           exchange,

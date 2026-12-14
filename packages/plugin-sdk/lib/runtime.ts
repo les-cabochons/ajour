@@ -69,6 +69,14 @@ export interface AjourHttpRequest {
   /** Only headers the manifest lists. The broker sets the auth header. */
   headers?: Readonly<Record<string, string>>;
   body?: string | Uint8Array | ArrayBuffer;
+  /**
+   * `follow`, by default, follows the redirects the broker's rules allow.
+   * `manual` follows none: a redirect comes back as the 3xx, or, from a
+   * secret address, as a `refused` error. Ask for it on a write whose
+   * outcome you read, such as a create: what a followed redirect answers
+   * isn't the write's answer.
+   */
+  redirect?: "follow" | "manual";
   /** Cancels the request when it fires, as with `fetch`. */
   signal?: AbortSignal;
 }
@@ -96,9 +104,13 @@ export type AjourLogFields = Readonly<
 >;
 
 /**
- * Why the broker didn't send a request: `refused` when the manifest or the
+ * Why a request has no answer: `refused` when the manifest or the
  * connection's access doesn't allow it, `limit` when it is too large or too
  * frequent, `timeout`, or `network` when the service couldn't be reached.
+ * Each of the four can also come after the broker sent the request:
+ * `refused` for an answer from an address it won't take or a redirect it
+ * won't follow, `limit` for an answer too large or one it couldn't check for
+ * secrets. So after a write, no code proves the service made no change.
  */
 export type AjourRequestErrorCode = "refused" | "limit" | "timeout" | "network";
 
@@ -291,11 +303,16 @@ export type PluginModule = {
   /**
    * Creates an item in the tracker for an agent, for `connector.createItem`
    * (#1091). Ajour calls it only when the connection's access choice that
-   * lists `createItem` is on. Throw when nothing was created; once the item
-   * exists, answer it and name the later steps that failed in `missing`.
-   * When the create may have happened but no answer confirmed it, such as a
-   * dropped connection or a 5xx, throw an error with `mayHaveStarted: true`:
-   * Ajour then tells the agent to look before creating it again.
+   * lists `createItem` is on. Once the item exists, answer it and name the
+   * later steps that failed in `missing`. Throw a plain error only when
+   * nothing was created: the tracker itself refused the create, in its own
+   * error shape and not a proxy's, or the plugin refused before sending it.
+   * Any other failure may follow a create that happened, such as an error
+   * from `ajour.http` whatever its code, a redirect, a 5xx or an answer that
+   * doesn't name the item: throw an error with `mayHaveStarted: true`, and
+   * Ajour tells the agent to look before creating it again. Send the create
+   * with `redirect: "manual"`, so a redirect is never followed and read as
+   * its answer.
    */
   createItem?: (
     connection: PluginConnection,

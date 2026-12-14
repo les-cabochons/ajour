@@ -1510,6 +1510,8 @@ export const catalog = defineCatalog({
           assignee_sent: operational<boolean>(),
           state_sent: operational<boolean>(),
           description_length: operational<number>(),
+          area_sent: operational<boolean>(),
+          iteration_sent: operational<boolean>(),
           missing_count: operational<number>(),
         },
       },

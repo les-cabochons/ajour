@@ -731,6 +731,7 @@ describe("the sandboxed renderer runtime", () => {
         connectionId: "connection-1",
         method: "GET",
         path: "/rest/api/3/myself",
+        redirect: "manual",
         pending: { id: "forged" },
       },
     });
@@ -746,6 +747,7 @@ describe("the sandboxed renderer runtime", () => {
       connectionId: "connection-1",
       method: "GET",
       path: "/rest/api/3/myself",
+      redirect: "manual",
       signal: expect.any(AbortSignal),
     });
 

@@ -3,7 +3,10 @@ import {
   backlogCommentBodySchema,
   backlogReactionSchema,
 } from "./backlog-comments.ts";
-import { BACKLOG_CREATE_DESCRIPTION_MAX } from "./backlog-create.ts";
+import {
+  BACKLOG_CREATE_DESCRIPTION_MAX,
+  backlogCreateItemRequestSchema,
+} from "./backlog-create.ts";
 import {
   processStateBucketSchema,
   processWithSchema,
@@ -408,6 +411,14 @@ const createTypeSchema = z
     "The tracker's item type, in place of the one its process profile gives, such as Bug.",
   );
 
+/**
+ * Why `create_work_item` refuses an `area` or `iteration`, creating nothing:
+ * an item under a parent takes its parent's placement, one at the top the
+ * project's root, and one only in Ajour has none (#1092).
+ */
+export const CREATE_WORK_ITEM_PLACEMENT_REFUSAL =
+  "create_work_item doesn't take area or iteration: an item under a parent takes its parent's, and one at the top goes in the project's root. Leave out area and iteration, or give them to create_spec.";
+
 /** Input schemas of the write tools, by MCP tool name. */
 export const writeToolInputSchemas = {
   /** Without a workItemId or projectId, an empty entry, as S starts one. */
@@ -525,7 +536,9 @@ export const writeToolInputSchemas = {
    * tracker at once, with no Undo (#1091): `true` puts it in its parent's
    * tracker, one level below its parent, and a source project reference
    * puts it at the top there. With `source`, only the title, description,
-   * parent, `with` and `type` apply.
+   * parent, `with` and `type` apply. `area` and `iteration` are listed only
+   * so that they reach Ajour, which refuses them, rather than being dropped
+   * on the way and the item landing somewhere the agent didn't ask (#1092).
    */
   create_work_item: z.object({
     title: z.string().trim().min(1).max(500),
@@ -553,6 +566,18 @@ export const writeToolInputSchemas = {
     connection: connectionReferenceSchema.optional(),
     with: createWithSchema.optional(),
     type: createTypeSchema.optional(),
+    area: z
+      .unknown()
+      .optional()
+      .describe(
+        "Refused: create_work_item doesn't take an area. Give it to create_spec.",
+      ),
+    iteration: z
+      .unknown()
+      .optional()
+      .describe(
+        "Refused: create_work_item doesn't take an iteration. Give it to create_spec.",
+      ),
   }),
   /**
    * Creates a spec in a tracker at once, with no Undo (#1091), as its
@@ -577,6 +602,12 @@ export const writeToolInputSchemas = {
         "The process profile to follow, by its name or id, such as Wayfinder, when not the first one on for the project.",
       ),
     type: createTypeSchema.optional(),
+    area: backlogCreateItemRequestSchema.shape.area.describe(
+      "Azure DevOps only: the area path, such as Payments or Mercury\\Payments. Absent: the project's root area.",
+    ),
+    iteration: backlogCreateItemRequestSchema.shape.iteration.describe(
+      "Azure DevOps only: the iteration path, such as Sprint 13. Absent: no iteration.",
+    ),
   }),
   edit_work_item: z.object({
     ...workItemReferenceShape,

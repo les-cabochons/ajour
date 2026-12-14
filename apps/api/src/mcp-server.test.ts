@@ -11,6 +11,7 @@ import type {
   BridgeToolCall,
   BridgeToolResult,
 } from "../../../packages/shared/agent-tools.ts";
+import { CREATE_WORK_ITEM_PLACEMENT_REFUSAL } from "../../../packages/shared/agent-tools.ts";
 import type { AjourEvent } from "../../../packages/wide-events/catalog.ts";
 import { createRecordingSink } from "../../../packages/wide-events/sinks.ts";
 import { AgentSessions } from "./agent-sessions.ts";
@@ -1490,6 +1491,46 @@ describe("MCP endpoint", () => {
 
     expect(result.isError).toBe(true);
     expect(calls).toEqual([]);
+  });
+
+  it("hands create_work_item's area and iteration to the window, which refuses them, rather than dropping them (#1092)", async () => {
+    const { baseUrl } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl);
+    const calls: BridgeToolCall[] = [];
+    await openFakeRenderer(baseUrl, (call) => {
+      calls.push(call);
+      return {
+        requestId: call.requestId,
+        ok: false,
+        error: CREATE_WORK_ITEM_PLACEMENT_REFUSAL,
+      };
+    });
+    const agent = await connectAgent(baseUrl, token);
+    const { tools } = await agent.listTools();
+    const properties = tools.find((tool) => tool.name === "create_work_item")
+      ?.inputSchema.properties as Record<string, { description?: string }>;
+    expect(properties.area?.description).toMatch(/^Refused/);
+    expect(properties.iteration?.description).toMatch(/^Refused/);
+
+    const args = {
+      title: "Triage me",
+      source: "acme/api",
+      type: "Issue",
+      area: "Payments",
+      iteration: "Sprint 13",
+    };
+    const result = await agent.callTool({
+      name: "create_work_item",
+      arguments: args,
+    });
+
+    expect(result).toMatchObject({
+      isError: true,
+      content: [{ type: "text", text: CREATE_WORK_ITEM_PLACEMENT_REFUSAL }],
+    });
+    expect(calls.map((call) => [call.tool, call.input])).toEqual([
+      ["create_work_item", args],
+    ]);
   });
 
   it("gives the agent the window's refusal of a write the plugin can't make (#1085)", async () => {

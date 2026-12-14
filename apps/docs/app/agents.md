@@ -79,6 +79,8 @@ The agent can say who has it, an agent, you or nobody, and Ajour writes the proc
 
 Creating is off until you turn on **Create work items** on the connection, in **Settings › Plugins**, beside **Read and write** agent access. Until then, Ajour refuses and creates nothing. It also refuses, creating nothing, when no process is on for a spec, or when the tracker lacks a label or type the process needs. When a step after the create fails, such as linking the parent, the agent hears what's missing and which item it created, so it fixes that rather than creating the item again. When Ajour can't tell whether the tracker created it, such as when the connection drops during the create, the agent hears so, and to look for it before creating it again. A new item stays in your backlog through the next syncs, even a spec with nothing under it yet.
 
+On Azure DevOps, an item created under a parent goes in its parent's project, area path and iteration. A spec, or an item at the top of a project, goes in the project's root area with no iteration, unless the agent gives `create_spec` an `area` or an `iteration`, such as `Payments` or `Sprint 13`. Other trackers have neither, so Ajour refuses them there and creates nothing. When Azure DevOps requires a field Ajour doesn't fill, such as a custom field, the agent hears which one, and nothing is created.
+
 ### Comments
 
 A synced item's [comments](/backlog/comments) are other people's words, often a client's, so agents get none of them until you allow it. Set **Agent access** on each connection, in **Settings › Plugins**:
