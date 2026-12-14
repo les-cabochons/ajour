@@ -214,7 +214,8 @@ async function load(labels = ["ready-for-human", "bug"]) {
     await import("@/features/backlog/reply-hand-back");
   const { watchSettleEnds } =
     await import("@/features/backlog/backlog-source-writes");
-  const { getCommentDraft } = await import("@/lib/comment-drafts");
+  const { getCommentDraft, setCommentDraft } =
+    await import("@/lib/comment-drafts");
   const { settleCommentsOf } = await import("@/lib/settle-comments");
   const { heldCommentEdits, listHeldEdits } = await import("@/lib/held-edits");
   const { sendHeldEdit, discardHeldEdit } =
@@ -241,7 +242,17 @@ async function load(labels = ["ready-for-human", "bug"]) {
   return {
     settles,
     localStore,
-    replyAndHandBack,
+    /**
+     * Reply and hand back as the Needs you section runs it: the reply is
+     * typed into the item's draft, then sent from there.
+     */
+    replyAndHandBack: (
+      workItem: Parameters<typeof replyAndHandBack>[0],
+      reply: string,
+    ) => {
+      setCommentDraft(workItem._id, reply);
+      return replyAndHandBack(workItem, reply);
+    },
     readReplyHandBack,
     getCommentDraft,
     settleCommentsOf,
@@ -489,6 +500,36 @@ describe("Reply and hand back", () => {
     });
   });
 
+  it("keeps a reply as the draft when editing turns out off after the user unsettled the item", async () => {
+    const api = fakeApi();
+    const {
+      replyAndHandBack,
+      localStore,
+      item,
+      getCommentDraft,
+      heldCommentEdits,
+      stopWatching,
+    } = await load();
+    stop = stopWatching;
+    const posts = holdPosts();
+
+    replyAndHandBack(item(), "Use A4.");
+    closeUndoToast();
+    await vi.waitFor(() => expect(posts.land).toBeDefined());
+    localStore.unsettleWorkItem(item()._id);
+    api.post = "off";
+    posts.land!();
+
+    await vi.waitFor(() => expect(getCommentDraft(item()._id)).toBe("Use A4."));
+    expect(heldCommentEdits()).toEqual([]);
+    expect(item().pendingSourceWrite).toBeUndefined();
+    expect(item()).toMatchObject({
+      status: "active",
+      labels: [{ name: "ready-for-human" }, { name: "bug" }],
+    });
+    expect(api.sent).toEqual([]);
+  });
+
   it("can still undo a change made while the reply was posted, once it landed", async () => {
     const api = fakeApi();
     const { replyAndHandBack, localStore, item, stopWatching } = await load();
@@ -658,6 +699,25 @@ describe("Reply and hand back", () => {
       });
       expect(item().pendingSourceWrite?.heldAt).toBeDefined();
       expect(item().pendingSourceWrite?.afterReply).toBeUndefined();
+    });
+
+    it("drops the hand-back left held once the user unsettles the item after sending only the reply", async () => {
+      const { api, item, localStore, held, sendHeldEdit } = await heldReply();
+      api.post = "ok";
+      await sendHeldEdit(held("comment"));
+      const settle = held("settle");
+
+      localStore.unsettleWorkItem(item()._id);
+      expect(item().pendingSourceWrite).toBeUndefined();
+      expect(item()).toMatchObject({
+        status: "active",
+        labels: [{ name: "ready-for-human" }, { name: "bug" }],
+      });
+
+      // A Sync review still showing the hand-back sends nothing more.
+      await sendHeldEdit(settle);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(api.sent).toEqual([{ comment: "Use A4." }]);
     });
 
     it("keeps the held reply as the draft and drops its hand-back when the user unsettles the item", async () => {

@@ -118,7 +118,7 @@ function keptMarks(
   },
 ): Pick<
   LocalPendingSourceWrite,
-  "heldAt" | "priorityInFlight" | "titleInFlight" | "afterReply"
+  "heldAt" | "priorityInFlight" | "titleInFlight" | "afterReply" | "handBackOf"
 > {
   if (!pending) return {};
   const carriesHeldValue =
@@ -141,6 +141,10 @@ function keptMarks(
     // A reply still on its way goes first, whatever joins its write.
     ...(pending.afterReply !== undefined
       ? { afterReply: pending.afterReply }
+      : {}),
+    // So does the settle a held hand-back belongs to.
+    ...(pending.handBackOf !== undefined
+      ? { handBackOf: pending.handBackOf }
       : {}),
   };
 }
@@ -2159,7 +2163,9 @@ export function failSourceWrite(
 
 /**
  * The reply a write waited on landed (#1083): the write goes as any other,
- * unless it is held. A write that waits on another reply stays as it is.
+ * unless it is held. A held one keeps the settle it belongs to, so it is
+ * dropped if that settle ends first. A write that waits on another reply
+ * stays as it is.
  */
 export function releaseReplyWrite(
   state: LocalAppState,
@@ -2170,10 +2176,44 @@ export function releaseReplyWrite(
     (item) => item._id === workItemId,
   )?.pendingSourceWrite;
   if (write?.afterReply !== replyId) return state;
-  return updateOne(state, workItemId, (workItem) => {
+  return updateOne(state, workItemId, landReply(replyId));
+}
+
+/** The item as it is once the reply its write waited on landed. */
+export function landReply(replyId: string) {
+  return (workItem: LocalWorkItem): LocalWorkItem => {
+    const write = workItem.pendingSourceWrite;
+    if (write?.afterReply !== replyId) return workItem;
     const { afterReply: _landed, ...rest } = write;
-    return { ...workItem, pendingSourceWrite: rest };
-  });
+    return {
+      ...workItem,
+      pendingSourceWrite:
+        rest.heldAt !== undefined && workItem.settleId !== undefined
+          ? { ...rest, handBackOf: workItem.settleId }
+          : rest,
+    };
+  };
+}
+
+/**
+ * The settle a held hand-back belongs to ended before the user sent it
+ * (#1083): the write is dropped, and only the source values go back.
+ */
+export function dropHandBack(
+  state: LocalAppState,
+  workItemId: string,
+  settleId: string | undefined,
+): LocalAppState {
+  const item = state.workItems.find(
+    (candidate) => candidate._id === workItemId,
+  );
+  if (
+    settleId === undefined ||
+    item?.pendingSourceWrite?.handBackOf !== settleId
+  ) {
+    return state;
+  }
+  return failSourceWrite(state, workItemId, { keepLifecycle: true });
 }
 
 /**

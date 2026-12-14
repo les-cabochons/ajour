@@ -1,5 +1,8 @@
 import { applyLoggedTimeToWorkItems } from "@/domain/backlog/work-item-estimates";
-import { completeSourceWrite } from "@/domain/backlog/backlog-item-lifecycle";
+import {
+  completeSourceWrite,
+  landReply,
+} from "@/domain/backlog/backlog-item-lifecycle";
 import { holdSourceWrite } from "@/domain/backlog/held-edits";
 import type { DeckSectionDefinition } from "@/domain/deck/deck-sections";
 import type {
@@ -184,18 +187,16 @@ export function holdSourceWriteInUndo(
 /**
  * The reply the item's write waited on landed after the action (#1083):
  * each snapshot whose write waited on it no longer does, so Undo still
- * finds the item as the action left it, and a write it puts back goes.
+ * finds the item as the action left it, and a write it puts back goes, or,
+ * held, keeps the settle it belongs to.
  */
 export function releaseReplyWriteInUndo(
   undo: LocalStateUndo,
   workItemId: string,
   replyId: string,
 ): LocalStateUndo {
-  const release = (record: LocalWorkItem | undefined) => {
-    if (record?.pendingSourceWrite?.afterReply !== replyId) return record;
-    const { afterReply: _landed, ...write } = record.pendingSourceWrite;
-    return { ...record, pendingSourceWrite: write };
-  };
+  const land = landReply(replyId);
+  const release = (record: LocalWorkItem | undefined) => record && land(record);
   return {
     ...undo,
     workItems: undo.workItems.map((change) =>

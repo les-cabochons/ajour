@@ -7,7 +7,10 @@ import {
   commentThreadKey,
   forgetFirstCommentPage,
 } from "@/features/backlog/comment-threads";
-import { sendPendingSourceWrites } from "@/features/backlog/backlog-source-writes";
+import {
+  commentActionStands,
+  sendPendingSourceWrites,
+} from "@/features/backlog/backlog-source-writes";
 import {
   deleteItemComment,
   editItemComment,
@@ -224,11 +227,7 @@ async function sendHeldComment(edit: HeldCommentEdit) {
   // unless its settle ended while it was posted.
   if (entry.kind === "comment" && entry.replyId) {
     const item = itemOf(entry.itemId);
-    const settleStands =
-      item !== undefined &&
-      item.status !== "active" &&
-      (entry.settleId === undefined || item.settleId === entry.settleId);
-    if (settleStands) {
+    if (item && commentActionStands(item, entry)) {
       localStore.releaseReplyWrite(entry.itemId, entry.replyId);
     } else {
       localStore.dropReplyWrite(entry.itemId, entry.replyId, entry.settleId);

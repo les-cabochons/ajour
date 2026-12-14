@@ -17,7 +17,6 @@ import { openHandoffThread } from "@/features/backlog/handoff-workflow";
 import { describeHandBack } from "@/features/backlog/settle-draft";
 import { useNeedsYou } from "@/features/backlog/use-process-reading";
 import {
-  draftAfterSend,
   getCommentDraft,
   setCommentDraft,
   subscribeCommentDrafts,
@@ -115,15 +114,9 @@ function ReplyAndHandBack({
   const autoFocus =
     focusRequest !== undefined && focusRequest >= mountedAt - 2_000;
   const canSend = plan?.kind === "ready" && text.trim() !== "" && !tooLong;
+  // The reply leaves the draft, and so this field, as it is sent.
   const send = (value: string) => {
-    if (!canSend) return;
-    const result = replyAndHandBack(item, value);
-    if (result.settled && result.commentQueued) {
-      setCommentDraft(
-        item._id,
-        draftAfterSend(getCommentDraft(item._id) ?? "", value),
-      );
-    }
+    if (canSend) replyAndHandBack(item, value);
   };
   const age = waitLabel(since[item._id], now);
 

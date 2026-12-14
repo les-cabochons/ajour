@@ -361,13 +361,16 @@ function sendSourceWrite(
  * before settles had ids, matches only an item settled before then too. A
  * snooze's comment is never a settle's.
  */
-function isOfSettle(entry: PendingSettleComment, settleId: string | undefined) {
+function isOfSettle(
+  entry: Pick<PendingSettleComment, "settleId" | "snoozedUntil">,
+  settleId: string | undefined,
+) {
   return entry.snoozedUntil === undefined && entry.settleId === settleId;
 }
 
 /** Whether a queued comment came with the snooze that set `snoozedUntil`. */
 function isOfSnooze(
-  entry: PendingSettleComment,
+  entry: Pick<PendingSettleComment, "snoozedUntil">,
   snoozedUntil: number | undefined,
 ) {
   return (
@@ -576,6 +579,18 @@ async function postSettleComment(
       }
     }
   } catch (error) {
+    // A reply whose settle ended while it was posted stays the draft, even
+    // refused because editing is off: held, it could go later on its own.
+    const landedOn = itemNow();
+    if (
+      entry.reply &&
+      isAccessOffError(error) &&
+      !(landedOn && commentActionStands(landedOn, entry))
+    ) {
+      keptAsDraft("settle_ended").cancel("settle_ended");
+      job.enter(() => keepAsDraft(workItemId, entry));
+      return;
+    }
     // Editing work items is off: the comment is held for review, and a
     // reply's hand-back with it.
     if (holdRefusedComment(error, held)) {
@@ -603,9 +618,16 @@ async function postSettleComment(
  * Whether the settle or snooze a comment was typed with still stands, and
  * the item comes from the comment's thread. A settle stands while the item
  * is still in it, settled or archived since. A snooze stands while the item
- * is active with that snooze, even once its time has passed.
+ * is active with that snooze, even once its time has passed. A held reply
+ * lands by the same check, sent from Sync review (#1083).
  */
-function commentActionStands(item: LocalWorkItem, entry: PendingSettleComment) {
+export function commentActionStands(
+  item: LocalWorkItem,
+  entry: Pick<
+    PendingSettleComment,
+    "pluginId" | "connectionId" | "sourceId" | "settleId" | "snoozedUntil"
+  >,
+) {
   if (!isCommentSourceOf(item, entry)) return false;
   return entry.snoozedUntil === undefined
     ? item.status !== "active" && isOfSettle(entry, item.settleId)
@@ -719,6 +741,14 @@ export function watchSettleEnds() {
     const queued = new Set(settleCommentItemIds());
     for (const { id, settle, snoozedUntil } of ended) {
       if (settle) draftHeldReplies(id, settle.id);
+      // A held hand-back whose reply already landed goes with its settle.
+      if (
+        settle?.id !== undefined &&
+        localStore.snapshot().workItems.find((item) => item._id === id)
+          ?.pendingSourceWrite?.handBackOf === settle.id
+      ) {
+        localStore.dropHandBack(id, settle.id);
+      }
       if (!queued.has(id)) continue;
       const draftBefore = settle?.replaced ? (getCommentDraft(id) ?? "") : "";
       // Only that action's: a newer one's comments, queued meanwhile in

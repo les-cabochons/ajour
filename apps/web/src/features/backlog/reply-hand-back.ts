@@ -15,6 +15,12 @@ import {
   readSettleHandBack,
 } from "@/features/backlog/settle-hand-back";
 import { getCachedPluginsOverview } from "@/lib/app-api";
+import {
+  draftAfterSend,
+  getCommentDraft,
+  keepCommentAsDraft,
+  setCommentDraft,
+} from "@/lib/comment-drafts";
 import { localStore } from "@/lib/local-store";
 
 /**
@@ -102,6 +108,11 @@ export function offersReply(process: ProcessReading, item: LocalWorkItem) {
  * and no dialog asks, so a rule's state can't keep the item with the user.
  * Only the item is settled: its subitems keep their own With. An item
  * already settled is settled again.
+ *
+ * The reply is typed in the item's comment draft, and leaves it before the
+ * settle: an earlier settle's comment this one displaces is then all it
+ * adds to the draft, which Undo can queue again. A reply that isn't queued
+ * stays the draft.
  */
 export function replyAndHandBack(
   workItem: LocalWorkItem,
@@ -110,9 +121,15 @@ export function replyAndHandBack(
   if (readReplyHandBack(workItem)?.kind !== "ready" || !reply.trim()) {
     return { settled: false };
   }
-  return settleWithUndo(workItem, {
+  const draft = getCommentDraft(workItem._id) ?? "";
+  setCommentDraft(workItem._id, draftAfterSend(draft, reply));
+  const result = settleWithUndo(workItem, {
     comment: reply,
     behavior: "reply",
     includeSubitems: false,
   });
+  // Nothing changed: the draft is as it was.
+  if (!result.settled) setCommentDraft(workItem._id, draft);
+  else if (!result.commentQueued) keepCommentAsDraft(workItem._id, reply);
+  return result;
 }

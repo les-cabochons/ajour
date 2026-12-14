@@ -156,6 +156,7 @@ import {
   reconcileSourceWriteMappings,
   failSourceWrite as applyFailSourceWrite,
   dropReplyWrite as applyDropReplyWrite,
+  dropHandBack as applyDropHandBack,
   releaseReplyWrite as applyReleaseReplyWrite,
   markBacklogItemOpened as applyMarkBacklogItemOpened,
   markSourceWriteSent as applyMarkSourceWriteSent,
@@ -3839,6 +3840,19 @@ const store = {
       ),
     );
   },
+  /**
+   * The settle a held hand-back belongs to ended before the user sent it
+   * (#1083): the write is dropped, as after a write that failed.
+   */
+  dropHandBack(workItemId: string, settleId: string | undefined) {
+    updateState((state) =>
+      reconcileSourceWriteMappings(
+        state,
+        applyDropHandBack(state, workItemId, settleId),
+        { createId, now: Date.now },
+      ),
+    );
+  },
   /** The user approved the held write; it goes as any pending write. */
   releaseHeldSourceWrite(workItemId: string) {
     updateState((state) => applyReleaseHeldSourceWrite(state, workItemId));
@@ -4964,6 +4978,11 @@ export const STORE_COMMANDS = {
   },
   // A reply didn't go, so its hand-back doesn't either: as a failed write.
   dropReplyWrite: {
+    ...backlogItemCommand("backlog_item.fail_source_write"),
+    trigger: "system",
+  },
+  // A held hand-back's settle ended before it was sent (#1083).
+  dropHandBack: {
     ...backlogItemCommand("backlog_item.fail_source_write"),
     trigger: "system",
   },

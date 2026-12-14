@@ -1055,6 +1055,12 @@ export interface LocalPendingSourceWrite {
    */
   afterReply?: string;
   /**
+   * The settle whose hand-back this held write is, once its reply landed on
+   * its own from Sync review (#1083). When that settle ends before the user
+   * sends the write, the write is dropped, not sent.
+   */
+  handBackOf?: string;
+  /**
    * The level of a request the queue sent for this item and the source has
    * not answered yet. The source may already have it, so a level back at the
    * source's still needs a write. The writes that replace this one keep it
