@@ -27,6 +27,8 @@ Create one client per agent, so you can revoke one without the others. **Revoke*
 
 The [`ajour` command](/terminal/) is a client too. Name its client `Terminal`, and connect it with `ajour connect`.
 
+Agents that follow the engineering skills, such as `wayfinder`, `to-spec` and `to-tickets`, can reach your tracker through Ajour rather than `gh` or `az boards`. See [Ajour MCP as the issue tracker](/app/mcp-tracker).
+
 ## What agents can do
 
 | Kind         | Tools                                                                                                                                                                                                                                                                                                                                                                           |
