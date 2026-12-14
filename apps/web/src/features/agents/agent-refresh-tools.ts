@@ -9,10 +9,7 @@ import type { LocalWorkItem } from "@/domain/local-state";
 import { resolveAgentItemRefreshing } from "@/features/agents/agent-item-references";
 import { readAgentProcess } from "@/features/agents/agent-process";
 import type { AgentWriteOutcome } from "@/features/agents/agent-write-tools";
-import {
-  refreshItems,
-  type ItemRefreshOutcome,
-} from "@/features/backlog/item-refresh";
+import { refreshItems, type ItemRefreshOutcome } from "@/lib/item-refresh";
 
 type RefreshedItem = WriteToolResult<"refresh_work_items">["items"][number];
 

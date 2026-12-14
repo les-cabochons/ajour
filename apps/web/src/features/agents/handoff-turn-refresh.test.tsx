@@ -107,7 +107,7 @@ async function setup() {
   const { localStore } = await import("@/lib/local-store");
   const { setHandoffs } = await import("@/lib/handoffs");
   const { RefreshesSpecsAfterTurns } =
-    await import("@/features/backlog/handoff-turn-refresh");
+    await import("@/features/agents/handoff-turn-refresh");
   localStore.importSyncedWorkItems([
     adoItem("100", "Invoice export", "Feature"),
     adoItem("101", "Export CSV", "Product Backlog Item", {

@@ -6319,6 +6319,46 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
         let { sourceItems } = synced;
         const { contextSourceIds } = synced;
         fetched.items = synced.candidates;
+        /**
+         * Narrows a refresh's answer to the items it asked for: only they
+         * update, only the items sent take updates and comments, and only
+         * they, their own parents and their children come along as source
+         * items.
+         */
+        const keepRequested = (
+          requested: readonly { sourceId: string; parentSourceId?: string }[],
+        ) => {
+          const inConnection = (item: {
+            source: string;
+            connectionId: string;
+          }) => item.source === pluginId && item.connectionId === connectionId;
+          const ids = new Set(requested.map((item) => item.sourceId));
+          const parents = new Set(
+            requested.flatMap((item) =>
+              item.parentSourceId ? [item.parentSourceId] : [],
+            ),
+          );
+          fetched.items = fetched.items.filter(
+            (item) => inConnection(item) && ids.has(item.sourceId),
+          );
+          const localIds = new Set(
+            workItems.map((item) => item.localWorkItemId),
+          );
+          fetched.workItemUpdates = fetched.workItemUpdates.filter((item) =>
+            localIds.has(item.localWorkItemId),
+          );
+          fetched.commentFacts = fetched.commentFacts.filter((item) =>
+            localIds.has(item.localWorkItemId),
+          );
+          sourceItems = sourceItems.filter(
+            (item) =>
+              inConnection(item) &&
+              (ids.has(item.sourceId) ||
+                parents.has(item.sourceId) ||
+                (item.parentSourceId !== undefined &&
+                  ids.has(item.parentSourceId))),
+          );
+        };
         // Older plugins can ignore the optional scope. The host still applies
         // only the requested item and never treats an absent item as fresh.
         if (payload.sourceId) {
@@ -6349,69 +6389,19 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
                 ? "The source returned several items with this id."
                 : "The source did not return this item. It may be unavailable or require a plugin update.",
             );
-          fetched.items = fetched.items.filter(
-            (item) =>
-              item.source === pluginId &&
-              item.connectionId === connectionId &&
-              item.sourceId === requested.sourceId,
-          );
-          const localIds = new Set(
-            workItems.map((item) => item.localWorkItemId),
-          );
-          fetched.workItemUpdates = fetched.workItemUpdates.filter((item) =>
-            localIds.has(item.localWorkItemId),
-          );
-          fetched.commentFacts = fetched.commentFacts.filter((item) =>
-            localIds.has(item.localWorkItemId),
-          );
-          // Only the item, its own parent and its children come along.
-          sourceItems = sourceItems.filter(
-            (item) =>
-              item.source === pluginId &&
-              item.connectionId === connectionId &&
-              (item.sourceId === requested.sourceId ||
-                item.sourceId === requested.parentSourceId ||
-                item.parentSourceId === requested.sourceId),
-          );
+          keepRequested([requested]);
         }
         // Named items: those the source returned, each with its own parent
         // and children. A named item it left out stays as it is.
-        if (payload.sourceIds) {
-          const inConnection = (item: {
-            source: string;
-            connectionId: string;
-          }) => item.source === pluginId && item.connectionId === connectionId;
-          const requested = received.filter(
-            (item) => inConnection(item) && named.has(item.sourceId),
-          );
-          const parents = new Set(
-            requested.flatMap((item) =>
-              item.parentSourceId ? [item.parentSourceId] : [],
+        if (payload.sourceIds)
+          keepRequested(
+            received.filter(
+              (item) =>
+                item.source === pluginId &&
+                item.connectionId === connectionId &&
+                named.has(item.sourceId),
             ),
           );
-          fetched.items = fetched.items.filter(
-            (item) => inConnection(item) && named.has(item.sourceId),
-          );
-          const localIds = new Set(
-            workItems.map((item) => item.localWorkItemId),
-          );
-          fetched.workItemUpdates = fetched.workItemUpdates.filter((item) =>
-            localIds.has(item.localWorkItemId),
-          );
-          fetched.commentFacts = fetched.commentFacts.filter((item) =>
-            localIds.has(item.localWorkItemId),
-          );
-          sourceItems = sourceItems.filter(
-            (item) =>
-              inConnection(item) &&
-              (named.has(item.sourceId) ||
-                parents.has(item.sourceId) ||
-                (item.parentSourceId !== undefined &&
-                  requested.some(
-                    (entry) => entry.sourceId === item.parentSourceId,
-                  ))),
-          );
-        }
         const { openItems, doneItems } = splitDoneItems(fetched.items);
         unit.set({
           backlog_sync: {

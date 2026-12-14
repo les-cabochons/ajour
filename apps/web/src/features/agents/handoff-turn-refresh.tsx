@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import type { Handoff } from "@ajour/shared/handoffs";
 import type { ItemRefreshTarget } from "@/domain/backlog/item-refresh";
 import { readAgentProcess } from "@/features/agents/agent-process";
-import { refreshItems } from "@/features/backlog/item-refresh";
+import { refreshItems } from "@/lib/item-refresh";
 import { subscribeEndedTurns } from "@/lib/handoffs";
 
 /**

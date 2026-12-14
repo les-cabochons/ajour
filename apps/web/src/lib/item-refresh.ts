@@ -30,13 +30,13 @@ export async function refreshItems(
   options: { byAgent?: boolean; trigger?: "manual" | "auto" } = {},
 ): Promise<Map<string, ItemRefreshOutcome>> {
   const plan = planItemRefresh(localStore.snapshot().workItems, targets);
+  // By connection, then by source id: a failed batch fails only its own ids.
   const returned = new Map<string, Set<string>>();
-  const failed = new Map<string, string>();
+  const failed = new Map<string, Map<string, string>>();
   const keyOf = (pluginId: string, connectionId: string) =>
     `${pluginId}\n${connectionId}`;
   for (const sync of plan.syncs) {
     const key = keyOf(sync.pluginId, sync.connectionId);
-    if (failed.has(key)) continue;
     try {
       const result = await syncBacklogConnection(
         sync.pluginId,
@@ -53,7 +53,10 @@ export async function refreshItems(
         ids.add(item.sourceId);
       returned.set(key, ids);
     } catch (error) {
-      failed.set(key, errorText(error));
+      const errors = failed.get(key) ?? new Map<string, string>();
+      for (const sourceId of sync.sourceIds)
+        errors.set(sourceId, errorText(error));
+      failed.set(key, errors);
     }
   }
   const outcomes = new Map<string, ItemRefreshOutcome>();
@@ -63,18 +66,18 @@ export async function refreshItems(
       continue;
     }
     const key = keyOf(item.source, item.sourceConnectionId);
-    const error = failed.get(key);
+    const error = failed.get(key)?.get(item.sourceId);
     const treeItemCount = plan.treeItemCounts.get(item._id);
     outcomes.set(
       item._id,
-      error !== undefined
-        ? { kind: "failed", error }
-        : !returned.get(key)?.has(item.sourceId)
-          ? { kind: "notReturned" }
-          : {
-              kind: "refreshed",
-              ...(treeItemCount !== undefined ? { treeItemCount } : {}),
-            },
+      returned.get(key)?.has(item.sourceId)
+        ? {
+            kind: "refreshed",
+            ...(treeItemCount !== undefined ? { treeItemCount } : {}),
+          }
+        : error !== undefined
+          ? { kind: "failed", error }
+          : { kind: "notReturned" },
     );
   }
   return outcomes;
