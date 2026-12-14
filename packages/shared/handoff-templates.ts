@@ -202,8 +202,16 @@ function usableProfilePrompt(options: HandoffLevelOptions): {
   const slot = unfilledSlotOf(prompt, HANDOFF_SLOTS);
   if (slot === undefined) return { prompt };
   return {
-    notice: `The process's ${options.level} prompt uses {{${slot}}}, which Ajour doesn't fill. The Item prompt is used instead.`,
+    notice: `The process's ${options.level} prompt uses {{${shortSlot(slot)}}}, which Ajour doesn't fill. The Item prompt is used instead.`,
   };
+}
+/**
+ * A slot as a notice names it: at most 60 characters, so the notice fits
+ * the start answer's 500 (a stored copy's prompt may hold 2,000).
+ */
+function shortSlot(slot: string) {
+  const chars = [...slot];
+  return chars.length > 60 ? `${chars.slice(0, 59).join("")}\u2026` : slot;
 }
 /** The first slot or filter of `template` no value in `slots` fills. */
 export function unfilledSlotOf(
@@ -223,6 +231,40 @@ export function unfilledSlotOf(
  * plugin's start request takes (`startHandoffRequestSchema`).
  */
 export const MAX_HANDOFF_PROMPT_CHARS = 1_048_576;
+/** The tool a hand off starts, as its plugin names it. */
+export interface HandoffToolRef {
+  pluginId: string;
+  toolId: string;
+}
+/**
+ * The longest line the agent-handoff plugin sends Codex, in UTF-8 bytes
+ * (`LINE_LIMIT` in its `codex.ts`): the turn/start request, prompt and all.
+ */
+const CODEX_LINE_BYTES = 1024 * 1024;
+const isCodex = (tool: HandoffToolRef | undefined) =>
+  tool?.pluginId === "agent-handoff" && tool.toolId === "codex";
+/**
+ * Whether the tool takes the prompt: every tool at most
+ * `MAX_HANDOFF_PROMPT_CHARS` UTF-16 code units, and Codex at most 1 MB of
+ * UTF-8 in the JSON line that carries it, measured as the plugin measures
+ * it before it starts anything.
+ */
+export function handoffPromptFits(
+  prompt: string,
+  tool?: HandoffToolRef,
+): boolean {
+  if (prompt.length > MAX_HANDOFF_PROMPT_CHARS) return false;
+  if (!isCodex(tool)) return true;
+  const line = JSON.stringify({
+    id: "ajour-00000000-0",
+    method: "turn/start",
+    params: {
+      threadId: "00000000-0000-0000-0000-000000000000",
+      input: [{ type: "text", text: prompt }],
+    },
+  });
+  return new TextEncoder().encode(line).length <= CODEX_LINE_BYTES;
+}
 /** One open item's line in `{{spec.items}}`: each field on one line. */
 function specItemLine(
   item: { key: string; title: string; url: string },
@@ -247,47 +289,84 @@ function countText(count: number) {
  * prompt and Ask each time share. It picks the level's set
  * (`handoffTemplatesFor`), fills it, and says what stops the start:
  * - `notice`: the process's prompt can't be used, so the Item prompt is;
- * - `refusal`: the prompt is longer than a hand off sends. A spec whose
- *   `{{spec.items}}` makes it so is told how many open items don't fit,
- *   never sent with some of them left out.
+ * - `refusal`: the prompt is longer than the tool takes
+ *   (`handoffPromptFits`). A spec whose `{{spec.items}}` makes it so is told
+ *   how many open items don't fit, never sent with some of them left out;
+ * - `sendsSpecItems`: what it sends, prompt, title or branch, holds the
+ *   spec's open items, which the user agrees to first. It is read from the
+ *   filled text, so a filter or any template that lists them counts.
  */
 export function resolveHandoff(
   templates: HandoffTemplates,
-  options: HandoffLevelOptions & { context: HandoffTemplateContext },
-): { filled: LevelHandoffTemplates; notice?: string; refusal?: string } {
-  const { context, ...level } = options;
+  options: HandoffLevelOptions & {
+    context: HandoffTemplateContext;
+    /** The tool it starts, whose limit the prompt keeps to. */
+    tool?: HandoffToolRef;
+  },
+): {
+  filled: LevelHandoffTemplates;
+  notice?: string;
+  refusal?: string;
+  sendsSpecItems: boolean;
+} {
+  const { context, tool, ...level } = options;
   const chosen = handoffTemplatesFor(templates, level);
   const filled = fillHandoffTemplates(chosen, context);
   const notice = profileStandsIn(templates, level)
     ? usableProfilePrompt(level).notice
     : undefined;
-  const refusal =
-    filled.prompt.length > MAX_HANDOFF_PROMPT_CHARS
-      ? promptTooLong(chosen.prompt, context)
-      : undefined;
+  const refusal = handoffPromptFits(filled.prompt, tool)
+    ? undefined
+    : promptTooLong(chosen.prompt, context, tool);
   return {
     filled,
     ...(notice ? { notice } : {}),
     ...(refusal ? { refusal } : {}),
+    sendsSpecItems: sendsSpecItems(chosen, context, filled),
   };
 }
 
-/** Why a filled prompt over the limit can't be sent. */
-function promptTooLong(template: string, context: HandoffTemplateContext) {
+/** Whether the filled templates change when the spec's open items go. */
+function sendsSpecItems(
+  chosen: LevelHandoffTemplates,
+  context: HandoffTemplateContext,
+  filled: LevelHandoffTemplates,
+) {
+  if (!context.spec?.items.length) return false;
+  const without = fillHandoffTemplates(chosen, {
+    ...context,
+    spec: { items: [] },
+  });
+  return (
+    without.prompt !== filled.prompt ||
+    without.title !== filled.title ||
+    without.branch !== filled.branch
+  );
+}
+
+/** Why a filled prompt the tool doesn't take can't be sent. */
+function promptTooLong(
+  template: string,
+  context: HandoffTemplateContext,
+  tool: HandoffToolRef | undefined,
+) {
   const items = context.spec?.items ?? [];
-  const lengthWith = (count: number) =>
-    fillHandoffTemplates(
-      { prompt: template, title: "", branch: "" },
-      { ...context, spec: { items: items.slice(0, count) } },
-    ).prompt.length;
-  if (items.length === 0 || lengthWith(0) > MAX_HANDOFF_PROMPT_CHARS)
+  const fitsWith = (count: number) =>
+    handoffPromptFits(
+      fillHandoffTemplates(
+        { prompt: template, title: "", branch: "" },
+        { ...context, spec: { items: items.slice(0, count) } },
+      ).prompt,
+      tool,
+    );
+  if (items.length === 0 || !fitsWith(0))
     return "The prompt is longer than Ajour can send, which is 1 MB. Shorten the prompt template.";
-  // The most items that fit: the length grows with each one.
+  // The most items that fit: the prompt grows with each one.
   let fits = 0;
   let over = items.length;
   while (over - fits > 1) {
     const middle = Math.floor((fits + over) / 2);
-    if (lengthWith(middle) <= MAX_HANDOFF_PROMPT_CHARS) fits = middle;
+    if (fitsWith(middle)) fits = middle;
     else over = middle;
   }
   return `${countText(items.length - fits)} of this spec's ${countText(items.length)} open items don't fit in the prompt, which holds up to 1 MB. Shorten the Spec prompt template, or split the spec.`;

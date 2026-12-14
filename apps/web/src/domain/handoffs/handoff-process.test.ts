@@ -172,15 +172,53 @@ describe("the question a waiting thread asks (#1088)", () => {
       expect(threadQuestionOf(record({ label }))).toBeUndefined();
   });
 
-  it("is the question Claude Code says it waits for", () => {
+  it("is the question Claude Code says it waits for, and none of its state words", () => {
+    const claude = (
+      native: Record<string, unknown>,
+      extra: Partial<Handoff> = {},
+    ) =>
+      record(native, {
+        pluginId: "agent-handoff",
+        toolId: "claude",
+        ...extra,
+      });
     expect(
       threadQuestionOf(
-        record({
+        claude({
           label: "Approve running pnpm install?",
           waitingFor: "approve running pnpm install?",
         }),
       ),
-    ).toBe("Approve running pnpm install?");
+    ).toEqual({ text: "Approve running pnpm install?", since: 1 });
+    expect(
+      threadQuestionOf(
+        claude(
+          { label: "Which printer?", waitingFor: "which printer?" },
+          { toolId: "claude-desktop" },
+        ),
+      )?.text,
+    ).toBe("Which printer?");
+    // Its own state or status, capitalized, is never a question, now or in
+    // the history.
+    for (const label of ["Done", "Idle", "Busy", "Stopped", "Needs input"])
+      expect(
+        threadQuestionOf(
+          claude(
+            { label, claudeState: label.toLowerCase() },
+            {
+              history: [
+                { state: "needs-you", at: 1, label },
+              ] as Handoff["history"],
+            },
+          ),
+        ),
+      ).toBeUndefined();
+  });
+
+  it("dates the question from when its thread began to wait", () => {
+    expect(
+      threadQuestionOf(record({ label: "Approve?" }, { changedAt: 42 })),
+    ).toEqual({ text: "Approve?", since: 42 });
   });
 
   it("falls back to the question given on the latest Needs you", () => {
@@ -195,7 +233,7 @@ describe("the question a waiting thread asks (#1088)", () => {
           },
         ),
       ),
-    ).toBe("A4 or Letter?");
+    ).toEqual({ text: "A4 or Letter?", since: 1 });
     expect(
       threadQuestionOf(
         record(

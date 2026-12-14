@@ -16,8 +16,8 @@ export type PluginManifest = {
             settings: {
               type:
                 | "number"
-                | "url"
                 | "text"
+                | "url"
                 | "password"
                 | "select"
                 | "checkbox"
@@ -284,8 +284,8 @@ export type PluginManifest = {
               | {
                   type:
                     | "number"
-                    | "url"
                     | "text"
+                    | "url"
                     | "password"
                     | "select"
                     | "checkbox"
@@ -346,8 +346,8 @@ export type PluginManifest = {
     | {
         type:
           | "number"
-          | "url"
           | "text"
+          | "url"
           | "password"
           | "select"
           | "checkbox"
@@ -487,8 +487,8 @@ export type PluginManifest = {
 export type PluginField = {
   type:
     | "number"
-    | "url"
     | "text"
+    | "url"
     | "password"
     | "select"
     | "checkbox"
@@ -623,9 +623,9 @@ export type DeclaredCommand = {
     | {
         kind:
           | "number"
+          | "text"
           | "id"
           | "folder"
-          | "text"
           | "ref"
           | "https-url"
           | "connection-url"
@@ -642,9 +642,9 @@ export type DeclaredCommand = {
           | {
               kind:
                 | "number"
+                | "text"
                 | "id"
                 | "folder"
-                | "text"
                 | "ref"
                 | "https-url"
                 | "connection-url"
@@ -696,8 +696,8 @@ export type PluginHttpMethod =
 
 /** The connection each operation receives, without its secret fields. */
 export type PluginConnection = {
-  id: string;
   pluginId: string;
+  id: string;
   label: string;
   access: string[];
   tenantLabel: string;
@@ -1216,10 +1216,10 @@ export type CodeHostOperations = {
             authorName: string;
           }
         | {
+            text: string;
             id: string;
             createdAt: number;
             kind: "event";
-            text: string;
             actor?:
               | {
                   login: string;
@@ -1279,9 +1279,9 @@ export type CodeHostOperations = {
   readonly browsePullRequests: {
     request: {
       state: "open" | "merged" | "closed" | "all";
+      text?: string | undefined;
       author?: string | undefined;
       repository?: string | undefined;
-      text?: string | undefined;
       cursor?: string | undefined;
     };
     result: {
@@ -2022,8 +2022,8 @@ export type StartHandoffRequest = {
   item: { key: string; url: string };
   prompt: string;
   title: string;
-  settings: Record<string, string | number | boolean>;
   tool: string;
+  settings: Record<string, string | number | boolean>;
   folder: { id: string; name: string };
   branch?: string | undefined;
   source?: string | undefined;

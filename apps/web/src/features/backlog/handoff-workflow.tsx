@@ -146,8 +146,17 @@ type RefusedSetting = NonNullable<HandoffStartRefusal["setting"]>;
 
 type Step =
   | { kind: "idle" }
-  /** The first-time notice; `specItems` when it names a spec's items. */
-  | { kind: "notice"; job: Job; specItems: boolean }
+  /**
+   * The first-time notice; `specItems` when it names a spec's items.
+   * `resume` is the start the local API refused for want of that consent
+   * (#1088), which starts again once the user agrees.
+   */
+  | {
+      kind: "notice";
+      job: Job;
+      specItems: boolean;
+      resume?: { folder: RepositoryFolder; edits: StartEdits };
+    }
   | { kind: "picker"; job: Job }
   | { kind: "review"; job: Job }
   // Start in is Ask each time: where does this hand off start (#861)?
@@ -177,10 +186,18 @@ let nextJobId = 0;
  */
 const specItemsNoticeKey = (toolKey: string) => `spec-items-v1:${toolKey}`;
 
+/** The job's tool as its plugin names it, whose limit the prompt keeps to. */
+const toolRefOf = (job: Job) => ({
+  pluginId: job.tool.pluginId,
+  toolId: job.tool.toolId,
+});
+
 /**
- * Whether the job's start will send its spec's open items: the item is a
- * spec with open items and the prompt that fills lists them. Templates that
- * can't be read leave it unknown, which asks.
+ * Whether the job's start will send its spec's open items, asked before it
+ * starts: the item is a spec with open items and what fills, prompt, title
+ * or branch, holds them. Templates that can't be read leave it unknown,
+ * which asks. The start itself asks again (`specItemsConsent`): the spec
+ * may gain items, or its process be read only then.
  */
 async function sendsSpecItems(job: Job): Promise<boolean> {
   const read = await readHandoffProcess(job.item._id);
@@ -202,6 +219,7 @@ async function sendsSpecItems(job: Job): Promise<boolean> {
       projectName: getHandoffProjectName(job.item, state.projects),
       repoName: "",
     },
+    tool: toolRefOf(job),
   }).sendsSpecItems;
 }
 
@@ -241,6 +259,11 @@ async function start(
       projectName: getHandoffProjectName(current, state.projects),
       item: getHandoffItem(current, state.workItems),
       ...handoffStartProcess(process),
+      // The local API refuses a start that sends a spec's open items
+      // without it, deciding from what it fills (#1088).
+      ...(hasSeenHandoffNotice(specItemsNoticeKey(tool.key))
+        ? { specItemsConsent: true as const }
+        : {}),
       ...overrides,
       settings,
     });
@@ -303,6 +326,15 @@ async function followUpOf(
   error: unknown,
 ): Promise<Step | undefined> {
   const refusal = refusalOf(error);
+  // What it sends holds a spec's open items the user hasn't agreed to
+  // send: the notice asks, then the same start goes again.
+  if (refusal?.specItemsConsent)
+    return {
+      kind: "notice",
+      job,
+      specItems: true,
+      resume: { folder, edits },
+    };
   if (refusal?.setting)
     return {
       kind: "setting",
@@ -620,11 +652,18 @@ export function HandoffHost() {
           markHandoffNoticeSeen(current.job.tool.key);
           if (current.specItems)
             markHandoffNoticeSeen(specItemsNoticeKey(current.job.tool.key));
-          // The job goes on to its lookup, so closing the notice keeps it.
+          // The job goes on to its lookup, or to the start it asked for, so
+          // closing the notice keeps it.
           running.current.add(current.job.id);
           show(IDLE);
           running.current.delete(current.job.id);
-          void proceed(current.job);
+          if (current.resume)
+            void startInBackground(
+              current.job,
+              current.resume.folder,
+              current.resume.edits,
+            );
+          else void proceed(current.job);
         }}
       />
       <RepositoryPicker
@@ -893,6 +932,7 @@ function ReviewPromptContent({
             projectName: getHandoffProjectName(item, state.projects),
             repoName: folder?.name ?? "",
           },
+          tool: { pluginId: tool.pluginId, toolId: tool.toolId },
         })
       : undefined;
   const filled = prepared?.refusal ? undefined : prepared?.filled;

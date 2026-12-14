@@ -642,6 +642,8 @@ it("hands off a spec with the Spec set and the profile's prompts, the user's sav
       spec: {
         items: [{ key: "AJ-2", title: "Lay out the grid", url: "u2" }],
       },
+      // The user agreed to send a spec's open items to this tool.
+      specItemsConsent: true as const,
     };
     const item = {
       ...base,
@@ -707,6 +709,124 @@ it("hands off a spec with the Spec set and the profile's prompts, the user's sav
       /of this spec's 2,200 open items don't fit in the prompt/,
     );
     expect(received).toHaveLength(count);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("starts a spec whose start sends its open items only once the user agreed to send them (#1088)", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "handoff-spec-consent-"));
+  try {
+    const storage = new AppApiStorage(path.join(root, "state.json"));
+    await turnOnHandoffTools(storage, { agent: ["t3"] });
+    const folder = await storage.addRepositoryFolder("p", root, "Repo");
+    const received: { prompt: string; title: string; branch?: string }[] = [];
+    const service = new Handoffs({
+      storage,
+      onChange: () => {},
+      plugins: {
+        listPlugins: async () => [
+          {
+            id: "agent",
+            capabilities: {
+              handoff: {
+                promptTemplate: "Plugin {{item.title}}",
+                tools: [{ id: "t3" }],
+              },
+            },
+          },
+        ],
+        startHandoff: async (_id, request) => {
+          received.push(request);
+          return { threadId: `thread-${received.length}`, native: {} };
+        },
+        readHandoffStates: async () => [],
+      },
+    });
+    const spec = {
+      pluginId: "agent",
+      toolId: "t3",
+      projectId: "p",
+      projectName: "Project",
+      folderId: folder.id,
+      settings: {},
+      startIn: { kind: "main" as const },
+      workItemId: "spec",
+      item: { key: "AJ-1", title: "Week grid", type: "Feature", url: "u1" },
+      spec: {
+        items: [{ key: "AJ-2", title: "Lay out the grid", url: "u2" }],
+      },
+    };
+    // The prompt doesn't list them: nothing to agree to.
+    await service.start(spec);
+    expect(received).toHaveLength(1);
+    // The title lists them: what goes out decides, whichever template.
+    await storage.setHandoffTemplates("agent", {
+      prompt: "Plugin {{item.title}}",
+      title: "{{item.title}}",
+      branch: "",
+      spec: { title: "{{item.key}} {{spec.items}}" },
+    });
+    const refused = await service.start(spec).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(refused).toMatchObject({ refusal: { specItemsConsent: true } });
+    expect(String(refused)).toMatch(/open items/);
+    expect(received).toHaveLength(1);
+    // Review prompt's own text doesn't free the title of them.
+    await expect(
+      service.start({ ...spec, promptOverride: "Just the spec" }),
+    ).rejects.toMatchObject({ refusal: { specItemsConsent: true } });
+    await service.start({ ...spec, specItemsConsent: true });
+    expect(received.at(-1)).toMatchObject({
+      title: "AJ-1 1. AJ-2 Lay out the grid u2",
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("refuses a Codex prompt Codex wouldn't take, its own text too (#1088)", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "handoff-codex-limit-"));
+  try {
+    const storage = new AppApiStorage(path.join(root, "state.json"));
+    await turnOnHandoffTools(storage, { "agent-handoff": ["codex"] });
+    const folder = await storage.addRepositoryFolder("p", root, "Repo");
+    let calls = 0;
+    const service = new Handoffs({
+      storage,
+      onChange: () => {},
+      plugins: {
+        listPlugins: async () => [
+          {
+            id: "agent-handoff",
+            capabilities: { handoff: { tools: [{ id: "codex" }] } },
+          },
+        ],
+        startHandoff: async () => {
+          calls += 1;
+          return { threadId: "thread", native: {} };
+        },
+        readHandoffStates: async () => [],
+      },
+    });
+    const input = {
+      pluginId: "agent-handoff",
+      toolId: "codex",
+      projectId: "p",
+      projectName: "Project",
+      folderId: folder.id,
+      settings: {},
+      startIn: { kind: "main" as const },
+      workItemId: "item",
+      item: { key: "AJ-1", title: "Week grid", type: "PBI", url: "u1" },
+    };
+    // Under 1 MB of UTF-16, over 1 MB of UTF-8 once JSON-escaped.
+    await expect(
+      service.start({ ...input, promptOverride: '"'.repeat(600_000) }),
+    ).rejects.toThrow(/longer than Ajour can send/);
+    expect(calls).toBe(0);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

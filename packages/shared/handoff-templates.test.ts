@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_REVIEW_PROMPT,
   fillHandoffTemplates,
+  handoffPromptFits,
   handoffTemplatesFor,
   MAX_HANDOFF_PROMPT_CHARS,
   resolveHandoff,
@@ -275,6 +276,106 @@ describe("handing off a spec (#1088)", () => {
       handoffTemplatesSchema.safeParse({ ...saved, spec: { review: "x" } })
         .success,
     ).toBe(false);
+  });
+
+  it("says a spec's open items go out when any template it sends lists them", () => {
+    const sends = (set: Record<string, string>, items = true) =>
+      resolveHandoff(
+        { ...saved, spec: set },
+        {
+          level: "spec",
+          context: items ? spec : { ...spec, spec: { items: [] } },
+        },
+      ).sendsSpecItems;
+    expect(sends({ prompt: "Plan {{item.key}}" })).toBe(false);
+    expect(sends({ prompt: "{{spec.items}}" })).toBe(true);
+    // In the title or the branch too, through a filter as well.
+    expect(sends({ title: "{{item.title}} {{spec.items}}" })).toBe(true);
+    expect(sends({ branch: "{{spec.items|slug}}" })).toBe(true);
+    // A spec with no open item sends none.
+    expect(sends({ prompt: "{{spec.items}}" }, false)).toBe(false);
+    // The process's prompt counts as the user's does.
+    expect(
+      resolveHandoff(saved, {
+        level: "spec",
+        profilePrompt: "/implement-spec {{item.url}}\n{{spec.items}}",
+        context: spec,
+      }).sendsSpecItems,
+    ).toBe(true);
+  });
+
+  it("measures a Codex prompt as Codex does: the UTF-8 bytes of its JSON line", () => {
+    const codex = { pluginId: "agent-handoff", toolId: "codex" };
+    const t3 = { pluginId: "agent-handoff", toolId: "t3" };
+    // Each quote is one UTF-16 unit but two bytes once JSON-escaped, and
+    // each é two bytes of UTF-8: well under 1 MB for the others, over for
+    // Codex.
+    const templates = { ...saved, prompt: "{{item.title}}" };
+    for (const title of ['"'.repeat(600_000), "é".repeat(600_000)]) {
+      const context = { ...spec, item: { ...spec.item, title } };
+      expect(
+        resolveHandoff(templates, { level: "item", context, tool: t3 }).refusal,
+      ).toBeUndefined();
+      expect(
+        resolveHandoff(templates, { level: "item", context, tool: codex })
+          .refusal,
+      ).toBe(
+        "The prompt is longer than Ajour can send, which is 1 MB. Shorten the prompt template.",
+      );
+    }
+    // The count of items that don't fit is Codex's too: each line has 500
+    // é's, about 1,000 bytes, so about 1,040 of 1,500 fit.
+    const items = Array.from({ length: 1_500 }, (_, n) => ({
+      key: `AJ-${n}`,
+      title: "é".repeat(500),
+      url: "",
+    }));
+    const specTemplates = { ...saved, spec: { prompt: "{{spec.items}}" } };
+    const context = { ...spec, spec: { items } };
+    expect(
+      resolveHandoff(specTemplates, { level: "spec", context, tool: t3 })
+        .refusal,
+    ).toBeUndefined();
+    const refusal = resolveHandoff(specTemplates, {
+      level: "spec",
+      context,
+      tool: codex,
+    }).refusal;
+    const over = Number(refusal?.match(/^(\d+) of this spec's 1,500/)?.[1]);
+    expect(over).toBeGreaterThan(400);
+    expect(over).toBeLessThan(500);
+    // What fits is what Codex takes.
+    expect(
+      handoffPromptFits(
+        fillHandoffTemplates(
+          { prompt: "{{spec.items}}", title: "", branch: "" },
+          { ...spec, spec: { items: items.slice(0, 1_500 - over) } },
+        ).prompt,
+        codex,
+      ),
+    ).toBe(true);
+    expect(
+      handoffPromptFits(
+        fillHandoffTemplates(
+          { prompt: "{{spec.items}}", title: "", branch: "" },
+          { ...spec, spec: { items: items.slice(0, 1_501 - over) } },
+        ).prompt,
+        codex,
+      ),
+    ).toBe(false);
+  });
+
+  it("keeps the notice under its 500 characters, however long the slot", () => {
+    const slot = `item.${"n".repeat(1_900)}`;
+    const resolved = resolveHandoff(saved, {
+      level: "spec",
+      profilePrompt: `{{${slot}}}`,
+      context: spec,
+    });
+    expect(resolved.notice).toBe(
+      `The process's spec prompt uses {{${slot.slice(0, 59)}…}}, which Ajour doesn't fill. The Item prompt is used instead.`,
+    );
+    expect(resolved.notice!.length).toBeLessThanOrEqual(500);
   });
 });
 

@@ -485,6 +485,12 @@ export const handoffStartRouteSchema = z
      */
     startIn: handoffStartInSchema.optional(),
     promptOverride: z.string().min(1).max(MAX_HANDOFF_PROMPT_CHARS).optional(),
+    /**
+     * The user agreed to send a spec's open items to this tool (#1088). A
+     * start whose prompt, title or branch holds them is refused without it
+     * (`specItemsConsent` in the refusal), whatever the window thought.
+     */
+    specItemsConsent: z.literal(true).optional(),
     settings: startHandoffRequestSchema.shape.settings,
   })
   .strict();
@@ -564,6 +570,12 @@ export const handoffStartRefusalSchema = z.object({
    */
   cloneNotChosen: z.literal(true).optional(),
   branchExists: z.literal(true).optional(),
+  /**
+   * What the start sends holds a spec's open items, and the user hasn't
+   * agreed to send them to this tool (#1088): the window asks, then starts
+   * again.
+   */
+  specItemsConsent: z.literal(true).optional(),
   setting: z
     .object({
       id: z.string().min(1).max(120),

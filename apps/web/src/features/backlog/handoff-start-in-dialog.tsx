@@ -137,6 +137,7 @@ export function StartInDialogContent({
             projectName: getHandoffProjectName(item, state.projects),
             repoName: folder.name,
           },
+          tool: { pluginId: tool.pluginId, toolId: tool.toolId },
         })
       : undefined;
   const templateBranch = prepared?.filled.branch ?? "";

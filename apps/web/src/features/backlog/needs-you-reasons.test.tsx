@@ -86,7 +86,7 @@ const process = {
   reasonOf: (
     workItem: LocalWorkItem,
     comments?: readonly { body: string; createdAt: string }[],
-    threadQuestion?: string,
+    threadQuestion?: { text: string; since: number },
   ) => {
     if (workItem.title === "review") return { kind: "review" };
     const marked = [...(comments ?? [])]
@@ -99,7 +99,7 @@ const process = {
         at: marked.createdAt,
       };
     return threadQuestion
-      ? { kind: "thread", text: threadQuestion }
+      ? { kind: "thread", text: threadQuestion.text }
       : undefined;
   },
 } as unknown as ProcessReading;

@@ -2,7 +2,10 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { BacklogComment } from "@ajour/shared";
 import { commentSourceOf, type CommentSource } from "@/domain/backlog/comments";
 import { needYouReasonLine } from "@/domain/backlog/needs-you";
-import type { ProcessReading } from "@/domain/backlog/process-profiles";
+import type {
+  ProcessReading,
+  ThreadQuestion,
+} from "@/domain/backlog/process-profiles";
 import type { LocalWorkItem } from "@/domain/local-state";
 import {
   commentThreadKey,
@@ -279,7 +282,7 @@ export function useNeedYouReasonLines(
 
 const NO_FACTS = {
   pullRequests: new Map<string, string>(),
-  questions: new Map<string, string>(),
+  questions: new Map<string, ThreadQuestion>(),
 } as const;
 
 /**
@@ -290,7 +293,7 @@ const NO_FACTS = {
  */
 function useHandoffFacts(enabled: boolean): {
   pullRequests: ReadonlyMap<string, string>;
-  questions: ReadonlyMap<string, string>;
+  questions: ReadonlyMap<string, ThreadQuestion>;
 } {
   const records = useHandoffs();
   return useMemo(() => {
@@ -299,7 +302,10 @@ function useHandoffFacts(enabled: boolean): {
     // request isn't the one in review. The question is the newest waiting
     // thread's: any waiting thread puts the item with the user.
     const newest = new Map<string, Handoff>();
-    const newestAsking = new Map<string, { at: number; question: string }>();
+    const newestAsking = new Map<
+      string,
+      { at: number; question: ThreadQuestion }
+    >();
     for (const record of records) {
       const seen = newest.get(record.workItemId);
       if (!seen || record.changedAt > seen.changedAt)
@@ -314,7 +320,7 @@ function useHandoffFacts(enabled: boolean): {
       const url = record.pullRequests?.at(-1)?.url;
       if (url) pullRequests.set(workItemId, url);
     }
-    const questions = new Map<string, string>();
+    const questions = new Map<string, ThreadQuestion>();
     for (const [workItemId, { question }] of newestAsking)
       questions.set(workItemId, question);
     return { pullRequests, questions };

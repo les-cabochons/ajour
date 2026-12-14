@@ -1,15 +1,15 @@
-import { listTemplateSlots } from "@ajour/shared/agent-task-templates";
 import {
-  handoffTemplatesFor,
   resolveHandoff,
   type HandoffTemplateContext,
   type HandoffTemplates,
+  type HandoffToolRef,
   type LevelHandoffTemplates,
 } from "@ajour/shared/handoff-templates";
 import type { Handoff, HandoffStartRoute } from "@ajour/shared/handoffs";
 import type {
   ProcessHandoff,
   ProcessReading,
+  ThreadQuestion,
 } from "@/domain/backlog/process-profiles";
 import type { LocalWorkItem } from "@/domain/local-state";
 
@@ -82,7 +82,10 @@ export interface PreparedHandoff {
   notice?: string;
   /** Why it can't start: its prompt is longer than a hand off sends. */
   refusal?: string;
-  /** Its prompt lists a spec's open items, which the tool then receives. */
+  /**
+   * What it sends, prompt, title or branch, holds a spec's open items,
+   * which the tool then receives.
+   */
   sendsSpecItems: boolean;
 }
 
@@ -98,37 +101,27 @@ export function prepareHandoff(input: {
   /** The plugin's prompt template, else Ajour's. */
   defaultPrompt?: string;
   context: Omit<HandoffTemplateContext, "spec">;
+  /** The tool it starts, whose limit the prompt keeps to. */
+  tool?: HandoffToolRef;
 }): PreparedHandoff {
   const { profilePrompt, spec } = handoffStartProcess(input.process);
-  const options = {
-    level: spec ? ("spec" as const) : ("item" as const),
+  return resolveHandoff(input.templates, {
+    level: spec ? "spec" : "item",
     ...(profilePrompt ? { profilePrompt } : {}),
     ...(input.defaultPrompt ? { defaultPrompt: input.defaultPrompt } : {}),
-  };
-  const resolved = resolveHandoff(input.templates, {
-    ...options,
     context: { ...input.context, ...(spec ? { spec } : {}) },
+    ...(input.tool ? { tool: input.tool } : {}),
   });
-  // The template that fills, not the filled text, says whether the slot is
-  // used: an item's own title could hold anything.
-  const template = handoffTemplatesFor(input.templates, options).prompt;
-  return {
-    ...resolved,
-    sendsSpecItems:
-      Boolean(spec?.items.length) &&
-      listTemplateSlots(template).includes("spec.items"),
-  };
 }
 
 /**
  * The status words the shipped agent-handoff tools put in a waiting
  * thread's label, lower case: they say the thread waits, not what it asks.
- * T3 Code, OpenCode, Codex and Claude Code send "Waiting for you"; Codex
- * also "Waiting for approval" and "Waiting for your answer"; Claude Code,
- * when it gives no `waitingFor`, its own state or status capitalized
- * ("Blocked", "Waiting"). The tools' other state labels are here too, for a
- * history entry that keeps one. A label outside this list, such as Claude
- * Code's `waitingFor`, is a question.
+ * T3 Code, OpenCode and Codex send "Waiting for you"; Codex also "Waiting
+ * for approval" and "Waiting for your answer". The tools' other state
+ * labels are here too, for a history entry that keeps one. A label outside
+ * this list is a question. Claude Code's labels aren't read at all: only
+ * its `waitingFor` is a question (`isClaudeCode`).
  */
 const STATUS_LABELS = new Set([
   "waiting for you",
@@ -149,18 +142,41 @@ function questionIn(label: unknown): string | undefined {
 }
 
 /**
- * The question a thread that waits on the user asks (#1088): the label its
- * tool reports now, else the one it gave on the latest Needs you (a
- * refresh that keeps the state updates `native`, not the history), when
- * that label is a question rather than a status word. None while it runs,
- * is paused, or reports only that it waits.
+ * Claude Code's threads (the agent-handoff plugin's `claude` and
+ * `claude-desktop` tools): their label is what Claude Code waits for, else
+ * its own state or status word, so only `native.waitingFor` is a question.
  */
-export function threadQuestionOf(record: Handoff): string | undefined {
-  if (record.paused || record.state !== "needs-you") return undefined;
+function isClaudeCode(record: Handoff) {
+  return (
+    record.pluginId === "agent-handoff" &&
+    (record.toolId === "claude" || record.toolId === "claude-desktop")
+  );
+}
+
+function questionText(record: Handoff): string | undefined {
+  if (isClaudeCode(record)) {
+    const text = questionIn(record.native?.waitingFor);
+    // The plugin's label capitalizes it.
+    return text && text.charAt(0).toUpperCase() + text.slice(1);
+  }
   const current = record.native?.label;
   if (typeof current === "string" && current.trim()) return questionIn(current);
   const latest = record.history.at(-1);
   return latest?.state === "needs-you" ? questionIn(latest.label) : undefined;
+}
+
+/**
+ * The question a thread that waits on the user asks (#1088): the label its
+ * tool reports now, else the one it gave on the latest Needs you (a
+ * refresh that keeps the state updates `native`, not the history), when
+ * that label is a question rather than a status word; for Claude Code,
+ * only what it says it waits for. With it, when the thread began to wait.
+ * None while it runs, is paused, or reports only that it waits.
+ */
+export function threadQuestionOf(record: Handoff): ThreadQuestion | undefined {
+  if (record.paused || record.state !== "needs-you") return undefined;
+  const text = questionText(record);
+  return text ? { text, since: record.changedAt } : undefined;
 }
 
 /**

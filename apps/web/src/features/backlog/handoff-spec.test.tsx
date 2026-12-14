@@ -288,6 +288,114 @@ it("asks again before a spec's open items first go to a tool, once", async () =>
   expect(screen.queryByRole("alertdialog")).toBeNull();
 });
 
+it("asks before a spec's open items go out in its title, not only its prompt", async () => {
+  vi.mocked(api.getHandoffTemplates).mockResolvedValue({
+    ...handoffTemplateDefaults(),
+    spec: { title: "{{item.key}} {{spec.items}}" },
+  });
+  await renderHost();
+  act(() => requestHandoff({ itemId: idOf("1"), toolKey: "agent-handoff:t3" }));
+  const notice = await screen.findByRole("alertdialog");
+  expect(notice.textContent).toContain(
+    "the keys, titles and links of its open items",
+  );
+  expect(api.startHandoff).not.toHaveBeenCalled();
+});
+
+/**
+ * The local API refuses a start that sends a spec's open items without the
+ * user's consent, as `Handoffs.start` does.
+ */
+function refuseSpecItemsWithoutConsent() {
+  vi.mocked(api.startHandoff).mockImplementation(async (input) => {
+    if (input.spec?.items.length && !input.specItemsConsent)
+      throw new api.AppApiError(
+        "Hand off sends this spec's open items to T3 Code. Agree to send them first.",
+        409,
+        undefined,
+        {
+          error:
+            "Hand off sends this spec's open items to T3 Code. Agree to send them first.",
+          specItemsConsent: true,
+        },
+      );
+    return handoffRecord({
+      id: `started-${input.workItemId}`,
+      workItemId: input.workItemId,
+      projectId: input.projectId,
+    });
+  });
+}
+
+it("asks at the start when the spec gained an open item while Start in was asked", async () => {
+  listSpecItems();
+  refuseSpecItemsWithoutConsent();
+  vi.mocked(api.getProjectStartIn).mockResolvedValue({ settings: "ask" });
+  // No open item when the hand off is asked: nothing to agree to yet.
+  act(() =>
+    localStore.importSyncedWorkItems([
+      issue("2", "Lay out the grid", { parentSourceId: "1", state: "Closed" }),
+      issue("3", "Drag entries", { parentSourceId: "1", state: "Closed" }),
+    ]),
+  );
+  await renderHost();
+  act(() => requestHandoff({ itemId: idOf("1"), toolKey: "agent-handoff:t3" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Hand off to T3 Code",
+  });
+  await within(dialog).findByRole("option", { name: /origin\/main/ });
+  // The spec gains an open item while the dialog waits.
+  act(() =>
+    localStore.importSyncedWorkItems([
+      issue("2", "Lay out the grid", { parentSourceId: "1" }),
+    ]),
+  );
+  fireEvent.click(within(dialog).getByRole("button", { name: "Hand off" }));
+  const notice = await screen.findByRole("alertdialog");
+  expect(notice.textContent).toContain(
+    "the keys, titles and links of its open items",
+  );
+  expect(api.startHandoff).toHaveBeenCalledTimes(1);
+  expect(api.startHandoff).not.toHaveBeenCalledWith(
+    expect.objectContaining({ specItemsConsent: true }),
+  );
+  fireEvent.click(within(notice).getByRole("button", { name: "Hand off" }));
+  await screen.findByText("Handed off to T3 Code");
+  // The same start again, its place kept, now with the user's consent.
+  expect(api.startHandoff).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      specItemsConsent: true,
+      startIn: expect.objectContaining({ kind: expect.any(String) }),
+      spec: { items: [expect.objectContaining({ key: "#2" })] },
+    }),
+  );
+});
+
+it("asks at the start when the first read of the spec's process failed and the next one worked", async () => {
+  listSpecItems();
+  refuseSpecItemsWithoutConsent();
+  vi.mocked(agentProcess.readAgentProcess).mockRejectedValueOnce(
+    new Error("offline"),
+  );
+  await renderHost();
+  act(() => requestHandoff({ itemId: idOf("1"), toolKey: "agent-handoff:t3" }));
+  const notice = await screen.findByRole("alertdialog");
+  expect(notice.textContent).toContain(
+    "the keys, titles and links of its open items",
+  );
+  fireEvent.click(within(notice).getByRole("button", { name: "Hand off" }));
+  await screen.findByText("Handed off to T3 Code");
+  expect(api.startHandoff).toHaveBeenLastCalledWith(
+    expect.objectContaining({ specItemsConsent: true }),
+  );
+  // Agreed once, the next spec hand off says so from the start.
+  act(() => requestHandoff({ itemId: idOf("1"), toolKey: "agent-handoff:t3" }));
+  await vi.waitFor(() => expect(api.startHandoff).toHaveBeenCalledTimes(3));
+  expect(api.startHandoff).toHaveBeenLastCalledWith(
+    expect.objectContaining({ specItemsConsent: true }),
+  );
+});
+
 it("doesn't ask again for a spec whose prompt lists none of its items", async () => {
   await renderHost();
   act(() => requestHandoff({ itemId: idOf("1"), toolKey: "agent-handoff:t3" }));
