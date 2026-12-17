@@ -52,10 +52,13 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
+      # The SEA binary is a copy of this node. Node 24.24.0's copy aborts on
+      # Intel macOS once postject injects the blob ("unsupported
+      # thread-local, larger than 4GB"), so the CLI stays on 24.23.0 until a
+      # later 24.x passes the macos x64 job again (#1156).
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
-          check-latest: true
+          node-version: 24.23.0
       - run: corepack enable
       - run: corepack pnpm install --frozen-lockfile
       - name: Build CLI and manual pages
