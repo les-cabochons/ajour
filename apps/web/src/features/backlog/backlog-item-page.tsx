@@ -328,12 +328,17 @@ export function BacklogItemPage({ itemId }: { itemId: string }) {
    */
   function prepareOpenNext() {
     const currentId = item._id;
-    const before = getSidebarBacklogItemIds(localStore.snapshot(), Date.now());
+    const { isUsers } = process;
+    const before = getSidebarBacklogItemIds(
+      localStore.snapshot(),
+      Date.now(),
+      isUsers,
+    );
     return () => {
       if (shownItemRef.current !== currentId) return;
       const next = pickNextItemId(
         before,
-        getSidebarBacklogItemIds(localStore.snapshot(), Date.now()),
+        getSidebarBacklogItemIds(localStore.snapshot(), Date.now(), isUsers),
         currentId,
       );
       if (next) {

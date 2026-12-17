@@ -20,7 +20,7 @@ Ajour saves display options on this device. Ordering is shared with the sidebar,
 
 ## With a process on
 
-When a process profile is on for a connection, a spec brings all its items into Ajour, whoever has them. **Group: Spec** shows them all. Every other grouping, the board and the sidebar show only the spec items assigned to you or with you. Items outside a spec, and the items you created in Ajour, always show. Settled items stay on the Settled shelf.
+When a process profile is on for a connection, a spec brings all its items into Ajour, whoever has them. **Group: Spec** shows them all. Every other grouping, the board and the sidebar show only the spec items assigned to you or with you. Items outside a spec, and manual items, always show. Settled items stay on the Settled shelf.
 
 ## Custom order
 

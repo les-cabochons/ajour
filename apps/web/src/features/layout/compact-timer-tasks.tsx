@@ -14,6 +14,7 @@ import { formatCompactDuration } from "@/domain/time/duration";
 import { findWorkItemTimer } from "@/domain/time/running-entry";
 import { runBacklogItemAction } from "@/features/backlog/backlog-item-actions";
 import { stateDotStyle } from "@/features/backlog/state-dot";
+import { useIsUsersWork } from "@/features/backlog/use-process-reading";
 import { getWorkItemEntryValues } from "@/features/backlog/work-item-timer-comment";
 import { TrackButton } from "@/features/layout/compact-timer-controls";
 import type { TimeEntryEditorTarget } from "@/features/time/time-entry-editor-form";
@@ -37,15 +38,17 @@ export const PanelTasks = memo(function PanelTasks({
   const layout = useSidebarLayout();
   const now = useNow();
   const today = useTodayIsoDate();
+  // The sidebar's first rows: the user's own work (#1154).
+  const isUsers = useIsUsersWork();
   const items = useMemo(() => {
     const matcher = createSidebarMatcher(
       { query, projectId: layout.projectId, client: layout.client },
       state.projects,
     );
     return selectSidebarBacklogItems(state, now)
-      .filter(matcher.workItem)
+      .filter((workItem) => isUsers(workItem) && matcher.workItem(workItem))
       .slice(0, 6);
-  }, [state, now, query, layout.projectId, layout.client]);
+  }, [state, now, query, layout.projectId, layout.client, isUsers]);
   const fills = getWorkflowStateFills(state.workflowStates);
 
   function track(

@@ -1346,7 +1346,7 @@ export function SidebarBacklogList({
       return (
         getSidebarBlocks(
           selectSidebarBacklogItemsAfterReorder(dropped, now, order).filter(
-            matcher.workItem,
+            (workItem) => isUsers(workItem) && matcher.workItem(workItem),
           ),
           sortMode,
           hasProject,
@@ -1377,6 +1377,7 @@ export function SidebarBacklogList({
     state,
     now,
     matcher,
+    isUsers,
     sortMode,
     hasProject,
   ]);
