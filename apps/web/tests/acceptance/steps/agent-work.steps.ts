@@ -195,6 +195,38 @@ Given(
   },
 );
 
+Given(
+  "{string} left the sync and is archived",
+  async ({ page }, title: string) => {
+    await page.addInitScript((title) => {
+      if (sessionStorage.getItem("agent-work-archived")) return;
+      sessionStorage.setItem("agent-work-archived", "true");
+      const state = JSON.parse(localStorage.getItem("ajour.local-state.v2")!);
+      for (const workItem of state.workItems) {
+        if (workItem.title !== title) continue;
+        workItem.status = "archived";
+        workItem.archivedAt = Date.now();
+        workItem.archivedByMissingSync = true;
+      }
+      localStorage.setItem("ajour.local-state.v2", JSON.stringify(state));
+    }, title);
+  },
+);
+
+When("I open the Backlog's archive grouped by state", async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "ajour.backlog-view",
+      JSON.stringify({
+        layout: "list",
+        grouping: "state",
+        filters: [{ field: "state", value: ":archived" }],
+      }),
+    ),
+  );
+  await page.goto("/backlog");
+});
+
 When("I open the Backlog grouped by state", async ({ page }) => {
   await page.addInitScript(() =>
     localStorage.setItem(

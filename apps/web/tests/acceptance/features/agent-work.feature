@@ -30,6 +30,13 @@ Feature: Agent work in Backlog
     When I open the Backlog grouped by spec
     Then the spec "Invoice export to PDF" heads "Export one invoice" with "Pick the paper size" below it
 
+  Scenario: The archive lists everyone's archived items, mine or not
+    Given the connection turns on the Wayfinder and Matt Pocock skills profiles
+    And the tracker knows me as "Alex" and assigns every item to "Kai" but "Fix the login typo"
+    And "Export one invoice" left the sync and is archived
+    When I open the Backlog's archive grouped by state
+    Then the Backlog lists "Export one invoice"
+
   Scenario: With no profile on, Group: Spec links to the connection's Process section
     When I open the Backlog grouped by spec
     Then the Backlog asks to turn on a process

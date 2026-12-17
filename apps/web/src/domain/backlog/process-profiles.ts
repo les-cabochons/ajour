@@ -1661,20 +1661,6 @@ export function readProcess(input: {
     };
   }
 
-  function isOn(connectionId: string) {
-    const connection = connections.get(connectionId);
-    if (!connection?.settings) return false;
-    const { profileIds, projects = {} } = connection.settings;
-    const shipped = new Set(
-      [...connection.available, ...copiesOf(connection.settings)].map(
-        (entry) => entry.id,
-      ),
-    );
-    return [profileIds, ...Object.values(projects)]
-      .flat()
-      .some((id) => shipped.has(id));
-  }
-
   return {
     createPlanOf,
     blockingOf,
@@ -1728,7 +1714,19 @@ export function readProcess(input: {
     depthOf(item) {
       return placeOf(item)?.depth;
     },
-    isOn,
+    isOn(connectionId) {
+      const connection = connections.get(connectionId);
+      if (!connection?.settings) return false;
+      const { profileIds, projects = {} } = connection.settings;
+      const shipped = new Set(
+        [...connection.available, ...copiesOf(connection.settings)].map(
+          (entry) => entry.id,
+        ),
+      );
+      return [profileIds, ...Object.values(projects)]
+        .flat()
+        .some((id) => shipped.has(id));
+    },
     profilesFor,
     isUsers(item) {
       if (item.source === "manual" || !placeOf(item)) return true;

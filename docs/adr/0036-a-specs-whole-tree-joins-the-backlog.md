@@ -4,7 +4,7 @@
 
 So when a process profile is on, a spec in scope brings its whole tree into the backlog as backlog items, at any depth. A spec is in scope when it is assigned to the user, is the spec of any item already in scope, or was created through Ajour's MCP server. Outside spec trees, #335's rule stands: a parent never comes along.
 
-Amended by [#1154](https://github.com/les-cabochons/ajour/issues/1154). A spec the user created no longer counts: a lead who writes the team's Features got every one of them, with everyone's work under it, and Backlog stopped being the user's own work. The trees' items are backlog items, but only Group: Spec, the With filter and the spec page show everyone's. Backlog's other groupings, the board and the sidebar's list keep a spec's items to those assigned to the user or With them.
+Amended by [#1154](https://github.com/les-cabochons/ajour/issues/1154). A spec the user created no longer counts: a lead who writes the team's Features got every one of them, with everyone's work under it, and Backlog stopped being the user's own work. The trees' items are backlog items, but only Group: Spec, the With filter, the archive and the spec page show everyone's. Backlog's other groupings, the board and the sidebar's list keep a spec's items to those assigned to the user or With them.
 
 ## Considered options
 

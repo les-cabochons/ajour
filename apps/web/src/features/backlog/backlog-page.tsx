@@ -220,9 +220,13 @@ export function BacklogPage() {
   const waitingSince = withYou ? since : undefined;
   const filtersWith = view.filters.some((filter) => filter.field === "with");
   // A spec's whole tree joins Backlog, whoever has its items (ADR 0036).
-  // Group: Spec and the With filter show it all; every other grouping lists
-  // only the user's own work (#1154).
-  const onlyUsers = processOn && grouping !== "spec" && !filtersWith;
+  // Group: Spec, the With filter and the archive show it all; every other
+  // grouping lists only the user's own work (#1154).
+  const onlyUsers =
+    processOn &&
+    grouping !== "spec" &&
+    !filtersWith &&
+    !showsArchiveFilter(view.filters);
   const items = useMemo(() => {
     const ordered = orderBacklogItems(
       selectBacklogViewItems(state, view, view.filters, {
