@@ -186,7 +186,8 @@ describe("the Azure DevOps plugin's Feature → PBI → Task profile", () => {
     expect(process.isUsers(tasks.kaiHas)).toBe(false);
     expect(process.isUsers(tasks.runnerHas)).toBe(false);
     expect(process.isUsers(tasks.untagged)).toBe(false);
-    expect(process.isUsers(epic)).toBe(false);
+    // Outside every spec, the connection's own sync brought it.
+    expect(process.isUsers(epic)).toBe(true);
     // A manual subitem is always the user's.
     const manual = {
       ...task("299", "101"),

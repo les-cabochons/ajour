@@ -533,11 +533,12 @@ export interface ProcessReading {
   /**
    * Whether the item is the user's own work, as Backlog's everyday
    * groupings list it (#1154). With a profile on, a spec's whole tree joins
-   * Backlog whoever has its items (ADR 0036); those groupings keep to the
-   * items assigned to the user or With them, and Group: Spec shows the
-   * rest. True for a manual item, for an item of a connection with no
-   * profile on, and whenever Ajour can't tell: the connection hasn't said
-   * who the user is, or the plugin doesn't send the assignee.
+   * Backlog whoever has its items (ADR 0036); those groupings keep a spec's
+   * items to the ones assigned to the user or With them, and Group: Spec
+   * shows the rest. True for a manual item, for an item outside every spec,
+   * which the connection's own sync brought, and whenever Ajour can't tell:
+   * the connection hasn't said who the user is, or the plugin doesn't send
+   * the assignee.
    */
   isUsers(item: LocalWorkItem): boolean;
 }
@@ -1730,10 +1731,8 @@ export function readProcess(input: {
     isOn,
     profilesFor,
     isUsers(item) {
-      if (item.source === "manual") return true;
-      const connectionId = item.sourceConnectionId;
-      if (!connectionId || !isOn(connectionId)) return true;
-      const connection = connections.get(connectionId);
+      if (item.source === "manual" || !placeOf(item)) return true;
+      const connection = connections.get(item.sourceConnectionId ?? "");
       if (connection?.me === undefined) return true;
       const assignee = assigneeFactOf(item, connection);
       return (
