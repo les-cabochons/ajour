@@ -18,6 +18,7 @@ import {
   getHandoffToolsChoiceNow,
 } from "@/lib/handoff-tools";
 import { isHandoffStarting } from "@/features/backlog/handoff-request";
+import { useIsUsersWork } from "@/features/backlog/use-process-reading";
 import { getWorkflowStateFills } from "@/domain/backlog/workflow-state-fill";
 import { stateDotStyle } from "@/features/backlog/state-dot";
 import { hasWorkItemSyncIssue } from "@/domain/local-state";
@@ -1182,14 +1183,22 @@ export function SidebarBacklogList({
     ? decodeURIComponent(pathname.slice("/backlog/".length))
     : undefined;
   const runningWorkItemId = state.timers[0]?.workItemId;
+  // A spec's whole tree joins Backlog, whoever has its items (ADR 0036); the
+  // list and Snoozed keep to the user's own work, as Backlog's everyday
+  // groupings do (#1154). Settled keeps every item the user settled.
+  const isUsers = useIsUsersWork();
 
   const { listed, snoozed, settled } = useMemo(() => {
     return {
-      listed: selectSidebarBacklogItems(state, now).filter(matcher.workItem),
+      listed: selectSidebarBacklogItems(state, now).filter(
+        (workItem) => isUsers(workItem) && matcher.workItem(workItem),
+      ),
       snoozed: state.workItems
         .filter(
           (workItem) =>
-            isBacklogItemSnoozed(workItem, now) && matcher.workItem(workItem),
+            isBacklogItemSnoozed(workItem, now) &&
+            isUsers(workItem) &&
+            matcher.workItem(workItem),
         )
         .sort((left, right) => left.snoozedUntil! - right.snoozedUntil!),
       // Subitems settled along with their parent show on the parent's page.
@@ -1202,7 +1211,7 @@ export function SidebarBacklogList({
         )
         .sort((left, right) => (right.settledAt ?? 0) - (left.settledAt ?? 0)),
     };
-  }, [state, now, matcher]);
+  }, [state, now, matcher, isUsers]);
 
   const sortMode = state.backlogSortMode;
   const grouped = layout.grouping === "project";
@@ -1337,7 +1346,7 @@ export function SidebarBacklogList({
       return (
         getSidebarBlocks(
           selectSidebarBacklogItemsAfterReorder(dropped, now, order).filter(
-            matcher.workItem,
+            (workItem) => isUsers(workItem) && matcher.workItem(workItem),
           ),
           sortMode,
           hasProject,
@@ -1368,6 +1377,7 @@ export function SidebarBacklogList({
     state,
     now,
     matcher,
+    isUsers,
     sortMode,
     hasProject,
   ]);

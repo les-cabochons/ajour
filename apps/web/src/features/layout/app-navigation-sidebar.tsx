@@ -46,6 +46,7 @@ import {
   useSidebarLayout,
 } from "@/lib/sidebar-layout";
 import { useNow } from "@/lib/use-now";
+import { useIsUsersWork } from "@/features/backlog/use-process-reading";
 import { cn } from "@/lib/utils";
 
 /** How far past the minimum width the pointer goes before the sidebar hides. */
@@ -214,9 +215,11 @@ export function AppNavigationSidebar({
     [query, layout.projectId, layout.client, state.projects],
   );
   const pullRequests = useSidebarPullRequests();
+  // Counts the list below: the user's own work (#1154).
+  const isUsers = useIsUsersWork();
   const listed = useMemo(
-    () => selectSidebarBacklogItems(state, now),
-    [state, now],
+    () => selectSidebarBacklogItems(state, now).filter(isUsers),
+    [state, now, isUsers],
   );
 
   const views: SidebarViewOption[] = [

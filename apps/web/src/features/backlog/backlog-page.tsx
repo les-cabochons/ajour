@@ -219,6 +219,14 @@ export function BacklogPage() {
   // Waits matter only to that order: other views ignore their changes.
   const waitingSince = withYou ? since : undefined;
   const filtersWith = view.filters.some((filter) => filter.field === "with");
+  // A spec's whole tree joins Backlog, whoever has its items (ADR 0036).
+  // Group: Spec, the With filter and the archive show it all; every other
+  // grouping lists only the user's own work (#1154).
+  const onlyUsers =
+    processOn &&
+    grouping !== "spec" &&
+    !filtersWith &&
+    !showsArchiveFilter(view.filters);
   const items = useMemo(() => {
     const ordered = orderBacklogItems(
       selectBacklogViewItems(state, view, view.filters, {
@@ -228,12 +236,23 @@ export function BacklogPage() {
         ...(filtersWith
           ? { withOf: (item: LocalWorkItem) => process.withOf(item)?.with }
           : {}),
+        ...(onlyUsers ? { isUsers: process.isUsers } : {}),
       }).filter(search.matches),
       state.workItems,
       state.backlogSortMode,
     );
     return withYou ? orderByWait(ordered, (id) => waitingSince?.[id]) : ordered;
-  }, [state, view, now, search, filtersWith, withYou, process, waitingSince]);
+  }, [
+    state,
+    view,
+    now,
+    search,
+    filtersWith,
+    onlyUsers,
+    withYou,
+    process,
+    waitingSince,
+  ]);
   // Settled and archived items leave their groups for the shelves, so the
   // groups show only the work on the user's plate. On the board grouped by
   // state, the done columns keep the done window's items instead, and their

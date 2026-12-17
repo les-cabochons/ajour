@@ -100,6 +100,7 @@ An item whose value is in no range, or has no priority, gets no priority in Ajou
 The plugin ships one process profile, **Feature → PBI → Task**. It stays off until you turn it on in the connection's **Process** section. With it on:
 
 - A Feature is a spec. Any child of it is a backlog item, and the work items below those, such as Tasks, are subitems.
+- A Feature comes into Ajour with all its work items when it is assigned to you, or when a work item under it is. A Feature you only created stays out. Backlog shows everyone's work items under it only when grouped by spec: the other groupings and the sidebar show the ones assigned to you or with you. Needs Azure DevOps plugin 2.32.1.
 - The `ready-for-human` tag puts a work item with you, and `ready-for-agent` with an agent. A Task assigned to you, without either tag, is with you, and a work item assigned to one of the connection's agent accounts is with an agent. A done or removed work item is with nobody, whatever its tags.
 - Putting a work item with you assigns it to you and tags it `ready-for-human`. With an agent, it tags it `ready-for-agent` and keeps the assignee. With nobody, it removes both tags and unassigns it, since your agents usually work as you. Each removes the other tag. Settle's **Hand back to the agent** puts the work item with an agent this way.
 - The reason a work item needs you is its newest comment that starts with `Needs you:`. Without one, when a hand off's thread waits on you, the reason is the question its tool asks, such as Claude Code's, never a bare "Waiting for you".

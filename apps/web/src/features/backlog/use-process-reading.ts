@@ -146,6 +146,15 @@ function useNeedsYouProcess(): ProcessReading {
 }
 
 /**
+ * Whether an item is the user's own work (#1154), for the sidebar's list,
+ * which keeps to it as Backlog's everyday groupings do. Always true while
+ * no profile is on.
+ */
+export function useIsUsersWork(): (item: LocalWorkItem) => boolean {
+  return useNeedsYouProcess().isUsers;
+}
+
+/**
  * Needs you (#1081): the items with the user, and when each started
  * waiting, for the sidebar's section and the peek's reply, with the reading
  * they come from, for their reasons. `RecordsNeedsYou` records the waits.

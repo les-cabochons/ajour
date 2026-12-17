@@ -530,6 +530,17 @@ export interface ProcessReading {
    * `type`.
    */
   createPlanOf(request: ProcessCreateRequest): ProcessCreatePlan;
+  /**
+   * Whether the item is the user's own work, as Backlog's everyday
+   * groupings list it (#1154). With a profile on, a spec's whole tree joins
+   * Backlog whoever has its items (ADR 0036); those groupings keep a spec's
+   * items to the ones assigned to the user or With them, and Group: Spec
+   * shows the rest. True for a manual item, for an item outside every spec,
+   * which the connection's own sync brought, and whenever Ajour can't tell:
+   * the connection hasn't said who the user is, or the plugin doesn't send
+   * the assignee.
+   */
+  isUsers(item: LocalWorkItem): boolean;
 }
 
 /** What an agent asks to create (#1091). */
@@ -1717,6 +1728,17 @@ export function readProcess(input: {
         .some((id) => shipped.has(id));
     },
     profilesFor,
+    isUsers(item) {
+      if (item.source === "manual" || !placeOf(item)) return true;
+      const connection = connections.get(item.sourceConnectionId ?? "");
+      if (connection?.me === undefined) return true;
+      const assignee = assigneeFactOf(item, connection);
+      return (
+        assignee === "me" ||
+        assignee === "unknown" ||
+        withOf(item)?.with === "you"
+      );
+    },
   };
 }
 
