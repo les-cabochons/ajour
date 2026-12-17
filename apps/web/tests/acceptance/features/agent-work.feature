@@ -22,6 +22,14 @@ Feature: Agent work in Backlog
     And the row "Export one invoice" shows "1 needs you"
     And the header of the spec "Invoice export to PDF" shows "1 needs you"
 
+  Scenario: Backlog grouped by state lists only my work, and Group: Spec the spec's whole tree
+    Given the connection turns on the Wayfinder and Matt Pocock skills profiles
+    And the tracker knows me as "Alex" and assigns every item to "Kai" but "Fix the login typo"
+    When I open the Backlog grouped by state
+    Then the Backlog lists "Pick the paper size, Fix the login typo"
+    When I open the Backlog grouped by spec
+    Then the spec "Invoice export to PDF" heads "Export one invoice" with "Pick the paper size" below it
+
   Scenario: With no profile on, Group: Spec links to the connection's Process section
     When I open the Backlog grouped by spec
     Then the Backlog asks to turn on a process

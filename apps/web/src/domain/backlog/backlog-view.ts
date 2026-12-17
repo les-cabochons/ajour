@@ -125,6 +125,13 @@ export interface BacklogViewContext {
    * Without it, or for an item outside every spec, With matches nothing.
    */
   withOf?: (workItem: LocalWorkItem) => string | undefined;
+  /**
+   * Whether an item is the user's own work, from the process reading
+   * (#1154). When given, the page leaves out everyone else's items that a
+   * spec's tree brought in, except a settled item, which keeps its place on
+   * the Settled shelf even after a settle handed it to the agent.
+   */
+  isUsers?: (workItem: LocalWorkItem) => boolean;
 }
 
 /** The With: You filter, as the sidebar's Needs you heading applies it. */
@@ -348,6 +355,7 @@ export function getDisplaySettingsHiding(
  * The items the page shows. Archived items show only in a done state and
  * within the done window, unless the Archived state filter asks for all of
  * them; items archived for leaving the sync show only under that filter.
+ * With `context.isUsers`, only the user's own work shows (#1154).
  * Filters of different fields must all match; filters of one field match any.
  */
 export function selectBacklogViewItems(
@@ -393,6 +401,13 @@ export function selectBacklogViewItems(
     }
     if (!settings.showSettled && workItem.status === "settled") return false;
     if (!settings.showSubitems && isSubitem(workItem)) return false;
+    if (
+      context.isUsers &&
+      workItem.status !== "settled" &&
+      !context.isUsers(workItem)
+    ) {
+      return false;
+    }
 
     for (const group of filtersByField.values()) {
       if (
@@ -616,6 +631,7 @@ const NO_PROCESS: ProcessReading = {
     kind: "refused",
     reason: "No process is on, so Ajour can't tell what to create.",
   }),
+  isUsers: () => true,
 };
 
 const NO_DEPTHS: ReadonlyMap<string, number> = new Map();

@@ -103,6 +103,15 @@ describe("backlog view selection", () => {
       ).map((i) => i._id),
     ).toEqual(["recent", "old", "missing", "child"]);
   });
+  it("keeps to the user's own work when asked, except settled items (#1154)", () => {
+    const mine = new Set(["active", "recent"]);
+    expect(
+      selectBacklogViewItems(state, defaults, [], {
+        now,
+        isUsers: (workItem) => mine.has(workItem._id),
+      }).map((i) => i._id),
+    ).toEqual(["active", "settled", "recent"]);
+  });
   it("uses OR within a property and AND between properties", () => {
     const state = {
       workflowStates,

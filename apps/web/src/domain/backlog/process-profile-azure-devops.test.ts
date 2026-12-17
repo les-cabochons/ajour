@@ -173,6 +173,44 @@ describe("the Azure DevOps plugin's Feature → PBI → Task profile", () => {
     expect(process.withOf(epic)).toBeUndefined();
   });
 
+  it("counts as the user's own work only what is assigned to them or with them (#1154)", () => {
+    const { epic, feature, pbis, tasks, items } = exampleTree();
+    const process = read(items);
+    // Assigned to the user, or with them by the triage tags.
+    expect(process.isUsers(feature)).toBe(true);
+    expect(process.isUsers(pbis.fresh)).toBe(true);
+    expect(process.isUsers(tasks.forYou)).toBe(true);
+    expect(process.isUsers(tasks.forAgent)).toBe(true);
+    // Brought in by the spec's tree: a teammate's, an agent's, no one's.
+    expect(process.isUsers(pbis.started)).toBe(false);
+    expect(process.isUsers(tasks.kaiHas)).toBe(false);
+    expect(process.isUsers(tasks.runnerHas)).toBe(false);
+    expect(process.isUsers(tasks.untagged)).toBe(false);
+    expect(process.isUsers(epic)).toBe(false);
+    // A manual subitem is always the user's.
+    const manual = {
+      ...task("299", "101"),
+      source: "manual",
+      sourceConnectionId: undefined,
+    } as LocalWorkItem;
+    expect(process.isUsers(manual)).toBe(true);
+  });
+
+  it("counts every item as the user's while Ajour can't tell who the user is, or no profile is on (#1154)", () => {
+    const { pbis, items } = exampleTree();
+    expect(
+      read(items, azureDevOps({ me: undefined })).isUsers(pbis.started),
+    ).toBe(true);
+    expect(
+      read(items, azureDevOps({ settings: { profileIds: [] } })).isUsers(
+        pbis.started,
+      ),
+    ).toBe(true);
+    // A plugin that doesn't send the assignee says nothing either way.
+    const unknown = { ...pbis.started, assignee: undefined } as LocalWorkItem;
+    expect(read([...items, unknown]).isUsers(unknown)).toBe(true);
+  });
+
   it("makes any child of the Feature a backlog item, and what is under those subitems", () => {
     const { feature, pbis, tasks, items } = exampleTree();
     // A Task right under the Feature is a backlog item; a Bug under a PBI a subitem.

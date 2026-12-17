@@ -160,6 +160,51 @@ Given(
   },
 );
 
+Given(
+  "the tracker knows me as {string} and assigns every item to {string} but {string}",
+  async ({ page }, me: string, other: string, mine: string) => {
+    const overview = structuredClone(commentsOverview);
+    const group = overview.connectionGroups[0]!;
+    group.plugin.capabilities.connector = {
+      processProfiles: [skills, wayfinder],
+    };
+    group.connections = group.connections.map((connection) => ({
+      ...connection,
+      backlogViewerAssignee: { id: "me", displayName: me },
+    }));
+    overview.plugins = overview.connectionGroups.map((group) => group.plugin);
+    // Registered last, so it answers before the background's route.
+    await page.route("**/api/plugins", (route) =>
+      route.fulfill({ json: overview, headers: cors }),
+    );
+    await page.addInitScript(
+      ({ me, other, mine }) => {
+        if (sessionStorage.getItem("agent-work-assignees")) return;
+        sessionStorage.setItem("agent-work-assignees", "true");
+        const state = JSON.parse(localStorage.getItem("ajour.local-state.v2")!);
+        for (const workItem of state.workItems) {
+          workItem.assignee =
+            workItem.title === mine
+              ? { id: "me", displayName: me }
+              : { id: "kai", displayName: other };
+        }
+        localStorage.setItem("ajour.local-state.v2", JSON.stringify(state));
+      },
+      { me, other, mine },
+    );
+  },
+);
+
+When("I open the Backlog grouped by state", async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "ajour.backlog-view",
+      JSON.stringify({ layout: "list", grouping: "state" }),
+    ),
+  );
+  await page.goto("/backlog");
+});
+
 When("I open the Backlog grouped by spec", async ({ page }) => {
   await page.addInitScript(() =>
     localStorage.setItem(
