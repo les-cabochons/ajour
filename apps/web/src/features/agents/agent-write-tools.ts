@@ -186,7 +186,7 @@ function projectTaskTitle(value: { projectName?: string; taskName?: string }) {
 /** One change of edit_entry or edit_entries, as the agent passed it. */
 interface EntryEdit {
   entryId: string;
-  localDate?: string;
+  date?: string;
   projectId?: string;
   taskId?: string;
   note?: string;
@@ -217,7 +217,7 @@ function planEntryEdit(
   // Edit opens an entry of a submitted week read-only: it can't be saved.
   const lockReason = getDateLockReason(state, entry.localDate);
   if (lockReason) throw new AgentToolRefusal(lockReason);
-  const localDate = change.localDate ?? entry.localDate;
+  const localDate = change.date ?? entry.localDate;
   if (localDate !== entry.localDate) {
     assertAllowed(actions, "move-to");
     const targetLockReason = getDateLockReason(state, localDate);
@@ -652,7 +652,7 @@ export function runEntryWriteTool(
 
     case "relocate_entries": {
       const input = writeToolInputSchemas.relocate_entries.parse(rawInput);
-      const { entryIds, toDate } = input;
+      const { entryIds, date } = input;
       // Every entry is checked before any write, so a refusal changes
       // nothing. A copy may leave a submitted week, as Duplicate to… does.
       const action = input.mode === "move" ? "move-to" : "duplicate-to";
@@ -672,13 +672,13 @@ export function runEntryWriteTool(
         );
       }
       // Paste is disabled where it would land in a submitted week.
-      const lockReason = getDateLockReason(state, toDate);
+      const lockReason = getDateLockReason(state, date);
       if (lockReason) throw new AgentToolRefusal(lockReason);
       if (input.beforeEntryId) {
         const before = requireEntry(state, input.beforeEntryId);
-        if (before.localDate !== toDate) {
+        if (before.localDate !== date) {
           throw new AgentToolRefusal(
-            `The entry ${before._id} is on ${before.localDate}, not on ${toDate}. Pass an entry of ${toDate} as beforeEntryId.`,
+            `The entry ${before._id} is on ${before.localDate}, not on ${date}. Pass an entry of ${date} as beforeEntryId.`,
           );
         }
         if (input.mode === "move" && entryIds.includes(before._id)) {
@@ -692,17 +692,17 @@ export function runEntryWriteTool(
       // in front of an entry then orders the day, in the same Undo.
       const { result: landedIds, undoToken } = localStore.runWithUndo(() => {
         const landed = localStore.relocateTimesheetEntries(
-          entryIds.map((entryId) => ({ entryId, localDate: toDate })),
+          entryIds.map((entryId) => ({ entryId, localDate: date })),
           input.mode === "move" ? "cut" : "copy",
         ).entryIds;
         if (input.beforeEntryId) {
           const block = new Set(landed);
           const staying = selectSortableDayEntryIds(
             localStore.snapshot().timesheetEntries,
-            toDate,
+            date,
           ).filter((entryId) => !block.has(entryId));
           const at = staying.indexOf(input.beforeEntryId);
-          localStore.reorderTimesheetEntries(toDate, [
+          localStore.reorderTimesheetEntries(date, [
             ...staying.slice(0, at),
             ...landed,
             ...staying.slice(at),
@@ -715,7 +715,7 @@ export function runEntryWriteTool(
         toAgentEntry(after, requireEntry(after, entryId)),
       );
       const count = formatEntryCount(entries.length);
-      const day = formatShortLocalDate(toDate, new Date(now).getFullYear());
+      const day = formatShortLocalDate(date, new Date(now).getFullYear());
       return {
         output: { entries },
         undoToken,
@@ -731,12 +731,12 @@ export function runEntryWriteTool(
 
     case "reorder_entries": {
       const input = writeToolInputSchemas.reorder_entries.parse(rawInput);
-      const { localDate, entryIds } = input;
+      const { date, entryIds } = input;
       for (const entryId of entryIds) {
         const entry = requireEntry(state, entryId);
-        if (entry.localDate !== localDate) {
+        if (entry.localDate !== date) {
           throw new AgentToolRefusal(
-            `The entry ${entryId} is on ${entry.localDate}, not on ${localDate}.`,
+            `The entry ${entryId} is on ${entry.localDate}, not on ${date}.`,
           );
         }
       }
@@ -750,24 +750,24 @@ export function runEntryWriteTool(
       // the agent didn't mean, so it takes the whole day.
       const missing = selectSortableDayEntryIds(
         state.timesheetEntries,
-        localDate,
+        date,
       ).filter((entryId) => !entryIds.includes(entryId));
       if (missing.length > 0) {
         throw new AgentToolRefusal(
-          `Ajour changed nothing: list every entry of ${localDate} once, in the new order. Missing: ${missing.join(", ")}.`,
+          `Ajour changed nothing: list every entry of ${date} once, in the new order. Missing: ${missing.join(", ")}.`,
         );
       }
-      const lockReason = getDateLockReason(state, localDate);
+      const lockReason = getDateLockReason(state, date);
       if (lockReason) throw new AgentToolRefusal(lockReason);
       // A drag and Move up or down have no Undo in the window; an agent's
       // write always has one (ADR 0042).
       const { undoToken } = localStore.runWithUndo(() =>
-        localStore.reorderTimesheetEntries(localDate, entryIds),
+        localStore.reorderTimesheetEntries(date, entryIds),
       );
       return {
-        output: { localDate, entryIds },
+        output: { date, entryIds },
         undoToken,
-        action: `Reordered the entries of ${formatShortLocalDate(localDate, new Date(now).getFullYear())}`,
+        action: `Reordered the entries of ${formatShortLocalDate(date, new Date(now).getFullYear())}`,
         objectId: entryIds[0]!,
         objectTitle: formatEntryCount(entryIds.length),
         undoSubject: "entry",

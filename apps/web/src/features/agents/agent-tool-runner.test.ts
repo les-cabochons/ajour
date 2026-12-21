@@ -4952,7 +4952,7 @@ describe("moving, copying and ordering several entries (#1166)", () => {
     expect(
       await call("relocate_entries", {
         entryIds: [review, standup],
-        toDate: "2026-10-16",
+        date: "2026-10-16",
         mode: "move",
       }),
     ).toMatchObject({
@@ -4993,7 +4993,7 @@ describe("moving, copying and ordering several entries (#1166)", () => {
 
     const result = await call("relocate_entries", {
       entryIds: [standup, review],
-      toDate: "2026-10-16",
+      date: "2026-10-16",
       mode: "duplicate",
       beforeEntryId: demo,
     });
@@ -5037,7 +5037,7 @@ describe("moving, copying and ordering several entries (#1166)", () => {
     expect(
       await call("relocate_entries", {
         entryIds: [review],
-        toDate: "2026-10-16",
+        date: "2026-10-16",
         mode: "move",
         beforeEntryId: planning,
       }),
@@ -5088,7 +5088,7 @@ describe("moving, copying and ordering several entries (#1166)", () => {
     ] as const) {
       expect(
         await call("relocate_entries", {
-          toDate: "2026-10-16",
+          date: "2026-10-16",
           mode: "move",
           ...input,
         }),
@@ -5108,7 +5108,7 @@ describe("moving, copying and ordering several entries (#1166)", () => {
     expect(
       await call("relocate_entries", {
         entryIds: [standup],
-        toDate: "2026-10-20",
+        date: "2026-10-20",
         mode: "duplicate",
       }),
     ).toMatchObject({
@@ -5123,7 +5123,7 @@ describe("moving, copying and ordering several entries (#1166)", () => {
     expect(
       await call("relocate_entries", {
         entryIds: [standup],
-        toDate: "2026-10-27",
+        date: "2026-10-27",
         mode: "move",
       }),
     ).toMatchObject({
@@ -5135,7 +5135,7 @@ describe("moving, copying and ordering several entries (#1166)", () => {
     expect(
       await call("relocate_entries", {
         entryIds: [standup, review],
-        toDate: "2026-10-27",
+        date: "2026-10-27",
         mode: "duplicate",
       }),
     ).toMatchObject({ ok: true });
@@ -5148,13 +5148,13 @@ describe("moving, copying and ordering several entries (#1166)", () => {
 
     expect(
       await call("reorder_entries", {
-        localDate: "2026-10-16",
+        date: "2026-10-16",
         entryIds: [demo, planning],
       }),
     ).toMatchObject({
       ok: true,
       output: {
-        localDate: "2026-10-16",
+        date: "2026-10-16",
         entryIds: [demo, planning],
         undoToken: expect.any(String),
       },
@@ -5177,7 +5177,7 @@ describe("moving, copying and ordering several entries (#1166)", () => {
       await twoDays();
     const before = localStore.snapshot().timesheetEntries;
     const reorder = (entryIds: string[]) =>
-      call("reorder_entries", { localDate: "2026-10-16", entryIds });
+      call("reorder_entries", { date: "2026-10-16", entryIds });
 
     expect(await reorder([demo])).toMatchObject({
       ok: false,
@@ -5211,7 +5211,7 @@ describe("moving, copying and ordering several entries (#1166)", () => {
     expect(
       await call("edit_entry", {
         entryId: standup,
-        localDate: "2026-10-16",
+        date: "2026-10-16",
         note: "standup, moved",
       }),
     ).toMatchObject({
@@ -5238,7 +5238,7 @@ describe("moving, copying and ordering several entries (#1166)", () => {
     expect(
       await call("edit_entries", {
         changes: [
-          { entryId: standup, localDate: "2026-10-16" },
+          { entryId: standup, date: "2026-10-16" },
           { entryId: review, note: "code review" },
         ],
       }),
@@ -5269,12 +5269,12 @@ describe("moving, copying and ordering several entries (#1166)", () => {
     const reason = "The week of Oct 19 is submitted. Reopen it to change it.";
 
     expect(
-      await call("edit_entry", { entryId: standup, localDate: "2026-10-20" }),
+      await call("edit_entry", { entryId: standup, date: "2026-10-20" }),
     ).toMatchObject({ ok: false, error: reason });
     const result = await call("edit_entries", {
       changes: [
         { entryId: review, note: "first" },
-        { entryId: standup, localDate: "2026-10-20" },
+        { entryId: standup, date: "2026-10-20" },
       ],
     });
     expect(result).toMatchObject({
