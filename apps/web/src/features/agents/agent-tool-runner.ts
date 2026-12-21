@@ -69,6 +69,10 @@ import {
 } from "@/features/agents/agent-with-tools";
 import { runRefreshTool } from "@/features/agents/agent-refresh-tools";
 import {
+  isDeckWriteTool,
+  runDeckWriteTool,
+} from "@/features/agents/agent-deck-tools";
+import {
   WORK_ITEM_WRITE_TOOLS,
   runWorkItemWriteTool,
   type WorkItemWriteTool,
@@ -364,7 +368,9 @@ function addDeckDraftComment(call: BridgeToolCall): BridgeToolResult {
 
 /**
  * A client's draft comment (#982), named by the client the API says made
- * the call: the user reads, edits and sends it with Finish review.
+ * the call: the user reads, edits and sends it with Finish review. A
+ * chat's comment is named by its agent alone, and shows as a line of its
+ * turn (#1172).
  */
 function addClientDraftComment(call: BridgeToolCall): BridgeToolResult {
   const input = deckClientDraftCommentCallSchema.parse(call.input);
@@ -391,11 +397,18 @@ function addClientDraftComment(call: BridgeToolCall): BridgeToolResult {
     body: input.body,
     lineText: input.lineText,
     source: {
-      client: call.client.name,
+      client: chatAgentName(call.client),
       ...(input.review ? { review: input.review } : {}),
     },
   });
   if (!added) throw new AgentToolRefusal("The draft comment is blank.");
+  if (!added.existing) {
+    reportTurnWrite(
+      call,
+      { action: "Added a draft comment", undoToken: null },
+      undefined,
+    );
+  }
   return {
     requestId: call.requestId,
     ok: true,
@@ -517,6 +530,11 @@ export async function runAgentToolCall(
     }
     if (tool === DECK_DRAFT_COMMENT_TOOL) {
       return asAgent(() => addDeckDraftComment(call));
+    }
+    if (isDeckWriteTool(tool)) {
+      return asAgent(() =>
+        finishWrite(call, runDeckWriteTool(tool, call.input), unit),
+      );
     }
     if (tool === "post_work_item_comment") {
       const result = await postCommentForAgent(call, unit);
