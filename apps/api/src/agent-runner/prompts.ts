@@ -124,11 +124,34 @@ export function buildTimesheetChatPrompt({
     : TIMESHEET_CHAT_PROMPT;
 }
 
+const WEEKDAY_NAMES = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+
+/**
+ * The line of a scheduled run of a time Ajour missed while it was closed
+ * (#1158): the agent does the task for the day it was due.
+ */
+function lateRunNote({
+  date,
+  time,
+}: NonNullable<TimesheetChatContext["lateRun"]>): string {
+  const weekday = WEEKDAY_NAMES[new Date(`${date}T00:00:00Z`).getUTCDay()];
+  return `This scheduled run was due at ${time} on ${weekday} ${date}, while Ajour was closed, so it runs late. Do the task for that day: "today" in the task means ${date}.`;
+}
+
 /** What the page showed with a timesheet chat message, as lines for the agent. */
 function timesheetChatNotes(context: TimesheetChatContext): string[] {
   const selected = context.selectedEntryIds ?? [];
   return [
     ...(context.today ? [`Today is ${context.today}.`] : []),
+    ...(context.lateRun ? [lateRunNote(context.lateRun)] : []),
     ...(context.weekOf
       ? [
           `The page shows the week of Monday ${context.weekOf}: "this week" means that week unless the user says otherwise.`,
