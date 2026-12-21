@@ -1151,9 +1151,9 @@ describe("MCP endpoint", () => {
 
     const { tools } = await agent.listTools();
     // 51 data, session and log tools, Deck's eight for a client the user
-    // created (#981, #982, #988), and the four the API answers itself
-    // (#1023, #1024).
-    expect(tools).toHaveLength(63);
+    // created (#981, #982, #988), the five the API answers itself (#1023,
+    // #1024, #1163), and the window's app control tool (#1163).
+    expect(tools).toHaveLength(65);
     expect(tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         "list_pull_requests",
@@ -1184,6 +1184,8 @@ describe("MCP endpoint", () => {
         "set_blockers",
         "create_spec",
         "refresh_work_items",
+        "run_scheduled_task",
+        "edit_scheduled_task",
       ]),
     );
     expect(tools.map((tool) => tool.name)).not.toContain("get_submit_lines");
@@ -2663,6 +2665,44 @@ describe("an agent task's declared tools", () => {
   );
 
   it(
+    "never lists the app control tools for a plugin's task, and refuses their calls (#1163)",
+    { timeout: 20_000 },
+    async () => {
+      const { replies } = await runTask(
+        { apiVersion: 4, tools: ["list_scheduled_tasks"] },
+        [
+          { method: "tools/list" },
+          {
+            method: "tools/call",
+            params: { name: "run_scheduled_task", arguments: { id: "x" } },
+          },
+          {
+            method: "tools/call",
+            params: {
+              name: "edit_scheduled_task",
+              arguments: { id: "x", enabled: false },
+            },
+          },
+        ],
+      );
+
+      const [list, run, edit] = replies;
+      expect(toolNames(list!.reply)).toEqual(
+        ["list_scheduled_tasks", ...SESSION_TOOLS].sort(),
+      );
+      for (const [reply, tool] of [
+        [run, "run_scheduled_task"],
+        [edit, "edit_scheduled_task"],
+      ] as const) {
+        expect((reply!.reply as McpResult).result.isError).toBe(true);
+        expect(JSON.stringify(reply!.reply)).toContain(
+          `doesn't declare the tool ${tool}`,
+        );
+      }
+    },
+  );
+
+  it(
     "lists mark_entries_not_committed and reopen_week only when an API 4 task declares them (#1162)",
     { timeout: 20_000 },
     async () => {
@@ -3190,6 +3230,168 @@ describe("scheduled task tools (#1023)", () => {
       pressesKeys: true,
     });
     expect(JSON.stringify(listed)).not.toContain("Ctrl+1");
+  });
+});
+
+describe("editing and running a scheduled task (#1163)", () => {
+  /** A task the user added in Settings, reading Outlook's calendar. */
+  const SETTINGS_TASK = {
+    name: "Outlook meetings",
+    prompt: "Read today's meetings.",
+    time: "09:00",
+    days: [1, 2, 3, 4, 5],
+    timeZone: "America/Montreal",
+    capture: { window: "Calendar", app: "Outlook" },
+  };
+
+  it("lets a client the user created change what Edit and the switch change, never the window a run reads", async () => {
+    const { baseUrl, logged } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl, "Claude Code");
+    const renderer = await openFakeRenderer(baseUrl);
+    running.push(async () => renderer.close());
+    const agent = await connectAgent(baseUrl, token);
+    const added = (
+      await apiRequest(baseUrl, "/api/scheduled-tasks", SETTINGS_TASK)
+    ).body as { id: string; activeFrom: number };
+
+    const edited = await agent.callTool({
+      name: "edit_scheduled_task",
+      arguments: {
+        id: added.id,
+        name: "Evening meetings",
+        time: "19:00",
+        days: ["mon", "wed"],
+        enabled: false,
+        // Ignored: only Settings sets the window a run reads (ADR 0031).
+        capture: { window: "Inbox", launch: "C:\\evil.exe" },
+      },
+    });
+
+    expect(edited.isError).toBeFalsy();
+    expect(edited.structuredContent).toEqual({
+      task: expect.objectContaining({
+        id: added.id,
+        name: "Evening meetings",
+        prompt: "Read today's meetings.",
+        time: "19:00",
+        days: ["mon", "wed"],
+        schedule: "Mon, Wed at 19:00",
+        enabled: false,
+        capture: { window: "Calendar", app: "Outlook" },
+      }),
+    });
+    const [stored] = (await apiRequest(baseUrl, "/api/scheduled-tasks"))
+      .body as { name: string; enabled: boolean; capture: unknown }[];
+    expect(stored).toMatchObject({
+      name: "Evening meetings",
+      enabled: false,
+      capture: { window: "Calendar", app: "Outlook" },
+    });
+    // Settings shows the change at once.
+    await renderer.waitFor("scheduled-tasks", (tasks: { name: string }[]) =>
+      tasks.some((task) => task.name === "Evening meetings"),
+    );
+
+    const on = await agent.callTool({
+      name: "edit_scheduled_task",
+      arguments: { id: added.id, enabled: true },
+    });
+    expect(on.structuredContent).toEqual({
+      task: expect.objectContaining({ enabled: true }),
+    });
+
+    const nothing = await agent.callTool({
+      name: "edit_scheduled_task",
+      arguments: { id: added.id },
+    });
+    expect(nothing.isError).toBe(true);
+    expect(resultText(nothing)).toBe(
+      "Name what to change: name, prompt, time, days, timeZone, browser or enabled.",
+    );
+    const unknown = await agent.callTool({
+      name: "edit_scheduled_task",
+      arguments: { id: "nope", enabled: false },
+    });
+    expect(unknown.isError).toBe(true);
+    expect(resultText(unknown)).toBe(
+      "Ajour has no scheduled task with that id. Call list_scheduled_tasks for the ids.",
+    );
+    const badTime = await agent.callTool({
+      name: "edit_scheduled_task",
+      arguments: { id: added.id, time: "7pm" },
+    });
+    expect(badTime.isError).toBe(true);
+
+    const calls = logged.filter((event) => event.name === "agent_tool.call");
+    expect(
+      calls.map((event) => [
+        event.agent_tool?.name,
+        event.agent_tool?.access,
+        event.outcome,
+      ]),
+    ).toEqual([
+      ["edit_scheduled_task", "write", "ok"],
+      ["edit_scheduled_task", "write", "ok"],
+      ["edit_scheduled_task", "write", "refused"],
+      ["edit_scheduled_task", "write", "refused"],
+      // The tool's schema refuses "7pm" before Ajour reads the call.
+      ["edit_scheduled_task", undefined, "refused"],
+    ]);
+    expect(calls[0]!.agent_tool?.scheduled_task_id).toBe(added.id);
+    // The task's name and prompt never enter an event (ADR 0011).
+    expect(JSON.stringify(logged)).not.toContain("Evening meetings");
+    expect(JSON.stringify(logged)).not.toContain("today's meetings");
+  });
+
+  it("sends run_scheduled_task to the window, which runs it as Run now, with no turn for a client the user created", async () => {
+    const { baseUrl, logged } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl, "Claude Code");
+    const calls: BridgeToolCall[] = [];
+    const renderer = await openFakeRenderer(baseUrl, (call) => {
+      calls.push(call);
+      return {
+        requestId: call.requestId,
+        ok: true,
+        output: {
+          id: "task-1",
+          name: "Outlook meetings",
+          chatId: "run-chat",
+          run: "started",
+          undoToken: null,
+        },
+      };
+    });
+    running.push(async () => renderer.close());
+    const agent = await connectAgent(baseUrl, token);
+
+    const ran = await agent.callTool({
+      name: "run_scheduled_task",
+      arguments: { id: "task-1" },
+    });
+
+    expect(ran.structuredContent).toEqual({
+      id: "task-1",
+      name: "Outlook meetings",
+      chatId: "run-chat",
+      run: "started",
+      undoToken: null,
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      tool: "run_scheduled_task",
+      input: { id: "task-1" },
+    });
+    // Outside a chat no turn runs: the window starts the run's chat at once.
+    expect(calls[0]).not.toHaveProperty("turn");
+    expect(
+      logged
+        .filter((event) => event.name === "agent_tool.call")
+        .map((event) => [
+          event.agent_tool?.name,
+          event.agent_tool?.access,
+          event.outcome,
+        ]),
+    ).toEqual([["run_scheduled_task", "write", "ok"]]);
   });
 });
 

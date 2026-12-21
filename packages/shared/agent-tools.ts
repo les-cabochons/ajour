@@ -51,10 +51,13 @@ export const BRIDGE_CALL_TIMEOUT_MS = 10_000;
  * The tools whose answer may take longer, by how long the API waits for it:
  * `refresh_work_items` reads up to 50 items and their spec trees from their
  * trackers, one sync per connection, after any sync of the same items that
- * runs already (#1087).
+ * runs already (#1087). `run_scheduled_task` answers once the run's chat
+ * started, after Ajour captured the desktop app's window the task reads,
+ * which can wait 20 seconds for the app to start (ADR 0031).
  */
 export const BRIDGE_CALL_TIMEOUTS_MS: Readonly<Record<string, number>> = {
   refresh_work_items: 60_000,
+  run_scheduled_task: 60_000,
 };
 
 /**
@@ -742,6 +745,29 @@ export type WriteToolName = keyof typeof writeToolInputSchemas;
 export type WriteToolInput<Name extends WriteToolName> = z.infer<
   (typeof writeToolInputSchemas)[Name]
 >;
+
+/*
+ * App control tools (ADR 0042): what the user does to Ajour itself rather
+ * than to their data, such as Run now on a scheduled task, and later their
+ * preferences, Sync review and hand-offs. A timesheet chat and an MCP client
+ * the user created list them, as they list the data tools. A plugin's agent
+ * task never does: `agentTaskMcpToolNames` leaves this group out, so its
+ * manifest can't declare one, as ADR 0030 keeps create_scheduled_task from
+ * it, since a plugin's task could otherwise run a lasting prompt or change
+ * what Ajour does for every agent. A new tool that acts on Ajour rather than
+ * on entries, weeks, projects, tasks, the backlog or comments goes here.
+ * The window runs these; the local API's own writes
+ * (`apiWriteToolInputSchemas`, such as edit_scheduled_task) are app control
+ * tools too, and stay out of `agentTaskMcpToolNames` the same way.
+ */
+export const appControlToolInputSchemas = {
+  /** A task's id from list_scheduled_tasks: Run now, as Settings does. */
+  run_scheduled_task: z.object({ id: z.string().min(1).max(64) }),
+} as const;
+export type AppControlToolName = keyof typeof appControlToolInputSchemas;
+
+/** The tools the window runs: data reads and writes, and app control. */
+export type WindowToolName = ReadToolName | WriteToolName | AppControlToolName;
 
 /** The project and task an entry or item is on, with their names. */
 const agentProjectRefShape = {
@@ -1431,14 +1457,52 @@ const writeToolOutputSchemas = Object.fromEntries(
 };
 
 /**
- * Output schemas of the read and write tools, by MCP tool name. The API
- * checks each renderer result against its schema before the agent sees it.
+ * What each app control tool returns, by MCP tool name, before Ajour adds
+ * its `undoToken`, as it does to a write's.
+ */
+export const appControlToolResultSchemas = {
+  /** The run Run now started: it has no Undo. */
+  run_scheduled_task: z.object({
+    id: z.string(),
+    name: z.string(),
+    /** The run's own chat in Ajour's agent panel. */
+    chatId: z.string(),
+    /**
+     * `started`: its chat runs now. `waiting`: it starts once the agent is
+     * free, such as when the chat reply that asked for it ends, and fails
+     * as busy after 30 minutes. `ended`: it ended before its chat started,
+     * such as when Ajour couldn't read its app's window, with `reason`.
+     */
+    run: z.enum(["started", "waiting", "ended"]),
+    reason: z.string().optional(),
+  }),
+} as const satisfies Record<AppControlToolName, z.AnyZodObject>;
+export type AppControlToolResult<Name extends AppControlToolName> = z.infer<
+  (typeof appControlToolResultSchemas)[Name]
+>;
+
+const appControlToolOutputSchemas = Object.fromEntries(
+  Object.entries(appControlToolResultSchemas).map(([name, schema]) => [
+    name,
+    schema.extend(undoTokenShape),
+  ]),
+) as {
+  [Name in AppControlToolName]: z.ZodObject<
+    ShapeOf<(typeof appControlToolResultSchemas)[Name]> & typeof undoTokenShape
+  >;
+};
+
+/**
+ * Output schemas of the tools the window runs, by MCP tool name: the read
+ * and write tools and the app control tools. The API checks each renderer
+ * result against its schema before the agent sees it.
  */
 export const dataToolOutputSchemas = {
   ...readToolOutputSchemas,
   ...writeToolOutputSchemas,
-} as const satisfies Record<ReadToolName | WriteToolName, z.AnyZodObject>;
-export type DataToolOutput<Name extends ReadToolName | WriteToolName> = z.infer<
+  ...appControlToolOutputSchemas,
+} as const satisfies Record<WindowToolName, z.AnyZodObject>;
+export type DataToolOutput<Name extends WindowToolName> = z.infer<
   (typeof dataToolOutputSchemas)[Name]
 >;
 
