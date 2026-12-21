@@ -205,7 +205,11 @@ describe("connection access", () => {
       });
     const save = async (
       organization: string,
-      extra: { id?: string; access?: string[] } = {},
+      extra: {
+        id?: string;
+        access?: string[];
+        agentAccess?: "none" | "read" | "readWrite";
+      } = {},
     ) => {
       const saved = await post("/api/plugins/azure_devops/connections", {
         ...(extra.id ? { id: extra.id } : {}),
@@ -216,6 +220,7 @@ describe("connection access", () => {
           autoSyncIntervalMinutes: 15,
           organizationUrl: `https://dev.azure.com/${organization}`,
           personalAccessToken: extra.id ? "" : "shared-pat",
+          ...(extra.agentAccess ? { agentAccess: extra.agentAccess } : {}),
         },
         ...(extra.access ? { access: extra.access } : {}),
       });
@@ -465,32 +470,51 @@ describe("connection access", () => {
     expect(JSON.stringify(synced.body)).not.toContain("remainingEstimateHours");
   });
 
-  it("uploads no estimate in an agent's sync without Read and write, even with editing on, and holds none (#1171)", async () => {
+  it("uploads in an agent's sync only with Read and write Agent access, as stored, and otherwise holds none (#1171)", async () => {
     const { post, save } = await setup();
-    const { id } = await save("contoso", { access: ["editWorkItems"] });
+    const pending = {
+      localWorkItemId: "pending",
+      sourceId: "42",
+      remainingEstimateHours: 2,
+      estimateSync: {
+        remainingEstimateHours: { baselineValue: 5, remoteValue: 5 },
+      },
+    };
+    const pushes = () =>
+      calls().filter((call) => call.method === "pushEstimate");
 
-    const synced = await post(route(id, "sync"), {
+    const reader = await save("contoso", {
+      access: ["editWorkItems"],
+      agentAccess: "read",
+    });
+    const read = await post(route(reader.id, "sync"), {
       trigger: "manual",
-      noUploads: true,
-      workItems: [
-        {
-          localWorkItemId: "pending",
-          sourceId: "42",
-          remainingEstimateHours: 2,
-          estimateSync: {
-            remainingEstimateHours: { baselineValue: 5, remoteValue: 5 },
-          },
-        },
-      ],
+      agent: true,
+      workItems: [pending],
     });
 
-    expect(synced.status).toBe(200);
+    expect(read.status).toBe(200);
     // The change goes with the next ordinary sync.
-    expect(calls().filter((call) => call.method === "pushEstimate")).toEqual(
-      [],
-    );
-    expect(synced.body).toMatchObject({ heldEstimates: [] });
-    expect(JSON.stringify(synced.body)).not.toContain("remainingEstimateHours");
+    expect(pushes()).toEqual([]);
+    expect(read.body).toMatchObject({ heldEstimates: [] });
+    expect(JSON.stringify(read.body)).not.toContain("remainingEstimateHours");
+
+    const writer = await save("fabrikam", {
+      access: ["editWorkItems"],
+      agentAccess: "readWrite",
+    });
+    const written = await post(route(writer.id, "sync"), {
+      trigger: "manual",
+      agent: true,
+      workItems: [pending],
+    });
+
+    expect(written.status).toBe(200);
+    expect(pushes()).toMatchObject([
+      {
+        request: { sourceId: "42", field: "remainingEstimateHours", value: 2 },
+      },
+    ]);
   });
 
   it("uploads with editing on only the estimates the user approved", async () => {

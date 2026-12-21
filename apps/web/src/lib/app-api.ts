@@ -2371,7 +2371,7 @@ export function syncBacklogConnection(
       | "sourceId"
       | "externalId"
       | "sourceIds"
-      | "noUploads"
+      | "agent"
       | "changedSince"
     >
   >,
@@ -2465,7 +2465,7 @@ async function runBacklogSync(
     | "sourceId"
     | "externalId"
     | "sourceIds"
-    | "noUploads"
+    | "agent"
     | "changedSince"
   >,
 ): Promise<SyncBacklogConnectionResult> {

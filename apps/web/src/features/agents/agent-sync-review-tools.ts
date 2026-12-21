@@ -375,24 +375,20 @@ function syncsOf(
   const { plugin } = group;
   const pluginId = plugin.id;
   const label = connection.label;
-  // A sync uploads the user's estimate changes, a tracker write, so without
-  // "Read and write" Agent access it only reads, as refresh_work_items does,
-  // and the changes go with the next ordinary sync.
-  const noUploads = !agentAccessAllows(
-    connectionAgentAccess(connection),
-    "readWrite",
-  );
   return [
     ...(pluginHasBacklog(plugin) && isCapabilityActive(group, "connector")
       ? [
           {
             kind: "backlog" as const,
+            // The local API uploads the user's estimate changes, a tracker
+            // write, only with "Read and write" Agent access; without it,
+            // the sync only reads, as refresh_work_items does.
             run: async () =>
               describeBacklogSync(
                 await syncBacklogConnection(
                   pluginId,
                   connection.id,
-                  noUploads ? { noUploads } : undefined,
+                  { agent: true },
                   { byAgent: true },
                 ),
               ),

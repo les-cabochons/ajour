@@ -8240,30 +8240,15 @@ describe("Sync now and Sync review (#1171)", () => {
         },
         activity: expect.objectContaining({ action: "Synced Main connection" }),
       });
+      // The local API decides from Agent access whether it uploads.
       expect(syncBacklogConnection).toHaveBeenCalledWith(
         "azure_devops",
         "ado-1",
-        undefined,
+        { agent: true },
         { byAgent: true },
       );
       expect(syncTeamConnection).toHaveBeenCalledWith("azure_devops", "ado-1");
       expect(offerUndo).not.toHaveBeenCalled();
-    });
-
-    it("syncs the backlog without uploads when Agent access isn't Read and write, as an upload is a tracker write", async () => {
-      const { call } = await setup();
-      fetchPluginsOverview.mockResolvedValue(descriptionOverview("read"));
-      syncBacklogConnection.mockResolvedValue(backlogSyncResult);
-
-      expect(
-        await call("sync_connection", { connection: "ado-1" }),
-      ).toMatchObject({ ok: true });
-      expect(syncBacklogConnection).toHaveBeenCalledWith(
-        "azure_devops",
-        "ado-1",
-        { noUploads: true },
-        { byAgent: true },
-      );
     });
 
     it("says which sync failed, and still runs the others", async () => {

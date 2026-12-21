@@ -1458,12 +1458,14 @@ export const backlogSyncRequestSchema = z.object({
     .max(BACKLOG_REFRESH_SOURCE_IDS_MAX)
     .optional(),
   /**
-   * A sync that uploads no estimate and holds none, as a refresh of named
-   * items does, so a change still waiting goes with the next ordinary sync.
-   * An agent's Sync now sends it when the connection's Agent access isn't
-   * "Read and write" (#1171), since an upload is a tracker write.
+   * An agent's Sync now (#1171). An upload is a tracker write, so it
+   * uploads estimates only with "Read and write" Agent access, which the
+   * API reads as stored when the sync starts and again before the plugin
+   * runs. Without it, the sync uploads no estimate and holds none, as a
+   * refresh of named items, and a change still waiting goes with the next
+   * ordinary sync.
    */
-  noUploads: z.literal(true).optional(),
+  agent: z.literal(true).optional(),
   /**
    * A changed-since check: the plugin lists only the items changed since
    * the last full sync, and the answer archives nothing. Needs a plugin with

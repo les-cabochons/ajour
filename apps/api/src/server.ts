@@ -6289,8 +6289,12 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       // in the user's Undo window or on its way in its own upload, and holds
       // none for review. Their answers are dropped, and the changes go with
       // the next ordinary sync. So is an agent's sync without "Read and
-      // write" Agent access (`noUploads`, #1171).
-      const readOnly = Boolean(payload.sourceIds) || payload.noUploads === true;
+      // write" Agent access (#1171), read as stored (ADR 0004).
+      const agentMayUpload = (stored: StoredConnection) =>
+        agentAccessAllows(connectionAgentAccess(stored), "readWrite");
+      const readOnly =
+        Boolean(payload.sourceIds) ||
+        (payload.agent === true && !agentMayUpload(connection));
       const { workItems, held: maskedEstimates } = holdEstimatePushes(
         scopedWorkItems,
         !pushesEstimates || readOnly,
@@ -6309,6 +6313,13 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           current &&
           connectionAccessRefusal(plugin, current, ESTIMATE_PUSH_OPERATION);
         if (refusal) throw refusal;
+        // So does Agent access taken back while an agent's sync waited.
+        if (payload.agent && current && !agentMayUpload(current)) {
+          throw new ConnectionAccessOff(
+            `The user hasn't allowed agents to write on the "${current.label}" connection, so Ajour synced nothing.`,
+            AGENT_ACCESS_FIELD_ID,
+          );
+        }
         return admitted;
       };
       const startedAt = Date.now();
