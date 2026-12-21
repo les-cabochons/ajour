@@ -679,6 +679,16 @@ describe("the API 4 manifest", () => {
       expect(issuesOf(manifest)).toEqual([]);
     });
 
+    it("may declare the data tools that edit and react to comments (#1169)", () => {
+      const manifest = workdayAgentManifest();
+      manifest.capabilities.agentTask.tasks[0]!.tools = [
+        "edit_work_item_comment",
+        "react_to_work_item_comment",
+      ];
+
+      expect(issuesOf(manifest)).toEqual([]);
+    });
+
     it.each(["create_scheduled_task", "delete_scheduled_task"])(
       "refuses %s: a plugin's task never plants or deletes the user's scheduled tasks",
       (tool) => {

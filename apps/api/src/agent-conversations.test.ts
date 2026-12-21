@@ -2215,6 +2215,9 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       expect(names).toContain("dismiss_calendar_suggestions");
       expect(names).toContain("hide_calendar_meeting");
       expect(names).toContain("forget_calendar_meeting");
+      // Edit and react to comments, as the item's thread does (#1169).
+      expect(names).toContain("edit_work_item_comment");
+      expect(names).toContain("react_to_work_item_comment");
       for (const tool of Object.keys(sessionToolInputSchemas)) {
         expect(names).not.toContain(tool);
       }

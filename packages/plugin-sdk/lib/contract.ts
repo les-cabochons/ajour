@@ -273,6 +273,8 @@ export type PluginManifest = {
               | "move_work_item"
               | "settle_work_item"
               | "post_work_item_comment"
+              | "edit_work_item_comment"
+              | "react_to_work_item_comment"
               | "set_work_item_with"
               | "assign_work_item"
               | "set_work_item_labels"
