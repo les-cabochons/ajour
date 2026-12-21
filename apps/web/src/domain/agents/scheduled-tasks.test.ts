@@ -276,6 +276,24 @@ describe("scheduledTaskDecision with Run missed times (#1158)", () => {
     });
   });
 
+  it("still runs a day's time that came while a late run of another day went", () => {
+    // Monday December 7, 18:00. Friday's late run went 17:59 to 18:01.
+    const monday = FRIDAY_SIX + 3 * DAY;
+    const fridayRan = task({
+      catchUp: { runs: 1, days: 7 },
+      lastRun: {
+        occurrence: new Date(FRIDAY_SIX).toISOString(),
+        claimedAt: monday - MINUTE,
+        at: monday + MINUTE,
+        outcome: "done",
+      },
+    });
+    expect(scheduledTaskDecision(fridayRan, monday + 2 * MINUTE)).toEqual({
+      kind: "fire",
+      occurrence: monday,
+    });
+  });
+
   it("runs nothing a Run now stands for: every time before it", () => {
     const ranNow = task({
       catchUp: { runs: 5, days: 7 },

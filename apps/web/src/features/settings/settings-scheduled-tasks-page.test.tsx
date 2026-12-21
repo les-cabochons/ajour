@@ -94,11 +94,12 @@ beforeEach(() => {
   );
   vi.mocked(api.addScheduledTask).mockImplementation(
     async (input: ScheduledTaskInput) => {
-      const { capture, ...rest } = input;
+      const { capture, catchUp, ...rest } = input;
       const added = task({
         id: `task-${kept.length + 1}`,
         ...rest,
         ...(capture ? { capture } : {}),
+        ...(catchUp ? { catchUp } : {}),
         days: [...input.days].sort(),
         enabled: true,
       });

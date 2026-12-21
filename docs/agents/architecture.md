@@ -1865,7 +1865,8 @@ with the task id and the run's outcome, never the name, prompt or summary.
 A task's `catchUp` (`{ runs, days }`, #1158, ADR 0041) makes the decision
 fire missed times instead of skipping them: the latest `runs` of the last
 `days` days, oldest first, one per run. A claim records `claimedAt`, kept at
-its end, so a late run stands only for the times from its claim to `at`. A
+its end: a run claimed on time stands for the times up to `at`, a late one
+only for its own time and the ones before it. A
 run claimed more than 5 minutes after its time sends `lateRun` (its due day
 and time in the task's zone) in the chat's context, and
 `agent-runner/prompts.ts` tells the agent to do the task for that day.

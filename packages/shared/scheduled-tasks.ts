@@ -74,8 +74,9 @@ export const scheduledRunSchema = z.object({
   /** When the local API recorded its claim or its end. */
   at: z.number(),
   /**
-   * When the local API recorded its claim (#1158). From it to `at`, the run
-   * was going. Older records have none: their claim came with their time.
+   * When the local API recorded its claim (#1158), which tells a late run,
+   * a missed time run after Ajour opened, from one claimed on time. Older
+   * records have none: their claim came with their time.
    */
   claimedAt: z.number().optional(),
   outcome: scheduledRunOutcomeSchema,

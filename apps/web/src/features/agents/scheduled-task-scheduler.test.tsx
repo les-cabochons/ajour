@@ -617,7 +617,7 @@ describe("a task that runs missed times (#1158)", () => {
     expect(
       vi
         .mocked(api.startTimesheetChat)
-        .mock.calls.map(([start]) => start.context.lateRun?.date),
+        .mock.calls.map(([start]) => start.context?.lateRun?.date),
     ).toEqual(["2026-12-02", "2026-12-03", "2026-12-04"]);
   });
 });

@@ -235,18 +235,21 @@ export type ScheduledTaskDecision =
 
 /**
  * Whether the task's last run stands for its time `instant`: the run was
- * for that time or a later one, or it was going at that time, from its
- * claim to `at` (its end, or its claim while it goes). A Run now at 17:58
- * that lasts past 18:05 was going at 18:00, so it stands for 18:00. A run
- * of a missed time claimed on Monday stands for none of the missed times
- * after its own (#1158). A record without `claimedAt` was claimed at its
- * time.
+ * for that time or a later one, or it was claimed on time and still going
+ * at that time, until `at` (its end, or its claim while it goes). A Run now
+ * at 17:58 that lasts past 18:05 was going at 18:00, so it stands for
+ * 18:00. A late run, a missed time run after Ajour opened (#1158), does
+ * that day's work only: Monday's 18:00 still runs when Friday's late run
+ * goes across it. A record without `claimedAt` was claimed on time.
  */
 function coveredBy(last: ScheduledRun | undefined, instant: number): boolean {
   if (!last) return false;
   const occurrence = Date.parse(last.occurrence);
   if (instant <= occurrence) return true;
-  return (last.claimedAt ?? occurrence) <= instant && instant <= last.at;
+  const late =
+    last.claimedAt !== undefined &&
+    last.claimedAt - occurrence > SCHEDULED_RUN_GRACE_MS;
+  return !late && instant <= last.at;
 }
 
 /**

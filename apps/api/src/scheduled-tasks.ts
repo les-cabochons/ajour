@@ -24,7 +24,7 @@ import {
  * a time the window found due is recorded only while the task is on and
  * its times are the ones that window read. Whether a missed time runs late
  * (#1158) is the window's call too: a claim records when it came
- * (`claimedAt`), so the window tells the times a late run stands for.
+ * (`claimedAt`), so the window tells a late run from one claimed on time.
  */
 
 /** Why a change was refused, with the status and event reason it answers. */

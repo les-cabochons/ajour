@@ -142,7 +142,7 @@ When(
     await page.keyboard.press("Tab");
     await page.keyboard.type(prompt);
     await page.keyboard.press("Tab");
-    await expect(dialog.getByLabel("Time")).toBeFocused();
+    await expect(dialog.getByLabel("Time", { exact: true })).toBeFocused();
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.type(time);
     await page.keyboard.press("Enter");
@@ -157,7 +157,7 @@ When(
     await dialog.getByLabel("Name").fill(name);
     await dialog.getByLabel("Prompt").fill(prompt);
     // A click opens the list on the task's time, inside the window (#1045).
-    await dialog.getByLabel("Time").click();
+    await dialog.getByLabel("Time", { exact: true }).click();
     const list = page.getByRole("listbox", { name: "Times" });
     await expect(list).toBeVisible();
     await expect(list.getByRole("option", { name: "18:00" })).toBeInViewport();
@@ -179,7 +179,7 @@ When(
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await expect(list).toHaveCount(0);
-    await expect(dialog.getByLabel("Time")).toHaveValue(time);
+    await expect(dialog.getByLabel("Time", { exact: true })).toHaveValue(time);
     // With the list closed, Enter saves.
     await page.keyboard.press("Enter");
   },
@@ -239,7 +239,7 @@ Then("nothing scrolls sideways", async ({ page }) => {
 
 Then("the time field says {string}", async ({ page }, message: string) => {
   const dialog = page.getByRole("dialog", { name: "Add scheduled task" });
-  const time = dialog.getByLabel("Time");
+  const time = dialog.getByLabel("Time", { exact: true });
   await expect(time).toHaveAttribute("aria-invalid", "true");
   await expect(dialog.getByText(message, { exact: true })).toBeVisible();
   expect(mock.tasks).toEqual([]);
@@ -247,6 +247,8 @@ Then("the time field says {string}", async ({ page }, message: string) => {
 
 Then("the time field has focus", async ({ page }) => {
   await expect(
-    page.getByRole("dialog", { name: "Add scheduled task" }).getByLabel("Time"),
+    page
+      .getByRole("dialog", { name: "Add scheduled task" })
+      .getByLabel("Time", { exact: true }),
   ).toBeFocused();
 });
