@@ -656,6 +656,16 @@ describe("the API 4 manifest", () => {
       expect(issuesOf(manifest)).toEqual([]);
     });
 
+    it("may declare the data tools that recommit entries and reopen a week (#1162)", () => {
+      const manifest = workdayAgentManifest();
+      manifest.capabilities.agentTask.tasks[0]!.tools = [
+        "mark_entries_not_committed",
+        "reopen_week",
+      ];
+
+      expect(issuesOf(manifest)).toEqual([]);
+    });
+
     it.each(["create_scheduled_task", "delete_scheduled_task"])(
       "refuses %s: a plugin's task never plants or deletes the user's scheduled tasks",
       (tool) => {

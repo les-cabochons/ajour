@@ -535,8 +535,19 @@ export const writeToolInputSchemas = {
       .min(1)
       .max(500),
   }),
+  /**
+   * Committed entries the external timesheet must get again, as Mark as not
+   * committed does, such as after their project's timesheet link changed.
+   * Ajour refuses the whole call, marking nothing, when one of them isn't
+   * committed or is in a submitted week.
+   */
+  mark_entries_not_committed: z.object({
+    entryIds: z.array(z.string().min(1)).min(1).max(500),
+  }),
   /** `version` is the one get_week_status returned. A different one refuses. */
   submit_week: z.object({ weekOf: isoDateSchema, version: z.string() }),
+  /** Any date in the submitted week, as the Commit page's Reopen week. */
+  reopen_week: z.object({ weekOf: isoDateSchema }),
   /** Deletes every listed entry in one action, or none of them. */
   delete_entries: z.object({
     entryIds: z.array(z.string().min(1)).min(1).max(500),
@@ -1321,7 +1332,11 @@ export const writeToolResultSchemas = {
   duplicate_entry: agentTimeEntrySchema,
   /** How many of the listed changes Ajour committed. */
   mark_entries_committed: z.object({ committed: z.number() }),
+  /** How many entries the Commit page now lists as updated. */
+  mark_entries_not_committed: z.object({ marked: z.number() }),
   submit_week: z.object({ weekOf: z.string(), locked: z.literal(true) }),
+  /** The reopened week's Monday. */
+  reopen_week: z.object({ weekOf: z.string(), locked: z.literal(false) }),
   /** How many entries Ajour deleted. */
   delete_entries: z.object({ deleted: z.number() }),
   /** The counted minutes the discard dropped. A continued entry keeps its saved time. */

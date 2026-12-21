@@ -1150,10 +1150,10 @@ describe("MCP endpoint", () => {
     const agent = await connectAgent(baseUrl, token);
 
     const { tools } = await agent.listTools();
-    // 49 data, session and log tools, Deck's eight for a client the user
+    // 51 data, session and log tools, Deck's eight for a client the user
     // created (#981, #982, #988), and the four the API answers itself
     // (#1023, #1024).
-    expect(tools).toHaveLength(61);
+    expect(tools).toHaveLength(63);
     expect(tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         "list_pull_requests",
@@ -1169,7 +1169,9 @@ describe("MCP endpoint", () => {
         "find_entries",
         "get_week_status",
         "mark_entries_committed",
+        "mark_entries_not_committed",
         "submit_week",
+        "reopen_week",
         "create_work_item",
         "restore_work_item",
         "list_work_item_comments",
@@ -2657,6 +2659,31 @@ describe("an agent task's declared tools", () => {
       expect(names).toContain("delete_entries");
       expect(names).not.toContain("discard_timer");
       expect(names).not.toContain("undo");
+    },
+  );
+
+  it(
+    "lists mark_entries_not_committed and reopen_week only when an API 4 task declares them (#1162)",
+    { timeout: 20_000 },
+    async () => {
+      const declared = await runTask(
+        {
+          apiVersion: 4,
+          tools: ["mark_entries_not_committed", "reopen_week"],
+        },
+        [{ method: "tools/list" }],
+      );
+      const undeclared = await runTask(
+        { apiVersion: 4, tools: ["mark_entries_committed"] },
+        [{ method: "tools/list" }],
+      );
+
+      expect(toolNames(declared.replies[0]!.reply)).toEqual(
+        ["mark_entries_not_committed", "reopen_week", ...SESSION_TOOLS].sort(),
+      );
+      expect(toolNames(undeclared.replies[0]!.reply)).not.toContain(
+        "mark_entries_not_committed",
+      );
     },
   );
 

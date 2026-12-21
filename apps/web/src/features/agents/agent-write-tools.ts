@@ -27,8 +27,13 @@ import {
   NO_PROPERTY_PLUGINS,
   type PropertyPlugins,
 } from "@/domain/projects/plugin-properties";
-import { getWeekDates, isValidLocalDate } from "@/domain/time/local-date";
-import { getDateLockReason } from "@/domain/time/locked-weeks";
+import {
+  getWeekDates,
+  getWeekOf,
+  isValidLocalDate,
+} from "@/domain/time/local-date";
+import { getDateLockReason, getLockedWeek } from "@/domain/time/locked-weeks";
+import { isTimesheetEntryCommitted } from "@/domain/time/timesheet-commit";
 import { findWorkItemTimer } from "@/domain/time/running-entry";
 import {
   getLocalProjectDisplayName,
@@ -46,6 +51,9 @@ import { localStore } from "@/lib/local-store";
  */
 
 const MINUTE = 60_000;
+
+/** The running entry's reason in the menus, which list no Mark as not committed. */
+const STOP_RUNNING_FIRST = "Stop the running entry first";
 
 export interface AgentWriteOutcome {
   /**
@@ -215,7 +223,9 @@ export const ENTRY_WRITE_TOOLS = [
   "move_entry",
   "duplicate_entry",
   "mark_entries_committed",
+  "mark_entries_not_committed",
   "submit_week",
+  "reopen_week",
   "delete_entries",
   "discard_timer",
   "continue_entry",
@@ -641,6 +651,46 @@ export function runEntryWriteTool(
         undoSubject: "entry",
       };
     }
+    case "mark_entries_not_committed": {
+      const input =
+        writeToolInputSchemas.mark_entries_not_committed.parse(rawInput);
+      const entryIds = [...new Set(input.entryIds)];
+      // Every id is checked before any write, so a refusal marks nothing.
+      for (const entryId of entryIds) {
+        const entry = requireEntry(state, entryId);
+        const actions = getTimeEntryActions(
+          getTimeEntryActionState({
+            isRunning: isEntryRunning(state, entry),
+            isCommitted: isTimesheetEntryCommitted(entry),
+          }),
+          { lockedReason: getDateLockReason(state, entry.localDate) },
+        );
+        // The menu lists it only on a committed entry, never the running one.
+        if (!actions.some((action) => action.id === "mark-not-committed")) {
+          throw new AgentToolRefusal(
+            isEntryRunning(state, entry)
+              ? STOP_RUNNING_FIRST
+              : `The entry ${entryId} isn't committed, so there is nothing to mark. Only an entry the external timesheet holds as it is can be marked as not committed.`,
+          );
+        }
+        assertAllowed(actions, "mark-not-committed");
+      }
+      const undoToken = localStore.markTimesheetEntriesNotCommitted(entryIds);
+      const marked = entryIds.length;
+      const entries = formatEntryCount(marked);
+      return {
+        output: { marked },
+        undoToken,
+        action: `Marked ${entries} as not committed`,
+        objectId: entryIds[0]!,
+        objectTitle:
+          marked === 1
+            ? entryTitle(state, requireEntry(state, entryIds[0]!))
+            : entries,
+        undoSubject: "entry",
+      };
+    }
+
     case "delete_entries": {
       const input = writeToolInputSchemas.delete_entries.parse(rawInput);
       const entryIds = [...new Set(input.entryIds)];
@@ -746,6 +796,25 @@ export function runEntryWriteTool(
         action: "Submitted the week",
         objectId: result.weekOf,
         objectTitle: `Week of ${result.weekOf}`,
+        undoSubject: "week",
+      };
+    }
+
+    case "reopen_week": {
+      const input = writeToolInputSchemas.reopen_week.parse(rawInput);
+      const weekOf = getWeekOf(input.weekOf);
+      if (!getLockedWeek(state, weekOf)) {
+        throw new AgentToolRefusal(
+          `The week of ${weekOf} isn't submitted, so there is nothing to reopen.`,
+        );
+      }
+      const undoToken = localStore.reopenWeek(weekOf);
+      return {
+        output: { weekOf, locked: false },
+        undoToken,
+        action: "Reopened the week",
+        objectId: weekOf,
+        objectTitle: `Week of ${weekOf}`,
         undoSubject: "week",
       };
     }

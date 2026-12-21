@@ -1696,6 +1696,164 @@ describe("agent tools on submitted weeks", () => {
   });
 });
 
+describe("recommitting entries and reopening a week (#1162)", () => {
+  // Thursday, October 15, 2026: today is in the week of the 12th.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 9, 15, 15));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  /** Two committed entries on Tuesday the 13th, and one never committed. */
+  async function committedEntries() {
+    const context = await setup();
+    const add = async (minutes: number, note: string) =>
+      (
+        (await context.call("create_entry", {
+          date: "2026-10-13",
+          projectId: context.project._id,
+          taskId: context.task("Build")._id,
+          minutes,
+          note,
+        })) as { output: { entryId: string } }
+      ).output.entryId;
+    const first = await add(90, "Workshop");
+    const second = await add(30, "Review");
+    context.localStore.markTimesheetEntriesCommitted([first, second]);
+    const fresh = await add(15, "Not sent yet");
+    return { ...context, first, second, fresh };
+  }
+
+  it("marks entries as not committed, as the menu does, so the Commit page lists them as updated", async () => {
+    const { call, localStore, first, second, sink } = await committedEntries();
+    sink.events.length = 0;
+
+    expect(
+      await call("mark_entries_not_committed", { entryIds: [first, second] }),
+    ).toMatchObject({
+      ok: true,
+      output: { marked: 2, undoToken: expect.any(String) },
+      activity: { action: "Marked 2 entries as not committed" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "time_entry.uncommit", trigger: "agent", surface: null },
+    ]);
+    // Updated with nothing changed: the next commit writes them again.
+    const changes = (
+      (await call("get_week_changes", {
+        weekOf: "2026-10-13",
+        onlyChecked: false,
+      })) as {
+        output: {
+          changes: {
+            change: string;
+            entryId: string;
+            current?: unknown;
+            committed?: unknown;
+          }[];
+        };
+      }
+    ).output.changes;
+    for (const entryId of [first, second]) {
+      const change = changes.find((item) => item.entryId === entryId);
+      expect(change).toMatchObject({ change: "updated" });
+      expect(change!.current).toEqual(change!.committed);
+    }
+
+    // The one Undo brings both committed copies back.
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe(
+      "Claude Code: Marked 2 entries as not committed",
+    );
+    expect(localStore.undo(token)).toBe("restored");
+    expect(
+      await call("list_time_entries", { from: "2026-10-12", to: "2026-10-18" }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        entries: expect.arrayContaining([
+          expect.objectContaining({ entryId: first, state: "committed" }),
+          expect.objectContaining({ entryId: second, state: "committed" }),
+        ]),
+      },
+    });
+  });
+
+  it("refuses the whole call for an entry that isn't committed, marking none", async () => {
+    const { call, localStore, first, fresh } = await committedEntries();
+    const before = localStore.snapshot().timesheetEntries;
+
+    expect(
+      await call("mark_entries_not_committed", { entryIds: [first, fresh] }),
+    ).toMatchObject({
+      ok: false,
+      error: `The entry ${fresh} isn't committed, so there is nothing to mark. Only an entry the external timesheet holds as it is can be marked as not committed.`,
+    });
+    expect(localStore.snapshot().timesheetEntries).toEqual(before);
+    expect(
+      await call("mark_entries_not_committed", { entryIds: ["nope"] }),
+    ).toMatchObject({
+      ok: false,
+      error: "No entry has the id nope. Call list_time_entries.",
+    });
+  });
+
+  it("refuses to mark entries in a submitted week, and reopens the week with Undo", async () => {
+    const { call, localStore, first, second, fresh, sink } =
+      await committedEntries();
+    localStore.markTimesheetEntriesCommitted([fresh]);
+    localStore.submitWeek("2026-10-12");
+    const before = localStore.snapshot().timesheetEntries;
+
+    expect(
+      await call("mark_entries_not_committed", { entryIds: [first] }),
+    ).toMatchObject({
+      ok: false,
+      error: "The week of Oct 12 is submitted. Reopen it to change it.",
+    });
+    expect(localStore.snapshot().timesheetEntries).toEqual(before);
+
+    sink.events.length = 0;
+    // Any day of the week names it, as on the Commit page.
+    expect(await call("reopen_week", { weekOf: "2026-10-16" })).toMatchObject({
+      ok: true,
+      output: {
+        weekOf: "2026-10-12",
+        locked: false,
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Reopened the week" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "week.reopen", trigger: "agent", surface: null },
+    ]);
+    expect(localStore.snapshot().lockedWeeks).toEqual([]);
+
+    // Its Undo submits the week again.
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe("Claude Code: Reopened the week");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(localStore.snapshot().lockedWeeks).toMatchObject([
+      { weekOf: "2026-10-12" },
+    ]);
+
+    await call("reopen_week", { weekOf: "2026-10-12" });
+    expect(
+      await call("mark_entries_not_committed", { entryIds: [second] }),
+    ).toMatchObject({ ok: true, output: { marked: 1 } });
+  });
+
+  it("refuses to reopen a week that isn't submitted", async () => {
+    const { call } = await committedEntries();
+
+    expect(await call("reopen_week", { weekOf: "2026-10-12" })).toMatchObject({
+      ok: false,
+      error:
+        "The week of 2026-10-12 isn't submitted, so there is nothing to reopen.",
+    });
+  });
+});
+
 describe("agent work item tools", () => {
   it("creates an item and moves it to a done state, which closes it", async () => {
     const { call, localStore } = await setup();

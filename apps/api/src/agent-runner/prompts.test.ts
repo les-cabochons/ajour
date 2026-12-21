@@ -96,6 +96,24 @@ describe("a timesheet chat's prompts (ADR 0025)", () => {
     expect(prompt).not.toMatch(/pull request|begin_session|session \{\{/);
   });
 
+  it("is the app's assistant, not only the timesheet's, and leaves trust settings to the user (#1162)", () => {
+    const prompt = buildTimesheetChatPrompt();
+
+    expect(prompt).not.toContain("timesheet assistant");
+    expect(prompt).toContain(
+      "You are the user's assistant inside Ajour, their local time tracker",
+    );
+    expect(prompt).toContain(
+      "Ajour's trust settings stay the user's: who may use Ajour's MCP server, what agents may do on a connection, plugins and their approvals, and Settings › Agents.",
+    );
+    expect(prompt).toContain(
+      "mark them with mark_entries_not_committed: the Commit page then lists them as updated",
+    );
+    expect(prompt).toContain(
+      "Call submit_week or reopen_week only when the user asks you to submit or reopen a week.",
+    );
+  });
+
   it("follows the prompt's sign-in steps, never a secret, and leaves Chrome open for the user (#1047)", () => {
     const prompt = buildTimesheetChatPrompt({ browser: true });
 

@@ -538,7 +538,7 @@ const AJOUR_INSTRUCTIONS = [
   "Each write returns an undoToken. Pass it to undo to take the write back while its Undo toast shows.",
   "A write to a synced item's tracker (a move, settle, comment, description or priority) goes there at once, with no Undo: its undoToken is null and its trackerWrite says where it went, such as \"Written to Azure DevOps.\". When editing work items is off on the connection, the write is held for the user's Sync review and the tracker is unchanged. A move that carries subitems may be partial: trackerWrite then lists the items written, held and not written. The user reverses a write with an ordinary change.",
   "A scheduled task is a prompt Ajour sends to the user's agent at a time on chosen days, as a chat in its agent panel: list_scheduled_tasks, create_scheduled_task and delete_scheduled_task manage them, without an undoToken. list_commits reads the user's own git commits across their repository folders.",
-  "A submitted week is read-only: Ajour refuses writes to its entries until the user reopens it.",
+  "A submitted week is read-only: Ajour refuses writes to its entries until it is reopened, which reopen_week does when the user asks.",
   "Deck holds the user's pull requests: list_pull_requests lists them with each one's id and head, and read_pull_request, read_hunks, read_file, read_threads and read_guide read one at that head. add_draft_comment adds a comment to the user's draft review, which they send themselves: no tool posts, votes or merges.",
 ].join("\n");
 
@@ -660,8 +660,12 @@ const TOOL_DESCRIPTIONS: Record<
     "Copies an entry, to the same date or another one. Refused on a submitted week.",
   mark_entries_committed:
     "Marks changes as committed once the external timesheet saved them: saves each entry's committed copy, or forgets a deleted entry. Pass each change's entryId and version from get_week_changes. When any change differs from its version, because the user edited, deleted or restored the entry since, Ajour refuses the whole call: call get_week_changes again and apply the current values. A deleted change's ID is accepted once: after its tombstone is cleared, the ID is unknown and the call refuses. Never mark a change you did not apply. Refused on a submitted week.",
+  mark_entries_not_committed:
+    "Marks committed entries as not committed, as Mark as not committed does in Ajour, so the Commit page lists each as an updated change and the next commit writes it to the external timesheet again. For a reason Ajour can't see, such as a project or task whose external timesheet link changed after its entries were committed. Pass the entryIds from list_time_entries, 1 to 500: one action with one Undo. Refuses the whole call, marking nothing, when one of them isn't committed (its state isn't \"committed\"), is the running entry, or is in a submitted week: reopen_week first, when the user asks.",
   submit_week:
-    "Submits the week in Ajour: locks it, so its entries are read-only, for agents too, until the user reopens it. Refuses while a change is not committed or the running entry is in the week, with the reason. Call it last, once the external timesheet holds the week. `weekOf` is any date in the week. Pass the `version` from your last get_week_status call: when the week changed since, Ajour refuses, and you call get_week_status again.",
+    "Submits the week in Ajour: locks it, so its entries are read-only, for agents too, until it is reopened. Refuses while a change is not committed or the running entry is in the week, with the reason. Call it last, once the external timesheet holds the week. `weekOf` is any date in the week. Pass the `version` from your last get_week_status call: when the week changed since, Ajour refuses, and you call get_week_status again.",
+  reopen_week:
+    "Reopens a submitted week, as Reopen week does on the Commit page, so its entries can change again. `weekOf` is any date in the week. Refused for a week that isn't submitted. Submit it again with submit_week once the external timesheet holds it.",
   delete_entries:
     "Deletes saved entries, 1 to 500, in one action, as Delete does in Ajour. A committed entry then shows as a deleted change. Refuses the whole call, deleting nothing, when an id is the running entry or an entry in a submitted week. Use discard_timer for the running entry.",
   discard_timer:
