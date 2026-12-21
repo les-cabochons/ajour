@@ -2237,6 +2237,17 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       // Run now and Edit on a scheduled task, app control tools (#1163).
       expect(names).toContain("run_scheduled_task");
       expect(names).toContain("edit_scheduled_task");
+      // Settings' preferences and Settings › Workflow (#1170).
+      for (const tool of [
+        "get_preferences",
+        "update_preferences",
+        "add_workflow_state",
+        "rename_workflow_state",
+        "move_workflow_state",
+        "delete_workflow_state",
+      ]) {
+        expect(names).toContain(tool);
+      }
       for (const tool of Object.keys(sessionToolInputSchemas)) {
         expect(names).not.toContain(tool);
       }

@@ -1152,8 +1152,9 @@ describe("MCP endpoint", () => {
     const { tools } = await agent.listTools();
     // 66 data, session and log tools, Deck's eight for a client the user
     // created (#981, #982, #988), the five the API answers itself (#1023,
-    // #1024, #1163), and the window's app control tool (#1163).
-    expect(tools).toHaveLength(80);
+    // #1024, #1163), and the window's seven app control tools (#1163,
+    // #1170).
+    expect(tools).toHaveLength(86);
     expect(tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         "list_pull_requests",
@@ -1201,6 +1202,12 @@ describe("MCP endpoint", () => {
         "reorder_tasks",
         "run_scheduled_task",
         "edit_scheduled_task",
+        "get_preferences",
+        "update_preferences",
+        "add_workflow_state",
+        "rename_workflow_state",
+        "move_workflow_state",
+        "delete_workflow_state",
       ]),
     );
     expect(tools.map((tool) => tool.name)).not.toContain("get_submit_lines");
@@ -2718,6 +2725,43 @@ describe("an agent task's declared tools", () => {
   );
 
   it(
+    "never lists the preference and workflow state tools for a plugin's task, and refuses their calls (#1170)",
+    { timeout: 20_000 },
+    async () => {
+      const tools = [
+        "get_preferences",
+        "update_preferences",
+        "add_workflow_state",
+        "rename_workflow_state",
+        "move_workflow_state",
+        "delete_workflow_state",
+      ];
+      const { replies } = await runTask(
+        { apiVersion: 4, tools: ["list_projects"] },
+        [
+          { method: "tools/list" },
+          ...tools.map((name) => ({
+            method: "tools/call",
+            params: { name, arguments: {} },
+          })),
+        ],
+      );
+
+      const [list, ...calls] = replies;
+      expect(toolNames(list!.reply)).toEqual(
+        ["list_projects", ...SESSION_TOOLS].sort(),
+      );
+      tools.forEach((tool, index) => {
+        const reply = calls[index]!.reply as McpResult;
+        expect(reply.result.isError).toBe(true);
+        expect(JSON.stringify(reply)).toContain(
+          `doesn't declare the tool ${tool}`,
+        );
+      });
+    },
+  );
+
+  it(
     "lists mark_entries_not_committed and reopen_week only when an API 4 task declares them (#1162)",
     { timeout: 20_000 },
     async () => {
@@ -3517,6 +3561,144 @@ describe("editing and running a scheduled task (#1163)", () => {
     ).toEqual([["run_scheduled_task", "write", "ok"]]);
   });
 });
+
+describe("preferences and workflow states (#1170)", () => {
+  it("forwards get_preferences as a read and update_preferences as a write, with its input", async () => {
+    const { baseUrl, logged } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl, "Claude Code");
+    const calls: BridgeToolCall[] = [];
+    const renderer = await openFakeRenderer(baseUrl, (call) => {
+      calls.push(call);
+      return {
+        requestId: call.requestId,
+        ok: true,
+        output:
+          call.tool === "update_preferences"
+            ? {
+                changed: { time: { weekdayHours: { friday: 6 } } },
+                undoToken: "undo_1",
+              }
+            : PREFERENCES,
+      };
+    });
+    running.push(async () => renderer.close());
+    const agent = await connectAgent(baseUrl, token);
+
+    expect(
+      (await agent.callTool({ name: "get_preferences", arguments: {} }))
+        .structuredContent,
+    ).toEqual(PREFERENCES);
+    expect(
+      (
+        await agent.callTool({
+          name: "update_preferences",
+          arguments: { time: { weekdayHours: { friday: 6 } } },
+        })
+      ).structuredContent,
+    ).toEqual({
+      changed: { time: { weekdayHours: { friday: 6 } } },
+      undoToken: "undo_1",
+    });
+    expect(calls.map(({ tool, input }) => [tool, input])).toEqual([
+      ["get_preferences", {}],
+      ["update_preferences", { time: { weekdayHours: { friday: 6 } } }],
+    ]);
+    expect(
+      logged
+        .filter((event) => event.name === "agent_tool.call")
+        .map((event) => [event.agent_tool?.name, event.agent_tool?.access]),
+    ).toEqual([
+      ["get_preferences", "read"],
+      ["update_preferences", "write"],
+    ]);
+  });
+
+  it("refuses a trust setting in update_preferences before the window reads the call, naming it", async () => {
+    const { baseUrl } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl, "Claude Code");
+    const calls: BridgeToolCall[] = [];
+    const renderer = await openFakeRenderer(baseUrl, (call) => {
+      calls.push(call);
+      return { requestId: call.requestId, ok: true, output: {} };
+    });
+    running.push(async () => renderer.close());
+    const agent = await connectAgent(baseUrl, token);
+
+    const { tools } = await agent.listTools();
+    // The client sees the list is closed.
+    expect(
+      tools.find((tool) => tool.name === "update_preferences")?.inputSchema,
+    ).toMatchObject({ additionalProperties: false });
+
+    const refused = await agent.callTool({
+      name: "update_preferences",
+      arguments: {
+        appearance: { colorMode: "dark" },
+        updateTrack: "nightly",
+      },
+    });
+
+    expect(refused.isError).toBe(true);
+    expect(resultText(refused)).toContain(
+      "updateTrack isn't a preference Ajour lets an agent change.",
+    );
+    expect(calls).toEqual([]);
+  });
+});
+
+/** get_preferences' answer, as the window gives it. */
+const PREFERENCES = {
+  time: {
+    weekdayHours: {
+      monday: 8,
+      tuesday: 8,
+      wednesday: 8,
+      thursday: 8,
+      friday: 8,
+      saturday: 0,
+      sunday: 0,
+    },
+    hideNonWorkingDays: false,
+    overCapacityWarning: true,
+    underTargetSubmitWarning: true,
+    paceTolerancePercent: 20,
+    rounding: {
+      mode: "nearest",
+      stepMinutes: 1,
+      minimumMinutes: 0,
+      roundTypedHours: true,
+    },
+  },
+  calendar: {
+    hideAllDay: true,
+    hideDeclined: true,
+    hideFree: true,
+    hideUnanswered: false,
+    hideShorterThanMinutes: 0,
+    refreshMinutes: 10,
+    rememberedMeetings: [],
+  },
+  backlog: { closeParentSubitems: "ask" },
+  general: { changesEndSnoozeEarly: false },
+  appearance: {
+    colorMode: "system",
+    sidebarDensity: "comfortable",
+    sidebarGrouping: "list",
+  },
+  workflow: {
+    states: [
+      {
+        id: "done",
+        name: "Done",
+        color: "#059669",
+        done: true,
+        position: 1,
+        itemCount: 0,
+      },
+    ],
+  },
+  unread: ["general.keepRunning: only in Ajour's desktop app."],
+};
 
 describe("list_commits (#1024)", () => {
   /** Git in `cwd`, as the test's own author unless `env` says. */
