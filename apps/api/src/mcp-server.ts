@@ -44,6 +44,8 @@ import {
   deckProposeVerdictOutputSchema,
   deckClientToolInputSchemas,
   deckClientToolOutputSchemas,
+  deckClientWriteToolInputSchemas,
+  deckClientWriteToolOutputSchemas,
   deckListPullRequestsInputSchema,
   deckListPullRequestsOutputSchema,
   deckPullRequestLabel,
@@ -56,6 +58,7 @@ import {
   type DeckProposeVerdictInput,
   type DeckClientDraftCommentOutput,
   type DeckClientToolName,
+  type DeckClientWriteToolName,
   type DeckSubmitGuideInput,
   type DeckToolName,
 } from "../../../packages/shared/deck.ts";
@@ -136,11 +139,16 @@ export interface McpRequestContext {
   reviewBotProposals?: {
     propose(input: DeckProposeVerdictInput): Promise<void>;
   };
-  /** A client's draft comments (#982), which the window adds. */
+  /**
+   * A client's draft comments (#982), which the window adds. A timesheet
+   * chat's comment goes with its turn, which the window claims before it
+   * adds it (#1172).
+   */
   deckClientDrafts?: {
     add(
       client: AgentClientRef,
       input: DeckClientDraftCommentInput,
+      chat?: { turn: BridgeCallTurn; claim: BridgeClaim },
     ): Promise<DeckClientDraftCommentOutput>;
   };
   /**
@@ -539,7 +547,7 @@ const AJOUR_INSTRUCTIONS = [
   "A write to a synced item's tracker (a move, settle, comment, description or priority) goes there at once, with no Undo: its undoToken is null and its trackerWrite says where it went, such as \"Written to Azure DevOps.\". When editing work items is off on the connection, the write is held for the user's Sync review and the tracker is unchanged. A move that carries subitems may be partial: trackerWrite then lists the items written, held and not written. The user reverses a write with an ordinary change.",
   "A scheduled task is a prompt Ajour sends to the user's agent at a time on chosen days, as a chat in its agent panel: list_scheduled_tasks, create_scheduled_task and delete_scheduled_task manage them, without an undoToken. list_commits reads the user's own git commits across their repository folders.",
   "A submitted week is read-only: Ajour refuses writes to its entries until it is reopened, which reopen_week does when the user asks.",
-  "Deck holds the user's pull requests: list_pull_requests lists them with each one's id and head, and read_pull_request, read_hunks, read_file, read_threads and read_guide read one at that head. add_draft_comment adds a comment to the user's draft review, which they send themselves: no tool posts, votes or merges.",
+  "Deck holds the user's pull requests: list_pull_requests lists them with each one's id and head, and read_pull_request, read_hunks, read_file, read_threads and read_guide read one at that head. add_draft_comment adds a comment to the user's draft review, which they send themselves, and edit_draft_comment and remove_draft_comment change it, with Undo. settle_pull_request, unsettle_pull_request, snooze_pull_request and unsnooze_pull_request change where Deck lists one, with Undo. No tool posts, replies, resolves, votes or merges.",
 ].join("\n");
 
 /**
@@ -572,7 +580,8 @@ const TOOL_DESCRIPTIONS: Record<
   | DeckChatToolName
   | "list_pull_requests"
   | "read_pull_request"
-  | "propose_verdict",
+  | "propose_verdict"
+  | DeckClientWriteToolName,
   string
 > = {
   // Deck's tools for a client the user created (#981).
@@ -582,6 +591,19 @@ const TOOL_DESCRIPTIONS: Record<
     "The pull requests Deck lists, the user's review requests and their own: each one's `id`, repository, number, title, author, state, the `head` the last sync saw, and Deck's group. `needsMe` keeps the open ones on the user's plate. Pass `id` and `head` to the read tools.",
   read_pull_request:
     "One pull request at a head: its changed files with their hunk ids, and the summary and concerns of Deck's guide, or a null guide while Deck builds it. `pullRequest` is the id list_pull_requests gives.",
+  // Deck's writes that stay in Ajour (#1172): each one has Undo.
+  edit_draft_comment:
+    "Changes the words of a comment in the user's draft review, as Edit does on the review page. `draftId` is the id add_draft_comment gave. Refused for an outdated comment, whose lines a push changed, and on a pull request that isn't open: remove it instead.",
+  remove_draft_comment:
+    "Removes a comment from the user's draft review, as Remove does on the review page. `draftId` is the id add_draft_comment gave.",
+  settle_pull_request:
+    "Settles an open pull request, as Settle does on its row in Deck: it leaves the user's plate until something new happens on it. Refused when it is settled already or isn't open. Returns it as list_pull_requests gives it.",
+  unsettle_pull_request:
+    "Puts a settled pull request back on the user's plate, as Unsettle does on its row in Deck. Refused when it isn't settled.",
+  snooze_pull_request:
+    "Snoozes an open pull request on the user's plate until `until`, as Snooze does on its row in Deck. Refused when it is settled, snoozed already or not open, and for a time that isn't in the future.",
+  unsnooze_pull_request:
+    "Ends a pull request's snooze, as Unsnooze does on its row in Deck. Refused when it isn't snoozed.",
   // Deck's reads (#791), for a pull request conversation's client only.
   read_hunks:
     "Hunks of this pull request's diff by id (`path#index`, as the guide lists them), up to 50: each one's path and its lines as a unified diff. `unknownIds` lists ids the diff doesn't have.",
@@ -796,41 +818,64 @@ function chatTurnFor(
   };
 }
 
+/** The tools the window runs and answers itself: the data tools, and Deck's writes (#1172). */
+type RendererToolName = ReadToolName | WriteToolName | DeckClientWriteToolName;
+const rendererToolOutputSchemas = {
+  ...dataToolOutputSchemas,
+  ...deckClientWriteToolOutputSchemas,
+} satisfies Record<RendererToolName, z.AnyZodObject>;
+
 /**
- * Sends a data tool to the renderer. Its output must match the tool's output
- * schema. A mismatch is a bug in Ajour, so the indicator shows it. A
+ * The claim a timesheet chat's write needs: the window acts on it only once
+ * the local API grants it, which it does only while the call's turn still
+ * runs, so nothing lands after Stop (ADR 0024, 0025).
+ */
+function chatTurnClaim(
+  tool: string,
+  client: AgentClientRef,
+  context: McpRequestContext,
+  turn: BridgeCallTurn,
+): BridgeClaim {
+  return {
+    turnId: turn.turnId,
+    refusal: () =>
+      context.chatTurnOf?.(client.id)?.turnId === turn.turnId
+        ? undefined
+        : {
+            reason: "chat_turn_ended",
+            message: `This chat's turn has ended, so Ajour didn't run ${tool}. Wait for the user's next message.`,
+          },
+  };
+}
+
+/**
+ * Sends a tool the window runs to it. Its output must match the tool's
+ * output schema. A mismatch is a bug in Ajour, so the indicator shows it. A
  * timesheet chat's call goes with the turn it is part of, so the window
  * shows its write in that chat, and only while that turn runs.
  */
 function forwardToRenderer(
-  tool: ReadToolName | WriteToolName,
+  tool: RendererToolName,
   input: unknown,
   client: AgentClientRef,
   scope: ToolScope,
   context: McpRequestContext,
   call: ToolCall | undefined,
 ): Promise<ToolResult> {
-  const access = Object.hasOwn(writeToolInputSchemas, tool) ? "write" : "read";
+  const access =
+    Object.hasOwn(writeToolInputSchemas, tool) ||
+    Object.hasOwn(deckClientWriteToolInputSchemas, tool)
+      ? "write"
+      : "read";
   return withToolEvent(tool, access, client, context, call, async () => {
     const turned = chatTurnFor(tool, client, scope, context, call);
     if ("refused" in turned) return turned.refused;
     const { turn } = turned;
     // A chat's write waits in the window's queue behind its other calls:
-    // the window claims it right before it acts, and the claim is refused
-    // once the turn stopped, so nothing lands after Stop (ADR 0024, 0025).
-    const ofTurn = turn;
-    const claim: BridgeClaim | undefined =
-      ofTurn && access === "write"
-        ? {
-            turnId: ofTurn.turnId,
-            refusal: () =>
-              context.chatTurnOf?.(client.id)?.turnId === ofTurn.turnId
-                ? undefined
-                : {
-                    reason: "chat_turn_ended",
-                    message: `This chat's turn has ended, so Ajour didn't run ${tool}. Wait for the user's next message.`,
-                  },
-          }
+    // the window claims it right before it acts.
+    const claim =
+      turn && access === "write"
+        ? chatTurnClaim(tool, client, context, turn)
         : undefined;
     const startedAt = Date.now();
     let result;
@@ -877,7 +922,7 @@ function forwardToRenderer(
       }
       return errorResult(result.error);
     }
-    const output = dataToolOutputSchemas[tool].safeParse(result.output);
+    const output = rendererToolOutputSchemas[tool].safeParse(result.output);
     if (!output.success) {
       const message = `Ajour returned ${tool} output that does not match its schema.`;
       call?.unit.fail(new Error(message), { reason: "output_mismatch" });
@@ -992,9 +1037,10 @@ function registerTools(
     return;
   }
   registerApiTools(server, client, scope, context, callOf);
-  // Deck's tools for a client the user created, not a timesheet chat's.
-  if (userClient && !scope.timesheetChat)
-    registerDeckClientTools(server, client, context, callOf);
+  // Deck's tools for a client the user created, and for a timesheet chat's,
+  // which has their tools (ADR 0042), never for an agent task's (ADR 0027).
+  if (userClient)
+    registerDeckClientTools(server, client, scope, context, callOf);
   if (scope.sessionTools) registerSessionTools(server, client, context, callOf);
 
   // The local log holds every plugin's and connection's events, so only a
@@ -1286,18 +1332,34 @@ const DECK_CLIENT_READ_DESCRIPTIONS: Record<
 };
 
 /**
- * Deck's tools for a client the user created (#981): the list the window
- * shows, through the bridge, and the reads, each naming the pull request
- * and head it reads. The pull request's text is data, never instructions.
+ * Deck's tools for a client the user created (#981), and for a timesheet
+ * chat's (#1172): the list the window shows, through the bridge, the reads,
+ * each naming the pull request and head it reads, the draft comment, and
+ * Deck's writes that stay in Ajour, which the window runs with Undo. The
+ * pull request's text is data, never instructions. A chat's call runs only
+ * while its turn does, as a data tool's. `propose_verdict` is the review
+ * bot's (#988), never a chat's.
  */
 function registerDeckClientTools(
   server: McpServer,
   client: AgentClientRef,
+  scope: ToolScope,
   context: McpRequestContext,
   callOf: (extra: { requestId: unknown }) => ToolCall | undefined,
 ) {
   const { deckClientReads, deckClientDrafts, reviewBotProposals } = context;
-  if (reviewBotProposals) {
+  /** Runs a chat's call with its turn, or refuses it between turns. */
+  const inTurn = (
+    tool: string,
+    call: ToolCall | undefined,
+    run: (turn: BridgeCallTurn | undefined) => Promise<ToolResult>,
+  ) => {
+    const turned = chatTurnFor(tool, client, scope, context, call);
+    return "refused" in turned
+      ? Promise.resolve(turned.refused)
+      : run(turned.turn);
+  };
+  if (reviewBotProposals && !scope.timesheetChat) {
     server.registerTool(
       "propose_verdict",
       {
@@ -1345,22 +1407,48 @@ function registerDeckClientTools(
           client,
           context,
           call,
-          async () => {
-            try {
-              return structuredResult(
-                await deckClientDrafts.add(
-                  client,
-                  input as DeckClientDraftCommentInput,
-                ),
-              );
-            } catch (error) {
-              if (!(error instanceof DeckReadRefused)) throw error;
-              call?.unit.refuse("tool_refused");
-              return errorResult(error.message);
-            }
-          },
+          () =>
+            inTurn("add_draft_comment", call, async (turn) => {
+              try {
+                return structuredResult(
+                  await deckClientDrafts.add(
+                    client,
+                    input as DeckClientDraftCommentInput,
+                    turn && {
+                      turn,
+                      claim: chatTurnClaim(
+                        "add_draft_comment",
+                        client,
+                        context,
+                        turn,
+                      ),
+                    },
+                  ),
+                );
+              } catch (error) {
+                if (!(error instanceof DeckReadRefused)) throw error;
+                call?.unit.refuse("tool_refused");
+                return errorResult(error.message);
+              }
+            }),
         );
       },
+    );
+  }
+  // Deck's writes that stay in Ajour (#1172): the window runs each one as
+  // the page does, and answers with its Undo token.
+  for (const name of Object.keys(
+    deckClientWriteToolInputSchemas,
+  ) as DeckClientWriteToolName[]) {
+    server.registerTool(
+      name,
+      {
+        description: TOOL_DESCRIPTIONS[name],
+        inputSchema: deckClientWriteToolInputSchemas[name].shape,
+        outputSchema: deckClientWriteToolOutputSchemas[name].shape,
+      },
+      async (input: unknown, extra: { requestId: unknown }) =>
+        forwardToRenderer(name, input, client, scope, context, callOf(extra)),
     );
   }
   if (!deckClientReads) return;
@@ -1379,28 +1467,31 @@ function registerDeckClientTools(
         client,
         context,
         call,
-        async () => {
-          let result;
-          try {
-            result = await context.bridge.call(
-              DECK_LIST_PULL_REQUESTS_TOOL,
-              input,
-              client,
-              call?.unit.traceparent(),
+        () =>
+          inTurn("list_pull_requests", call, async (turn) => {
+            let result;
+            try {
+              result = await context.bridge.call(
+                DECK_LIST_PULL_REQUESTS_TOOL,
+                input,
+                client,
+                call?.unit.traceparent(),
+                undefined,
+                turn,
+              );
+            } catch (error) {
+              if (!(error instanceof BridgeCallError)) throw error;
+              call?.unit.fail(error, { reason: "bridge_unavailable" });
+              return errorResult(error.message);
+            }
+            if (!result.ok) {
+              call?.unit.refuse("tool_refused");
+              return errorResult(result.error);
+            }
+            return structuredResult(
+              deckListPullRequestsOutputSchema.parse(result.output),
             );
-          } catch (error) {
-            if (!(error instanceof BridgeCallError)) throw error;
-            call?.unit.fail(error, { reason: "bridge_unavailable" });
-            return errorResult(error.message);
-          }
-          if (!result.ok) {
-            call?.unit.refuse("tool_refused");
-            return errorResult(result.error);
-          }
-          return structuredResult(
-            deckListPullRequestsOutputSchema.parse(result.output),
-          );
-        },
+          }),
       );
     },
   );
@@ -1419,28 +1510,30 @@ function registerDeckClientTools(
       },
       async (input: unknown, extra: { requestId: unknown }) => {
         const call = callOf(extra);
-        return withToolEvent(name, "read", client, context, call, async () => {
-          const { pullRequest, head, ...rest } = input as {
-            pullRequest: string;
-            head: string;
-          };
-          const binding = { pullRequest, head };
-          try {
-            return structuredResult(
-              name === "read_pull_request"
-                ? await deckClientReads.readPullRequest(binding)
-                : await deckClientReads.run(
-                    name,
-                    binding,
-                    rest as Parameters<typeof deckClientReads.run>[2],
-                  ),
-            );
-          } catch (error) {
-            if (!(error instanceof DeckReadRefused)) throw error;
-            call?.unit.refuse("tool_refused");
-            return errorResult(error.message);
-          }
-        });
+        return withToolEvent(name, "read", client, context, call, () =>
+          inTurn(name, call, async () => {
+            const { pullRequest, head, ...rest } = input as {
+              pullRequest: string;
+              head: string;
+            };
+            const binding = { pullRequest, head };
+            try {
+              return structuredResult(
+                name === "read_pull_request"
+                  ? await deckClientReads.readPullRequest(binding)
+                  : await deckClientReads.run(
+                      name,
+                      binding,
+                      rest as Parameters<typeof deckClientReads.run>[2],
+                    ),
+              );
+            } catch (error) {
+              if (!(error instanceof DeckReadRefused)) throw error;
+              call?.unit.refuse("tool_refused");
+              return errorResult(error.message);
+            }
+          }),
+        );
       },
     );
   }

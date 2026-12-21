@@ -12,6 +12,7 @@ import type {
   BridgeToolResult,
 } from "../../../packages/shared/agent-tools.ts";
 import { CREATE_WORK_ITEM_PLACEMENT_REFUSAL } from "../../../packages/shared/agent-tools.ts";
+import { deckPullRequestKey } from "../../../packages/shared/deck.ts";
 import type { AjourEvent } from "../../../packages/wide-events/catalog.ts";
 import { createRecordingSink } from "../../../packages/wide-events/sinks.ts";
 import { AgentSessions } from "./agent-sessions.ts";
@@ -1150,14 +1151,20 @@ describe("MCP endpoint", () => {
     const agent = await connectAgent(baseUrl, token);
 
     const { tools } = await agent.listTools();
-    // 51 data, session and log tools, Deck's eight for a client the user
-    // created (#981, #982, #988), and the four the API answers itself
-    // (#1023, #1024).
-    expect(tools).toHaveLength(63);
+    // 51 data, session and log tools, Deck's fourteen for a client the
+    // user created (#981, #982, #988, #1172), and the four the API answers
+    // itself (#1023, #1024).
+    expect(tools).toHaveLength(69);
     expect(tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         "list_pull_requests",
         "read_pull_request",
+        "edit_draft_comment",
+        "remove_draft_comment",
+        "settle_pull_request",
+        "unsettle_pull_request",
+        "snooze_pull_request",
+        "unsnooze_pull_request",
         "start_timer",
         "create_entries",
         "edit_entries",
@@ -1200,6 +1207,50 @@ describe("MCP endpoint", () => {
       tool: "mark_entries_committed",
       input: { changes: [{ entryId: "e1", version: "v:0a1b2c3d" }] },
     });
+  });
+
+  it("hands Deck's writes to the window with their input, and gives the agent its Undo token (#1172)", async () => {
+    const { baseUrl } = await startTestApi();
+    const { token } = await enableMcpWithClient(baseUrl, "Claude Code");
+    const pullRequest = deckPullRequestKey({
+      pluginId: "github",
+      connectionId: "work",
+      repository: "acme/api",
+      number: 7,
+    });
+    const calls: BridgeToolCall[] = [];
+    await openFakeRenderer(baseUrl, (call) => {
+      calls.push(call);
+      return {
+        requestId: call.requestId,
+        ok: true,
+        output: { draftId: "draft-1", undoToken: "undo_1" },
+      };
+    });
+    const agent = await connectAgent(baseUrl, token);
+
+    expect(
+      await agent.callTool({
+        name: "edit_draft_comment",
+        arguments: { pullRequest, draftId: "draft-1", body: "Why shout?" },
+      }),
+    ).toMatchObject({
+      structuredContent: { draftId: "draft-1", undoToken: "undo_1" },
+    });
+    expect(calls).toEqual([
+      expect.objectContaining({
+        tool: "edit_draft_comment",
+        input: { pullRequest, draftId: "draft-1", body: "Why shout?" },
+      }),
+    ]);
+
+    // A time that isn't one never reaches the window.
+    const refused = await agent.callTool({
+      name: "snooze_pull_request",
+      arguments: { pullRequest, until: "tomorrow" },
+    });
+    expect(refused.isError).toBe(true);
+    expect(calls).toHaveLength(1);
   });
 
   it("gives the agent where a tracker write went, with no undoToken (ADR 0034)", async () => {

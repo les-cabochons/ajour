@@ -15,7 +15,11 @@ import {
   apiReadToolInputSchemas,
   apiWriteToolInputSchemas,
 } from "../../../packages/shared/api-agent-tools.ts";
-import { deckPullRequestKey } from "../../../packages/shared/deck.ts";
+import {
+  deckClientToolInputSchemas,
+  deckClientWriteToolInputSchemas,
+  deckPullRequestKey,
+} from "../../../packages/shared/deck.ts";
 import type { AjourEvent } from "../../../packages/wide-events/catalog.ts";
 import type { AgentCliAdapter } from "./agent-runner/adapter.ts";
 import { OPENCODE_NO_IMAGES } from "./agent-runner/adapters/opencode.ts";
@@ -2202,8 +2206,15 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
           ...Object.keys(writeToolInputSchemas),
           ...Object.keys(apiReadToolInputSchemas),
           ...Object.keys(apiWriteToolInputSchemas),
+          // Deck's tools, as a client the user created has them (#1172).
+          "list_pull_requests",
+          ...Object.keys(deckClientToolInputSchemas),
+          "add_draft_comment",
+          ...Object.keys(deckClientWriteToolInputSchemas),
         ].sort(),
       );
+      // A review bot's verdict is only for the review bot's own runs.
+      expect(names).not.toContain("propose_verdict");
       expect(names).toContain("edit_entries");
       expect(names).toContain("submit_week");
       // Recommit and reopen, as the Commit page does (#1162).
@@ -2237,6 +2248,77 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
         ["begin_session", "refused", "outside_chat"],
         ["get_running_timer", "refused", "chat_turn_ended"],
       ]);
+    },
+  );
+
+  it(
+    "lets its client make Deck's writes in a turn, with the turn, and refuses Deck's tools once it ended (#1172)",
+    { timeout: 20_000 },
+    async () => {
+      const pullRequest = deckPullRequestKey({
+        pluginId: "github",
+        connectionId: "work",
+        repository: "acme/api",
+        number: 7,
+      });
+      const api = await startConversationApi(() => [
+        { readTurn: true },
+        {
+          mcp: {
+            method: "tools/call",
+            params: { name: "settle_pull_request", arguments: { pullRequest } },
+          },
+        },
+        { result: true },
+        // A read after its turn ended, which nothing the user asked for runs.
+        { wait: 300 },
+        {
+          mcp: {
+            method: "tools/call",
+            params: { name: "list_pull_requests", arguments: {} },
+          },
+        },
+        { readTurn: true },
+      ]);
+      api.answerToolCalls(() => ({
+        id: pullRequest,
+        repository: "acme/api",
+        number: 7,
+        title: "Retry",
+        url: "https://github.com/acme/api/pull/7",
+        author: "bob",
+        authoredByYou: false,
+        state: "open",
+        isDraft: false,
+        head: "a41c9e2f0d",
+        group: "settled",
+        undoToken: "undo_1",
+      }));
+
+      const turn = (await api.chat("chat-1")).body;
+      await api.waitForTurnEvent("ended", (event) => event.turnId === turn.id);
+      await vi.waitFor(async () =>
+        expect(await api.mcpReplies()).toHaveLength(2),
+      );
+
+      const [settled, late] = await api.mcpReplies();
+      expect(settled!.reply.result.structuredContent).toMatchObject({
+        group: "settled",
+        undoToken: "undo_1",
+      });
+      // The window claims it before it acts, and shows it in the chat.
+      expect(api.toolCalls()).toEqual([
+        expect.objectContaining({
+          tool: "settle_pull_request",
+          input: { pullRequest },
+          claim: { turnId: turn.id },
+          turn: { turnId: turn.id, conversationId: turn.conversationId },
+        }),
+      ]);
+      expect(late!.reply.result.isError).toBe(true);
+      expect(late!.reply.result.content[0].text).toBe(
+        "This chat's turn has ended, so Ajour refuses list_pull_requests. Wait for the user's next message.",
+      );
     },
   );
 
