@@ -114,6 +114,15 @@ describe("a timesheet chat's prompts (ADR 0025)", () => {
     );
   });
 
+  it("runs a scheduled task now as its own chat, which starts once the reply ends (#1163)", () => {
+    const prompt = buildTimesheetChatPrompt();
+
+    expect(prompt).toContain(
+      "call run_scheduled_task with its id from list_scheduled_tasks. Its run is its own chat, which starts once your reply ends: say so.",
+    );
+    expect(prompt).toContain("with edit_scheduled_task when the user asks");
+  });
+
   it("follows the prompt's sign-in steps, never a secret, and leaves Chrome open for the user (#1047)", () => {
     const prompt = buildTimesheetChatPrompt({ browser: true });
 
