@@ -103,6 +103,8 @@ export type LocalStateUndo = {
   [K in UndoCollection]: UndoRecordChange<UndoRecord<K>>[];
 } & {
   workItemOrder?: { before: string[]; after: string[] };
+  /** The projects' ids before and after a reorder that kept the same projects. */
+  projectOrder?: { before: string[]; after: string[] };
   /** Deck's sections, whole, when the action changed them; undefined is the defaults. */
   deckSections?: {
     before: DeckSectionDefinition[] | undefined;
@@ -277,6 +279,31 @@ export function getUndoProjectIds(
   return new Set(undo?.projects.map((change) => change.key) ?? []);
 }
 
+/**
+ * The records' ids before and after an action that only reordered them,
+ * the same records in another order. Undefined for any other change.
+ */
+function diffOrder(
+  before: readonly { _id: string }[],
+  after: readonly { _id: string }[],
+) {
+  const beforeOrder = before.map((record) => record._id);
+  const afterOrder = after.map((record) => record._id);
+  return beforeOrder.length === afterOrder.length &&
+    beforeOrder.every((id) => afterOrder.includes(id)) &&
+    !recordsEqual(beforeOrder, afterOrder)
+    ? { before: beforeOrder, after: afterOrder }
+    : undefined;
+}
+
+/** The records sorted into `order`, the ids `diffOrder` kept. */
+function inOrder<T extends { _id: string }>(records: T[], order: string[]) {
+  const indexes = new Map(order.map((id, index) => [id, index]));
+  return [...records].sort(
+    (left, right) => indexes.get(left._id)! - indexes.get(right._id)!,
+  );
+}
+
 export function captureUndo(
   before: LocalAppState,
   after: LocalAppState,
@@ -310,15 +337,11 @@ export function captureUndo(
     deckDraftReviews: diffCollection("deckDraftReviews", before, after),
   };
 
-  const beforeOrder = before.workItems.map((item) => item._id);
-  const afterOrder = after.workItems.map((item) => item._id);
-  if (
-    beforeOrder.length === afterOrder.length &&
-    beforeOrder.every((id) => afterOrder.includes(id)) &&
-    !recordsEqual(beforeOrder, afterOrder)
-  ) {
-    undo.workItemOrder = { before: beforeOrder, after: afterOrder };
-  }
+  const workItemOrder = diffOrder(before.workItems, after.workItems);
+  if (workItemOrder) undo.workItemOrder = workItemOrder;
+  // The Projects page's drag, which an agent's reorder_projects runs (#1164).
+  const projectOrder = diffOrder(before.projects, after.projects);
+  if (projectOrder) undo.projectOrder = projectOrder;
   if (!recordsEqual(before.deckSections, after.deckSections)) {
     undo.deckSections = {
       before: before.deckSections,
@@ -327,6 +350,7 @@ export function captureUndo(
   }
 
   return undo.workItemOrder ||
+    undo.projectOrder ||
     undo.deckSections ||
     UNDO_COLLECTIONS.some((collection) => undo[collection].length > 0)
     ? undo
@@ -564,6 +588,11 @@ export function restoreUndo(
         state.workItems.map((item) => item._id),
         undo.workItemOrder.after,
       )) ||
+    (undo.projectOrder &&
+      !recordsEqual(
+        state.projects.map((project) => project._id),
+        undo.projectOrder.after,
+      )) ||
     (undo.deckSections &&
       !recordsEqual(state.deckSections, undo.deckSections.after)) ||
     !strictCollections.every((collection) =>
@@ -582,16 +611,15 @@ export function restoreUndo(
     ? restoreLoggedTime(state, undo)
     : restoreCollection("workItems", state, undo);
   if (undo.workItemOrder) {
-    const indexes = new Map(
-      undo.workItemOrder.before.map((id, index) => [id, index]),
-    );
-    workItems = [...workItems].sort(
-      (left, right) => indexes.get(left._id)! - indexes.get(right._id)!,
-    );
+    workItems = inOrder(workItems, undo.workItemOrder.before);
+  }
+  let projects = restoreCollection("projects", state, undo);
+  if (undo.projectOrder) {
+    projects = inOrder(projects, undo.projectOrder.before);
   }
   const restored: LocalAppState = {
     ...state,
-    projects: restoreCollection("projects", state, undo),
+    projects,
     timesheetEntries: restoreCollection("timesheetEntries", state, undo),
     timesheetTombstones: restoreCollection("timesheetTombstones", state, undo),
     lockedWeeks: restoreCollection("lockedWeeks", state, undo),

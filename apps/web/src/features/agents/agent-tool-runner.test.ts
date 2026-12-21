@@ -21,6 +21,8 @@ import {
   type DeckClientWriteToolName,
 } from "@ajour/shared/deck";
 import { pullRequestFacts } from "../../../tests/fixtures/pull-requests";
+import { HEX_COLOR_ERROR } from "@/domain/hex-color";
+import { PROJECT_CODE_ERROR } from "@/domain/projects/project-names";
 import gitHubLabelWritesPlugin from "../../../../desktop/fixtures/ajour-plugins-github-label-writes-plugin.json";
 import azureDevOpsCreateItemsPlugin from "../../../../desktop/fixtures/ajour-plugins-azure-devops-create-items-plugin.json";
 import { fixtureSnapshot } from "../../../../../packages/example/index.ts";
@@ -3372,6 +3374,575 @@ describe("calendar suggestions (#1167)", () => {
       error:
         "No calendar is connected to Ajour, so it has no calendar suggestions. The user adds a calendar plugin and its connection in Settings › Plugins.",
     });
+  });
+});
+
+describe("agents create, edit, archive and reorder projects (#1164)", () => {
+  const STORAGE_KEY = "ajour.local-state.v2";
+
+  /**
+   * Saves a state the store loads in `setup`: "Client work", which the
+   * Planner connection c1 manages, with its task Design, and "Closed
+   * client", which Planner archived as complete.
+   */
+  function preloadPlannerProjects() {
+    const source = {
+      pluginId: "planner",
+      connectionId: "c1",
+      remoteId: "P1",
+      syncedAt: 1,
+    };
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        projects: [
+          {
+            _id: "client-work",
+            name: "Client work",
+            code: "CW",
+            color: "#123456",
+            icon: { kind: "preset", name: "dot" },
+            status: "active",
+            source,
+            tasks: [
+              {
+                _id: "design",
+                name: "Design",
+                status: "active",
+                createdAt: 1,
+                source: { remoteId: "T1", assigned: true },
+              },
+            ],
+          },
+          {
+            _id: "closed-client",
+            name: "Closed client",
+            color: "#123456",
+            icon: { kind: "preset", name: "dot" },
+            status: "archived",
+            archivedBySource: true,
+            source: { ...source, remoteId: "P2" },
+            tasks: [],
+          },
+        ],
+        projectSources: {
+          c1: {
+            pluginId: "planner",
+            label: "Planner",
+            asOf: "2026-11-01T00:00:00.000Z",
+            syncedAt: 1,
+            held: [],
+          },
+        },
+      }),
+    );
+  }
+
+  /** Planner's connection c1, with Time entries on. */
+  function plannerTimeSyncOverview() {
+    const plugin = {
+      id: "planner",
+      version: "1.0.0",
+      apiVersion: 4,
+      displayName: "Planner",
+      iconSvg: "<svg />",
+      entrypoint: "plugin.js",
+      capabilities: { timeSync: {} },
+      connectionFields: [],
+    };
+    return {
+      pluginsEnabled: true,
+      plugins: [plugin],
+      connectionGroups: [
+        {
+          plugin,
+          enabled: true,
+          connections: [
+            {
+              id: "c1",
+              pluginId: "planner",
+              label: "Main planner",
+              autoSync: false,
+              autoSyncIntervalMinutes: 15,
+              connectedAt: 1,
+              pendingImportCount: 0,
+              selectedImportCount: 0,
+              configSummary: {},
+              editableValues: {},
+            },
+          ],
+        },
+      ],
+      totalPendingImportCount: 0,
+      totalSelectedImportCount: 0,
+    };
+  }
+
+  /** The stored project, as the store has it now. */
+  const storedProject = (
+    localStore: Awaited<ReturnType<typeof setup>>["localStore"],
+    projectId: string,
+  ) =>
+    localStore.snapshot().projects.find((project) => project._id === projectId);
+
+  it("creates a project as New project does, kept local, with an Undo the app doesn't offer", async () => {
+    const { call, localStore, sink } = await setup();
+
+    const result = await call("create_project", {
+      name: "Acme Support",
+      code: "acme-02",
+      localOnly: true,
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        name: "Acme Support",
+        fullName: "Acme Support",
+        code: "ACME-02",
+        localOnly: true,
+        tasks: [],
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Created a project", objectTitle: "Acme Support" },
+    });
+    // One agent call is one command, named by its first store action.
+    expect(agentCommands(sink)).toEqual([
+      { name: "project.create", trigger: "agent", surface: null },
+    ]);
+    const { projectId } = (result as { output: { projectId: string } }).output;
+    // The project form's defaults for what the agent left out.
+    expect(storedProject(localStore, projectId)).toMatchObject({
+      name: "Acme Support",
+      displayName: "Acme Support",
+      code: "ACME-02",
+      color: "#1f7667",
+      icon: { kind: "preset", name: "dot" },
+      localOnly: true,
+      status: "active",
+    });
+
+    // ADR 0042: an agent's create has an Undo, where the app has none.
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe("Claude Code: Created a project");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(storedProject(localStore, projectId)).toBeUndefined();
+  });
+
+  it("refuses a code, color or icon the project form refuses, creating nothing", async () => {
+    const { call, localStore } = await setup();
+    const before = localStore.snapshot().projects;
+
+    expect(
+      await call("create_project", { name: "Acme Support", code: "ACME 02" }),
+    ).toMatchObject({ ok: false, error: PROJECT_CODE_ERROR });
+    expect(
+      await call("create_project", { name: "Acme Support", color: "teal" }),
+    ).toMatchObject({ ok: false, error: HEX_COLOR_ERROR });
+    expect(
+      await call("create_project", { name: "Acme Support", icon: "unicorn" }),
+    ).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(
+        /^No project icon is named unicorn\. Use one of: dot, plane, .*rocket/,
+      ),
+    });
+    expect(localStore.snapshot().projects).toEqual(before);
+  });
+
+  it("edits names, code, color, icon, Local only and favorite as the Properties card does, in one Undo", async () => {
+    const { call, localStore, project, sink } = await setup();
+
+    const result = await call("edit_project", {
+      projectId: project._id,
+      name: "ACM",
+      fullName: "Acme Corporation",
+      code: "acm",
+      color: "#F80",
+      icon: "rocket",
+      localOnly: true,
+      favorite: true,
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        projectId: project._id,
+        name: "ACM",
+        fullName: "Acme Corporation",
+        code: "ACM",
+        localOnly: true,
+        favorite: true,
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Edited the project", objectTitle: "ACM" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "project.update", trigger: "agent", surface: null },
+    ]);
+    expect(storedProject(localStore, project._id)).toMatchObject({
+      color: "#ff8800",
+      icon: { kind: "preset", name: "rocket" },
+      favoritedAt: expect.any(Number),
+    });
+
+    // One Undo takes back every field.
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe("Claude Code: Edited the project");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(storedProject(localStore, project._id)).toEqual(project);
+  });
+
+  it("refuses an edit with nothing to change, of an archived project, or of what a project's source owns", async () => {
+    preloadPlannerProjects();
+    const { call, localStore, project } = await setup();
+
+    expect(
+      await call("edit_project", { projectId: project._id }),
+    ).toMatchObject({
+      ok: false,
+      error: "Name at least one field of the project to change.",
+    });
+    expect(
+      await call("edit_project", { projectId: "nope", name: "X" }),
+    ).toMatchObject({
+      ok: false,
+      error: "No project has the id nope. Call list_projects.",
+    });
+    expect(
+      await call("edit_project", { projectId: "client-work", code: "NEW" }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "Planner manages Client work's full name and code, so Ajour can't change them.",
+    });
+    // The rest of a managed project is the user's.
+    expect(
+      await call("edit_project", {
+        projectId: "client-work",
+        name: "Client",
+      }),
+    ).toMatchObject({ ok: true, output: { name: "Client", code: "CW" } });
+
+    localStore.archiveProject(project._id);
+    expect(
+      await call("edit_project", { projectId: project._id, favorite: true }),
+    ).toMatchObject({ ok: false, error: "Restore the project first" });
+  });
+
+  describe("rounding", () => {
+    // Thursday, October 15, 2026.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2026, 9, 15, 15));
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("re-rounds the project's entries of the weeks not submitted, and says how many", async () => {
+      const { call, localStore, project, task, sink } = await setup();
+      const save = (localDate: string, minutes: number) =>
+        localStore.saveManualTimeEntry({
+          localDate,
+          projectId: project._id,
+          taskId: task("Build")._id,
+          durationMs: minutes * 60_000,
+        });
+      save("2026-10-13", 7);
+      save("2026-10-14", 22);
+      // Last week is submitted: its entry keeps its time.
+      save("2026-10-06", 7);
+      localStore.markTimesheetEntriesCommitted(
+        localStore
+          .snapshot()
+          .timesheetEntries.filter((entry) => entry.localDate === "2026-10-06")
+          .map((entry) => entry._id),
+      );
+      localStore.submitWeek("2026-10-05");
+      expect(localStore.snapshot().lockedWeeks).toMatchObject([
+        { weekOf: "2026-10-05" },
+      ]);
+      const minutesByDate = () =>
+        Object.fromEntries(
+          localStore
+            .snapshot()
+            .timesheetEntries.map((entry) => [
+              entry.localDate,
+              entry.durationMs / 60_000,
+            ]),
+        );
+      sink.events.length = 0;
+
+      const rounding = { mode: "up", stepMinutes: 15, minimumMinutes: 0 };
+      expect(
+        await call("edit_project", { projectId: project._id, rounding }),
+      ).toMatchObject({
+        ok: true,
+        output: { rounding, reroundedEntries: 2 },
+        activity: { action: "Edited the project. Re-rounded 2 entries" },
+      });
+      expect(agentCommands(sink)).toEqual([
+        { name: "project.update", trigger: "agent", surface: null },
+      ]);
+      expect(minutesByDate()).toEqual({
+        "2026-10-13": 15,
+        "2026-10-14": 30,
+        "2026-10-06": 7,
+      });
+
+      // Null rounds as Settings › Time says again.
+      const result = await call("edit_project", {
+        projectId: project._id,
+        rounding: null,
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        output: { reroundedEntries: 2 },
+      });
+      expect(result.ok && result.output).not.toHaveProperty("rounding");
+      expect(minutesByDate()).toEqual({
+        "2026-10-13": 7,
+        "2026-10-14": 22,
+        "2026-10-06": 7,
+      });
+    });
+  });
+
+  it("sets a plugin property and where the project's time goes, as the Properties card does", async () => {
+    preloadPlannerProjects();
+    listPropertyPlugins.mockResolvedValue({
+      projects: [
+        {
+          pluginId: "workday-agent",
+          capability: {
+            section: "Timesheet",
+            fields: [
+              {
+                id: "project",
+                label: "Timesheet project",
+                defaultFrom: "fullName",
+              },
+            ],
+          },
+        },
+      ],
+      tasks: [],
+    });
+    getPluginsOverview.mockResolvedValue(plannerTimeSyncOverview());
+    const { call, localStore, project, sink } = await setup();
+
+    expect(
+      await call("edit_project", {
+        projectId: project._id,
+        properties: [
+          {
+            pluginId: "workday-agent",
+            fieldId: "project",
+            value: "ACME-100 Support",
+          },
+        ],
+        timeSyncTarget: { projectId: "client-work", taskId: "design" },
+      }),
+    ).toMatchObject({ ok: true, activity: { action: "Edited the project" } });
+    expect(agentCommands(sink)).toEqual([
+      { name: "project.update", trigger: "agent", surface: null },
+    ]);
+    expect(storedProject(localStore, project._id)).toMatchObject({
+      pluginProperties: { "workday-agent": { project: "ACME-100 Support" } },
+      timeSyncTargets: {
+        planner: { c1: { projectRemoteId: "P1", taskRemoteId: "T1" } },
+      },
+    });
+
+    // Don't send, by the connection's name.
+    expect(
+      await call("edit_project", {
+        projectId: project._id,
+        stopTimeSyncTo: "main planner",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(storedProject(localStore, project._id)?.timeSyncTargets).toBe(
+      undefined,
+    );
+
+    // A refusal names what Ajour has.
+    expect(
+      await call("edit_project", {
+        projectId: project._id,
+        properties: [
+          { pluginId: "workday-agent", fieldId: "code", value: "A" },
+        ],
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "No plugin project property is workday-agent's code. Ajour has: workday-agent's project (Timesheet › Timesheet project).",
+    });
+    expect(
+      await call("edit_project", {
+        projectId: project._id,
+        timeSyncTarget: { projectId: project._id, taskId: "design" },
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "Acme's time can't go to that task: pick an active task of a project a time sync connection manages. Time sync connections: Main planner (Planner, c1).",
+    });
+    expect(
+      await call("edit_project", {
+        projectId: project._id,
+        stopTimeSyncTo: "Other",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "No time sync connection is named Other. Time sync connections: Main planner (Planner, c1).",
+    });
+  });
+
+  it("archives a project as Archive does, stopping and saving its running entry, with Undo", async () => {
+    const { call, localStore, project, task, sink } = await setup();
+    await call("start_timer", {
+      projectId: project._id,
+      taskId: task("Build")._id,
+    });
+    sink.events.length = 0;
+
+    expect(
+      await call("archive_project", { projectId: project._id }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        projectId: project._id,
+        archived: true,
+        savedRunningEntry: true,
+        undoToken: expect.any(String),
+      },
+      activity: {
+        action: "Archived the project and saved its running entry",
+        objectTitle: "Acme",
+      },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "project.archive", trigger: "agent", surface: null },
+    ]);
+    expect(localStore.snapshot().timers).toEqual([]);
+    expect(localStore.snapshot().timesheetEntries).toHaveLength(1);
+
+    // The Undo makes it active again, with its entry running.
+    const [token] = offerUndo.mock.calls.at(-1)!;
+    expect(localStore.undo(token)).toBe("restored");
+    expect(storedProject(localStore, project._id)?.status).toBe("active");
+    expect(localStore.snapshot().timers).toHaveLength(1);
+
+    await call("archive_project", { projectId: project._id });
+    expect(
+      await call("archive_project", { projectId: project._id }),
+    ).toMatchObject({ ok: false, error: "Acme is already archived." });
+  });
+
+  it("restores a project with Undo, and refuses one its source archived", async () => {
+    preloadPlannerProjects();
+    const { call, localStore, project, sink } = await setup();
+    localStore.archiveProject(project._id);
+    sink.events.length = 0;
+
+    const result = await call("restore_project", { projectId: project._id });
+    expect(result).toMatchObject({
+      ok: true,
+      output: { projectId: project._id, undoToken: expect.any(String) },
+      activity: { action: "Restored the project", objectTitle: "Acme" },
+    });
+    expect(result.ok && result.output).not.toHaveProperty("archived");
+    expect(agentCommands(sink)).toEqual([
+      { name: "project.restore", trigger: "agent", surface: null },
+    ]);
+    const [token] = offerUndo.mock.calls.at(-1)!;
+    expect(localStore.undo(token)).toBe("restored");
+    expect(storedProject(localStore, project._id)?.status).toBe("archived");
+
+    // The toast's words, as Restore says them.
+    expect(
+      await call("restore_project", { projectId: "closed-client" }),
+    ).toMatchObject({
+      ok: false,
+      error: "Can't restore. Planner marks this project complete.",
+    });
+    expect(
+      await call("restore_project", { projectId: "client-work" }),
+    ).toMatchObject({ ok: false, error: "Client work isn't archived." });
+  });
+
+  it("reorders the active projects as a drag does, with Undo", async () => {
+    const { call, localStore, sink } = await setup();
+    localStore.addProject({
+      name: "Gone",
+      color: "#123456",
+      status: "archived",
+    });
+    const listed = async () =>
+      (
+        (await call("list_projects")) as {
+          output: { projects: { projectId: string }[] };
+        }
+      ).output.projects.map((listedProject) => listedProject.projectId);
+    const order = await listed();
+    const reversed = [...order].reverse();
+    sink.events.length = 0;
+
+    expect(
+      await call("reorder_projects", { projectIds: reversed }),
+    ).toMatchObject({
+      ok: true,
+      output: { projectIds: reversed },
+      activity: { action: "Reordered the projects" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "project.reorder", trigger: "agent", surface: null },
+    ]);
+    expect(await listed()).toEqual(reversed);
+
+    const [token] = offerUndo.mock.calls.at(-1)!;
+    expect(localStore.undo(token)).toBe("restored");
+    expect(await listed()).toEqual(order);
+
+    // Every active project, once: the order of the others would be a guess.
+    expect(
+      await call("reorder_projects", { projectIds: order.slice(1) }),
+    ).toMatchObject({
+      ok: false,
+      error: `Name every active project once, in the new order. Left out: ${order[0]}.`,
+    });
+  });
+
+  it("lists archived projects and tasks, marked as such, only when asked", async () => {
+    const { call, localStore } = await setup();
+    localStore.addProject({
+      name: "Old client",
+      color: "#123456",
+      status: "archived",
+      tasks: [{ name: "Audit" }],
+    });
+
+    /** The listed projects after the two the store starts with. */
+    const listed = async (input: object = {}) =>
+      (
+        (await call("list_projects", input)) as {
+          output: { projects: Record<string, unknown>[] };
+        }
+      ).output.projects.slice(2);
+
+    expect(await listed()).toMatchObject([
+      { name: "Acme", tasks: [{ name: "Build" }] },
+    ]);
+    const all = await listed({ includeArchived: true });
+    expect(all).toMatchObject([
+      {
+        name: "Acme",
+        tasks: [{ name: "Build" }, { name: "Old", archived: true }],
+      },
+      { name: "Old client", archived: true, tasks: [{ name: "Audit" }] },
+    ]);
+    expect(all[0]).not.toHaveProperty("archived");
   });
 });
 

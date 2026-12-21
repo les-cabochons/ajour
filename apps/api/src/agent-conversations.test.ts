@@ -2244,6 +2244,12 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       // Several entries in one write, and a day's order (#1166).
       expect(names).toContain("relocate_entries");
       expect(names).toContain("reorder_entries");
+      // Projects, as the Projects page and its Properties card (#1164).
+      expect(names).toContain("create_project");
+      expect(names).toContain("edit_project");
+      expect(names).toContain("archive_project");
+      expect(names).toContain("restore_project");
+      expect(names).toContain("reorder_projects");
       // A project's tasks, as the Projects page's task actions (#1165).
       for (const tool of [
         "create_task",

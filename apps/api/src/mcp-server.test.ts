@@ -1151,11 +1151,11 @@ describe("MCP endpoint", () => {
     const agent = await connectAgent(baseUrl, token);
 
     const { tools } = await agent.listTools();
-    // 71 data, session and log tools, Deck's fourteen for a client the
+    // 76 data, session and log tools, Deck's fourteen for a client the
     // user created (#981, #982, #988, #1172), the five the API answers
     // itself (#1023, #1024, #1163), and the window's app control tool
     // (#1163).
-    expect(tools).toHaveLength(91);
+    expect(tools).toHaveLength(96);
     expect(tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         "list_pull_requests",
@@ -1201,6 +1201,11 @@ describe("MCP endpoint", () => {
         "set_blockers",
         "create_spec",
         "refresh_work_items",
+        "create_project",
+        "edit_project",
+        "archive_project",
+        "restore_project",
+        "reorder_projects",
         "create_task",
         "edit_task",
         "archive_tasks",
@@ -2930,6 +2935,34 @@ describe("an agent task's declared tools", () => {
         [...taskTools, ...SESSION_TOOLS].sort(),
       );
       for (const tool of taskTools) {
+        expect(toolNames(undeclared.replies[0]!.reply)).not.toContain(tool);
+      }
+    },
+  );
+
+  it(
+    "lists the project tools only when an API 4 task declares them (#1164)",
+    { timeout: 20_000 },
+    async () => {
+      const projectTools = [
+        "create_project",
+        "edit_project",
+        "archive_project",
+        "restore_project",
+        "reorder_projects",
+      ];
+      const declared = await runTask({ apiVersion: 4, tools: projectTools }, [
+        { method: "tools/list" },
+      ]);
+      const undeclared = await runTask(
+        { apiVersion: 4, tools: ["list_projects"] },
+        [{ method: "tools/list" }],
+      );
+
+      expect(toolNames(declared.replies[0]!.reply)).toEqual(
+        [...projectTools, ...SESSION_TOOLS].sort(),
+      );
+      for (const tool of projectTools) {
         expect(toolNames(undeclared.replies[0]!.reply)).not.toContain(tool);
       }
     },

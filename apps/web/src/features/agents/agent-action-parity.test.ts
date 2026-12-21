@@ -87,12 +87,12 @@ const COMMIT_LINE: Record<CommitLineActionId, Coverage> = {
 };
 
 const PROJECT: Record<ProjectActionId, Coverage> = {
-  edit: { ticket: 1164 },
+  edit: { tools: ["edit_project"] },
   "new-task": { tools: ["create_task"] },
-  favorite: { ticket: 1164 },
-  unfavorite: { ticket: 1164 },
-  archive: { ticket: 1164 },
-  restore: { ticket: 1164 },
+  favorite: { tools: ["edit_project"] },
+  unfavorite: { tools: ["edit_project"] },
+  archive: { tools: ["archive_project"] },
+  restore: { tools: ["restore_project"] },
 };
 
 const TASK: Record<TaskActionId, Coverage> = {

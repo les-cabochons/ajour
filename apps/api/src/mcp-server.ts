@@ -655,7 +655,7 @@ const TOOL_DESCRIPTIONS: Record<
   list_time_entries:
     "Time entries between two dates (inclusive, at most 62 days), each with its state: saved, committed when the external timesheet holds it as it is, or running when the running entry continues it, and its `shortId`. The running entry itself is in `running`. `targets` gives each day's target in hours, from the user's weekday targets.",
   list_projects:
-    "Active projects and their active tasks, with their ids. Each project has its `fullName`, the name the external timesheet knows, its `displayName` and `localOnly`. Each task has its `pinnedSlot`, 1 to 10 where number key 0 is 10, and `commitsAs`: its own name, another `task` with that `name`, `not-known-yet` or `local-only`.",
+    "Active projects and their active tasks, with their ids, in the user's order. Each project has its `fullName`, the name the external timesheet knows, its `displayName` and `localOnly`, `favorite` when starred, and `rounding` when it has its own. Each task has its `pinnedSlot`, 1 to 10 where number key 0 is 10, and `commitsAs`: its own name, another `task` with that `name`, `not-known-yet` or `local-only`. `includeArchived` lists archived projects and tasks too, each marked `archived`.",
   list_work_items:
     "Backlog items. The default `sidebar` filter returns the user's current work list in their order. Filter by workflow state, project or text. A synced item has its tracker's `externalId`, such as 4123 or acme/api#12, and its `sourceUrl`.",
   get_work_item:
@@ -741,6 +741,17 @@ const TOOL_DESCRIPTIONS: Record<
   archive_work_item:
     "Archives a synced item in Ajour and leaves its source unchanged. Settle a manual item instead.",
   restore_work_item: "Restores an archived item.",
+  // Projects (#1164).
+  create_project:
+    "Creates a project, as New project does in Ajour. `name` is the short name Ajour shows, and `fullName` the name the external timesheet knows, the same as `name` when left out. `code` is up to 10 letters, digits, - or _, made uppercase. `color` is a hex color such as #1f7667, and `icon` a preset icon's name; Ajour picks its defaults when left out. `localOnly` keeps the project's time out of the external timesheet. Refuses a code, color or icon the project form refuses.",
+  edit_project:
+    "Changes a project as its Properties card does, only the fields given, in one action with one Undo: `name`, `fullName`, `code` (null removes it), `color`, `icon`, `localOnly`, `favorite`, and `rounding`, its own rule, or null to round as Settings › Time says. A rounding change re-rounds the project's entries in weeks not submitted, and `reroundedEntries` says how many. `properties` sets plugin project properties by `pluginId` and `fieldId`; a blank value puts the default back. `timeSyncTarget` sends the project's time to an active task (`projectId`, `taskId` from list_projects) of a project a time sync connection manages; `stopTimeSyncTo` names a connection, by its id or name, that gets none of it. A refusal names the properties or connections Ajour has. Refused for an archived project, and for the full name or code of a project its source manages.",
+  archive_project:
+    "Archives a project, as Archive does in Ajour. It stops and saves a running entry on the project, and `savedRunningEntry` says when it did.",
+  restore_project:
+    "Restores an archived project. Refused for a project its source archived, with the source's reason.",
+  reorder_projects:
+    "Puts the active projects in a new order, as a drag on the Projects page does. Name every active project once, in the new order, by the ids list_projects gives. Archived projects have no place in it.",
   // A project's tasks, as the Projects page's task actions (#1165).
   create_task:
     'Gives a project a task of this name, as typing it in a task picker does: the active task of that name (`outcome` "existing", nothing changes), else an archived one restored, else a new task. Names compare without case, accents or extra spaces. Refused in an archived project, and for an archived task its source closed, with the reason. Set its other fields with edit_task.',

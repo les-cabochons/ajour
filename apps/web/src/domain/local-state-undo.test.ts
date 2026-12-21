@@ -967,6 +967,27 @@ describe("Deck undo (#1172)", () => {
   });
 });
 
+it("restores the projects' order and refuses undo after another reorder (#1164)", () => {
+  const project = (_id: string) => ({
+    _id,
+    name: _id,
+    color: "#123456",
+    icon: { kind: "preset" as const, name: "dot" as const },
+    status: "active" as const,
+    tasks: [],
+  });
+  const before: LocalAppState = {
+    ...createState(),
+    projects: [project("a"), project("b")],
+  };
+  const after = { ...before, projects: [...before.projects].reverse() };
+  const undo = captureUndo(before, after)!;
+  expect(
+    restoreUndo(after, undo).state.projects.map((item) => item._id),
+  ).toEqual(["a", "b"]);
+  expect(restoreUndo(before, undo).result).toBe("stale");
+});
+
 describe("undoing a creation that later records depend on", () => {
   const dependentRefusal = (state: LocalAppState) => ({
     state,

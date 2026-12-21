@@ -49,7 +49,10 @@ const UNDO_COUNTERS = {
   pullRequests: "changed_pull_request_count",
   deckDraftReviews: "changed_draft_review_count",
 } as const satisfies Record<
-  Exclude<keyof LocalStateUndo, "workItemOrder" | "deckSections">,
+  Exclude<
+    keyof LocalStateUndo,
+    "workItemOrder" | "projectOrder" | "deckSections"
+  >,
   CounterName<AjourCatalog>
 >;
 
