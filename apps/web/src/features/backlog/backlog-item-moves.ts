@@ -555,17 +555,36 @@ function findListedSourceState(available: readonly string[], label: string) {
   );
 }
 
+/**
+ * The source states Change source state… offers on the item: the other
+ * states of its workflow state, among those its plugin lists. Empty once
+ * the item changed or can't write to its source. Throws
+ * `SourceStatesLoadError` when the plugin can't list them.
+ */
+export async function loadChangeableSourceStates(
+  workItem: LocalWorkItem,
+): Promise<string[]> {
+  const available = await loadSourceStates(workItem);
+  const current = readWritableItem(workItem);
+  if (!current) return [];
+  return getOtherSourceStates(current).filter(
+    (label) => findListedSourceState(available, label) !== undefined,
+  );
+}
+
 /** Change source state…: picks another source state of the same workflow state. */
 export async function changeSourceStateWithUndo(workItem: LocalWorkItem) {
   if (!readWritableItem(workItem)) return;
-  const available = await loadSourceStatesOrShowError(workItem);
-  if (!available) return;
+  let options: string[];
+  try {
+    options = await loadChangeableSourceStates(workItem);
+  } catch (error) {
+    if (!(error instanceof SourceStatesLoadError)) throw error;
+    showSourceStatesError(error);
+    return;
+  }
   const current = readWritableItem(workItem);
-  if (!current) return;
-  const options = getOtherSourceStates(current).filter(
-    (label) => findListedSourceState(available, label) !== undefined,
-  );
-  if (options.length === 0) return;
+  if (!current || options.length === 0) return;
   const workflowStateName = localStore
     .snapshot()
     .workflowStates.find(

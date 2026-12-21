@@ -491,6 +491,12 @@ export function toAgentWorkItem(
     ...(item.remainingEstimateHours !== undefined
       ? { remainingEstimateHours: item.remainingEstimateHours }
       : {}),
+    ...(item.originalEstimateHours !== undefined
+      ? { originalEstimateHours: item.originalEstimateHours }
+      : {}),
+    ...(item.completedEstimateHours !== undefined
+      ? { completedEstimateHours: item.completedEstimateHours }
+      : {}),
     ...(item.parentWorkItemId
       ? { parentWorkItemId: item.parentWorkItemId }
       : {}),
@@ -502,6 +508,7 @@ export function toAgentWorkItem(
     ...(isBacklogItemSnoozed(item, now) && item.snoozedUntil !== undefined
       ? { snoozedUntil: new Date(item.snoozedUntil).toISOString() }
       : {}),
+    ...(item.pinnedAt !== undefined ? { pinned: true as const } : {}),
     ...describeProjectTask(state, item.projectId, item.taskId),
   };
 }
