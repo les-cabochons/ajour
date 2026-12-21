@@ -429,7 +429,8 @@ function commentNotPosted(error: unknown) {
 /**
  * A settle's comment, after its write (`settleWrite`, none for a settle that
  * stays in Ajour), and where both went. A held write holds the comment with
- * it, and a failed one posts nothing, since the settle didn't stand.
+ * it, and a failed one posts nothing, since the settle didn't stand. A
+ * snooze's comment comes here too, with no write: a snooze stays in Ajour.
  */
 export async function postSettleCommentAtOnce(
   item: LocalWorkItem,

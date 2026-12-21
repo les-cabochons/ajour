@@ -164,13 +164,15 @@ export async function postThreadComment(
 
 /**
  * Saves the user's edit of their comment, held for review as a post is when
- * the connection can't edit work items.
+ * the connection can't edit work items. An agent's edit (`agent`) makes the
+ * local API check its agent access on the connection again.
  */
 export async function saveThreadCommentEdit(
   source: ThreadRef,
   itemId: string,
   commentId: string,
   body: string,
+  { agent = false }: { agent?: boolean } = {},
 ): Promise<BacklogComment | "held"> {
   try {
     return (
@@ -178,7 +180,7 @@ export async function saveThreadCommentEdit(
         source.pluginId,
         source.connectionId,
         { sourceId: source.sourceId, commentId, body },
-        { itemId },
+        { itemId, ...(agent ? { agent } : {}) },
       )
     ).comment;
   } catch (error) {
