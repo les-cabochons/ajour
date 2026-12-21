@@ -2212,6 +2212,9 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       // Edit and react to comments, as the item's thread does (#1169).
       expect(names).toContain("edit_work_item_comment");
       expect(names).toContain("react_to_work_item_comment");
+      // Several entries in one write, and a day's order (#1166).
+      expect(names).toContain("relocate_entries");
+      expect(names).toContain("reorder_entries");
       // Projects, as the Projects page and its Properties card (#1164).
       expect(names).toContain("create_project");
       expect(names).toContain("edit_project");
