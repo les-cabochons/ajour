@@ -24,3 +24,5 @@ The plugin contract carries only the fields a suggestion needs: ids, start, end,
 - A later OAuth plugin changes how a connection authenticates, not what Ajour stores.
 
 Partly superseded by ADR 0007: plugins now run as sandboxed renderers instead of workers. They stay stateless and store nothing, so this decision holds.
+
+Amended by [ADR 0042](0042-agents-may-do-what-the-app-does-except-change-trust-settings.md) for agents ([#1167](https://github.com/les-cabochons/ajour/issues/1167)): an agent reads the suggestions the Time view shows, with their titles and times, and adds, dismisses or hides them as the user would. Their titles and times then reach its model, as entries do (ADR 0004). A plugin's agent task reads them only when it declares the calendar tools. The window still reads them per week, through the same in-memory cache, and stores nothing more.
