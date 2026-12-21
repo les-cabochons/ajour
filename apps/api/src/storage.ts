@@ -2441,12 +2441,17 @@ export class AppApiStorage {
     );
   }
 
+  /**
+   * Changes a scheduled task, as Settings' Edit and switch do. With
+   * `unchangedSince`, for a receipt's Undo, refuses a task changed since.
+   */
   async updateScheduledTask(
     id: string,
     update: ScheduledTaskChange,
+    unchangedSince?: ScheduledTask,
   ): Promise<ScheduledTask> {
     return this.changeScheduledTask((tasks) =>
-      updateScheduledTask(tasks, id, update, Date.now()),
+      updateScheduledTask(tasks, id, update, Date.now(), unchangedSince),
     );
   }
 

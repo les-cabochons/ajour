@@ -562,6 +562,10 @@ _Avoid_: Command, function, action (for the MCP operation)
 A setting that decides what agents and plugins may do or reach: Settings › MCP, a connection's agent access and secrets, plugins and their approvals, Settings › Agents, Deck's consents and clones, review bots and the review policy, and the vault. Only the user changes one, in Ajour's window. No agent tool does, so text an agent reads, such as someone else's comment, can't widen what agents may do (ADR 0042).
 _Avoid_: Permission, security setting, admin setting
 
+**App control tool**:
+An Agent tool that acts on Ajour itself rather than on the user's data, such as running a scheduled task now or changing one. The timesheet chat and the MCP clients the user adds have them. A plugin's agent task never declares one, so a plugin can't plant or run a lasting prompt (ADR 0042).
+_Avoid_: Admin tool, settings tool, system tool
+
 **Agent session**:
 A stretch of work an agent announces, with a title, a deadline it extends, progress updates and an outcome. A runner-started session belongs to one Agent run.
 _Avoid_: Transaction, job
@@ -596,7 +600,7 @@ One chat in the agent panel where the user talks to their agent about their time
 _Avoid_: Assistant, copilot, Deck chat (that is a pull request's)
 
 **Scheduled task**:
-A prompt Ajour sends to the user's agent at a time of day, on the days the user picked, while Ajour runs. It has a name, a switch and its last run. The user adds one in Settings or asks the timesheet chat to; an agent client can add one too, and its row names that client. See ADR 0030.
+A prompt Ajour sends to the user's agent at a time of day, on the days the user picked, while Ajour runs. It has a name, a switch and its last run. The user adds one in Settings or asks the timesheet chat to; an agent client can add one too, and its row names that client. The chat and the clients the user adds can also change one or run it now. See ADR 0030.
 _Avoid_: Rule, routine, cron job, automation
 
 **Scheduled run**:

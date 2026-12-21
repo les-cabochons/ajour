@@ -7,6 +7,7 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import {
+  appControlToolInputSchemas,
   dataToolOutputSchemas,
   isTrackerCreate,
   logToolInputSchemas,
@@ -16,10 +17,12 @@ import {
   sessionToolOutputSchemas,
   writeToolInputSchemas,
   type AgentClientRef,
+  type AppControlToolName,
   type LogToolName,
   type ReadToolName,
   type SessionToolName,
   type SessionToolOutput,
+  type WindowToolName,
   type WriteToolName,
 } from "../../../packages/shared/agent-tools.ts";
 import {
@@ -271,10 +274,11 @@ function calledTool(message: unknown): string {
 }
 
 /**
- * A data tool a client may be given: what a task may declare, and the two
- * writes the API answers that only a client the user created has.
+ * A tool of the user's data or of Ajour itself a client may be given: what
+ * a task may declare, and the app control tools (ADR 0042), the window's
+ * and the API's writes, that only a client the user created and a chat have.
  */
-type DataTool = AgentTaskMcpTool | ApiWriteToolName;
+type DataTool = AgentTaskMcpTool | AppControlToolName | ApiWriteToolName;
 
 /**
  * The tools a client may use. A client the user created has every data tool;
@@ -327,6 +331,7 @@ function calledDataTool(message: unknown): DataTool | undefined {
   const name = calledTool(message);
   return Object.hasOwn(readToolInputSchemas, name) ||
     Object.hasOwn(writeToolInputSchemas, name) ||
+    Object.hasOwn(appControlToolInputSchemas, name) ||
     isApiTool(name)
     ? (name as DataTool)
     : undefined;
@@ -387,8 +392,7 @@ function refuseUndeclaredCall(
     agent_tool: {
       access: Object.hasOwn(sessionToolInputSchemas, tool)
         ? "session"
-        : Object.hasOwn(writeToolInputSchemas, tool) ||
-            Object.hasOwn(apiWriteToolInputSchemas, tool)
+        : isWindowWrite(tool) || Object.hasOwn(apiWriteToolInputSchemas, tool)
           ? "write"
           : "read",
     },
@@ -537,7 +541,7 @@ const AJOUR_INSTRUCTIONS = [
   "A write refused by Ajour returns an error with the reason. Do not retry it unchanged.",
   "Each write returns an undoToken. Pass it to undo to take the write back while its Undo toast shows.",
   "A write to a synced item's tracker (a move, settle, comment, description or priority) goes there at once, with no Undo: its undoToken is null and its trackerWrite says where it went, such as \"Written to Azure DevOps.\". When editing work items is off on the connection, the write is held for the user's Sync review and the tracker is unchanged. A move that carries subitems may be partial: trackerWrite then lists the items written, held and not written. The user reverses a write with an ordinary change.",
-  "A scheduled task is a prompt Ajour sends to the user's agent at a time on chosen days, as a chat in its agent panel: list_scheduled_tasks, create_scheduled_task and delete_scheduled_task manage them, without an undoToken. list_commits reads the user's own git commits across their repository folders.",
+  "A scheduled task is a prompt Ajour sends to the user's agent at a time on chosen days, as a chat in its agent panel: list_scheduled_tasks, create_scheduled_task, edit_scheduled_task and delete_scheduled_task manage them, without an undoToken, and run_scheduled_task runs one now, as its own chat. list_commits reads the user's own git commits across their repository folders.",
   "A submitted week is read-only: Ajour refuses writes to its entries until it is reopened, which reopen_week does when the user asks.",
   "Deck holds the user's pull requests: list_pull_requests lists them with each one's id and head, and read_pull_request, read_hunks, read_file, read_threads and read_guide read one at that head. add_draft_comment adds a comment to the user's draft review, which they send themselves: no tool posts, votes or merges.",
 ].join("\n");
@@ -564,6 +568,7 @@ const PULL_REQUEST_INSTRUCTIONS = [
 /** Tool descriptions, by tool name. */
 const TOOL_DESCRIPTIONS: Record<
   | AgentTaskMcpTool
+  | AppControlToolName
   | SessionToolName
   | LogToolName
   | ApiToolName
@@ -615,6 +620,10 @@ const TOOL_DESCRIPTIONS: Record<
     'The user\'s scheduled tasks: prompts Ajour sends to their agent at a time of day, on chosen days, as a chat in Ajour\'s agent panel. Each has its `id`, name, prompt, `time` (HH:mm, 24-hour), `days` ("mon" to "sun"), time zone, `schedule` as the user reads it, such as "Weekdays at 18:00", whether it is on, whether its runs use the browser, the desktop app window they read (`capture`, with `pressesKeys` when Ajour presses keys in it, before or after reading it), who added it, and its last run.',
   create_scheduled_task:
     "Adds a scheduled task: Ajour sends `prompt` to the user's agent at `time` (HH:mm, 24-hour) on `days` (\"mon\" to \"sun\"; weekdays when left out), in the computer's time zone unless `timeZone` names another, while Ajour runs. A time Ajour misses is skipped. Give it a short `name`. Write the prompt as the user's own request, complete on its own: it runs later, in a new chat, without this conversation. Set `browser: true` when its runs must open web pages, such as the user's web calendar. A task can't read a desktop app's window from here: the user sets that in Ajour's Settings › Scheduled tasks. Returns the task with its `schedule`, to say back to the user. In Ajour's chat, the user sees it with Undo.",
+  edit_scheduled_task:
+    "Changes a scheduled task by its `id` from list_scheduled_tasks, as Edit and its switch do in Ajour's Settings: its `name`, `prompt`, `time` (HH:mm, 24-hour), `days` (\"mon\" to \"sun\"), `timeZone`, `browser`, or `enabled`, which turns it off or on. What you leave out stays. Turning it on, or changing its time, days or time zone, counts its times from now: a time it passed meanwhile neither runs nor counts as skipped. A task can't read a desktop app's window from here: the user sets that in Settings › Scheduled tasks. Returns the task with its `schedule`, to say back to the user. In Ajour's chat, the user sees it with Undo.",
+  run_scheduled_task:
+    "Runs a scheduled task now by its `id` from list_scheduled_tasks, as Run now does in Ajour's Settings, also when the task is off: Ajour sends its prompt to the user's agent as its own chat in the agent panel, and the chat's notice says how it ended. A run waits while the agent is busy, so one asked for in Ajour's chat starts once your reply ends (`run: \"waiting\"`); after 30 minutes of waiting it fails as busy. Refused while the task already runs. Nothing to undo: the run's own writes have their Undo in its chat.",
   delete_scheduled_task:
     "Removes a scheduled task by its `id` from list_scheduled_tasks: Ajour stops running it. The chats of its past runs stay. In Ajour's chat, the user sees it with Undo.",
   list_commits:
@@ -817,21 +826,29 @@ function chatTurnFor(
   };
 }
 
+/** A write the window runs: a data write or an app control tool. */
+function isWindowWrite(tool: string) {
+  return (
+    Object.hasOwn(writeToolInputSchemas, tool) ||
+    Object.hasOwn(appControlToolInputSchemas, tool)
+  );
+}
+
 /**
- * Sends a data tool to the renderer. Its output must match the tool's output
- * schema. A mismatch is a bug in Ajour, so the indicator shows it. A
+ * Sends a data tool or an app control tool to the renderer. Its output must
+ * match the tool's output schema. A mismatch is a bug in Ajour, so the indicator shows it. A
  * timesheet chat's call goes with the turn it is part of, so the window
  * shows its write in that chat, and only while that turn runs.
  */
 function forwardToRenderer(
-  tool: ReadToolName | WriteToolName,
+  tool: WindowToolName,
   input: unknown,
   client: AgentClientRef,
   scope: ToolScope,
   context: McpRequestContext,
   call: ToolCall | undefined,
 ): Promise<ToolResult> {
-  const access = Object.hasOwn(writeToolInputSchemas, tool) ? "write" : "read";
+  const access = isWindowWrite(tool) ? "write" : "read";
   return withToolEvent(tool, access, client, context, call, async () => {
     const turned = chatTurnFor(tool, client, scope, context, call);
     if ("refused" in turned) return turned.refused;
@@ -1007,6 +1024,23 @@ function registerTools(
         forwardToRenderer(name, input, client, scope, context, callOf(extra)),
     );
   }
+  // App control tools (ADR 0042): a client the user created and a chat
+  // have them; an agent task never declares one, so it never lists one.
+  for (const name of Object.keys(
+    appControlToolInputSchemas,
+  ) as AppControlToolName[]) {
+    if (!mayUse(name)) continue;
+    server.registerTool(
+      name,
+      {
+        description: TOOL_DESCRIPTIONS[name],
+        inputSchema: appControlToolInputSchemas[name].shape,
+        outputSchema: dataToolOutputSchemas[name].shape,
+      },
+      async (input: unknown, extra: { requestId: unknown }) =>
+        forwardToRenderer(name, input, client, scope, context, callOf(extra)),
+    );
+  }
 
   if (scope.pullRequest) {
     registerDeckReads(server, client, scope.pullRequest, context, callOf);
@@ -1172,6 +1206,31 @@ function registerApiTools(
             output,
             activity: {
               action: `Scheduled ${output.task.name}`,
+              objectId: output.task.id,
+              objectTitle: output.task.name,
+            },
+          };
+        }),
+    );
+  }
+  if (scope.mayUse("edit_scheduled_task")) {
+    server.registerTool(
+      "edit_scheduled_task",
+      config("edit_scheduled_task"),
+      async (input: unknown, extra: { requestId: unknown }) =>
+        run("edit_scheduled_task", extra, async (turn) => {
+          // Set once Ajour knows the id, as for a delete.
+          const output = await apiTools.editScheduledTask(
+            input as ApiInput<"edit_scheduled_task">,
+            turn,
+          );
+          callOf(extra)?.unit.set({
+            agent_tool: { scheduled_task_id: output.task.id },
+          });
+          return {
+            output,
+            activity: {
+              action: "Edited a scheduled task",
               objectId: output.task.id,
               objectTitle: output.task.name,
             },

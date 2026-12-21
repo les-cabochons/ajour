@@ -14,7 +14,11 @@ import {
  * sit beside `agent-tools.ts` rather than in it because the scheduled task
  * schemas already depend on that file. A client gets them as it gets the
  * window's: a client the user created and a timesheet chat's have every
- * one, and an agent task's only those its task declares.
+ * one, and an agent task's only the reads its task declares. The writes,
+ * which change Ajour's own scheduled tasks, are app control tools (ADR 0042,
+ * see `appControlToolInputSchemas`), which no plugin's task may declare.
+ * A scheduled task's Run now is one too, but the window runs it, since the
+ * window runs every scheduled task's run (ADR 0030).
  */
 
 /** A day of the week, as the scheduled task tools name it. */
@@ -68,6 +72,22 @@ export const apiWriteToolInputSchemas = {
      * there (ADR 0031).
      */
     browser: z.boolean().optional(),
+  }),
+  /**
+   * What Edit and the switch change in Settings (#1163), each left as it is
+   * when left out. Never the window a run reads, the app it starts or its
+   * keys (ADR 0031): only Settings sets those.
+   */
+  edit_scheduled_task: z.object({
+    id: z.string().min(1).max(64),
+    name: scheduledTaskSchema.shape.name.optional(),
+    prompt: scheduledTaskSchema.shape.prompt.optional(),
+    time: scheduledTaskTimeSchema.optional(),
+    days: z.array(scheduleDaySchema).min(1).max(7).optional(),
+    timeZone: scheduledTaskTimeZoneSchema.optional(),
+    browser: z.boolean().optional(),
+    /** The task's switch: false stops its runs until it is on again. */
+    enabled: z.boolean().optional(),
   }),
   delete_scheduled_task: z.object({ id: z.string().min(1).max(64) }),
 } as const;
@@ -148,6 +168,8 @@ export const apiToolOutputSchemas = {
     errors: z.array(agentCommitFolderErrorSchema),
   }),
   create_scheduled_task: z.object({ task: agentScheduledTaskSchema }),
+  /** The task as it is after the change. */
+  edit_scheduled_task: z.object({ task: agentScheduledTaskSchema }),
   delete_scheduled_task: z.object({
     deleted: z.object({ id: z.string(), name: z.string() }),
   }),
