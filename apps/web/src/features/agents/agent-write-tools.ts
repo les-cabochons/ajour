@@ -745,8 +745,9 @@ export function runEntryWriteTool(
           "Ajour changed nothing: list each entry once.",
         );
       }
-      // The store sets the order of the entries it gets among themselves:
-      // the whole day keeps the order the agent means.
+      // The store orders only the entries it gets, within their own slots of
+      // the day. A list without every entry could leave the day in an order
+      // the agent didn't mean, so it takes the whole day.
       const missing = selectSortableDayEntryIds(
         state.timesheetEntries,
         localDate,
