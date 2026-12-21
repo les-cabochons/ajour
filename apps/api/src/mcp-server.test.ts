@@ -1150,10 +1150,10 @@ describe("MCP endpoint", () => {
     const agent = await connectAgent(baseUrl, token);
 
     const { tools } = await agent.listTools();
-    // 61 data, session and log tools, Deck's eight for a client the user
+    // 66 data, session and log tools, Deck's eight for a client the user
     // created (#981, #982, #988), the five the API answers itself (#1023,
     // #1024, #1163), and the window's app control tool (#1163).
-    expect(tools).toHaveLength(75);
+    expect(tools).toHaveLength(80);
     expect(tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         "list_pull_requests",
@@ -1174,6 +1174,11 @@ describe("MCP endpoint", () => {
         "mark_entries_not_committed",
         "submit_week",
         "reopen_week",
+        "list_calendar_suggestions",
+        "accept_calendar_suggestions",
+        "dismiss_calendar_suggestions",
+        "hide_calendar_meeting",
+        "forget_calendar_meeting",
         "create_work_item",
         "restore_work_item",
         "list_work_item_comments",
@@ -2734,6 +2739,34 @@ describe("an agent task's declared tools", () => {
       expect(toolNames(undeclared.replies[0]!.reply)).not.toContain(
         "mark_entries_not_committed",
       );
+    },
+  );
+
+  it(
+    "lists the calendar tools only when an API 4 task declares them (#1167)",
+    { timeout: 20_000 },
+    async () => {
+      const calendarTools = [
+        "list_calendar_suggestions",
+        "accept_calendar_suggestions",
+        "dismiss_calendar_suggestions",
+        "hide_calendar_meeting",
+        "forget_calendar_meeting",
+      ];
+      const declared = await runTask({ apiVersion: 4, tools: calendarTools }, [
+        { method: "tools/list" },
+      ]);
+      const undeclared = await runTask(
+        { apiVersion: 4, tools: ["create_entries"] },
+        [{ method: "tools/list" }],
+      );
+
+      expect(toolNames(declared.replies[0]!.reply)).toEqual(
+        [...calendarTools, ...SESSION_TOOLS].sort(),
+      );
+      for (const tool of calendarTools) {
+        expect(toolNames(undeclared.replies[0]!.reply)).not.toContain(tool);
+      }
     },
   );
 

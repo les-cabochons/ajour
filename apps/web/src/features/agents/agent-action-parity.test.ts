@@ -65,11 +65,13 @@ const TIME_ENTRY: Record<TimeEntryActionId, Coverage> = {
 };
 
 const CALENDAR_SUGGESTION: Record<CalendarSuggestionActionId, Coverage> = {
-  add: { ticket: 1167 },
-  "choose-project": { ticket: 1167 },
-  dismiss: { ticket: 1167 },
-  "hide-meeting": { ticket: 1167 },
-  "forget-meeting": { ticket: 1167 },
+  add: { tools: ["list_calendar_suggestions", "accept_calendar_suggestions"] },
+  "choose-project": {
+    tools: ["list_calendar_suggestions", "accept_calendar_suggestions"],
+  },
+  dismiss: { tools: ["dismiss_calendar_suggestions"] },
+  "hide-meeting": { tools: ["hide_calendar_meeting"] },
+  "forget-meeting": { tools: ["forget_calendar_meeting"] },
 };
 
 const COMMIT_LINE: Record<CommitLineActionId, Coverage> = {

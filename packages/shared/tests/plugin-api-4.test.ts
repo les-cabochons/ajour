@@ -668,6 +668,19 @@ describe("the API 4 manifest", () => {
       expect(issuesOf(manifest)).toEqual([]);
     });
 
+    it("may declare the calendar suggestion tools (#1167)", () => {
+      const manifest = workdayAgentManifest();
+      manifest.capabilities.agentTask.tasks[0]!.tools = [
+        "list_calendar_suggestions",
+        "accept_calendar_suggestions",
+        "dismiss_calendar_suggestions",
+        "hide_calendar_meeting",
+        "forget_calendar_meeting",
+      ];
+
+      expect(issuesOf(manifest)).toEqual([]);
+    });
+
     it("may declare the data tools that edit and react to comments (#1169)", () => {
       const manifest = workdayAgentManifest();
       manifest.capabilities.agentTask.tasks[0]!.tools = [
