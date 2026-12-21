@@ -1043,10 +1043,7 @@ export type AppControlReadToolName =
 
 /** The tools the window runs: data reads and writes, and app control. */
 export type WindowToolName =
-  | ReadToolName
-  | WriteToolName
-  | AppControlToolName
-  | AppControlReadToolName;
+  ReadToolName | WriteToolName | AppControlToolName | AppControlReadToolName;
 
 /** The project and task an entry or item is on, with their names. */
 const agentProjectRefShape = {

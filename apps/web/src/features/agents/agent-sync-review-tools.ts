@@ -364,7 +364,8 @@ function rateLimitHold(
     : undefined;
 }
 
-type SyncKind = AppControlToolResult<"sync_connection">["syncs"][number]["kind"];
+type SyncKind =
+  AppControlToolResult<"sync_connection">["syncs"][number]["kind"];
 
 /** The syncs Sync now runs on the connection, in Settings' menu order. */
 function syncsOf(
@@ -494,7 +495,11 @@ export async function syncConnectionTool(
         message: await sync.run(),
       });
     } catch (error) {
-      done.push({ kind: sync.kind, outcome: "failed", message: errorText(error) });
+      done.push({
+        kind: sync.kind,
+        outcome: "failed",
+        message: errorText(error),
+      });
     }
   }
   const failed = done.filter((sync) => sync.outcome === "failed").length;
@@ -560,7 +565,8 @@ function sentOutcome(
         message: `${tracker} changed the estimate too. Sync review now lists it as an estimate issue.`,
       };
     }
-    if (state?.error) return { outcome: "failed", message: state.error.message };
+    if (state?.error)
+      return { outcome: "failed", message: state.error.message };
   }
   return {
     outcome: "sent",
@@ -704,7 +710,10 @@ export async function resolveDescriptionConflictTool(
 
   if (input.keep === "source") {
     const undoToken = localStore.takeSourceDescriptionWithUndo(item._id);
-    return outcomeOf(undoToken, `Took the source's description of ${item.title}`);
+    return outcomeOf(
+      undoToken,
+      `Took the source's description of ${item.title}`,
+    );
   }
   const { allowedLoss } = await prepareAgentDescription(
     item,
@@ -811,7 +820,8 @@ async function stagedItemsOrRefuse(ids: readonly string[]) {
 export async function importStagedItemsTool(
   rawInput: unknown,
 ): Promise<AgentWriteOutcome> {
-  const { ids } = appControlToolInputSchemas.import_staged_items.parse(rawInput);
+  const { ids } =
+    appControlToolInputSchemas.import_staged_items.parse(rawInput);
   const asAgent = reentry({ trigger: "agent" });
   const staged = await stagedItemsOrRefuse(ids);
   const wanted = new Set(ids);

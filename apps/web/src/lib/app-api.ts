@@ -2952,9 +2952,7 @@ export function commitSelectedBacklogImports() {
  * added, those a backlog item matches update it. Its store commands keep
  * no Undo; an agent's import_staged_items runs it in one (#1171).
  */
-export function importCommittedBacklogItems(
-  items: BacklogImportCandidate[],
-) {
+export function importCommittedBacklogItems(items: BacklogImportCandidate[]) {
   const beforeImport = localStore.snapshot().workItems;
   const importResult = localStore.importSyncedWorkItems(items, {
     stateBucketOf: readStateBucketLookup(),

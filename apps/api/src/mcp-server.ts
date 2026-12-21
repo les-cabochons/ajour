@@ -1064,8 +1064,7 @@ function registerTools(
     ...appControlReadToolInputSchemas,
   };
   for (const name of Object.keys(appControlInputSchemas) as (
-    | AppControlToolName
-    | AppControlReadToolName
+    AppControlToolName | AppControlReadToolName
   )[]) {
     if (!mayUse(name)) continue;
     server.registerTool(
