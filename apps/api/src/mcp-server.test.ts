@@ -1150,10 +1150,10 @@ describe("MCP endpoint", () => {
     const agent = await connectAgent(baseUrl, token);
 
     const { tools } = await agent.listTools();
-    // 55 data, session and log tools, Deck's eight for a client the user
+    // 61 data, session and log tools, Deck's eight for a client the user
     // created (#981, #982, #988), and the four the API answers itself
     // (#1023, #1024).
-    expect(tools).toHaveLength(67);
+    expect(tools).toHaveLength(73);
     expect(tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         "list_pull_requests",
@@ -1188,6 +1188,12 @@ describe("MCP endpoint", () => {
         "set_blockers",
         "create_spec",
         "refresh_work_items",
+        "create_task",
+        "edit_task",
+        "archive_tasks",
+        "restore_tasks",
+        "merge_task",
+        "reorder_tasks",
       ]),
     );
     expect(tools.map((tool) => tool.name)).not.toContain("get_submit_lines");
@@ -2739,6 +2745,35 @@ describe("an agent task's declared tools", () => {
       const names = toolNames(undeclared.replies[0]!.reply);
       expect(names).not.toContain("relocate_entries");
       expect(names).not.toContain("reorder_entries");
+    },
+  );
+
+  it(
+    "lists the task tools only when an API 4 task declares them (#1165)",
+    { timeout: 20_000 },
+    async () => {
+      const taskTools = [
+        "create_task",
+        "edit_task",
+        "archive_tasks",
+        "restore_tasks",
+        "merge_task",
+        "reorder_tasks",
+      ];
+      const declared = await runTask({ apiVersion: 4, tools: taskTools }, [
+        { method: "tools/list" },
+      ]);
+      const undeclared = await runTask(
+        { apiVersion: 4, tools: ["list_projects"] },
+        [{ method: "tools/list" }],
+      );
+
+      expect(toolNames(declared.replies[0]!.reply)).toEqual(
+        [...taskTools, ...SESSION_TOOLS].sort(),
+      );
+      for (const tool of taskTools) {
+        expect(toolNames(undeclared.replies[0]!.reply)).not.toContain(tool);
+      }
     },
   );
 

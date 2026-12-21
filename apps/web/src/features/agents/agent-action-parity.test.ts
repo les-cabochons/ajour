@@ -78,7 +78,7 @@ const COMMIT_LINE: Record<CommitLineActionId, Coverage> = {
 
 const PROJECT: Record<ProjectActionId, Coverage> = {
   edit: { ticket: 1164 },
-  "new-task": { ticket: 1165 },
+  "new-task": { tools: ["create_task"] },
   favorite: { ticket: 1164 },
   unfavorite: { ticket: 1164 },
   archive: { ticket: 1164 },
@@ -88,13 +88,13 @@ const PROJECT: Record<ProjectActionId, Coverage> = {
 const TASK: Record<TaskActionId, Coverage> = {
   "start-entry": { tools: ["start_timer"] },
   "new-entry": { tools: ["create_entry"] },
-  edit: { ticket: 1165 },
-  "assign-shortcut": { ticket: 1165 },
-  favorite: { ticket: 1165 },
-  unfavorite: { ticket: 1165 },
-  "merge-into": { ticket: 1165 },
-  archive: { ticket: 1165 },
-  restore: { ticket: 1165 },
+  edit: { tools: ["edit_task"] },
+  "assign-shortcut": { tools: ["edit_task"] },
+  favorite: { tools: ["edit_task"] },
+  unfavorite: { tools: ["edit_task"] },
+  "merge-into": { tools: ["merge_task"] },
+  archive: { tools: ["archive_tasks"] },
+  restore: { tools: ["restore_tasks"] },
 };
 
 /** Every Hand off to <tool> is one entry, whatever its tool. */

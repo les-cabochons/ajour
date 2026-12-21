@@ -12,6 +12,7 @@ import { dataToolOutputSchemas } from "@ajour/shared/agent-tools";
 import { deckDraftCommentResultSchema } from "@ajour/shared/deck";
 import gitHubLabelWritesPlugin from "../../../../desktop/fixtures/ajour-plugins-github-label-writes-plugin.json";
 import azureDevOpsCreateItemsPlugin from "../../../../desktop/fixtures/ajour-plugins-azure-devops-create-items-plugin.json";
+import { fixtureSnapshot } from "../../../../../packages/example/index.ts";
 import type { AjourEvent } from "@ajour/wide-events/catalog.ts";
 import { createRecordingSink } from "@ajour/wide-events/sinks.ts";
 
@@ -1856,6 +1857,637 @@ describe("recommitting entries and reopening a week (#1162)", () => {
       ok: false,
       error:
         "The week of 2026-10-12 isn't submitted, so there is nothing to reopen.",
+    });
+  });
+});
+
+describe("agent task tools (#1165)", () => {
+  // Thursday, October 15, 2026: today is in the week of the 12th.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 9, 15, 15));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const planner = {
+    pluginId: "example-project-source",
+    connectionId: "planner",
+  };
+
+  /**
+   * The example planner's projects: Acme - Support is managed, with a task
+   * the planner closed, and a task "Knowledge transfer" of the user's own.
+   */
+  async function withManagedProject() {
+    const context = await setup();
+    const { localStore } = context;
+    localStore.applyProjectSourceSync(planner, fixtureSnapshot, Date.now());
+    const support = () =>
+      localStore
+        .snapshot()
+        .projects.find((project) => project.code === "ACME-SUP")!;
+    localStore.addProjectTask(support()._id, { name: "Knowledge transfer" });
+    const sourceTask = (name: string) =>
+      support().tasks.find((task) => task.name === name)!;
+    context.sink.events.length = 0;
+    return { ...context, support, sourceTask };
+  }
+
+  /** The task as the store holds it now, by its id. */
+  function taskOf(
+    localStore: Awaited<ReturnType<typeof setup>>["localStore"],
+    taskId: string,
+  ) {
+    return localStore
+      .snapshot()
+      .projects.flatMap((project) => project.tasks)
+      .find((task) => task._id === taskId)!;
+  }
+
+  describe("create_task", () => {
+    it("creates a task as a picker does, with Undo", async () => {
+      const { call, localStore, project, sink } = await setup();
+
+      const result = await call("create_task", {
+        projectId: project._id,
+        name: "  Run   support ",
+      });
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: {
+          name: "Run support",
+          projectId: project._id,
+          outcome: "created",
+          undoToken: expect.any(String),
+        },
+        activity: {
+          action: "Created the task",
+          objectTitle: "Acme · Run support",
+        },
+      });
+      expect(agentCommands(sink)).toEqual([
+        { name: "task.create", trigger: "agent", surface: null },
+      ]);
+      const { taskId } = (result as { output: { taskId: string } }).output;
+      expect(taskOf(localStore, taskId)).toMatchObject({
+        name: "Run support",
+        status: "active",
+      });
+
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(taskOf(localStore, taskId)).toBeUndefined();
+    });
+
+    it("restores an archived task of the name, and finds an active one without a write", async () => {
+      const { call, localStore, project, task } = await setup();
+
+      expect(
+        await call("create_task", { projectId: project._id, name: "old" }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          taskId: task("Old")._id,
+          name: "Old",
+          outcome: "restored",
+          undoToken: expect.any(String),
+        },
+        activity: { action: "Restored the task" },
+      });
+      expect(taskOf(localStore, task("Old")._id).status).toBe("active");
+
+      offerUndo.mockClear();
+      expect(
+        await call("create_task", { projectId: project._id, name: "BUILD" }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          taskId: task("Build")._id,
+          name: "Build",
+          outcome: "existing",
+          undoToken: null,
+        },
+      });
+      expect(offerUndo).not.toHaveBeenCalled();
+    });
+
+    it("refuses to restore a task of that name its source closed", async () => {
+      const { call, localStore, support } = await withManagedProject();
+      const before = localStore.snapshot().projects;
+
+      expect(
+        await call("create_task", {
+          projectId: support()._id,
+          name: "ticket #099 - time zone",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "Can't restore Ticket #099 - Time zone. Example planner closed this task.",
+      });
+      expect(localStore.snapshot().projects).toBe(before);
+    });
+  });
+
+  describe("edit_task", () => {
+    it("changes the task editor's fields and its star in one action, with one Undo", async () => {
+      const { call, localStore, task, sink } = await setup();
+      const build = task("Build")._id;
+
+      expect(
+        await call("edit_task", {
+          taskId: build,
+          name: "Build and ship",
+          billable: false,
+          budgetHours: 12.5,
+          adjustmentHours: -1.5,
+          favorite: true,
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          taskId: build,
+          name: "Build and ship",
+          favorite: true,
+          undoToken: expect.any(String),
+        },
+        activity: {
+          action: "Edited the task",
+          objectTitle: "Acme · Build and ship",
+        },
+      });
+      // One write, named by the task editor's Save.
+      expect(agentCommands(sink)).toEqual([
+        { name: "task.update", trigger: "agent", surface: null },
+      ]);
+      expect(taskOf(localStore, build)).toMatchObject({
+        name: "Build and ship",
+        billable: false,
+        budgetMs: 12.5 * 3_600_000,
+        adjustmentMs: -1.5 * 3_600_000,
+        favoritedAt: expect.any(Number),
+      });
+
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(taskOf(localStore, build)).toMatchObject({
+        name: "Build",
+        billable: true,
+      });
+      expect(taskOf(localStore, build).budgetMs).toBeUndefined();
+      expect(taskOf(localStore, build).favoritedAt).toBeUndefined();
+    });
+
+    it("moves a shortcut another task holds, as Assign shortcut… does, and names that task", async () => {
+      const { call, localStore, project, task, sink } = await setup();
+      localStore.addProjectTask(project._id, { name: "Run", pinnedSlot: "3" });
+      const run = localStore
+        .snapshot()
+        .projects.find((candidate) => candidate.name === "Acme")!
+        .tasks.find((candidate) => candidate.name === "Run")!;
+      const build = task("Build")._id;
+      sink.events.length = 0;
+
+      expect(
+        await call("edit_task", { taskId: build, pinnedSlot: 3 }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          taskId: build,
+          pinnedSlot: 3,
+          slotTakenFrom: {
+            taskId: run._id,
+            name: "Run",
+            projectId: project._id,
+            projectName: "Acme",
+          },
+        },
+        activity: { action: "Edited the task. Shortcut 3 moved from Run" },
+      });
+      expect(agentCommands(sink)).toEqual([
+        { name: "task.pin", trigger: "agent", surface: null },
+      ]);
+      expect(taskOf(localStore, build).pinnedSlot).toBe("3");
+      expect(taskOf(localStore, run._id).pinnedSlot).toBeUndefined();
+
+      // Its Undo gives the slot back to Run.
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(taskOf(localStore, run._id).pinnedSlot).toBe("3");
+
+      // Slot 10 is the key 0, and null clears it.
+      await call("edit_task", { taskId: build, pinnedSlot: 10 });
+      expect(taskOf(localStore, build).pinnedSlot).toBe("0");
+      await call("edit_task", { taskId: build, pinnedSlot: null });
+      expect(taskOf(localStore, build).pinnedSlot).toBeUndefined();
+    });
+
+    it("sets what a task commits as, and a plugin's task fields", async () => {
+      listPropertyPlugins.mockResolvedValue({
+        projects: [],
+        tasks: [
+          {
+            pluginId: "timesheet",
+            capability: {
+              section: "Timesheet",
+              fields: [
+                { id: "task", label: "Task", defaultFrom: "name" },
+                { id: "worktag", label: "Worktag" },
+              ],
+            },
+          },
+        ],
+      });
+      const { call, localStore, project, task } = await setup();
+      localStore.addProjectTask(project._id, { name: "Run" });
+      const build = task("Build")._id;
+
+      expect(
+        await call("edit_task", {
+          taskId: build,
+          commitsAs: { kind: "task", name: "run" },
+          properties: [
+            { section: "timesheet", field: "Worktag", value: "W-1" },
+          ],
+        }),
+      ).toMatchObject({ ok: true });
+      expect(taskOf(localStore, build)).toMatchObject({
+        pluginProperties: { timesheet: { task: "Run", worktag: "W-1" } },
+      });
+      expect(taskOf(localStore, build).commitAs).toBeUndefined();
+
+      // Not known yet drops the mapping, as the editor's Commits as does.
+      await call("edit_task", {
+        taskId: build,
+        commitsAs: { kind: "not-known-yet" },
+      });
+      expect(taskOf(localStore, build)).toMatchObject({
+        commitAs: "waiting",
+        pluginProperties: { timesheet: { worktag: "W-1" } },
+      });
+
+      expect(
+        await call("edit_task", {
+          taskId: build,
+          properties: [{ section: "Timesheet", field: "Client", value: "X" }],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "Timesheet has no task field Client. Its fields: Task (task), Worktag (worktag).",
+      });
+      expect(
+        await call("edit_task", {
+          taskId: build,
+          commitsAs: { kind: "task", name: "Deploy" },
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "Acme has no active task named Deploy. Create it with create_task first.",
+      });
+    });
+
+    it("sends a task's time to a task of a project a time sync connection manages", async () => {
+      const { call, localStore, task, sourceTask } = await withManagedProject();
+      getPluginsOverview.mockResolvedValue({
+        ...pluginsOverview(),
+        connectionGroups: [
+          {
+            plugin: {
+              ...pluginsOverview().plugins[0]!,
+              id: planner.pluginId,
+              displayName: "Example planner",
+              capabilities: { timeSync: {} },
+            },
+            enabled: true,
+            connections: [
+              {
+                ...pluginsOverview().connectionGroups[0]!.connections[0]!,
+                id: planner.connectionId,
+                pluginId: planner.pluginId,
+                label: "Planner",
+              },
+            ],
+          },
+        ],
+      });
+      const build = task("Build")._id;
+
+      expect(
+        await call("edit_task", {
+          taskId: build,
+          timeSync: [
+            {
+              connection: "planner",
+              sendTo: { taskId: sourceTask("Ticket #101 - Login")._id },
+            },
+          ],
+        }),
+      ).toMatchObject({ ok: true });
+      expect(taskOf(localStore, build).timeSyncTargets).toEqual({
+        [planner.pluginId]: {
+          [planner.connectionId]: {
+            projectRemoteId: "ACME-SUP",
+            taskRemoteId: "1001",
+          },
+        },
+      });
+
+      await call("edit_task", {
+        taskId: build,
+        timeSync: [{ connection: "Planner", sendTo: "dont-send" }],
+      });
+      expect(taskOf(localStore, build).timeSyncTargets).toEqual({
+        [planner.pluginId]: { [planner.connectionId]: "dontSend" },
+      });
+      await call("edit_task", {
+        taskId: build,
+        timeSync: [{ connection: "Planner", sendTo: "same-as-project" }],
+      });
+      expect(taskOf(localStore, build).timeSyncTargets).toBeUndefined();
+
+      expect(
+        await call("edit_task", {
+          taskId: sourceTask("Ticket #101 - Login")._id,
+          timeSync: [{ connection: "Planner", sendTo: "dont-send" }],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "Planner manages Acme - Support, so its tasks' time goes there as themselves.",
+      });
+      expect(
+        await call("edit_task", {
+          taskId: build,
+          timeSync: [{ connection: "Elsewhere", sendTo: "dont-send" }],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "No active time sync connection is named Elsewhere. Ajour's are: Planner.",
+      });
+    });
+
+    it("refuses what the task editor locks or doesn't offer", async () => {
+      const { call, localStore, task, sourceTask } = await withManagedProject();
+      const before = localStore.snapshot().projects;
+
+      expect(
+        await call("edit_task", {
+          taskId: sourceTask("Ticket #101 - Login")._id,
+          name: "Login",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: "Example planner sets this task's name and billable.",
+      });
+      expect(
+        await call("edit_task", { taskId: task("Old")._id, pinnedSlot: 2 }),
+      ).toMatchObject({ ok: false, error: "Restore the task first" });
+      expect(
+        await call("edit_task", { taskId: task("Build")._id }),
+      ).toMatchObject({
+        ok: false,
+        error: "Give at least one field to change.",
+      });
+      expect(
+        await call("edit_task", { taskId: "nope", name: "X" }),
+      ).toMatchObject({
+        ok: false,
+        error: "No task has the id nope. Call list_projects.",
+      });
+      expect(localStore.snapshot().projects).toBe(before);
+    });
+  });
+
+  describe("archive_tasks and restore_tasks", () => {
+    it("archives tasks in one action, saving the running entry on one, and restores them with Undo", async () => {
+      const { call, localStore, project, task, sink } = await setup();
+      localStore.addProjectTask(project._id, { name: "Run" });
+      const run = localStore
+        .snapshot()
+        .projects.find((candidate) => candidate.name === "Acme")!
+        .tasks.find((candidate) => candidate.name === "Run")!;
+      const build = task("Build")._id;
+      await call("start_timer", { projectId: project._id, taskId: build });
+      sink.events.length = 0;
+
+      expect(
+        await call("archive_tasks", { taskIds: [build, run._id] }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          archived: 2,
+          savedRunningEntry: true,
+          undoToken: expect.any(String),
+        },
+        activity: {
+          action: "Archived 2 tasks. Its running entry stopped and was saved",
+        },
+      });
+      expect(agentCommands(sink)).toEqual([
+        { name: "task.archive", trigger: "agent", surface: null },
+      ]);
+      expect(localStore.snapshot().timers).toEqual([]);
+      expect(taskOf(localStore, build).status).toBe("archived");
+      expect(taskOf(localStore, run._id).status).toBe("archived");
+
+      // Restore has no Undo in the menus; an agent's has one.
+      sink.events.length = 0;
+      expect(await call("restore_tasks", { taskIds: [build] })).toMatchObject({
+        ok: true,
+        output: { restored: 1, undoToken: expect.any(String) },
+        activity: { action: "Restored the task" },
+      });
+      expect(agentCommands(sink)).toEqual([
+        { name: "task.restore", trigger: "agent", surface: null },
+      ]);
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(taskOf(localStore, build).status).toBe("archived");
+    });
+
+    it("refuses the whole call for a task that can't change, changing none", async () => {
+      const { call, localStore, task } = await setup();
+      const before = localStore.snapshot().projects;
+
+      expect(
+        await call("archive_tasks", {
+          taskIds: [task("Build")._id, task("Old")._id],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: "The task Old is already archived.",
+      });
+      expect(
+        await call("restore_tasks", { taskIds: [task("Build")._id] }),
+      ).toMatchObject({ ok: false, error: "The task Build isn't archived." });
+      expect(localStore.snapshot().projects).toBe(before);
+    });
+
+    it("refuses to restore a task its source closed", async () => {
+      const { call, localStore, sourceTask } = await withManagedProject();
+      const closed = sourceTask("Ticket #099 - Time zone");
+      expect(closed.status).toBe("archived");
+      const before = localStore.snapshot().projects;
+
+      expect(
+        await call("restore_tasks", { taskIds: [closed._id] }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "Can't restore Ticket #099 - Time zone. Example planner closed this task.",
+      });
+      expect(localStore.snapshot().projects).toBe(before);
+    });
+  });
+
+  describe("merge_task", () => {
+    it("moves the entries and the running entry, keeps a submitted week's, and archives the task", async () => {
+      const { call, localStore, support, sourceTask, sink } =
+        await withManagedProject();
+      const from = sourceTask("Knowledge transfer")._id;
+      const into = sourceTask("Ticket #101 - Login")._id;
+      const add = async (date: string, minutes: number) =>
+        (
+          (await call("create_entry", {
+            date,
+            projectId: support()._id,
+            taskId: from,
+            minutes,
+          })) as { output: { entryId: string } }
+        ).output.entryId;
+      const submitted = await add("2026-10-06", 60);
+      const first = await add("2026-10-13", 30);
+      const second = await add("2026-10-14", 45);
+      localStore.markTimesheetEntriesCommitted([submitted]);
+      localStore.submitWeek("2026-10-05");
+      await call("start_timer", { projectId: support()._id, taskId: from });
+      sink.events.length = 0;
+
+      expect(
+        await call("merge_task", { taskId: from, intoTaskId: into }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          intoTaskId: into,
+          movedEntries: 2,
+          keptEntries: 1,
+          movedRunningEntry: true,
+          undoToken: expect.any(String),
+        },
+        activity: {
+          action:
+            "2 entries moved to Ticket #101 - Login. 1 entry in submitted weeks stays.",
+          objectTitle: "Acme - Support · Knowledge transfer",
+        },
+      });
+      expect(agentCommands(sink)).toEqual([
+        { name: "task.merge", trigger: "agent", surface: null },
+      ]);
+      const taskIdOf = (entryId: string) =>
+        localStore
+          .snapshot()
+          .timesheetEntries.find((entry) => entry._id === entryId)!.taskId;
+      expect([first, second].map(taskIdOf)).toEqual([into, into]);
+      expect(taskIdOf(submitted)).toBe(from);
+      expect(localStore.snapshot().timers[0]!.taskId).toBe(into);
+      expect(taskOf(localStore, from).status).toBe("archived");
+
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+      expect([first, second].map(taskIdOf)).toEqual([from, from]);
+      expect(taskOf(localStore, from).status).toBe("active");
+    });
+
+    it("refuses what Merge into… refuses, with its reason", async () => {
+      const { call, localStore, project, task } = await setup();
+      localStore.addProjectTask(project._id, { name: "Run" });
+      const run = localStore
+        .snapshot()
+        .projects.find((candidate) => candidate.name === "Acme")!
+        .tasks.find((candidate) => candidate.name === "Run")!;
+
+      expect(
+        await call("merge_task", {
+          taskId: task("Build")._id,
+          intoTaskId: run._id,
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: "Can't merge. Only the tasks of a managed project merge.",
+      });
+    });
+  });
+
+  describe("reorder_tasks", () => {
+    it("puts a project's active tasks in the order given, with Undo", async () => {
+      const { call, localStore, project, task, sink } = await setup();
+      localStore.addProjectTask(project._id, { name: "Run" });
+      const run = localStore
+        .snapshot()
+        .projects.find((candidate) => candidate.name === "Acme")!
+        .tasks.find((candidate) => candidate.name === "Run")!;
+      const build = task("Build")._id;
+      sink.events.length = 0;
+
+      expect(
+        await call("reorder_tasks", {
+          projectId: project._id,
+          taskIds: [run._id, build],
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          projectId: project._id,
+          taskIds: [run._id, build],
+          undoToken: expect.any(String),
+        },
+        activity: { action: "Reordered the tasks", objectTitle: "Acme" },
+      });
+      expect(agentCommands(sink)).toEqual([
+        { name: "task.reorder", trigger: "agent", surface: null },
+      ]);
+      const activeIds = () =>
+        localStore
+          .snapshot()
+          .projects.find((candidate) => candidate.name === "Acme")!
+          .tasks.filter((candidate) => candidate.status === "active")
+          .map((candidate) => candidate._id);
+      expect(activeIds()).toEqual([run._id, build]);
+
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(activeIds()).toEqual([build, run._id]);
+    });
+
+    it("refuses a list that leaves out an active task, or names another project's", async () => {
+      const { call, localStore, project, task } = await setup();
+      localStore.addProjectTask(project._id, { name: "Run" });
+      const before = localStore.snapshot().projects;
+
+      expect(
+        await call("reorder_tasks", {
+          projectId: project._id,
+          taskIds: [task("Build")._id],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "List every active task of Acme once, in the new order: it has 2.",
+      });
+      expect(
+        await call("reorder_tasks", {
+          projectId: project._id,
+          taskIds: [task("Build")._id, task("Old")._id],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: `Acme has no active task with the id ${task("Old")._id}. Call list_projects.`,
+      });
+      expect(localStore.snapshot().projects).toBe(before);
     });
   });
 });
