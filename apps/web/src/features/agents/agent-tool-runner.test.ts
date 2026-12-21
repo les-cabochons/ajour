@@ -31,6 +31,8 @@ const {
   fetchPluginsOverview,
   listItemComments,
   postItemComment,
+  editItemComment,
+  setItemCommentReaction,
   showUndoToast,
   showErrorToast,
   readBacklogDescription,
@@ -50,6 +52,8 @@ const {
   fetchPluginsOverview: vi.fn(),
   listItemComments: vi.fn(),
   postItemComment: vi.fn(),
+  editItemComment: vi.fn(),
+  setItemCommentReaction: vi.fn(),
   showUndoToast: vi.fn(),
   showErrorToast: vi.fn(),
   readBacklogDescription: vi.fn(),
@@ -85,6 +89,8 @@ vi.mock("@/lib/app-api", async (importOriginal) => ({
   fetchPluginsOverview,
   listItemComments,
   postItemComment,
+  editItemComment,
+  setItemCommentReaction,
   readBacklogDescription,
   writeBacklogDescription,
   writeBacklogSettle,
@@ -3710,6 +3716,386 @@ describe("agent comment tools", () => {
   });
 });
 
+describe("comment edits, reactions, and comment and snooze (#1169)", () => {
+  /** The synced item's plugin editing comments and taking two reactions. */
+  const commentsOverview = (agentAccess?: "none" | "read" | "readWrite") =>
+    pluginsOverview(agentAccess, {
+      comments: { maxLength: 40, edit: true, reactions: ["like", "heart"] },
+    });
+  const tomorrow = () => new Date(Date.now() + 86_400_000).toISOString();
+
+  beforeEach(() => {
+    getCachedPluginsOverview.mockReturnValue(commentsOverview("readWrite"));
+    fetchPluginsOverview.mockReset();
+    fetchPluginsOverview.mockResolvedValue(commentsOverview("readWrite"));
+    listItemComments.mockReset();
+    listItemComments.mockResolvedValue({
+      viewer: me,
+      comments: [
+        {
+          id: "c1",
+          author: ana,
+          body: "Can you look?",
+          createdAt: "2026-10-17T09:00:00Z",
+        },
+        {
+          id: "c2",
+          author: me,
+          body: "On it",
+          createdAt: "2026-10-17T10:00:00Z",
+        },
+      ],
+    });
+    postItemComment.mockReset();
+    editItemComment.mockReset();
+    setItemCommentReaction.mockReset();
+    showUndoToast.mockClear();
+  });
+
+  it("edits the user's own comment in its tracker at once, with no Undo", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    editItemComment.mockResolvedValue({
+      comment: {
+        id: "c2",
+        author: me,
+        body: "Fixed in 1.3",
+        createdAt: "2026-10-17T10:00:00Z",
+        updatedAt: "2026-10-18T10:00:00Z",
+      },
+    });
+
+    expect(
+      await call("edit_work_item_comment", {
+        item: workItemId,
+        commentId: "c2",
+        body: "Fixed in 1.3",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        workItemId,
+        commentId: "c2",
+        undoToken: null,
+        trackerWrite: {
+          outcome: "written",
+          message: "Written to Azure DevOps.",
+        },
+      },
+      activity: {
+        action: "Edited a comment on a backlog item",
+        objectId: workItemId,
+      },
+    });
+    // The edit the comment's Edit saves, marked as an agent's so the API
+    // checks Read and write again.
+    expect(editItemComment).toHaveBeenCalledExactlyOnceWith(
+      "azure_devops",
+      "ado-1",
+      { sourceId: "101", commentId: "c2", body: "Fixed in 1.3" },
+      { agent: true, itemId: workItemId },
+    );
+    expect(offerUndo).not.toHaveBeenCalled();
+    const { mcpWritesOf } = await import("@/lib/mcp-writes");
+    expect(mcpWritesOf(workItemId)).toEqual([
+      expect.objectContaining({ changes: ["comment"], client: "Claude Code" }),
+    ]);
+  });
+
+  it("holds an edit for Sync review when editing work items is off", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    const { AppApiError } = await import("@/lib/app-api");
+    editItemComment.mockRejectedValue(
+      new AppApiError("Editing work items is off.", 403, "editWorkItems"),
+    );
+
+    expect(
+      await call("edit_work_item_comment", {
+        item: workItemId,
+        commentId: "c2",
+        body: "Fixed in 1.3",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        undoToken: null,
+        trackerWrite: {
+          outcome: "held",
+          message:
+            'Held for Sync review: editing work items is off on the "Main connection" connection, so Azure DevOps is unchanged.',
+        },
+      },
+    });
+    const { heldCommentEdits } = await import("@/lib/held-edits");
+    expect(heldCommentEdits()).toEqual([
+      expect.objectContaining({
+        kind: "commentEdit",
+        itemId: workItemId,
+        commentId: "c2",
+        body: "Fixed in 1.3",
+      }),
+    ]);
+  });
+
+  it("refuses to edit a comment the UI offers no Edit on, changing nothing", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    const edit = (commentId: string, body = "Fixed in 1.3") =>
+      call("edit_work_item_comment", { item: workItemId, commentId, body });
+
+    expect(await edit("c1")).toMatchObject({
+      ok: false,
+      error:
+        "Ajour edits only the user's own comments, and Ana Silva wrote this one.",
+    });
+    expect(await edit("c9")).toMatchObject({
+      ok: false,
+      error:
+        "The item has no comment c9 among its newest comments. Read them again with list_work_item_comments.",
+    });
+    expect(await edit("c2", "x".repeat(41))).toMatchObject({
+      ok: false,
+      error:
+        "The item's source takes comments of at most 40 characters. This one has 41.",
+    });
+    fetchPluginsOverview.mockResolvedValue(pluginsOverview("readWrite"));
+    expect(await edit("c2")).toMatchObject({
+      ok: false,
+      error: "Azure DevOps doesn't let Ajour edit comments.",
+    });
+    expect(editItemComment).not.toHaveBeenCalled();
+  });
+
+  it("looks for the comment in earlier pages", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    listItemComments
+      .mockResolvedValueOnce({
+        viewer: me,
+        earlierCursor: "page-2",
+        comments: [{ id: "c5", author: ana, body: "New", createdAt: "" }],
+      })
+      .mockResolvedValueOnce({
+        viewer: me,
+        comments: [{ id: "c2", author: me, body: "Old", createdAt: "" }],
+      });
+    editItemComment.mockResolvedValue({
+      comment: { id: "c2", author: me, body: "Older", createdAt: "" },
+    });
+
+    expect(
+      await call("edit_work_item_comment", {
+        item: workItemId,
+        commentId: "c2",
+        body: "Older",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(listItemComments).toHaveBeenLastCalledWith(
+      "azure_devops",
+      "ado-1",
+      { sourceId: "101", limit: 50, cursor: "page-2" },
+      { agent: true },
+    );
+  });
+
+  it("sets a reaction and takes it back", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    setItemCommentReaction.mockResolvedValueOnce({
+      reactions: [{ reaction: "like", count: 2, viewerReacted: true }],
+    });
+
+    expect(
+      await call("react_to_work_item_comment", {
+        item: workItemId,
+        commentId: "c1",
+        reaction: "like",
+        on: true,
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        workItemId,
+        commentId: "c1",
+        reactions: [{ reaction: "like", count: 2, byUser: true }],
+        undoToken: null,
+        trackerWrite: {
+          outcome: "written",
+          message: "Written to Azure DevOps.",
+        },
+      },
+      activity: { action: "Reacted to a comment on a backlog item" },
+    });
+    expect(setItemCommentReaction).toHaveBeenLastCalledWith(
+      "azure_devops",
+      "ado-1",
+      { sourceId: "101", commentId: "c1", reaction: "like", reacted: true },
+      { agent: true, itemId: workItemId },
+    );
+
+    setItemCommentReaction.mockResolvedValueOnce({
+      reactions: [{ reaction: "like", count: 1, viewerReacted: false }],
+    });
+    expect(
+      await call("react_to_work_item_comment", {
+        item: workItemId,
+        commentId: "c1",
+        reaction: "like",
+        on: false,
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: { reactions: [{ reaction: "like", count: 1, byUser: false }] },
+      activity: {
+        action: "Removed a reaction from a comment on a backlog item",
+      },
+    });
+    expect(setItemCommentReaction).toHaveBeenLastCalledWith(
+      "azure_devops",
+      "ado-1",
+      { sourceId: "101", commentId: "c1", reaction: "like", reacted: false },
+      { agent: true, itemId: workItemId },
+    );
+    expect(offerUndo).not.toHaveBeenCalled();
+  });
+
+  it("refuses a reaction the tracker doesn't take, or one it refused", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    const react = (reaction: string) =>
+      call("react_to_work_item_comment", {
+        item: workItemId,
+        commentId: "c1",
+        reaction,
+        on: true,
+      });
+
+    expect(await react("rocket")).toMatchObject({
+      ok: false,
+      error: "Azure DevOps takes these reactions from Ajour: like, heart.",
+    });
+    expect(setItemCommentReaction).not.toHaveBeenCalled();
+
+    // The UI holds no reaction: it says why it wasn't saved.
+    const { AppApiError } = await import("@/lib/app-api");
+    setItemCommentReaction.mockRejectedValue(
+      new AppApiError(
+        'The "Main connection" connection\'s access doesn\'t include "Edit work items". Turn it on in the connection\'s settings.',
+        403,
+        "editWorkItems",
+      ),
+    );
+    expect(await react("like")).toMatchObject({
+      ok: false,
+      error:
+        "Ajour couldn't set the reaction in Azure DevOps: The \"Main connection\" connection's access doesn't include \"Edit work items\". Turn it on in the connection's settings.",
+    });
+    const { heldCommentEdits } = await import("@/lib/held-edits");
+    expect(heldCommentEdits()).toEqual([]);
+  });
+
+  it("comments and snoozes in one call: the snooze keeps its Undo, the comment goes at once", async () => {
+    const { call, localStore, sink } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    postItemComment.mockResolvedValue({
+      comment: { id: "c9", author: me, body: "Back Monday", createdAt: "" },
+    });
+    const until = tomorrow();
+    sink.events.length = 0;
+
+    const result = await call("snooze_work_item", {
+      item: workItemId,
+      until,
+      comment: "Back Monday",
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        snoozedUntil: until,
+        undoToken: expect.any(String),
+        trackerWrite: {
+          outcome: "written",
+          message: "Posted to Azure DevOps.",
+        },
+      },
+      activity: { action: "Snoozed a backlog item" },
+    });
+    // The store action Snooze runs, then the comment, as the agent's own.
+    expect(agentCommands(sink)).toEqual([
+      { name: "backlog_item.snooze", trigger: "agent", surface: null },
+    ]);
+    expect(postItemComment).toHaveBeenCalledExactlyOnceWith(
+      "azure_devops",
+      "ado-1",
+      { sourceId: "101", body: "Back Monday" },
+      { agent: true },
+    );
+    // The Undo takes back the snooze; the comment stays posted.
+    const { undoToken } = (result as { output: { undoToken: string } }).output;
+    expect(await call("undo", { undoToken })).toMatchObject({ ok: true });
+    expect(
+      localStore.snapshot().workItems.find((item) => item._id === workItemId)
+        ?.snoozedUntil,
+    ).toBeUndefined();
+  });
+
+  it.each([["none" as const], ["read" as const]])(
+    "refuses an edit, a reaction, and a comment and snooze on a connection with %s",
+    async (access) => {
+      const { call, localStore } = await setup();
+      const workItemId = importSyncedItem(localStore);
+      fetchPluginsOverview.mockResolvedValue(commentsOverview(access));
+
+      expect(
+        await call("edit_work_item_comment", {
+          item: workItemId,
+          commentId: "c2",
+          body: "Fixed",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(
+          'The user hasn\'t allowed agents to edit comments on the "Main connection" connection.',
+        ),
+      });
+      expect(
+        await call("react_to_work_item_comment", {
+          item: workItemId,
+          commentId: "c1",
+          reaction: "like",
+          on: true,
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(
+          'The user hasn\'t allowed agents to react to comments on the "Main connection" connection.',
+        ),
+      });
+      expect(
+        await call("snooze_work_item", {
+          item: workItemId,
+          until: tomorrow(),
+          comment: "Back Monday",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(
+          'The user hasn\'t allowed agents to post comments on the "Main connection" connection.',
+        ),
+      });
+      expect(
+        localStore.snapshot().workItems.find((item) => item._id === workItemId)
+          ?.snoozedUntil,
+      ).toBeUndefined();
+      expect(editItemComment).not.toHaveBeenCalled();
+      expect(setItemCommentReaction).not.toHaveBeenCalled();
+      expect(postItemComment).not.toHaveBeenCalled();
+    },
+  );
+});
+
 /** The synced item's plugin writing descriptions, with the connection's settings. */
 function descriptionOverview(
   agentAccess?: "none" | "read" | "readWrite",
@@ -4797,6 +5183,413 @@ describe("edit_entries", () => {
       ok: false,
       error: expect.stringContaining("Use edit_running_entry"),
     });
+  });
+});
+
+describe("moving, copying and ordering several entries (#1166)", () => {
+  // Thursday, October 15, 2026: today is in the week of the 12th.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 9, 15, 9));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  /**
+   * Two entries on Monday the 12th, "standup" and "review", and two on
+   * Friday the 16th, "planning" and "demo", saved a minute apart, so each
+   * day reads in the order they were added.
+   */
+  async function twoDays() {
+    const context = await setup();
+    const add = (localDate: string, note: string) => {
+      vi.setSystemTime(Date.now() + 60_000);
+      context.localStore.saveManualTimeEntry({
+        localDate,
+        projectId: context.project._id,
+        taskId: context.task("Build")._id,
+        note,
+        durationMs: 30 * 60_000,
+      });
+      return context.localStore.snapshot().timesheetEntries.at(-1)!._id;
+    };
+    const standup = add("2026-10-12", "standup");
+    const review = add("2026-10-12", "review");
+    const planning = add("2026-10-16", "planning");
+    const demo = add("2026-10-16", "demo");
+    vi.setSystemTime(Date.now() + 60_000);
+    /** The notes of a day's entries, in the order list_time_entries gives. */
+    const dayNotes = async (date: string) =>
+      (
+        (await context.call("list_time_entries", { from: date, to: date })) as {
+          output: { entries: { note: string }[] };
+        }
+      ).output.entries.map((entry) => entry.note);
+    context.sink.events.length = 0;
+    offerUndo.mockClear();
+    return { ...context, standup, review, planning, demo, dayNotes };
+  }
+
+  it("moves several entries to a day in one write, and one Undo takes them all back", async () => {
+    const { call, localStore, standup, review, dayNotes, sink } =
+      await twoDays();
+
+    expect(
+      await call("relocate_entries", {
+        entryIds: [review, standup],
+        date: "2026-10-16",
+        mode: "move",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        entries: [
+          { entryId: review, date: "2026-10-16", note: "review" },
+          { entryId: standup, date: "2026-10-16", note: "standup" },
+        ],
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Moved 2 entries to Oct 16" },
+    });
+    // The store action of Move 2 entries to…, cut and paste.
+    expect(agentCommands(sink)).toEqual([
+      { name: "time_entry.move", trigger: "agent", surface: null },
+    ]);
+    // They land at the end of the day, in the order asked.
+    expect(await dayNotes("2026-10-16")).toEqual([
+      "planning",
+      "demo",
+      "review",
+      "standup",
+    ]);
+    expect(await dayNotes("2026-10-12")).toEqual([]);
+
+    expect(offerUndo).toHaveBeenCalledTimes(1);
+    const [token, options] = offerUndo.mock.calls[0]!;
+    expect(options.title).toBe("Claude Code: Moved 2 entries to Oct 16");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(await dayNotes("2026-10-12")).toEqual(["standup", "review"]);
+    expect(await dayNotes("2026-10-16")).toEqual(["planning", "demo"]);
+  });
+
+  it("copies entries in front of beforeEntryId, with one Undo", async () => {
+    const { call, localStore, standup, review, demo, dayNotes, sink } =
+      await twoDays();
+
+    const result = await call("relocate_entries", {
+      entryIds: [standup, review],
+      date: "2026-10-16",
+      mode: "duplicate",
+      beforeEntryId: demo,
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        entries: [
+          { date: "2026-10-16", note: "standup" },
+          { date: "2026-10-16", note: "review" },
+        ],
+      },
+      activity: { action: "Duplicated 2 entries to Oct 16" },
+    });
+    // The copies are new entries; the originals stay on Monday.
+    const copies = (
+      result as { output: { entries: { entryId: string }[] } }
+    ).output.entries.map((entry) => entry.entryId);
+    expect(copies).not.toContain(standup);
+    expect(copies).not.toContain(review);
+    expect(await dayNotes("2026-10-12")).toEqual(["standup", "review"]);
+    expect(await dayNotes("2026-10-16")).toEqual([
+      "planning",
+      "standup",
+      "review",
+      "demo",
+    ]);
+    // The store action of Duplicate 2 entries to… and a paste of a copy.
+    expect(agentCommands(sink)).toEqual([
+      { name: "time_entry.duplicate", trigger: "agent", surface: null },
+    ]);
+
+    expect(offerUndo).toHaveBeenCalledTimes(1);
+    expect(localStore.undo(offerUndo.mock.calls[0]![0])).toBe("restored");
+    expect(await dayNotes("2026-10-16")).toEqual(["planning", "demo"]);
+  });
+
+  it("moves an entry in front of beforeEntryId, as a drag does", async () => {
+    const { call, review, planning, dayNotes } = await twoDays();
+
+    expect(
+      await call("relocate_entries", {
+        entryIds: [review],
+        date: "2026-10-16",
+        mode: "move",
+        beforeEntryId: planning,
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: { entries: [{ entryId: review, date: "2026-10-16" }] },
+      activity: { action: "Moved 1 entry to Oct 16" },
+    });
+    expect(await dayNotes("2026-10-16")).toEqual([
+      "review",
+      "planning",
+      "demo",
+    ]);
+  });
+
+  it("refuses the whole call, changing nothing, when one entry can't go", async () => {
+    const { call, localStore, standup, review, planning } = await twoDays();
+    // Continue on today's entry makes it the running entry.
+    localStore.saveManualTimeEntry({
+      localDate: "2026-10-15",
+      durationMs: 60_000,
+      note: "today",
+    });
+    const today = localStore.snapshot().timesheetEntries.at(-1)!._id;
+    localStore.continueTimesheetEntry(today);
+    const timerId = localStore.snapshot().timers[0]!._id;
+    const before = localStore.snapshot().timesheetEntries;
+
+    for (const [input, error] of [
+      [{ entryIds: [standup, today] }, "Stop the running entry first"],
+      [{ entryIds: [timerId] }, "Stop the running entry first"],
+      [
+        { entryIds: [standup, "nope"] },
+        "No entry has the id nope. Call list_time_entries.",
+      ],
+      [
+        { entryIds: [standup, standup] },
+        "Ajour changed nothing: list each entry once.",
+      ],
+      [
+        { entryIds: [standup], beforeEntryId: review },
+        `The entry ${review} is on 2026-10-12, not on 2026-10-16. Pass an entry of 2026-10-16 as beforeEntryId.`,
+      ],
+      [
+        { entryIds: [standup, planning], beforeEntryId: planning },
+        "beforeEntryId can't be one of the entries you move.",
+      ],
+    ] as const) {
+      expect(
+        await call("relocate_entries", {
+          date: "2026-10-16",
+          mode: "move",
+          ...input,
+        }),
+        JSON.stringify(input),
+      ).toMatchObject({ ok: false, error });
+    }
+    expect(localStore.snapshot().timesheetEntries).toEqual(before);
+  });
+
+  it("refuses to change a submitted week, and copies out of one, as Duplicate to… does", async () => {
+    const { call, localStore, standup, review, planning, demo, dayNotes } =
+      await twoDays();
+    localStore.submitWeek("2026-10-19");
+    const before = localStore.snapshot().timesheetEntries;
+
+    // A paste into a submitted week is disabled in the menus.
+    expect(
+      await call("relocate_entries", {
+        entryIds: [standup],
+        date: "2026-10-20",
+        mode: "duplicate",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: "The week of Oct 19 is submitted. Reopen it to change it.",
+    });
+    expect(localStore.snapshot().timesheetEntries).toEqual(before);
+
+    localStore.markTimesheetEntriesCommitted([standup, review, planning, demo]);
+    localStore.submitWeek("2026-10-12");
+    const locked = localStore.snapshot().timesheetEntries;
+    expect(
+      await call("relocate_entries", {
+        entryIds: [standup],
+        date: "2026-10-27",
+        mode: "move",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: "The week of Oct 12 is submitted. Reopen it to change it.",
+    });
+    expect(localStore.snapshot().timesheetEntries).toEqual(locked);
+
+    expect(
+      await call("relocate_entries", {
+        entryIds: [standup, review],
+        date: "2026-10-27",
+        mode: "duplicate",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(await dayNotes("2026-10-27")).toEqual(["standup", "review"]);
+  });
+
+  it("sets a day's order, as a drag does, with Undo", async () => {
+    const { call, localStore, planning, demo, dayNotes, sink } =
+      await twoDays();
+
+    expect(
+      await call("reorder_entries", {
+        date: "2026-10-16",
+        entryIds: [demo, planning],
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        date: "2026-10-16",
+        entryIds: [demo, planning],
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Reordered the entries of Oct 16" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "time_entry.reorder", trigger: "agent", surface: null },
+    ]);
+    expect(await dayNotes("2026-10-16")).toEqual(["demo", "planning"]);
+
+    // The window has no Undo for a reorder; an agent's gets one (ADR 0042).
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe("Claude Code: Reordered the entries of Oct 16");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(await dayNotes("2026-10-16")).toEqual(["planning", "demo"]);
+  });
+
+  it("refuses an order that leaves out, repeats or borrows an entry, or a submitted day", async () => {
+    const { call, localStore, standup, review, planning, demo } =
+      await twoDays();
+    const before = localStore.snapshot().timesheetEntries;
+    const reorder = (entryIds: string[]) =>
+      call("reorder_entries", { date: "2026-10-16", entryIds });
+
+    expect(await reorder([demo])).toMatchObject({
+      ok: false,
+      error: `Ajour changed nothing: list every entry of 2026-10-16 once, in the new order. Missing: ${planning}.`,
+    });
+    expect(await reorder([demo, planning, demo])).toMatchObject({
+      ok: false,
+      error: "Ajour changed nothing: list each entry once.",
+    });
+    expect(await reorder([demo, planning, standup])).toMatchObject({
+      ok: false,
+      error: `The entry ${standup} is on 2026-10-12, not on 2026-10-16.`,
+    });
+    expect(await reorder([demo, "nope"])).toMatchObject({
+      ok: false,
+      error: "No entry has the id nope. Call list_time_entries.",
+    });
+    expect(localStore.snapshot().timesheetEntries).toEqual(before);
+
+    localStore.markTimesheetEntriesCommitted([standup, review, planning, demo]);
+    localStore.submitWeek("2026-10-12");
+    expect(await reorder([demo, planning])).toMatchObject({
+      ok: false,
+      error: "The week of Oct 12 is submitted. Reopen it to change it.",
+    });
+  });
+
+  it("changes an entry's date and note in one write, as the side panel saves them", async () => {
+    const { call, localStore, standup, dayNotes, sink } = await twoDays();
+
+    expect(
+      await call("edit_entry", {
+        entryId: standup,
+        date: "2026-10-16",
+        note: "standup, moved",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        entryId: standup,
+        date: "2026-10-16",
+        note: "standup, moved",
+        undoToken: expect.any(String),
+      },
+    });
+    // The side panel's save of a new day.
+    expect(agentCommands(sink)).toEqual([
+      { name: "time_entry.move", trigger: "agent", surface: null },
+    ]);
+    expect(offerUndo).toHaveBeenCalledTimes(1);
+    expect(localStore.undo(offerUndo.mock.calls[0]![0])).toBe("restored");
+    expect(await dayNotes("2026-10-12")).toEqual(["standup", "review"]);
+  });
+
+  it("changes several entries' dates in one edit_entries write, with one Undo", async () => {
+    const { call, localStore, standup, review, dayNotes } = await twoDays();
+
+    expect(
+      await call("edit_entries", {
+        changes: [
+          { entryId: standup, date: "2026-10-16" },
+          { entryId: review, note: "code review" },
+        ],
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        entries: [
+          { entryId: standup, date: "2026-10-16", note: "standup" },
+          { entryId: review, date: "2026-10-12", note: "code review" },
+        ],
+      },
+    });
+    expect(await dayNotes("2026-10-16")).toEqual([
+      "planning",
+      "demo",
+      "standup",
+    ]);
+    expect(offerUndo).toHaveBeenCalledTimes(1);
+    expect(localStore.undo(offerUndo.mock.calls[0]![0])).toBe("restored");
+    expect(await dayNotes("2026-10-12")).toEqual(["standup", "review"]);
+  });
+
+  it("refuses an edit that changes a submitted week, changing nothing", async () => {
+    const { call, localStore, standup, review, planning, demo } =
+      await twoDays();
+    localStore.submitWeek("2026-10-19");
+    const before = localStore.snapshot().timesheetEntries;
+    const reason = "The week of Oct 19 is submitted. Reopen it to change it.";
+
+    expect(
+      await call("edit_entry", { entryId: standup, date: "2026-10-20" }),
+    ).toMatchObject({ ok: false, error: reason });
+    const result = await call("edit_entries", {
+      changes: [
+        { entryId: review, note: "first" },
+        { entryId: standup, date: "2026-10-20" },
+      ],
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      error: `Ajour changed nothing: entry ${standup} can't change. ${reason}`,
+    });
+    expect(localStore.snapshot().timesheetEntries).toEqual(before);
+
+    // An entry already in a submitted week refuses the whole call too.
+    localStore.reopenWeek("2026-10-19");
+    localStore.markTimesheetEntriesCommitted([standup, review, planning, demo]);
+    localStore.submitWeek("2026-10-12");
+    localStore.saveManualTimeEntry({
+      localDate: "2026-10-20",
+      note: "open",
+      durationMs: 60_000,
+    });
+    const open = localStore.snapshot().timesheetEntries.at(-1)!._id;
+    const lockedBefore = localStore.snapshot().timesheetEntries;
+    expect(
+      await call("edit_entries", {
+        changes: [
+          { entryId: open, note: "changed" },
+          { entryId: review, note: "changed" },
+        ],
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: `Ajour changed nothing: entry ${review} can't change. The week of Oct 12 is submitted. Reopen it to change it.`,
+    });
+    expect(localStore.snapshot().timesheetEntries).toEqual(lockedBefore);
   });
 });
 

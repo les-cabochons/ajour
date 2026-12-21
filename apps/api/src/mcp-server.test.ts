@@ -1151,10 +1151,10 @@ describe("MCP endpoint", () => {
     const agent = await connectAgent(baseUrl, token);
 
     const { tools } = await agent.listTools();
-    // 51 data, session and log tools, Deck's fourteen for a client the
+    // 55 data, session and log tools, Deck's fourteen for a client the
     // user created (#981, #982, #988, #1172), and the four the API answers
     // itself (#1023, #1024).
-    expect(tools).toHaveLength(69);
+    expect(tools).toHaveLength(73);
     expect(tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         "list_pull_requests",
@@ -1168,6 +1168,8 @@ describe("MCP endpoint", () => {
         "start_timer",
         "create_entries",
         "edit_entries",
+        "relocate_entries",
+        "reorder_entries",
         "delete_entries",
         "discard_timer",
         "undo",
@@ -1183,6 +1185,8 @@ describe("MCP endpoint", () => {
         "restore_work_item",
         "list_work_item_comments",
         "post_work_item_comment",
+        "edit_work_item_comment",
+        "react_to_work_item_comment",
         "list_specs",
         "get_spec",
         "set_work_item_with",
@@ -2735,6 +2739,57 @@ describe("an agent task's declared tools", () => {
       expect(toolNames(undeclared.replies[0]!.reply)).not.toContain(
         "mark_entries_not_committed",
       );
+    },
+  );
+
+  it(
+    "lists edit_work_item_comment and react_to_work_item_comment only when an API 4 task declares them (#1169)",
+    { timeout: 20_000 },
+    async () => {
+      const declared = await runTask(
+        {
+          apiVersion: 4,
+          tools: ["edit_work_item_comment", "react_to_work_item_comment"],
+        },
+        [{ method: "tools/list" }],
+      );
+      const undeclared = await runTask(
+        { apiVersion: 4, tools: ["post_work_item_comment"] },
+        [{ method: "tools/list" }],
+      );
+
+      expect(toolNames(declared.replies[0]!.reply)).toEqual(
+        [
+          "edit_work_item_comment",
+          "react_to_work_item_comment",
+          ...SESSION_TOOLS,
+        ].sort(),
+      );
+      const names = toolNames(undeclared.replies[0]!.reply);
+      expect(names).not.toContain("edit_work_item_comment");
+      expect(names).not.toContain("react_to_work_item_comment");
+    },
+  );
+
+  it(
+    "lists relocate_entries and reorder_entries only when an API 4 task declares them (#1166)",
+    { timeout: 20_000 },
+    async () => {
+      const declared = await runTask(
+        { apiVersion: 4, tools: ["relocate_entries", "reorder_entries"] },
+        [{ method: "tools/list" }],
+      );
+      const undeclared = await runTask(
+        { apiVersion: 4, tools: ["move_entry"] },
+        [{ method: "tools/list" }],
+      );
+
+      expect(toolNames(declared.replies[0]!.reply)).toEqual(
+        ["relocate_entries", "reorder_entries", ...SESSION_TOOLS].sort(),
+      );
+      const names = toolNames(undeclared.replies[0]!.reply);
+      expect(names).not.toContain("relocate_entries");
+      expect(names).not.toContain("reorder_entries");
     },
   );
 

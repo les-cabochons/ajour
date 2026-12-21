@@ -394,6 +394,8 @@ const workItemReferenceInput = z.object(workItemReferenceShape);
  * body with no text is refused.
  */
 const commentBodySchema = backlogCommentBodySchema;
+/** A comment's id in its source, as list_work_item_comments gives it. */
+const commentIdSchema = z.string().min(1).max(400);
 /** A state name in the item's source, such as "In QA". */
 const sourceStateInputSchema = z.string().trim().min(1).max(120);
 /** A label or tag name, as its tracker shows it. */
@@ -493,8 +495,13 @@ export const writeToolInputSchemas = {
       .min(1)
       .max(200),
   }),
+  /**
+   * A new `date` moves the entry to that day in the same write, as the
+   * side panel saves a changed date with the other fields.
+   */
   edit_entry: z.object({
     entryId: z.string(),
+    date: isoDateSchema.optional(),
     projectId: z.string().optional(),
     taskId: z.string().optional(),
     note: noteSchema.optional(),
@@ -510,6 +517,7 @@ export const writeToolInputSchemas = {
       .array(
         z.object({
           entryId: z.string(),
+          date: isoDateSchema.optional(),
           projectId: z.string().optional(),
           taskId: z.string().optional(),
           note: noteSchema.optional(),
@@ -523,6 +531,27 @@ export const writeToolInputSchemas = {
   duplicate_entry: z.object({
     entryId: z.string(),
     date: isoDateSchema.optional(),
+  }),
+  /**
+   * Moves or copies several saved entries to one day in one action with one
+   * Undo, as Move N entries to…, Duplicate N entries to…, cut and paste and
+   * a drag do. They land in the order of `entryIds`, at the end of the day,
+   * or in front of `beforeEntryId`, an entry already on `date`. Ajour
+   * refuses the whole call, changing nothing, when one of them can't go.
+   */
+  relocate_entries: z.object({
+    entryIds: z.array(z.string().min(1)).min(1).max(500),
+    date: isoDateSchema,
+    mode: z.enum(["move", "duplicate"]),
+    beforeEntryId: z.string().min(1).optional(),
+  }),
+  /**
+   * Sets the order of a day's saved entries, top first, as a drag or Move
+   * up and Move down does. `entryIds` lists every entry of the day once.
+   */
+  reorder_entries: z.object({
+    date: isoDateSchema,
+    entryIds: z.array(z.string().min(1)).min(1).max(500),
   }),
   /**
    * The changes the external timesheet saved, each with the version
@@ -674,6 +703,27 @@ export const writeToolInputSchemas = {
     body: commentBodySchema,
   }),
   /**
+   * Replaces the text of one of the user's own comments, as its Edit does.
+   * Needs Read and write on the item's connection.
+   */
+  edit_work_item_comment: z.object({
+    ...workItemReferenceShape,
+    /** A commentId from list_work_item_comments. */
+    commentId: commentIdSchema,
+    body: commentBodySchema,
+  }),
+  /**
+   * Adds the user's reaction to a comment, or takes it back with `on:
+   * false`. Needs Read and write on the item's connection.
+   */
+  react_to_work_item_comment: z.object({
+    ...workItemReferenceShape,
+    /** A commentId from list_work_item_comments. */
+    commentId: commentIdSchema,
+    reaction: backlogReactionSchema,
+    on: z.boolean(),
+  }),
+  /**
    * Puts the item with an agent, the user or nobody, by writing what its
    * spec's process profile says to (#1085). Needs a profile on and Read
    * and write on the item's connection. `with: "you"` needs a `reason`,
@@ -733,6 +783,11 @@ export const writeToolInputSchemas = {
   snooze_work_item: z.object({
     ...workItemReferenceShape,
     until: z.string().datetime({ offset: true }),
+    /**
+     * Posted right after the snooze, as the comment editor's Comment and
+     * snooze does. Needs Read and write on the item's connection.
+     */
+    comment: commentBodySchema.optional(),
   }),
   unsnooze_work_item: workItemReferenceInput,
   archive_work_item: workItemReferenceInput,
@@ -1083,6 +1138,13 @@ const weekLinesOutputSchema = z.object({
     .nullable(),
 });
 
+/** A reaction on a comment: how many people gave it, and whether the user did. */
+const agentCommentReactionSchema = z.object({
+  reaction: backlogReactionSchema,
+  count: z.number(),
+  byUser: z.boolean(),
+});
+
 /** Output schemas of the read tools, by MCP tool name. */
 const readToolOutputSchemas = {
   get_running_timer: z.object({ running: agentRunningTimerSchema.nullable() }),
@@ -1149,15 +1211,7 @@ const readToolOutputSchemas = {
         body: z.string(),
         createdAt: z.string(),
         updatedAt: z.string().optional(),
-        reactions: z
-          .array(
-            z.object({
-              reaction: backlogReactionSchema,
-              count: z.number(),
-              byUser: z.boolean(),
-            }),
-          )
-          .optional(),
+        reactions: z.array(agentCommentReactionSchema).optional(),
       }),
     ),
     total: z.number().optional(),
@@ -1247,6 +1301,14 @@ export const trackerWriteSchema = z.object({
 });
 export type TrackerWrite = z.infer<typeof trackerWriteSchema>;
 
+/** What a comment tool's write returns: the item, and where the write went. */
+const agentCommentWriteResultSchema = z.object({
+  workItemId: z.string(),
+  externalId: agentWorkItemSchema.shape.externalId,
+  sourceUrl: agentWorkItemSchema.shape.sourceUrl,
+  trackerWrite: trackerWriteSchema,
+});
+
 /**
  * What the tools that change who has an item return (#1085): the item after
  * the write, with who has it now (`with`), and where the write and the
@@ -1330,6 +1392,16 @@ export const writeToolResultSchemas = {
   edit_entries: z.object({ entries: z.array(agentTimeEntrySchema) }),
   move_entry: agentTimeEntrySchema,
   duplicate_entry: agentTimeEntrySchema,
+  /**
+   * The entries that landed, in the order asked: the moved entries, or the
+   * new copies.
+   */
+  relocate_entries: z.object({ entries: z.array(agentTimeEntrySchema) }),
+  /** The day's entry ids in their new order, top first. */
+  reorder_entries: z.object({
+    date: z.string(),
+    entryIds: z.array(z.string()),
+  }),
   /** How many of the listed changes Ajour committed. */
   mark_entries_committed: z.object({ committed: z.number() }),
   /** How many entries the Commit page now lists as updated. */
@@ -1379,11 +1451,16 @@ export const writeToolResultSchemas = {
     trackerWrite: trackerWriteSchema.optional(),
   }),
   /** The comment goes to the item's tracker at once. */
-  post_work_item_comment: z.object({
-    workItemId: z.string(),
-    externalId: agentWorkItemSchema.shape.externalId,
-    sourceUrl: agentWorkItemSchema.shape.sourceUrl,
-    trackerWrite: trackerWriteSchema,
+  post_work_item_comment: agentCommentWriteResultSchema,
+  /** The edit goes to the item's tracker at once. */
+  edit_work_item_comment: agentCommentWriteResultSchema.extend({
+    commentId: z.string(),
+  }),
+  /** The reaction goes to the item's tracker at once. */
+  react_to_work_item_comment: agentCommentWriteResultSchema.extend({
+    commentId: z.string(),
+    /** The comment's reactions after the change. */
+    reactions: z.array(agentCommentReactionSchema),
   }),
   set_work_item_with: agentWithWriteResultSchema,
   assign_work_item: agentWithWriteResultSchema,
@@ -1394,7 +1471,10 @@ export const writeToolResultSchemas = {
     blockedBy: z.array(agentBlockerSchema.omit({ done: true })).optional(),
   }),
   unsettle_work_item: agentWorkItemSchema,
-  snooze_work_item: agentWorkItemSchema,
+  /** `trackerWrite` says where the comment went, when one was given. */
+  snooze_work_item: agentWorkItemSchema.extend({
+    trackerWrite: trackerWriteSchema.optional(),
+  }),
   unsnooze_work_item: agentWorkItemSchema,
   archive_work_item: agentWorkItemSchema,
   restore_work_item: agentWorkItemSchema,

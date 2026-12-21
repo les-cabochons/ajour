@@ -42,8 +42,11 @@ import { selectVisiblePullRequests } from "@/domain/pull-requests/pull-request-l
 import { getWeekDates } from "@/domain/time/local-date";
 import { LockedWeekError } from "@/domain/time/locked-weeks";
 import {
+  COMMENT_WRITE_TOOLS,
   listCommentsForAgent,
   postCommentForAgent,
+  runCommentWriteTool,
+  type CommentWriteTool,
 } from "@/features/agents/agent-comment-tools";
 import {
   ENTRY_WRITE_TOOLS,
@@ -257,6 +260,10 @@ function isWorkItemWriteTool(tool: string): tool is WorkItemWriteTool {
 
 function isWithWriteTool(tool: string): tool is WithWriteTool {
   return (WITH_WRITE_TOOLS as readonly string[]).includes(tool);
+}
+
+function isCommentWriteTool(tool: string): tool is CommentWriteTool {
+  return (COMMENT_WRITE_TOOLS as readonly string[]).includes(tool);
 }
 
 /**
@@ -508,6 +515,14 @@ export async function runAgentToolCall(
       // Each goes to the tracker at once (ADR 0034): no Undo toast.
       const outcome = await asAgent(() =>
         runWithWriteTool(tool, call.input, call.client),
+      );
+      return asAgent(() => finishWrite(call, outcome, unit));
+    }
+    if (isCommentWriteTool(tool)) {
+      // A comment edit or reaction goes to the tracker at once (ADR 0034):
+      // no Undo toast.
+      const outcome = await asAgent(() =>
+        runCommentWriteTool(tool, call.input, call.client),
       );
       return asAgent(() => finishWrite(call, outcome, unit));
     }
