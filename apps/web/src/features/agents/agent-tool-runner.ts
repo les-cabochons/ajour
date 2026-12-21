@@ -62,6 +62,12 @@ import {
   loadProjectToolContext,
   runProjectWriteTool,
 } from "@/features/agents/agent-project-tools";
+import {
+  CALENDAR_WRITE_TOOLS,
+  listCalendarSuggestions,
+  prepareCalendarWrite,
+  type CalendarWriteTool,
+} from "@/features/agents/agent-calendar-tools";
 import { rememberAgentWrite, runAgentUndo } from "@/features/agents/agent-undo";
 import {
   createsInTracker,
@@ -265,6 +271,8 @@ const readTools: {
     readToolInputSchemas.get_last_saved_entry.parse(rawInput);
     return getLastSavedEntryForAgent(localStore.snapshot());
   },
+  // The Day and Week pages' calendar suggestions (#1167).
+  list_calendar_suggestions: listCalendarSuggestions,
 };
 
 /**
@@ -293,6 +301,10 @@ function isWorkItemWriteTool(tool: string): tool is WorkItemWriteTool {
 
 function isWithWriteTool(tool: string): tool is WithWriteTool {
   return (WITH_WRITE_TOOLS as readonly string[]).includes(tool);
+}
+
+function isCalendarWriteTool(tool: string): tool is CalendarWriteTool {
+  return (CALENDAR_WRITE_TOOLS as readonly string[]).includes(tool);
 }
 
 function isCommentWriteTool(tool: string): tool is CommentWriteTool {
@@ -550,6 +562,13 @@ export async function runAgentToolCall(
           before,
         ),
       );
+    }
+    if (isCalendarWriteTool(tool)) {
+      // Reading the calendar may wait for its plugin. The write itself runs
+      // after, as the agent's, on the state as it is then.
+      const write = await prepareCalendarWrite(tool, call.input);
+      const before = call.turn ? localStore.snapshot() : undefined;
+      return asAgent(() => finishWrite(call, write(), unit, before));
     }
     // A spec, or an item with `source`, goes to its tracker at once (#1091).
     if (

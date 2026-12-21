@@ -58,6 +58,13 @@ export const BRIDGE_CALL_TIMEOUT_MS = 10_000;
 export const BRIDGE_CALL_TIMEOUTS_MS: Readonly<Record<string, number>> = {
   refresh_work_items: 60_000,
   run_scheduled_task: 60_000,
+  // The calendar tools may wait for the calendar plugin to read a week,
+  // which it may take up to 30 seconds to do (#1167).
+  list_calendar_suggestions: 40_000,
+  accept_calendar_suggestions: 40_000,
+  dismiss_calendar_suggestions: 40_000,
+  hide_calendar_meeting: 40_000,
+  forget_calendar_meeting: 40_000,
 };
 
 /**
@@ -405,6 +412,16 @@ export const readToolInputSchemas = {
   }),
   get_week_status: z.object({ weekOf: isoDateSchema }),
   get_week_lines: weekLinesInputSchema,
+  /**
+   * The calendar suggestions of the Day and Week pages for a range of at
+   * most 31 days. `includeHidden` adds the ones the Settings filters hide,
+   * as Show hidden does on the Day page.
+   */
+  list_calendar_suggestions: z.object({
+    from: isoDateSchema,
+    to: isoDateSchema,
+    includeHidden: z.boolean().default(false),
+  }),
   ...terminalReadToolInputSchemas,
 } as const;
 export type ReadToolName = keyof typeof readToolInputSchemas;
@@ -711,6 +728,35 @@ export const writeToolInputSchemas = {
   submit_week: z.object({ weekOf: isoDateSchema, version: z.string() }),
   /** Any date in the submitted week, as the Commit page's Reopen week. */
   reopen_week: z.object({ weekOf: isoDateSchema }),
+  /**
+   * Adds calendar suggestions as entries in one action with one Undo, as
+   * Add, Choose project… and the Calendar panel's Add checked do. Without
+   * `projectId`, a suggestion goes on its remembered project and task.
+   * `remember` keeps the project and task for every occurrence of a
+   * recurring meeting, as Choose project… does. Ajour refuses the whole
+   * call, adding nothing, when one of them can't be added.
+   */
+  accept_calendar_suggestions: z.object({
+    suggestions: z
+      .array(
+        z.object({
+          suggestionId: z.string().min(1),
+          projectId: z.string().optional(),
+          taskId: z.string().optional(),
+          remember: z.boolean().default(false),
+        }),
+      )
+      .min(1)
+      .max(100),
+  }),
+  /** Dismisses these occurrences, as Dismiss does. Other occurrences stay. */
+  dismiss_calendar_suggestions: z.object({
+    suggestionIds: z.array(z.string().min(1)).min(1).max(100),
+  }),
+  /** Hides every occurrence of the suggestion's recurring meeting. */
+  hide_calendar_meeting: z.object({ suggestionId: z.string().min(1) }),
+  /** Forgets the project remembered for the suggestion's recurring meeting. */
+  forget_calendar_meeting: z.object({ suggestionId: z.string().min(1) }),
   /** Deletes every listed entry in one action, or none of them. */
   delete_entries: z.object({
     entryIds: z.array(z.string().min(1)).min(1).max(500),
@@ -1071,6 +1117,45 @@ export const agentTimeEntrySchema = z.object({
   workItemId: z.string().optional(),
 });
 export type AgentTimeEntry = z.infer<typeof agentTimeEntrySchema>;
+
+/** Why a Settings filter hides a calendar suggestion. */
+export const calendarHiddenReasonSchema = z.enum([
+  "allDay",
+  "declined",
+  "free",
+  "unanswered",
+  "short",
+]);
+
+/**
+ * A calendar event the Day and Week pages suggest adding as an entry. The
+ * project and task are the ones Ajour remembers for its meeting, if any.
+ */
+export const agentCalendarSuggestionSchema = z.object({
+  /** Pass it to the calendar write tools. It starts with the day. */
+  suggestionId: z.string(),
+  date: z.string(),
+  /** Local start and end on the 24-hour clock, such as "09:30". Absent all day. */
+  start: z.string().optional(),
+  end: z.string().optional(),
+  /** The entry's time once added, before rounding. */
+  minutes: z.number(),
+  /** "Busy" when the calendar hides the title. The entry then gets no note. */
+  title: z.string(),
+  allDay: z.boolean(),
+  /** A recurring meeting: remember and hide_calendar_meeting cover every occurrence. */
+  recurring: z.boolean(),
+  /** Ajour remembers a project for this meeting: forget_calendar_meeting removes it. */
+  remembered: z.boolean(),
+  /** The calendar connection it comes from, such as "Work calendar". */
+  calendar: z.string(),
+  /** Set when a Settings filter hides it, only with `includeHidden`. */
+  hiddenBy: calendarHiddenReasonSchema.optional(),
+  ...agentProjectRefShape,
+});
+export type AgentCalendarSuggestion = z.infer<
+  typeof agentCalendarSuggestionSchema
+>;
 
 export const agentWorkItemSchema = z.object({
   ...agentProjectRefShape,
@@ -1490,6 +1575,14 @@ const readToolOutputSchemas = {
   }),
   /** Null when no entry is saved, the running one aside. */
   get_last_saved_entry: z.object({ entry: agentTimeEntrySchema.nullable() }),
+  list_calendar_suggestions: z.object({
+    /** Oldest first, as the pages list them. */
+    suggestions: z.array(agentCalendarSuggestionSchema),
+    /** How many the Settings filters hide and the list leaves out. */
+    hidden: z.number(),
+    /** A calendar Ajour couldn't read, with why. Its last events still count. */
+    errors: z.array(z.object({ calendar: z.string(), message: z.string() })),
+  }),
 } as const satisfies Record<ReadToolName, z.AnyZodObject>;
 
 /** One backlog item of a tracker write, and the tracker it was for. */
@@ -1675,6 +1768,23 @@ export const writeToolResultSchemas = {
   submit_week: z.object({ weekOf: z.string(), locked: z.literal(true) }),
   /** The reopened week's Monday. */
   reopen_week: z.object({ weekOf: z.string(), locked: z.literal(false) }),
+  accept_calendar_suggestions: z.object({
+    /** The new entries, in the order asked. */
+    entries: z.array(agentTimeEntrySchema),
+    /** How many meetings now have their project remembered. A one-off event has none. */
+    remembered: z.number(),
+  }),
+  dismiss_calendar_suggestions: z.object({ dismissed: z.number() }),
+  /** The hidden meeting's title. */
+  hide_calendar_meeting: z.object({
+    meeting: z.string(),
+    hidden: z.literal(true),
+  }),
+  /** The meeting whose project Ajour no longer fills in. */
+  forget_calendar_meeting: z.object({
+    meeting: z.string(),
+    remembered: z.literal(false),
+  }),
   /** How many entries Ajour deleted. */
   delete_entries: z.object({ deleted: z.number() }),
   /** The counted minutes the discard dropped. A continued entry keeps its saved time. */

@@ -3,6 +3,7 @@ import type {
   CalendarEventFacts,
   CalendarListEventsRequest,
   CalendarListEventsResult,
+  PluginsOverview,
 } from "@ajour/shared";
 import {
   buildCalendarSuggestions,
@@ -11,6 +12,7 @@ import {
   type CalendarSource,
   type FetchedCalendarEvents,
 } from "@/domain/time/calendar-suggestions";
+import { addLocalDays, getWeekOf } from "@/domain/time/local-date";
 import {
   getCachedPluginsOverview,
   listCalendarEvents,
@@ -194,6 +196,19 @@ function rangeKey(
 
 export const calendarEventCache = new CalendarEventCache(listCalendarEvents);
 
+/** Every connection of an enabled calendar plugin in the overview. */
+export function calendarSourcesOf(
+  overview: PluginsOverview | null,
+): CalendarSource[] {
+  return enabledCalendarGroups(overview).flatMap((group) =>
+    group.connections.map((connection) => ({
+      pluginId: group.plugin.id,
+      connectionId: connection.id,
+      connectionLabel: connection.label,
+    })),
+  );
+}
+
 /** Every connection of an enabled calendar plugin. */
 export function useCalendarSources(): CalendarSource[] {
   const overview = useSyncExternalStore(
@@ -201,17 +216,48 @@ export function useCalendarSources(): CalendarSource[] {
     getCachedPluginsOverview,
     getCachedPluginsOverview,
   );
-  return useMemo(
-    () =>
-      enabledCalendarGroups(overview).flatMap((group) =>
-        group.connections.map((connection) => ({
-          pluginId: group.plugin.id,
-          connectionId: connection.id,
-          connectionLabel: connection.label,
-        })),
-      ),
-    [overview],
+  return useMemo(() => calendarSourcesOf(overview), [overview]);
+}
+
+/**
+ * The events of every source for the weeks that hold `dates`, read as the
+ * Day and Week pages read them: one fetch per source and Monday-to-Sunday
+ * week, through the same cache, so a week younger than `maxAgeMs` is not
+ * fetched again. For an agent's calendar tools (#1167). Never rejects: a
+ * failed fetch is in `errors`, and the events fetched before it still count.
+ */
+export async function loadCalendarWeeks(
+  sources: readonly CalendarSource[],
+  dates: readonly string[],
+  maxAgeMs: number,
+): Promise<Pick<CalendarRangeState, "fetched" | "errors">> {
+  const weeks = [...new Set(dates.map(getWeekOf))].map((monday) => ({
+    from: monday,
+    to: addLocalDays(monday, 6),
+  }));
+  await Promise.all(
+    sources.flatMap((source) =>
+      weeks.map((week) => calendarEventCache.load(source, week, { maxAgeMs })),
+    ),
   );
+  const entries = sources.map((source) => ({
+    source,
+    entries: weeks.flatMap((week) => {
+      const entry = calendarEventCache.get(source, week);
+      return entry ? [entry] : [];
+    }),
+  }));
+  return {
+    fetched: entries.map(({ source, entries }) => ({
+      ...source,
+      events: entries.flatMap((entry) => entry.events ?? []),
+    })),
+    errors: entries.flatMap(({ source, entries }) =>
+      entries.flatMap((entry) =>
+        entry.error ? [{ source, message: entry.error }] : [],
+      ),
+    ),
+  };
 }
 
 export interface CalendarRangeState {

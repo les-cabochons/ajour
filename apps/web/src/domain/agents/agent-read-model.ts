@@ -82,7 +82,8 @@ type AgentProjectRef = Pick<
   "projectId" | "projectName" | "projectCode" | "taskId" | "taskName"
 >;
 
-function describeProjectTask(
+/** The project and task ids, with their names when Ajour still has them. */
+export function describeProjectTask(
   state: LocalAppState,
   projectId?: string,
   taskId?: string,

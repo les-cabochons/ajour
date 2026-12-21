@@ -50,6 +50,7 @@ const {
   claimScheduledRun,
   endScheduledRun,
   startTimesheetChat,
+  listCalendarEvents,
 } = vi.hoisted(() => ({
   offerUndo: vi.fn(),
   canWriteToSource: vi.fn((_item: { title: string }) => false),
@@ -75,6 +76,7 @@ const {
   claimScheduledRun: vi.fn(),
   endScheduledRun: vi.fn(),
   startTimesheetChat: vi.fn(),
+  listCalendarEvents: vi.fn(),
 }));
 vi.mock("@/features/feedback/undo-toast", () => ({ offerUndo }));
 /**
@@ -113,6 +115,7 @@ vi.mock("@/lib/app-api", async (importOriginal) => ({
   claimScheduledRun,
   endScheduledRun,
   startTimesheetChat,
+  listCalendarEvents,
 }));
 vi.mock("@/components/ui/toast", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -2507,6 +2510,585 @@ describe("agent task tools (#1165)", () => {
         error: `Acme has no active task with the id ${task("Old")._id}. Call list_projects.`,
       });
       expect(localStore.snapshot().projects).toBe(before);
+    });
+  });
+});
+
+describe("calendar suggestions (#1167)", () => {
+  // Thursday, October 15, 2026: today is in the week of the 12th.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 9, 15, 15));
+    listCalendarEvents.mockReset();
+    getCachedPluginsOverview.mockReturnValue(calendarOverview());
+  });
+  afterEach(() => vi.useRealTimers());
+
+  /** A local time on October 2026, so the day holds in any time zone. */
+  const at = (day: number, hour: number, minute = 0) =>
+    new Date(2026, 9, day, hour, minute).getTime();
+
+  /** An accepted, busy event of the "Work calendar" connection. */
+  const event = (
+    eventId: string,
+    title: string,
+    startsAt: number,
+    minutes: number,
+    extra: Record<string, unknown> = {},
+  ) => ({
+    eventId,
+    startsAt,
+    endsAt: startsAt + minutes * 60_000,
+    allDay: false,
+    title,
+    status: "confirmed",
+    response: "accepted",
+    busy: true,
+    ...extra,
+  });
+
+  /**
+   * The week of Oct 12: the standup on Monday and Wednesday, a one-off
+   * design review on Tuesday, a declined town hall and an all-day
+   * conference the Settings filters hide, and a cancelled sync. The week of
+   * Oct 19 has Monday's standup.
+   */
+  const EVENTS = [
+    event("standup", "Daily standup", at(13, 9, 30), 15, {
+      seriesId: "standup",
+    }),
+    event("review", "Design review", at(14, 13), 60),
+    event("standup", "Daily standup", at(15, 9, 30), 15, {
+      seriesId: "standup",
+    }),
+    event("townhall", "Town hall", at(15, 16), 60, { response: "declined" }),
+    event("conference", "Conference", at(16, 0), 24 * 60, { allDay: true }),
+    event("sync", "Old sync", at(16, 11), 30, { status: "cancelled" }),
+    event("standup", "Daily standup", at(19, 9, 30), 15, {
+      seriesId: "standup",
+    }),
+  ];
+
+  /** A calendar plugin with one connection, "Work calendar". */
+  function calendarOverview() {
+    const plugin = {
+      id: "ics",
+      version: "1.0.0",
+      apiVersion: 3,
+      displayName: "ICS calendar",
+      iconSvg: "<svg />",
+      entrypoint: "plugin.js",
+      capabilities: { calendar: {} },
+      connectionFields: [],
+    };
+    return {
+      pluginsEnabled: true,
+      plugins: [plugin],
+      connectionGroups: [
+        {
+          plugin,
+          enabled: true,
+          connections: [
+            {
+              id: "work",
+              pluginId: "ics",
+              label: "Work calendar",
+              autoSync: false,
+              autoSyncIntervalMinutes: 15,
+              connectedAt: 1,
+              pendingImportCount: 0,
+              selectedImportCount: 0,
+              configSummary: {},
+              editableValues: {},
+            },
+          ],
+        },
+      ],
+      totalPendingImportCount: 0,
+      totalSelectedImportCount: 0,
+    };
+  }
+
+  type Suggestion = {
+    suggestionId: string;
+    date: string;
+    title: string;
+    projectId?: string;
+    taskId?: string;
+    remembered: boolean;
+  };
+
+  /** The calendar answers each range with its events, as a plugin does. */
+  async function withCalendar() {
+    listCalendarEvents.mockImplementation(
+      async (_pluginId: string, _connectionId: string, request) => ({
+        events: EVENTS.filter((item) => {
+          const date = new Date(item.startsAt);
+          const local = `2026-10-${String(date.getDate()).padStart(2, "0")}`;
+          return local >= request.from && local <= request.to;
+        }),
+      }),
+    );
+    const context = await setup();
+    const list = async (from = "2026-10-12", to = "2026-10-18") => {
+      const result = (await context.call("list_calendar_suggestions", {
+        from,
+        to,
+      })) as { ok: boolean; output: { suggestions: Suggestion[] } };
+      expect(result.ok).toBe(true);
+      return result.output.suggestions;
+    };
+    /** The listed suggestion with this title on this day. */
+    const find = async (title: string, date: string) => {
+      const found = (await list()).find(
+        (item) => item.title === title && item.date === date,
+      );
+      if (!found) throw new Error(`No ${title} on ${date}.`);
+      return found;
+    };
+    return { ...context, list, find };
+  }
+
+  it("lists the suggestions the Week page's Calendar panel shows, from the same fetch of the week", async () => {
+    const { call } = await withCalendar();
+
+    expect(
+      await call("list_calendar_suggestions", {
+        from: "2026-10-12",
+        to: "2026-10-18",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        suggestions: [
+          {
+            suggestionId: expect.stringMatching(/^2026-10-13\./),
+            date: "2026-10-13",
+            start: "09:30",
+            end: "09:45",
+            minutes: 15,
+            title: "Daily standup",
+            allDay: false,
+            recurring: true,
+            remembered: false,
+            calendar: "Work calendar",
+          },
+          {
+            date: "2026-10-14",
+            start: "13:00",
+            end: "14:00",
+            minutes: 60,
+            title: "Design review",
+            recurring: false,
+          },
+          { date: "2026-10-15", title: "Daily standup", recurring: true },
+        ],
+        // The town hall and the conference, as "2 events hidden by your
+        // calendar settings" says on the Day page.
+        hidden: 2,
+        errors: [],
+      },
+    });
+    // The Week page's own range: one fetch of the whole week.
+    expect(listCalendarEvents).toHaveBeenCalledTimes(1);
+    expect(listCalendarEvents).toHaveBeenCalledWith("ics", "work", {
+      from: "2026-10-12",
+      to: "2026-10-18",
+      timeZone: expect.any(String),
+    });
+
+    // Show hidden: the filtered ones too, with why. A day of the same week
+    // reads the week already fetched.
+    expect(
+      await call("list_calendar_suggestions", {
+        from: "2026-10-15",
+        to: "2026-10-16",
+        includeHidden: true,
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        suggestions: [
+          { title: "Daily standup" },
+          { title: "Town hall", hiddenBy: "declined" },
+          { title: "Conference", hiddenBy: "allDay", allDay: true },
+        ],
+        hidden: 0,
+      },
+    });
+    expect(listCalendarEvents).toHaveBeenCalledTimes(1);
+
+    // A range across two weeks reads each week, as each Week page does.
+    const across = (await call("list_calendar_suggestions", {
+      from: "2026-10-15",
+      to: "2026-10-19",
+    })) as { output: { suggestions: Suggestion[] } };
+    expect(across.output.suggestions.map((item) => item.date)).toEqual([
+      "2026-10-15",
+      "2026-10-19",
+    ]);
+    expect(listCalendarEvents).toHaveBeenCalledTimes(2);
+    expect(listCalendarEvents).toHaveBeenLastCalledWith("ics", "work", {
+      from: "2026-10-19",
+      to: "2026-10-25",
+      timeZone: expect.any(String),
+    });
+  });
+
+  it("adds suggestions as Choose project… does: the entries, each marked added, and the meeting's project remembered, with one Undo", async () => {
+    const { call, localStore, project, task, list, find, sink } =
+      await withCalendar();
+    const standup = await find("Daily standup", "2026-10-13");
+    const review = await find("Design review", "2026-10-14");
+    sink.events.length = 0;
+
+    expect(
+      await call("accept_calendar_suggestions", {
+        suggestions: [
+          {
+            suggestionId: standup.suggestionId,
+            projectId: project._id,
+            taskId: task("Build")._id,
+            remember: true,
+          },
+          // A one-off event has no meeting to remember.
+          {
+            suggestionId: review.suggestionId,
+            projectId: project._id,
+            remember: true,
+          },
+        ],
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        entries: [
+          {
+            date: "2026-10-13",
+            minutes: 15,
+            note: "Daily standup",
+            projectId: project._id,
+            projectName: "Acme",
+            taskId: task("Build")._id,
+            taskName: "Build",
+          },
+          {
+            date: "2026-10-14",
+            minutes: 60,
+            note: "Design review",
+            projectId: project._id,
+          },
+        ],
+        remembered: 1,
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Added 2 entries" },
+    });
+    // The same store action as Add, Choose project… and Add checked.
+    expect(agentCommands(sink)).toEqual([
+      { name: "suggestion.add", trigger: "agent", surface: null },
+    ]);
+
+    // Both are added, and Wednesday's standup now comes with Acme · Build.
+    expect(await list()).toEqual([
+      expect.objectContaining({
+        date: "2026-10-15",
+        title: "Daily standup",
+        projectId: project._id,
+        projectName: "Acme",
+        taskId: task("Build")._id,
+        taskName: "Build",
+        remembered: true,
+      }),
+    ]);
+
+    // The one Undo takes back the entries, the decisions and the meeting.
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe("Claude Code: Added 2 entries");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(localStore.snapshot().timesheetEntries).toEqual([]);
+    expect(await list()).toEqual([
+      expect.objectContaining({ title: "Daily standup", remembered: false }),
+      expect.objectContaining({ title: "Design review" }),
+      expect.not.objectContaining({ projectId: expect.anything() }),
+    ]);
+  });
+
+  it("adds a suggestion on its remembered project as Add does, and refuses the whole call when one can't be added", async () => {
+    const { call, localStore, project, task, find } = await withCalendar();
+    const monday = await find("Daily standup", "2026-10-13");
+    await call("accept_calendar_suggestions", {
+      suggestions: [
+        {
+          suggestionId: monday.suggestionId,
+          projectId: project._id,
+          taskId: task("Build")._id,
+          remember: true,
+        },
+      ],
+    });
+    const wednesday = await find("Daily standup", "2026-10-15");
+    const review = await find("Design review", "2026-10-14");
+    const before = localStore.snapshot().timesheetEntries;
+
+    // A suggestion without a project, as Add is disabled on it.
+    expect(
+      await call("accept_calendar_suggestions", {
+        suggestions: [
+          { suggestionId: wednesday.suggestionId },
+          { suggestionId: review.suggestionId },
+        ],
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: `Ajour added nothing: Design review on 2026-10-14 has no project. Pass a projectId from list_projects.`,
+    });
+    // An archived task, as the project picker leaves it out.
+    expect(
+      await call("accept_calendar_suggestions", {
+        suggestions: [
+          {
+            suggestionId: review.suggestionId,
+            projectId: project._id,
+            taskId: task("Old")._id,
+          },
+        ],
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(
+        /^Ajour added nothing: Design review on 2026-10-14 can't be added\. /,
+      ),
+    });
+    // One already added is gone from the suggestions.
+    expect(
+      await call("accept_calendar_suggestions", {
+        suggestions: [{ suggestionId: monday.suggestionId }],
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: `No calendar suggestion has the id ${monday.suggestionId}. Call list_calendar_suggestions.`,
+    });
+    expect(
+      await call("accept_calendar_suggestions", {
+        suggestions: [
+          { suggestionId: wednesday.suggestionId },
+          { suggestionId: wednesday.suggestionId },
+        ],
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: `Ajour added nothing: ${wednesday.suggestionId} is listed twice.`,
+    });
+    expect(localStore.snapshot().timesheetEntries).toEqual(before);
+
+    // Add: the remembered project and task.
+    expect(
+      await call("accept_calendar_suggestions", {
+        suggestions: [{ suggestionId: wednesday.suggestionId }],
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        entries: [
+          {
+            date: "2026-10-15",
+            projectId: project._id,
+            taskId: task("Build")._id,
+          },
+        ],
+        remembered: 0,
+      },
+      activity: { action: "Added Daily standup" },
+    });
+  });
+
+  it("dismisses an occurrence as Dismiss does, with Undo", async () => {
+    const { call, localStore, list, find, sink } = await withCalendar();
+    const review = await find("Design review", "2026-10-14");
+    const standup = await find("Daily standup", "2026-10-13");
+    sink.events.length = 0;
+
+    expect(
+      await call("dismiss_calendar_suggestions", {
+        suggestionIds: [review.suggestionId, standup.suggestionId],
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: { dismissed: 2, undoToken: expect.any(String) },
+      activity: { action: "Dismissed 2 meetings" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "suggestion.dismiss", trigger: "agent", surface: null },
+    ]);
+    // Wednesday's standup stays: Dismiss is for one occurrence.
+    expect((await list()).map((item) => item.date)).toEqual(["2026-10-15"]);
+
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe("Claude Code: Dismissed 2 meetings");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(await list()).toHaveLength(3);
+  });
+
+  it("hides a recurring meeting as Hide this meeting does, with Undo, and refuses a one-off event", async () => {
+    const { call, localStore, list, find, sink } = await withCalendar();
+    const standup = await find("Daily standup", "2026-10-13");
+    const review = await find("Design review", "2026-10-14");
+
+    expect(
+      await call("hide_calendar_meeting", {
+        suggestionId: review.suggestionId,
+      }),
+    ).toMatchObject({ ok: false, error: "Only for recurring meetings" });
+
+    sink.events.length = 0;
+    expect(
+      await call("hide_calendar_meeting", {
+        suggestionId: standup.suggestionId,
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        meeting: "Daily standup",
+        hidden: true,
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Hid the meeting Daily standup" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "event_rule.hide", trigger: "agent", surface: null },
+    ]);
+    // Every occurrence goes.
+    expect((await list()).map((item) => item.title)).toEqual(["Design review"]);
+
+    const [token] = offerUndo.mock.calls.at(-1)!;
+    expect(localStore.undo(token)).toBe("restored");
+    expect(await list()).toHaveLength(3);
+  });
+
+  it("forgets a remembered meeting as Forget this meeting does, with Undo, and refuses one with nothing remembered", async () => {
+    const { call, localStore, project, task, find, sink } =
+      await withCalendar();
+    const monday = await find("Daily standup", "2026-10-13");
+
+    expect(
+      await call("forget_calendar_meeting", {
+        suggestionId: monday.suggestionId,
+      }),
+    ).toMatchObject({ ok: false, error: "Nothing remembered yet" });
+
+    await call("accept_calendar_suggestions", {
+      suggestions: [
+        {
+          suggestionId: monday.suggestionId,
+          projectId: project._id,
+          taskId: task("Build")._id,
+          remember: true,
+        },
+      ],
+    });
+    const wednesday = await find("Daily standup", "2026-10-15");
+    expect(wednesday).toMatchObject({
+      projectId: project._id,
+      remembered: true,
+    });
+
+    sink.events.length = 0;
+    expect(
+      await call("forget_calendar_meeting", {
+        suggestionId: wednesday.suggestionId,
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        meeting: "Daily standup",
+        remembered: false,
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Forgot the project of Daily standup" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "event_rule.forget", trigger: "agent", surface: null },
+    ]);
+    const forgotten = await find("Daily standup", "2026-10-15");
+    expect(forgotten).toMatchObject({ remembered: false });
+    expect(forgotten.projectId).toBeUndefined();
+
+    const [token] = offerUndo.mock.calls.at(-1)!;
+    expect(localStore.undo(token)).toBe("restored");
+    expect(await find("Daily standup", "2026-10-15")).toMatchObject({
+      projectId: project._id,
+      remembered: true,
+    });
+  });
+
+  it("lists nothing in a submitted week and refuses its suggestions with the lock's reason", async () => {
+    const { call, localStore, find, list } = await withCalendar();
+    const review = await find("Design review", "2026-10-14");
+    localStore.submitWeek("2026-10-12");
+
+    expect(await list()).toEqual([]);
+    expect(
+      await call("dismiss_calendar_suggestions", {
+        suggestionIds: [review.suggestionId],
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: "The week of Oct 12 is submitted. Reopen it to change it.",
+    });
+  });
+
+  it("says when no calendar is connected, or when one couldn't be read", async () => {
+    const { call } = await withCalendar();
+
+    // A failed fetch is read again on the next call, and fails again.
+    listCalendarEvents.mockRejectedValue(
+      new Error("The calendar address no longer exists (HTTP 404)."),
+    );
+    expect(
+      await call("list_calendar_suggestions", {
+        from: "2026-10-12",
+        to: "2026-10-18",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        suggestions: [],
+        errors: [
+          {
+            calendar: "Work calendar",
+            message: "The calendar address no longer exists (HTTP 404).",
+          },
+        ],
+      },
+    });
+    expect(
+      await call("dismiss_calendar_suggestions", {
+        suggestionIds: ["2026-10-14.00000000"],
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "No calendar suggestion has the id 2026-10-14.00000000. Call list_calendar_suggestions. Ajour couldn't read Work calendar: The calendar address no longer exists (HTTP 404).",
+    });
+    expect(
+      await call("hide_calendar_meeting", { suggestionId: "standup" }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "No calendar suggestion has the id standup. Call list_calendar_suggestions.",
+    });
+
+    getCachedPluginsOverview.mockReturnValue(pluginsOverview("readWrite"));
+    expect(
+      await call("list_calendar_suggestions", {
+        from: "2026-10-12",
+        to: "2026-10-18",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "No calendar is connected to Ajour, so it has no calendar suggestions. The user adds a calendar plugin and its connection in Settings › Plugins.",
     });
   });
 });

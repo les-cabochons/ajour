@@ -71,6 +71,10 @@ Right-click a meeting, or press its **…** button, for these actions:
 
 The Day view counts the day's hidden events, such as `2 events hidden by your calendar settings.` Press **Show hidden** to list them, each with a chip that says why: **All day**, **Declined**, **Free**, **Not answered** or **Short**. You can add them like the others.
 
+## Ask an agent
+
+An agent you connect, or the agent panel's chat, can do the same, such as "add today's meetings, the standup goes to Acme / Run". It reads the meetings this page shows and sends their titles and times to its model provider. Its changes come with the same Undo. See [Agents and MCP](/app/agents).
+
 ## Refresh
 
 Ajour reads your calendar when you open a week, and again every 10 minutes while its window shows. Change the interval with **Refresh every** in **Settings › Calendar**. To read it now, press the refresh button, **Refresh calendar**, in **From your calendar** or the Calendar panel. When a connection fails, its error shows above the meetings.
