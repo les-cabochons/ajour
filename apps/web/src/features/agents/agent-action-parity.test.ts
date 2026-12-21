@@ -126,10 +126,10 @@ const BACKLOG_ITEM: Record<
   settle: { tools: ["settle_work_item"] },
   unsettle: { tools: ["unsettle_work_item"] },
   restore: { tools: ["restore_work_item"] },
-  // A comment with the hand-back, in one settle, as Comment and settle
-  // writes it: the settle first, then the comment. An item already
-  // settled is unsettled first, as settle_work_item refuses it.
-  "reply-hand-back": { tools: ["unsettle_work_item", "settle_work_item"] },
+  // settle_work_item's comment and hand-back come close, but it follows
+  // the settle rule, settles subitems and refuses a settled item, where
+  // Reply and hand back settles the item alone, again if need be.
+  "reply-hand-back": { ticket: 1177 },
   "change-source-state": { tools: ["set_source_state"] },
   "open-in-source": {
     out: "It opens the item's page in the browser. Agents read its sourceUrl from get_work_item.",

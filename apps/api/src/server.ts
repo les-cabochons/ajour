@@ -138,6 +138,7 @@ import {
   type BacklogSyncRequest,
   type BacklogSourceItem,
   type BacklogSyncWorkItemUpdate,
+  backlogImportCommitRequestSchema,
   backlogImportCommitResponseSchema,
   backlogImportDismissRequestSchema,
   backlogImportDismissResponseSchema,
@@ -6287,8 +6288,9 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       // items (#1087) is a read only: it uploads no change, such as one still
       // in the user's Undo window or on its way in its own upload, and holds
       // none for review. Their answers are dropped, and the changes go with
-      // the next ordinary sync.
-      const readOnly = Boolean(payload.sourceIds);
+      // the next ordinary sync. So is an agent's sync without "Read and
+      // write" Agent access (`noUploads`, #1171).
+      const readOnly = Boolean(payload.sourceIds) || payload.noUploads === true;
       const { workItems, held: maskedEstimates } = holdEstimatePushes(
         scopedWorkItems,
         !pushesEstimates || readOnly,
@@ -7849,8 +7851,12 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       );
     },
 
-    backlogImportCommit: async ({ response, unit }) => {
-      const items = await storage.commitSelectedImports();
+    backlogImportCommit: async ({ request, response, unit }) => {
+      const payload = await readRequest(
+        request,
+        backlogImportCommitRequestSchema,
+      );
+      const items = await storage.commitSelectedImports(payload.ids);
       unit.set({ backlog_import: { committed_count: items.length } });
       writeJson(
         response,

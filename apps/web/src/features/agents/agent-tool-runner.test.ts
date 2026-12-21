@@ -8250,6 +8250,22 @@ describe("Sync now and Sync review (#1171)", () => {
       expect(offerUndo).not.toHaveBeenCalled();
     });
 
+    it("syncs the backlog without uploads when Agent access isn't Read and write, as an upload is a tracker write", async () => {
+      const { call } = await setup();
+      fetchPluginsOverview.mockResolvedValue(descriptionOverview("read"));
+      syncBacklogConnection.mockResolvedValue(backlogSyncResult);
+
+      expect(
+        await call("sync_connection", { connection: "ado-1" }),
+      ).toMatchObject({ ok: true });
+      expect(syncBacklogConnection).toHaveBeenCalledWith(
+        "azure_devops",
+        "ado-1",
+        { noUploads: true },
+        { byAgent: true },
+      );
+    });
+
     it("says which sync failed, and still runs the others", async () => {
       const { call } = await setup();
       fetchPluginsOverview.mockResolvedValue(overviewWith({}, { team: {} }));
@@ -8705,6 +8721,27 @@ describe("Sync now and Sync review (#1171)", () => {
       ).toMatchObject({ localValue: 2, remoteValue: 7 });
     });
 
+    it("refuses Keep local without Read and write Agent access, since its value goes to the tracker, and changes nothing", async () => {
+      const { call, localStore, workItemId } = await estimateConflict();
+      fetchPluginsOverview.mockResolvedValue(descriptionOverview("read"));
+
+      expect(
+        await call("resolve_estimate_conflict", {
+          item: workItemId,
+          field: "remainingEstimateHours",
+          choice: "keepLocal",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          'The user hasn\'t allowed agents to write to Main connection on the "Main connection" connection. They can set "Agent access" to "Read and write" on it in Ajour\'s Settings, under Plugins.',
+      });
+      expect(
+        find(localStore, workItemId).estimateSync?.remainingEstimateHours
+          ?.conflict,
+      ).toMatchObject({ localValue: 2, remoteValue: 7 });
+    });
+
     it("refuses Keep local on an estimate with no conflict", async () => {
       const { call, localStore } = await setup();
       const workItemId = importSyncedItem(localStore);
@@ -8724,7 +8761,7 @@ describe("Sync now and Sync review (#1171)", () => {
   });
 
   describe("staged items", () => {
-    it("imports only the named staged items, puts the user's own selection back, and its Undo takes them out of the backlog", async () => {
+    it("imports only the named staged items in one commit, leaves the user's selection alone, and its Undo takes them out of the backlog", async () => {
       const { call, localStore } = await setup();
       listBacklogImportCandidates.mockResolvedValue({
         items: [stagedItem("s1", "201"), stagedItem("s2", "202", true)],
@@ -8748,12 +8785,8 @@ describe("Sync now and Sync review (#1171)", () => {
         },
       });
       // Sync selected to backlog, for s1 alone: the user's s2 waits, selected.
-      expect(updateBacklogImportSelection.mock.calls).toEqual([
-        [["s2"], false],
-        [["s1"], true],
-        [["s2"], true],
-      ]);
-      expect(commitSelectedBacklogImports).toHaveBeenCalledTimes(1);
+      expect(updateBacklogImportSelection).not.toHaveBeenCalled();
+      expect(commitSelectedBacklogImports.mock.calls).toEqual([[["s1"]]]);
       const titles = () =>
         localStore.snapshot().workItems.map((item) => item.title);
       expect(titles()).toContain("Staged 201");

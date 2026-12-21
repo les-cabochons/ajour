@@ -1458,6 +1458,13 @@ export const backlogSyncRequestSchema = z.object({
     .max(BACKLOG_REFRESH_SOURCE_IDS_MAX)
     .optional(),
   /**
+   * A sync that uploads no estimate and holds none, as a refresh of named
+   * items does, so a change still waiting goes with the next ordinary sync.
+   * An agent's Sync now sends it when the connection's Agent access isn't
+   * "Read and write" (#1171), since an upload is a tracker write.
+   */
+  noUploads: z.literal(true).optional(),
+  /**
    * A changed-since check: the plugin lists only the items changed since
    * the last full sync, and the answer archives nothing. Needs a plugin with
    * `connector.changedSince` and a full sync before it.
@@ -2090,6 +2097,18 @@ export const backlogImportRestoreResponseSchema = z.object({
 });
 export type BacklogImportRestoreResponse = z.infer<
   typeof backlogImportRestoreResponseSchema
+>;
+
+/**
+ * Sync selected takes the selected staged items. An agent's
+ * import_staged_items names its `ids` instead, so the user's selection
+ * stays as it is (#1171).
+ */
+export const backlogImportCommitRequestSchema = z.object({
+  ids: z.array(z.string().min(1).max(200)).min(1).max(200).optional(),
+});
+export type BacklogImportCommitRequest = z.infer<
+  typeof backlogImportCommitRequestSchema
 >;
 
 export const backlogImportCommitResponseSchema = z.object({

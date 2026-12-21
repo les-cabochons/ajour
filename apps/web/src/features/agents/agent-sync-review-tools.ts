@@ -36,6 +36,7 @@ import { connectionStatusIn } from "@/domain/plugins/connection-status";
 import {
   heldMessage,
   recordTrackerWrite,
+  requireAgentTrackerWriteAccess,
   trackerNameOf,
 } from "@/features/agents/agent-tracker-writes";
 import { prepareAgentDescription } from "@/features/agents/agent-work-item-tools";
@@ -61,7 +62,6 @@ import {
   restoreDismissedBacklogImports,
   syncBacklogConnection,
   syncCodeHostConnection,
-  updateBacklogImportSelection,
 } from "@/lib/app-api";
 import { saveSyncedDescription } from "@/lib/description-save";
 import { listHeldEdits, type HeldEdit } from "@/lib/held-edits";
@@ -375,6 +375,13 @@ function syncsOf(
   const { plugin } = group;
   const pluginId = plugin.id;
   const label = connection.label;
+  // A sync uploads the user's estimate changes, a tracker write, so without
+  // "Read and write" Agent access it only reads, as refresh_work_items does,
+  // and the changes go with the next ordinary sync.
+  const noUploads = !agentAccessAllows(
+    connectionAgentAccess(connection),
+    "readWrite",
+  );
   return [
     ...(pluginHasBacklog(plugin) && isCapabilityActive(group, "connector")
       ? [
@@ -385,7 +392,7 @@ function syncsOf(
                 await syncBacklogConnection(
                   pluginId,
                   connection.id,
-                  undefined,
+                  noUploads ? { noUploads } : undefined,
                   { byAgent: true },
                 ),
               ),
@@ -745,10 +752,11 @@ export async function resolveDescriptionConflictTool(
  * `resolve_estimate_conflict`: Keep local, Accept remote or Dismiss on an
  * estimate issue, through the same store actions, with Undo. Keep local's
  * value goes to the tracker once the Undo toast closes, as any estimate
- * change does. Keep local and Accept remote need a conflict; Dismiss ends
- * a failed upload's issue too.
+ * change does, so it needs "Read and write" Agent access, as Keep mine on a
+ * description does. Keep local and Accept remote need a conflict; Dismiss
+ * ends a failed upload's issue too.
  */
-export function resolveEstimateConflictTool(
+export async function resolveEstimateConflictTool(
   rawInput: unknown,
 ): Promise<AgentWriteOutcome> {
   const input =
@@ -762,6 +770,7 @@ export function resolveEstimateConflictTool(
         : "This estimate has no conflict. Call list_held_changes for those that do.",
     );
   }
+  if (input.choice === "keepLocal") await requireAgentTrackerWriteAccess(item);
   const { undoToken } = localStore.runWithUndo(() => {
     switch (input.choice) {
       case "keepLocal":
@@ -778,7 +787,7 @@ export function resolveEstimateConflictTool(
     acceptRemote: "Took the source's",
     dismiss: "Dismissed the issue of the",
   }[input.choice];
-  return Promise.resolve({
+  return {
     output: {
       workItemId: after._id,
       title: after.title,
@@ -790,7 +799,7 @@ export function resolveEstimateConflictTool(
     objectId: after._id,
     objectTitle: after.title,
     undoSubject: "backlog item",
-  });
+  };
 }
 
 /** The staged items with these ids, or a refusal naming those Sync review lacks. */
@@ -815,7 +824,7 @@ async function stagedItemsOrRefuse(ids: readonly string[]) {
 
 /**
  * `import_staged_items`: Sync selected to backlog, for these staged items
- * alone. The user's own selection of other items is put back after. The
+ * alone, in one commit that leaves the user's selection as it is. The
  * import stays in Ajour: its Undo takes the items back out of the backlog,
  * and the next sync stages them again.
  */
@@ -825,39 +834,15 @@ export async function importStagedItemsTool(
   const { ids } =
     appControlToolInputSchemas.import_staged_items.parse(rawInput);
   const asAgent = reentry({ trigger: "agent" });
-  const staged = await stagedItemsOrRefuse(ids);
-  const wanted = new Set(ids);
-  const othersSelected = staged
-    .filter((item) => item.selected && !wanted.has(item.id))
-    .map((item) => item.id);
-  const toSelect = staged
-    .filter((item) => !item.selected && wanted.has(item.id))
-    .map((item) => item.id);
+  await stagedItemsOrRefuse(ids);
 
+  // The named items in one commit: the user's selection stays as it is.
   let committed: Awaited<ReturnType<typeof commitSelectedBacklogImports>>;
   try {
-    if (othersSelected.length > 0) {
-      await updateBacklogImportSelection(othersSelected, false);
-    }
-    if (toSelect.length > 0) await updateBacklogImportSelection(toSelect, true);
-    committed = await commitSelectedBacklogImports();
+    committed = await commitSelectedBacklogImports(ids);
   } catch (error) {
-    // The user's selection, as it was.
-    await Promise.allSettled([
-      ...(toSelect.length > 0
-        ? [updateBacklogImportSelection(toSelect, false)]
-        : []),
-      ...(othersSelected.length > 0
-        ? [updateBacklogImportSelection(othersSelected, true)]
-        : []),
-    ]);
     throw new AgentToolRefusal(
       `Ajour couldn't import the staged items: ${errorText(error)}`,
-    );
-  }
-  if (othersSelected.length > 0) {
-    await updateBacklogImportSelection(othersSelected, true).catch(
-      () => undefined,
     );
   }
 

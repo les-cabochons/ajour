@@ -2371,6 +2371,7 @@ export function syncBacklogConnection(
       | "sourceId"
       | "externalId"
       | "sourceIds"
+      | "noUploads"
       | "changedSince"
     >
   >,
@@ -2460,7 +2461,12 @@ async function runBacklogSync(
   trigger: BacklogSyncRequest["trigger"],
   input?: Pick<
     BacklogSyncRequest,
-    "refresh" | "sourceId" | "externalId" | "sourceIds" | "changedSince"
+    | "refresh"
+    | "sourceId"
+    | "externalId"
+    | "sourceIds"
+    | "noUploads"
+    | "changedSince"
   >,
 ): Promise<SyncBacklogConnectionResult> {
   const generation = connectionGeneration(pluginId, connectionId);
@@ -2933,15 +2939,16 @@ export async function restoreDismissedBacklogImports(undoToken: string) {
 
 /**
  * Takes the selected staged items out of Sync review, for
- * `importCommittedBacklogItems` to put in the backlog.
+ * `importCommittedBacklogItems` to put in the backlog. With `ids`, those
+ * staged items instead, and the selection stays as it is.
  */
-export function commitSelectedBacklogImports() {
+export function commitSelectedBacklogImports(ids?: readonly string[]) {
   return appApiRequest(
     "commitSelectedBacklogImportsToLocalStore",
     "/api/backlog/imports/commit-selected",
     {
       method: "POST",
-      body: JSON.stringify({}),
+      body: JSON.stringify(ids ? { ids } : {}),
     },
     backlogImportCommitResponseSchema,
   );

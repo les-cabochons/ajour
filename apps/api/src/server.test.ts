@@ -4784,6 +4784,30 @@ describe("backlog sync context items", () => {
     expect(left.selectedCount).toBe(0);
   });
 
+  it("commits the named staged items alone, selected or not, and leaves the selection as it was (#1171)", async () => {
+    const { server, connectionId } = await createServer({
+      pluginSource: familyPluginSource,
+    });
+    await sync(server, connectionId, { trigger: "manual" });
+    const staged = await stagedImports(server);
+    const idOf = (sourceId: string) =>
+      staged.items.find((item) => item.sourceId === sourceId)!.id;
+
+    const committed = await dispatchJsonRequest(server, {
+      method: "POST",
+      path: "/api/backlog/imports/commit-selected",
+      body: JSON.stringify({ ids: [idOf("FEATURE-1"), idOf("TASK-3")] }),
+    });
+
+    expect(committed.status).toBe(200);
+    expect(
+      sourceIds((committed.body as { items: { sourceId: string }[] }).items),
+    ).toEqual(["FEATURE-1", "TASK-3"]);
+    const left = await stagedImports(server);
+    expect(sourceIds(left.items)).toEqual(["TASK-4"]);
+    expect(left.selectedCount).toBe(1);
+  });
+
   it("commits only the selected candidates in an auto sync, never their parent", async () => {
     const { server, connectionId } = await createServer({
       autoSync: true,
