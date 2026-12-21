@@ -98,6 +98,10 @@ export async function loadProjectToolContext(
   rawInput: unknown,
   loadPropertyPlugins: () => Promise<PropertyPlugins | undefined>,
 ): Promise<ProjectToolContext> {
+  // A new project has no task to name, and a reorder lists no project.
+  if (tool === "create_project" || tool === "reorder_projects") {
+    return { propertyPlugins: undefined };
+  }
   const propertyPlugins = await loadPropertyPlugins();
   if (tool !== "edit_project") return { propertyPlugins };
   const input = writeToolInputSchemas.edit_project.parse(rawInput);
