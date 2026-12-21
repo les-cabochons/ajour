@@ -2211,6 +2211,12 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       // Recommit and reopen, as the Commit page does (#1162).
       expect(names).toContain("mark_entries_not_committed");
       expect(names).toContain("reopen_week");
+      // Edit and react to comments, as the item's thread does (#1169).
+      expect(names).toContain("edit_work_item_comment");
+      expect(names).toContain("react_to_work_item_comment");
+      // Several entries in one write, and a day's order (#1166).
+      expect(names).toContain("relocate_entries");
+      expect(names).toContain("reorder_entries");
       // Run now and Edit on a scheduled task, app control tools (#1163).
       expect(names).toContain("run_scheduled_task");
       expect(names).toContain("edit_scheduled_task");
