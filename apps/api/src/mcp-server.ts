@@ -7,8 +7,8 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import {
-  appControlReadToolInputSchemas,
   appControlToolInputSchemas,
+  appControlWriteToolInputSchemas,
   dataToolOutputSchemas,
   isTrackerCreate,
   logToolInputSchemas,
@@ -18,7 +18,6 @@ import {
   sessionToolOutputSchemas,
   writeToolInputSchemas,
   type AgentClientRef,
-  type AppControlReadToolName,
   type AppControlToolName,
   type LogToolName,
   type ReadToolName,
@@ -288,11 +287,7 @@ function calledTool(message: unknown): string {
  * a task may declare, and the app control tools (ADR 0042), the window's
  * and the API's writes, that only a client the user created and a chat have.
  */
-type DataTool =
-  | AgentTaskMcpTool
-  | AppControlToolName
-  | AppControlReadToolName
-  | ApiWriteToolName;
+type DataTool = AgentTaskMcpTool | AppControlToolName | ApiWriteToolName;
 
 /**
  * The tools a client may use. A client the user created has every data tool;
@@ -346,7 +341,6 @@ function calledDataTool(message: unknown): DataTool | undefined {
   return Object.hasOwn(readToolInputSchemas, name) ||
     Object.hasOwn(writeToolInputSchemas, name) ||
     Object.hasOwn(appControlToolInputSchemas, name) ||
-    Object.hasOwn(appControlReadToolInputSchemas, name) ||
     isApiTool(name)
     ? (name as DataTool)
     : undefined;
@@ -584,7 +578,6 @@ const PULL_REQUEST_INSTRUCTIONS = [
 const TOOL_DESCRIPTIONS: Record<
   | AgentTaskMcpTool
   | AppControlToolName
-  | AppControlReadToolName
   | SessionToolName
   | LogToolName
   | ApiToolName
@@ -652,6 +645,18 @@ const TOOL_DESCRIPTIONS: Record<
     "Adds a scheduled task: Ajour sends `prompt` to the user's agent at `time` (HH:mm, 24-hour) on `days` (\"mon\" to \"sun\"; weekdays when left out), in the computer's time zone unless `timeZone` names another, while Ajour runs. A time Ajour misses is skipped. Give it a short `name`. Write the prompt as the user's own request, complete on its own: it runs later, in a new chat, without this conversation. Set `browser: true` when its runs must open web pages, such as the user's web calendar. A task can't read a desktop app's window from here: the user sets that in Ajour's Settings › Scheduled tasks. Returns the task with its `schedule`, to say back to the user. In Ajour's chat, the user sees it with Undo.",
   edit_scheduled_task:
     "Changes a scheduled task by its `id` from list_scheduled_tasks, as Edit and its switch do in Ajour's Settings: its `name`, `prompt`, `time` (HH:mm, 24-hour), `days` (\"mon\" to \"sun\"), `timeZone`, `browser`, or `enabled`, which turns it off or on. What you leave out stays. Turning it on, or changing its time, days or time zone, counts its times from now: a time it passed meanwhile neither runs nor counts as skipped. A task can't read a desktop app's window from here: the user sets that in Settings › Scheduled tasks. Returns the task with its `schedule`, to say back to the user. In Ajour's chat, the user sees it with Undo.",
+  get_preferences:
+    "The user's preferences, by the Settings page that shows them: `time` (each weekday's target in hours, hide non-working days, the over-capacity and under-target submit warnings, the pace tolerance, and rounding), `calendar` (the suggestion filters and the remembered meetings, each with its `id`), `backlog` (what closing a parent does with its open subitems), `general` (changes end a snooze early, keep Ajour running when its window closes, and the terminal app with the installed `terminalApps`), `appearance` (color mode, sidebar density and grouping), `storage` (the cache's and review clones' size limits), `worktrees` (where hand offs start and the two clean-up rules), `diagnostics` (the local log file and how long it keeps logs), and `workflow.states`, the workflow states in board order with their `id` and item count. A value the desktop app or Ajour's local API keeps is missing when Ajour couldn't read it, and `unread` says why. Trust settings aren't here: the user changes them in Settings.",
+  update_preferences:
+    "Changes the user's preferences, as their Settings controls do: give only what changes, in get_preferences' shape, such as `{ time: { weekdayHours: { friday: 6 } } }`. `calendar.removeRememberedMeetings` removes remembered meetings by `id`, as Remove does: a hidden meeting shows again. `general.terminalApp` is a `value` of `terminalApps`. Refused, changing nothing, for a field get_preferences doesn't list: the trust settings stay with the user, such as who may use this MCP server, what agents may do on a connection, plugins, Settings › Agents, the update track and the log's sensitive fields. Returns what changed. One Undo puts every value back, the desktop app's own included.",
+  add_workflow_state:
+    "Adds a workflow state at the end of the board, as Add state does in Settings › Workflow, with its `name` and an optional `color` such as #2563eb. Refused when a state has that name. Returns the state with its `id` and `position`. In Ajour's chat, the user sees it with Undo.",
+  rename_workflow_state:
+    "Changes a workflow state, named by its `id` or name in `state`, as its row in Settings › Workflow does: its `name`, its `color`, or `done`, whether moving an item into it closes the item. Turning `done` off on a state moves the items closed in it to the first done state left; the workflow keeps at least one done state. In Ajour's chat, the user sees it with Undo.",
+  move_workflow_state:
+    "Moves a workflow state, named by its `id` or name in `state`, to `position` on the board, 1 being the first column, as Move up and Move down do in Settings › Workflow. In Ajour's chat, the user sees it with Undo.",
+  delete_workflow_state:
+    "Removes a workflow state, named by its `id` or name in `state`, as Remove does in Settings › Workflow. When items are in it, give `moveItemsTo`, another state of the same kind, open or done, and they move there with the state's source state mappings; when no state of its kind is left, they have no state. Refused for the last done state. In Ajour's chat, the user sees it with Undo.",
   run_scheduled_task:
     "Runs a scheduled task now by its `id` from list_scheduled_tasks, as Run now does in Ajour's Settings, also when the task is off: Ajour sends its prompt to the user's agent as its own chat in the agent panel, and the chat's notice says how it ended. A run waits while the agent is busy, so one asked for in Ajour's chat starts once your reply ends (`run: \"waiting\"`); after 30 minutes of waiting it fails as busy. Refused while the task already runs. Nothing to undo: the run's own writes have their Undo in its chat.",
   sync_connection:
@@ -911,11 +916,14 @@ const rendererToolOutputSchemas = {
   ...deckClientWriteToolOutputSchemas,
 } satisfies Record<RendererToolName, z.AnyZodObject>;
 
-/** A write the window runs: a data write, an app control tool or a Deck write. */
+/**
+ * A write the window runs: a data write, an app control tool that writes
+ * (get_preferences only reads, #1170) or a Deck write.
+ */
 function isWindowWrite(tool: string) {
   return (
     Object.hasOwn(writeToolInputSchemas, tool) ||
-    Object.hasOwn(appControlToolInputSchemas, tool) ||
+    Object.hasOwn(appControlWriteToolInputSchemas, tool) ||
     Object.hasOwn(deckClientWriteToolInputSchemas, tool)
   );
 }
@@ -1123,21 +1131,20 @@ function registerTools(
     );
   }
   // App control tools (ADR 0042), their reads such as Sync review's
-  // (#1171) too: a client the user created and a chat have them; an agent
-  // task never declares one, so it never lists one.
-  const appControlInputSchemas = {
-    ...appControlToolInputSchemas,
-    ...appControlReadToolInputSchemas,
-  };
-  for (const name of Object.keys(appControlInputSchemas) as (
-    AppControlToolName | AppControlReadToolName
-  )[]) {
+  // (#1171) and get_preferences (#1170) too: a client the user created and
+  // a chat have them; an agent task never declares one, so it never lists
+  // one.
+  for (const name of Object.keys(
+    appControlToolInputSchemas,
+  ) as AppControlToolName[]) {
     if (!mayUse(name)) continue;
     server.registerTool(
       name,
       {
         description: TOOL_DESCRIPTIONS[name],
-        inputSchema: appControlInputSchemas[name].shape,
+        // The schema whole, not its shape: update_preferences is strict, so
+        // a trust setting or an unknown field is refused, not dropped.
+        inputSchema: appControlToolInputSchemas[name],
         outputSchema: dataToolOutputSchemas[name].shape,
       },
       async (input: unknown, extra: { requestId: unknown }) =>

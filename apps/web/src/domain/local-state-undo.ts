@@ -10,6 +10,7 @@ import type {
   LocalAppState,
   LocalTimesheetEntry,
   LocalWorkItem,
+  UserPreferences,
 } from "@/domain/local-state";
 import { breaksReferences } from "@/domain/local-state-references";
 import { recordsEqual } from "@/domain/records-equal";
@@ -103,12 +104,23 @@ export type LocalStateUndo = {
   [K in UndoCollection]: UndoRecordChange<UndoRecord<K>>[];
 } & {
   workItemOrder?: { before: string[]; after: string[] };
+  /** The board order of the workflow states, when the action only reordered them (#1170). */
+  workflowStateOrder?: { before: string[]; after: string[] };
   /** The projects' ids before and after a reorder that kept the same projects. */
   projectOrder?: { before: string[]; after: string[] };
   /** Deck's sections, whole, when the action changed them; undefined is the defaults. */
   deckSections?: {
     before: DeckSectionDefinition[] | undefined;
     after: DeckSectionDefinition[] | undefined;
+  };
+  /**
+   * The preferences the action changed, each as it found it and left it
+   * (#1170). A preference it added is missing from `before`. Undo puts back
+   * only these, so a later change to another preference stays.
+   */
+  userPreferences?: {
+    before: Partial<UserPreferences>;
+    after: Partial<UserPreferences>;
   };
 };
 
@@ -266,10 +278,6 @@ function diffCollection<K extends UndoCollection>(
 }
 
 /**
- * Records what an action changed by comparing the local state before and after
- * it. Returns null when the action changed no record.
- */
-/**
  * The projects an undo would restore. A team sync does not push them while
  * their Undo window is open, so Undo never has to reach the team.
  */
@@ -277,6 +285,17 @@ export function getUndoProjectIds(
   undo: LocalStateUndo | undefined,
 ): Set<string> {
   return new Set(undo?.projects.map((change) => change.key) ?? []);
+}
+
+/**
+ * An undo that changes nothing in the local state, for an action whose
+ * changes are all outside it, such as the desktop app's own settings
+ * (#1170): its token still lets Undo put those back.
+ */
+export function emptyUndo(): LocalStateUndo {
+  return Object.fromEntries(
+    UNDO_COLLECTIONS.map((collection) => [collection, []]),
+  ) as unknown as LocalStateUndo;
 }
 
 /**
@@ -304,6 +323,32 @@ function inOrder<T extends { _id: string }>(records: T[], order: string[]) {
   );
 }
 
+/** The preferences that differ, each as `before` and `after` hold it. */
+function diffPreferences(
+  before: Partial<UserPreferences> | undefined,
+  after: Partial<UserPreferences> | undefined,
+): LocalStateUndo["userPreferences"] {
+  const keys = new Set([
+    ...Object.keys(before ?? {}),
+    ...Object.keys(after ?? {}),
+  ] as (keyof UserPreferences)[]);
+  const changed = [...keys].filter(
+    (key) => !recordsEqual(before?.[key], after?.[key]),
+  );
+  if (changed.length === 0) return undefined;
+  const pick = (from: Partial<UserPreferences> | undefined) =>
+    Object.fromEntries(
+      changed.flatMap((key) =>
+        from?.[key] === undefined ? [] : [[key, from[key]]],
+      ),
+    ) as Partial<UserPreferences>;
+  return { before: pick(before), after: pick(after) };
+}
+
+/**
+ * Records what an action changed by comparing the local state before and after
+ * it. Returns null when the action changed no record.
+ */
 export function captureUndo(
   before: LocalAppState,
   after: LocalAppState,
@@ -342,16 +387,29 @@ export function captureUndo(
   // The Projects page's drag, which an agent's reorder_projects runs (#1164).
   const projectOrder = diffOrder(before.projects, after.projects);
   if (projectOrder) undo.projectOrder = projectOrder;
+  // Settings › Workflow's Move up and down, which move_workflow_state runs (#1170).
+  const workflowStateOrder = diffOrder(
+    before.workflowStates,
+    after.workflowStates,
+  );
+  if (workflowStateOrder) undo.workflowStateOrder = workflowStateOrder;
   if (!recordsEqual(before.deckSections, after.deckSections)) {
     undo.deckSections = {
       before: before.deckSections,
       after: after.deckSections,
     };
   }
+  const userPreferences = diffPreferences(
+    before.userPreferences,
+    after.userPreferences,
+  );
+  if (userPreferences) undo.userPreferences = userPreferences;
 
   return undo.workItemOrder ||
     undo.projectOrder ||
+    undo.workflowStateOrder ||
     undo.deckSections ||
+    undo.userPreferences ||
     UNDO_COLLECTIONS.some((collection) => undo[collection].length > 0)
     ? undo
     : null;
@@ -593,8 +651,15 @@ export function restoreUndo(
         state.projects.map((project) => project._id),
         undo.projectOrder.after,
       )) ||
+    (undo.workflowStateOrder &&
+      !recordsEqual(
+        state.workflowStates.map((status) => status._id),
+        undo.workflowStateOrder.after,
+      )) ||
     (undo.deckSections &&
       !recordsEqual(state.deckSections, undo.deckSections.after)) ||
+    (undo.userPreferences &&
+      !preferencesUnchangedSince(state, undo.userPreferences)) ||
     !strictCollections.every((collection) =>
       isUnchangedSinceAction(collection, state, undo[collection]),
     )
@@ -617,6 +682,10 @@ export function restoreUndo(
   if (undo.projectOrder) {
     projects = inOrder(projects, undo.projectOrder.before);
   }
+  let workflowStates = restoreCollection("workflowStates", state, undo);
+  if (undo.workflowStateOrder) {
+    workflowStates = inOrder(workflowStates, undo.workflowStateOrder.before);
+  }
   const restored: LocalAppState = {
     ...state,
     projects,
@@ -630,7 +699,7 @@ export function restoreUndo(
       undo,
     ),
     workItems,
-    workflowStates: restoreCollection("workflowStates", state, undo),
+    workflowStates,
     workflowStateMappings: restoreCollection(
       "workflowStateMappings",
       state,
@@ -651,6 +720,14 @@ export function restoreUndo(
       ? { deckDraftReviews: restoreCollection("deckDraftReviews", state, undo) }
       : {}),
     ...(undo.deckSections ? { deckSections: undo.deckSections.before } : {}),
+    ...(undo.userPreferences
+      ? {
+          userPreferences: restorePreferences(
+            state.userPreferences,
+            undo.userPreferences,
+          ),
+        }
+      : {}),
   };
   if (relocksWeekThatCannotSubmit(state, restored)) {
     return { state, result: "stale", staleReason: "would_lock_week" };
@@ -661,6 +738,32 @@ export function restoreUndo(
     return { state, result: "stale", staleReason: "has_dependents" };
   }
   return { state: restored, result: "restored" };
+}
+
+/** Whether each preference the action changed still holds what it left. */
+function preferencesUnchangedSince(
+  state: LocalAppState,
+  changed: NonNullable<LocalStateUndo["userPreferences"]>,
+) {
+  const keys = new Set([
+    ...Object.keys(changed.before),
+    ...Object.keys(changed.after),
+  ] as (keyof UserPreferences)[]);
+  return [...keys].every((key) =>
+    recordsEqual(state.userPreferences?.[key], changed.after[key]),
+  );
+}
+
+/** The preferences with those the action changed as it found them. */
+function restorePreferences(
+  current: UserPreferences,
+  changed: NonNullable<LocalStateUndo["userPreferences"]>,
+): UserPreferences {
+  const restored: Partial<UserPreferences> = { ...current };
+  for (const key of Object.keys(changed.after) as (keyof UserPreferences)[]) {
+    delete restored[key];
+  }
+  return { ...restored, ...changed.before } as UserPreferences;
 }
 
 /**

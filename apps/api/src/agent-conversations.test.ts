@@ -6,7 +6,6 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentTurnEvent } from "../../../packages/shared/agent-runs.ts";
 import {
-  appControlReadToolInputSchemas,
   appControlToolInputSchemas,
   readToolInputSchemas,
   sessionToolInputSchemas,
@@ -2214,7 +2213,6 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
           ...Object.keys(deckClientToolInputSchemas),
           "add_draft_comment",
           ...Object.keys(deckClientWriteToolInputSchemas),
-          ...Object.keys(appControlReadToolInputSchemas),
         ].sort(),
       );
       // A review bot's verdict is only for the review bot's own runs.
@@ -2275,6 +2273,18 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
         "resolve_estimate_conflict",
         "import_staged_items",
         "dismiss_staged_items",
+      ]) {
+        expect(names).toContain(tool);
+      }
+
+      // Settings' preferences and Settings › Workflow (#1170).
+      for (const tool of [
+        "get_preferences",
+        "update_preferences",
+        "add_workflow_state",
+        "rename_workflow_state",
+        "move_workflow_state",
+        "delete_workflow_state",
       ]) {
         expect(names).toContain(tool);
       }

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  appControlReadToolInputSchemas,
   appControlToolInputSchemas,
   readToolInputSchemas,
   writeToolInputSchemas,
@@ -285,7 +284,6 @@ const AGENT_TOOLS = new Set<string>([
   ...Object.keys(readToolInputSchemas),
   ...Object.keys(writeToolInputSchemas),
   ...Object.keys(appControlToolInputSchemas),
-  ...Object.keys(appControlReadToolInputSchemas),
   ...Object.keys(apiReadToolInputSchemas),
   ...Object.keys(apiWriteToolInputSchemas),
   ...Object.keys(deckClientWriteToolInputSchemas),

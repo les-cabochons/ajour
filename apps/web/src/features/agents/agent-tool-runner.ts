@@ -1,11 +1,11 @@
 import { ZodError } from "zod";
 import {
   appControlReadToolInputSchemas,
-  appControlToolInputSchemas,
+  appControlWriteToolInputSchemas,
   readToolInputSchemas,
   type AgentClientRef,
   type AppControlReadToolName,
-  type AppControlToolName,
+  type AppControlWriteToolName,
   type BridgeToolCall,
   type BridgeToolResult,
   type DataToolOutput,
@@ -97,6 +97,11 @@ import {
   sendHeldChangeTool,
   syncConnectionTool,
 } from "@/features/agents/agent-sync-review-tools";
+import {
+  getPreferencesTool,
+  prepareUpdatePreferences,
+} from "@/features/agents/agent-preference-tools";
+import { WORKFLOW_STATE_TOOLS } from "@/features/agents/agent-workflow-state-tools";
 import {
   isDeckWriteTool,
   runDeckWriteTool,
@@ -292,47 +297,76 @@ const readTools: {
 };
 
 /**
- * Each app control tool the window runs (ADR 0042), by name: a new one in
- * `appControlToolInputSchemas` fails the typecheck until it has its runner.
- */
-const appControlTools: {
-  [Name in AppControlToolName]: (
-    rawInput: unknown,
-    client: AgentClientRef,
-  ) => Promise<AgentWriteOutcome>;
-} = {
-  run_scheduled_task: runScheduledTaskTool,
-  // Sync now and Sync review (#1171).
-  sync_connection: syncConnectionTool,
-  send_held_change: sendHeldChangeTool,
-  resolve_description_conflict: resolveDescriptionConflictTool,
-  resolve_estimate_conflict: resolveEstimateConflictTool,
-  import_staged_items: importStagedItemsTool,
-  dismiss_staged_items: dismissStagedItemsTool,
-};
-
-function isAppControlTool(tool: string): tool is AppControlToolName {
-  return Object.hasOwn(appControlToolInputSchemas, tool);
-}
-
-/**
- * Each app control read the window answers, by name: a new one in
+ * Each app control tool that reads (ADR 0042), by name: a new one in
  * `appControlReadToolInputSchemas` fails the typecheck until it has its
- * reader. A read makes no write, so no receipt.
+ * runner. It answers as a read tool does, with no Undo.
  */
-const appControlReads: {
+const appControlReadTools: {
   [Name in AppControlReadToolName]: (
     rawInput: unknown,
   ) => Promise<DataToolOutput<Name>>;
 } = {
+  get_preferences: getPreferencesTool,
   list_held_changes: (rawInput) => {
     appControlReadToolInputSchemas.list_held_changes.parse(rawInput);
     return listHeldChanges();
   },
 };
 
-function isAppControlRead(tool: string): tool is AppControlReadToolName {
+/**
+ * An app control write that does all its work as it runs, such as Run now
+ * or a Sync review button: its outcome is ready once it ends.
+ */
+function writtenFirst(
+  run: (
+    rawInput: unknown,
+    client: AgentClientRef,
+  ) => Promise<AgentWriteOutcome>,
+) {
+  return async (rawInput: unknown, client: AgentClientRef) => {
+    const outcome = await run(rawInput, client);
+    return () => outcome;
+  };
+}
+
+/**
+ * Each app control tool that writes (ADR 0042), by name: a new one in
+ * `appControlWriteToolInputSchemas` fails the typecheck until it has its
+ * runner. A runner first does what may wait, such as saving the settings
+ * the desktop app keeps (#1170), then returns the write, which runs as the
+ * agent's on the state as it is then.
+ */
+const appControlWriteTools: {
+  [Name in AppControlWriteToolName]: (
+    rawInput: unknown,
+    client: AgentClientRef,
+  ) => Promise<() => AgentWriteOutcome>;
+} = {
+  run_scheduled_task: writtenFirst(runScheduledTaskTool),
+  // Sync now and Sync review (#1171).
+  sync_connection: writtenFirst(syncConnectionTool),
+  send_held_change: writtenFirst(sendHeldChangeTool),
+  resolve_description_conflict: writtenFirst(resolveDescriptionConflictTool),
+  resolve_estimate_conflict: writtenFirst(resolveEstimateConflictTool),
+  import_staged_items: writtenFirst(importStagedItemsTool),
+  dismiss_staged_items: writtenFirst(dismissStagedItemsTool),
+  update_preferences: prepareUpdatePreferences,
+  add_workflow_state: async (rawInput) => () =>
+    WORKFLOW_STATE_TOOLS.add_workflow_state(rawInput),
+  rename_workflow_state: async (rawInput) => () =>
+    WORKFLOW_STATE_TOOLS.rename_workflow_state(rawInput),
+  move_workflow_state: async (rawInput) => () =>
+    WORKFLOW_STATE_TOOLS.move_workflow_state(rawInput),
+  delete_workflow_state: async (rawInput) => () =>
+    WORKFLOW_STATE_TOOLS.delete_workflow_state(rawInput),
+};
+
+function isAppControlReadTool(tool: string): tool is AppControlReadToolName {
   return Object.hasOwn(appControlReadToolInputSchemas, tool);
+}
+
+function isAppControlWriteTool(tool: string): tool is AppControlWriteToolName {
+  return Object.hasOwn(appControlWriteToolInputSchemas, tool);
 }
 
 function isEntryWriteTool(tool: string): tool is EntryWriteTool {
@@ -572,13 +606,6 @@ export async function runAgentToolCall(
         output: await readTools[tool](call.input),
       };
     }
-    if (isAppControlRead(tool)) {
-      return {
-        requestId: call.requestId,
-        ok: true,
-        output: await appControlReads[tool](call.input),
-      };
-    }
     if (isEntryWriteTool(tool)) {
       const propertyPlugins =
         tool === "submit_week" || tool === "mark_entries_committed"
@@ -669,11 +696,18 @@ export async function runAgentToolCall(
       );
       return asAgent(() => finishWrite(call, outcome, unit));
     }
-    if (isAppControlTool(tool)) {
-      const outcome = await asAgent(() =>
-        appControlTools[tool](call.input, call.client),
+    if (isAppControlReadTool(tool)) {
+      return {
+        requestId: call.requestId,
+        ok: true,
+        output: await appControlReadTools[tool](call.input),
+      };
+    }
+    if (isAppControlWriteTool(tool)) {
+      const write = await asAgent(() =>
+        appControlWriteTools[tool](call.input, call.client),
       );
-      return asAgent(() => finishWrite(call, outcome, unit));
+      return asAgent(() => finishWrite(call, write(), unit));
     }
     if (tool === "refresh_work_items") {
       // It writes nothing to a tracker and has no Undo: its syncs are the

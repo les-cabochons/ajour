@@ -11,6 +11,10 @@ import {
   processStateBucketSchema,
   processWithSchema,
 } from "./process-profiles.ts";
+import {
+  WORKTREE_CLEAN_UP_DELAYS,
+  worktreeStartInSchema,
+} from "./worktrees.ts";
 
 /**
  * Contracts between the local API's MCP endpoint and the renderer that runs
@@ -1127,22 +1131,198 @@ const estimateFieldSchema = z.enum([
 ]);
 
 /*
+ * The preferences an agent reads and changes (#1170): what Settings changes
+ * outside the trust settings, grouped by the Settings page that shows it.
+ * This list is the whole of what update_preferences takes: every group is
+ * strict, so a trust setting or a name Ajour doesn't know is refused and
+ * the call changes nothing. A new preference stays out until it is added
+ * here, with the code its Settings control runs.
+ */
+
+/** Why update_preferences refuses a field: it isn't one of these. */
+export const NOT_AN_AGENT_PREFERENCE =
+  "update_preferences changes only the preferences get_preferences lists, so Ajour changed nothing. These stay with the user in Ajour's Settings: the trust settings (who may use the MCP server, what agents may do on a connection, plugins and their approvals, Settings › Agents, Deck's consents and clones, review bots and the review policy, the vault), the update track, Update and restart, the ajour command, the log's sensitive fields and Ask before opening description links.";
+
+/**
+ * A strict group: a field it doesn't list is refused, as a trust setting
+ * is, and the refusal names it.
+ */
+function preferenceGroup<Shape extends z.ZodRawShape>(shape: Shape) {
+  return z
+    .object(shape, {
+      errorMap: (issue, context) =>
+        issue.code === "unrecognized_keys"
+          ? {
+              message: `${issue.keys.join(", ")} ${issue.keys.length === 1 ? "isn't a preference" : "aren't preferences"} Ajour lets an agent change. ${NOT_AN_AGENT_PREFERENCE}`,
+            }
+          : { message: context.defaultError },
+    })
+    .strict();
+}
+
+const literals = <const Values extends readonly [number, ...number[]]>(
+  values: Values,
+) =>
+  z.union(
+    values.map((value) => z.literal(value)) as unknown as [
+      z.ZodLiteral<Values[number]>,
+      z.ZodLiteral<Values[number]>,
+      ...z.ZodLiteral<Values[number]>[],
+    ],
+  );
+
+export const AGENT_WEEKDAYS = [
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
+] as const;
+
+/** A weekday's target, in hours, as Settings › Time takes it: 0 to 24. */
+const weekdayHoursSchema = z.number().min(0).max(24);
+const roundingModeSchema = z.enum(["off", "nearest", "up", "down"]);
+const roundingStepSchema = literals([1, 5, 10, 15]);
+const roundingMinimumSchema = literals([0, 5, 10, 15, 30, 60]);
+/** Settings › Storage's size limits, as the page names them. */
+export const AGENT_CACHE_SIZE_LIMITS = [
+  "250 MB",
+  "500 MB",
+  "1 GB",
+  "2 GB",
+  "5 GB",
+  "10 GB",
+] as const;
+export const AGENT_REVIEW_CLONES_SIZE_LIMITS = [
+  "5 GB",
+  "10 GB",
+  "20 GB",
+  "50 GB",
+] as const;
+/** Settings › Diagnostics' Keep logs for, in days. */
+export const AGENT_LOG_RETENTION_DAYS = [1, 7, 30, 90] as const;
+const cleanUpDaysSchema = literals(WORKTREE_CLEAN_UP_DELAYS);
+
+/** One clean-up rule of Settings › Worktrees, as update_preferences takes it. */
+const cleanUpRuleUpdateSchema = preferenceGroup({
+  enabled: z.boolean().optional(),
+  days: cleanUpDaysSchema.optional(),
+});
+
+/**
+ * update_preferences' input: only the preferences to change. What it
+ * leaves out stays.
+ */
+export const updatePreferencesInputSchema = preferenceGroup({
+  time: preferenceGroup({
+    weekdayHours: preferenceGroup(
+      Object.fromEntries(
+        AGENT_WEEKDAYS.map((day) => [day, weekdayHoursSchema.optional()]),
+      ) as Record<
+        (typeof AGENT_WEEKDAYS)[number],
+        z.ZodOptional<typeof weekdayHoursSchema>
+      >,
+    ).optional(),
+    hideNonWorkingDays: z.boolean().optional(),
+    overCapacityWarning: z.boolean().optional(),
+    underTargetSubmitWarning: z.boolean().optional(),
+    paceTolerancePercent: z.number().int().min(0).max(100).optional(),
+    rounding: preferenceGroup({
+      mode: roundingModeSchema.optional(),
+      stepMinutes: roundingStepSchema.optional(),
+      minimumMinutes: roundingMinimumSchema.optional(),
+      roundTypedHours: z.boolean().optional(),
+    }).optional(),
+  }).optional(),
+  calendar: preferenceGroup({
+    hideAllDay: z.boolean().optional(),
+    hideDeclined: z.boolean().optional(),
+    hideFree: z.boolean().optional(),
+    hideUnanswered: z.boolean().optional(),
+    hideShorterThanMinutes: z.number().int().min(0).max(480).optional(),
+    refreshMinutes: z.number().int().min(1).max(1440).optional(),
+    /**
+     * Remembered meetings to remove, by their `id` from get_preferences,
+     * as Remove does: a hidden meeting shows again, and a remembered
+     * project is chosen again next time.
+     */
+    removeRememberedMeetings: z
+      .array(z.string().min(1).max(200))
+      .min(1)
+      .max(100)
+      .optional(),
+  }).optional(),
+  backlog: preferenceGroup({
+    closeParentSubitems: z.enum(["ask", "include", "leave"]).optional(),
+  }).optional(),
+  general: preferenceGroup({
+    changesEndSnoozeEarly: z.boolean().optional(),
+    keepRunning: z.boolean().optional(),
+    /** A `value` of get_preferences' `terminalApps`. */
+    terminalApp: z.string().min(1).max(200).optional(),
+  }).optional(),
+  appearance: preferenceGroup({
+    colorMode: z.enum(["system", "light", "dark"]).optional(),
+    sidebarDensity: z.enum(["comfortable", "compact"]).optional(),
+    sidebarGrouping: z.enum(["list", "project"]).optional(),
+  }).optional(),
+  storage: preferenceGroup({
+    cacheSizeLimit: z.enum(AGENT_CACHE_SIZE_LIMITS).optional(),
+    reviewClonesSizeLimit: z.enum(AGENT_REVIEW_CLONES_SIZE_LIMITS).optional(),
+  }).optional(),
+  worktrees: preferenceGroup({
+    startIn: worktreeStartInSchema.optional(),
+    removeFinished: cleanUpRuleUpdateSchema.optional(),
+    removeUnused: cleanUpRuleUpdateSchema.optional(),
+  }).optional(),
+  diagnostics: preferenceGroup({
+    writeEventsToLocalFile: z.boolean().optional(),
+    keepLogsForDays: literals(AGENT_LOG_RETENTION_DAYS).optional(),
+  }).optional(),
+});
+export type UpdatePreferencesInput = z.infer<
+  typeof updatePreferencesInputSchema
+>;
+
+/** A workflow state by its `id` from get_preferences, or by its name. */
+const workflowStateRefSchema = z.string().trim().min(1).max(200);
+/** A color as Settings › Workflow's picker saves it, such as #2563eb. */
+const workflowStateColorSchema = z
+  .string()
+  .regex(/^#[0-9a-fA-F]{6}$/, "Use a color such as #2563eb.");
+
+/*
  * App control tools (ADR 0042): what the user does to Ajour itself rather
- * than to their data, such as Run now on a scheduled task and Sync review
- * (#1171), and later their preferences and hand-offs. A timesheet chat and
- * an MCP client the user created list them, as they list the data tools. A
- * plugin's agent task never does: `agentTaskMcpToolNames` leaves this group
- * out, so its manifest can't declare one, as ADR 0030 keeps
- * create_scheduled_task from it, since a plugin's task could otherwise run a
- * lasting prompt or change what Ajour does for every agent. A new tool that
- * acts on Ajour rather than on entries, weeks, projects, tasks, the backlog
- * or comments goes here, and one that only reads goes in
- * `appControlReadToolInputSchemas`. The window runs these; the local API's
+ * than to their data, such as Run now on a scheduled task, Sync review
+ * (#1171), and their preferences and workflow states (#1170), and later
+ * hand-offs. A timesheet chat and an MCP client the user created list them,
+ * as they list the data tools. A plugin's agent task never does:
+ * `agentTaskMcpToolNames` leaves this group out, so its manifest can't
+ * declare one, as ADR 0030 keeps create_scheduled_task from it, since a
+ * plugin's task could otherwise run a lasting prompt or change what Ajour
+ * does for every agent. A new tool that acts on Ajour rather than on
+ * entries, weeks, projects, tasks, the backlog or comments goes here, in
+ * the read group when it only reads. The window runs these; the local API's
  * own writes
  * (`apiWriteToolInputSchemas`, such as edit_scheduled_task) are app control
  * tools too, and stay out of `agentTaskMcpToolNames` the same way.
  */
-export const appControlToolInputSchemas = {
+
+/**
+ * App control tools that read: the window answers them as it answers a
+ * read tool, with no Undo.
+ */
+export const appControlReadToolInputSchemas = {
+  /** Settings' preferences outside the trust settings, and the workflow. */
+  get_preferences: z.object({}),
+  /** Sync review's held changes, conflicts and staged items (#1171). */
+  list_held_changes: z.object({}),
+} as const;
+
+/** App control tools that change Ajour: each returns an `undoToken`. */
+export const appControlWriteToolInputSchemas = {
   /** A task's id from list_scheduled_tasks: Run now, as Settings does. */
   run_scheduled_task: z.object({ id: z.string().min(1).max(64) }),
   /** Sync now on a connection of Settings › Plugins (#1171). */
@@ -1179,22 +1359,43 @@ export const appControlToolInputSchemas = {
   import_staged_items: z.object({ ids: stagedItemIdsSchema }),
   /** Dismiss selected, for these staged items (#1171). */
   dismiss_staged_items: z.object({ ids: stagedItemIdsSchema }),
+  update_preferences: updatePreferencesInputSchema,
+  /** Settings › Workflow's Add state: a new state at the end of the board. */
+  add_workflow_state: z.object({
+    name: z.string().trim().min(1).max(200),
+    color: workflowStateColorSchema.optional(),
+  }),
+  /** A row of Settings › Workflow: its name, its color and its Done switch. */
+  rename_workflow_state: z.object({
+    state: workflowStateRefSchema,
+    name: z.string().trim().min(1).max(200).optional(),
+    color: workflowStateColorSchema.optional(),
+    done: z.boolean().optional(),
+  }),
+  /** Move up and Move down, to the board position asked for, 1 first. */
+  move_workflow_state: z.object({
+    state: workflowStateRefSchema,
+    position: z.number().int().min(1).max(100),
+  }),
+  /** Remove, and where the dialog moves the state's items. */
+  delete_workflow_state: z.object({
+    state: workflowStateRefSchema,
+    moveItemsTo: workflowStateRefSchema.optional(),
+  }),
+} as const;
+
+export const appControlToolInputSchemas = {
+  ...appControlReadToolInputSchemas,
+  ...appControlWriteToolInputSchemas,
 } as const;
 export type AppControlToolName = keyof typeof appControlToolInputSchemas;
-
-/**
- * App control tools that only read, such as Sync review (#1171): they list
- * as the app control writes do, for the same clients, and have no Undo.
- */
-export const appControlReadToolInputSchemas = {
-  list_held_changes: z.object({}),
-} as const;
 export type AppControlReadToolName =
   keyof typeof appControlReadToolInputSchemas;
+export type AppControlWriteToolName =
+  keyof typeof appControlWriteToolInputSchemas;
 
 /** The tools the window runs: data reads and writes, and app control. */
-export type WindowToolName =
-  ReadToolName | WriteToolName | AppControlToolName | AppControlReadToolName;
+export type WindowToolName = ReadToolName | WriteToolName | AppControlToolName;
 
 /** The project and task an entry or item is on, with their names. */
 const agentProjectRefShape = {
@@ -2057,8 +2258,110 @@ const writeToolOutputSchemas = Object.fromEntries(
   >;
 };
 
+/** A workflow state as Settings › Workflow shows it, at its board `position`, 1 first. */
+const agentWorkflowStateSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  color: z.string(),
+  /** Moving an item into a done state closes it. */
+  done: z.boolean(),
+  position: z.number().int(),
+  /** Backlog items in it, archived ones included. */
+  itemCount: z.number().int(),
+});
+
+const cleanUpRuleSchema = z.object({
+  enabled: z.boolean(),
+  days: z.number().int(),
+});
+
 /**
- * What each app control tool returns, by MCP tool name, before Ajour adds
+ * The preferences as get_preferences reads them, by Settings page (#1170).
+ * A group or value kept outside the window's own state, by the desktop app
+ * or the local API, is missing when Ajour couldn't read it: `unread` says
+ * why.
+ */
+const agentPreferencesSchema = z.object({
+  time: z.object({
+    /** Each weekday's target, in hours. */
+    weekdayHours: z.object(
+      Object.fromEntries(AGENT_WEEKDAYS.map((day) => [day, z.number()])) as {
+        [Day in (typeof AGENT_WEEKDAYS)[number]]: z.ZodNumber;
+      },
+    ),
+    hideNonWorkingDays: z.boolean(),
+    overCapacityWarning: z.boolean(),
+    underTargetSubmitWarning: z.boolean(),
+    paceTolerancePercent: z.number(),
+    rounding: z.object({
+      mode: roundingModeSchema,
+      stepMinutes: z.number(),
+      minimumMinutes: z.number(),
+      roundTypedHours: z.boolean(),
+    }),
+  }),
+  calendar: z.object({
+    hideAllDay: z.boolean(),
+    hideDeclined: z.boolean(),
+    hideFree: z.boolean(),
+    hideUnanswered: z.boolean(),
+    hideShorterThanMinutes: z.number(),
+    refreshMinutes: z.number(),
+    /** Recurring meetings Ajour fills in with a project, or hides. */
+    rememberedMeetings: z.array(
+      z.object({
+        id: z.string(),
+        title: z.string(),
+        hidden: z.boolean(),
+        ...agentProjectRefShape,
+      }),
+    ),
+  }),
+  backlog: z.object({
+    closeParentSubitems: z.enum(["ask", "include", "leave"]),
+  }),
+  general: z.object({
+    changesEndSnoozeEarly: z.boolean(),
+    keepRunning: z.boolean().optional(),
+    terminalApp: z.string().nullable().optional(),
+    /** The installed terminals `terminalApp` may name. */
+    terminalApps: z
+      .array(z.object({ value: z.string(), label: z.string() }))
+      .optional(),
+  }),
+  appearance: z.object({
+    colorMode: z.enum(["system", "light", "dark"]),
+    sidebarDensity: z.enum(["comfortable", "compact"]),
+    sidebarGrouping: z.enum(["list", "project"]),
+  }),
+  storage: z
+    .object({
+      cacheSizeLimit: z.string(),
+      reviewClonesSizeLimit: z.string(),
+    })
+    .optional(),
+  worktrees: z
+    .object({
+      startIn: worktreeStartInSchema,
+      removeFinished: cleanUpRuleSchema,
+      removeUnused: cleanUpRuleSchema,
+    })
+    .optional(),
+  diagnostics: z
+    .object({
+      writeEventsToLocalFile: z.boolean(),
+      keepLogsForDays: z.number(),
+    })
+    .optional(),
+  /** Settings › Workflow: the states in board order. */
+  workflow: z.object({ states: z.array(agentWorkflowStateSchema) }),
+  /** What Ajour couldn't read, and why. */
+  unread: z.array(z.string()).optional(),
+});
+export type AgentPreferences = z.infer<typeof agentPreferencesSchema>;
+
+/**
+ * What each app control write returns, by MCP tool name, before Ajour adds
  * its `undoToken`, as it does to a write's.
  */
 export const appControlToolResultSchemas = {
@@ -2147,10 +2450,22 @@ export const appControlToolResultSchemas = {
    * in Ajour's toast: a sync no longer stages them.
    */
   dismiss_staged_items: z.object({ dismissedCount: z.number() }),
-} as const satisfies Record<AppControlToolName, z.AnyZodObject>;
-export type AppControlToolResult<Name extends AppControlToolName> = z.infer<
-  (typeof appControlToolResultSchemas)[Name]
->;
+  /** What the call changed, as it is now. A value already set is left out. */
+  update_preferences: z.object({ changed: updatePreferencesInputSchema }),
+  add_workflow_state: agentWorkflowStateSchema,
+  rename_workflow_state: agentWorkflowStateSchema,
+  move_workflow_state: agentWorkflowStateSchema,
+  delete_workflow_state: z.object({
+    id: z.string(),
+    name: z.string(),
+    /** The items that were in it. */
+    itemCount: z.number().int(),
+    /** Where they went; without it, they have no workflow state now. */
+    movedTo: z.object({ id: z.string(), name: z.string() }).optional(),
+  }),
+} as const satisfies Record<AppControlWriteToolName, z.AnyZodObject>;
+export type AppControlToolResult<Name extends AppControlWriteToolName> =
+  z.infer<(typeof appControlToolResultSchemas)[Name]>;
 
 const appControlToolOutputSchemas = Object.fromEntries(
   Object.entries(appControlToolResultSchemas).map(([name, schema]) => [
@@ -2158,7 +2473,7 @@ const appControlToolOutputSchemas = Object.fromEntries(
     schema.extend(undoTokenShape),
   ]),
 ) as {
-  [Name in AppControlToolName]: z.ZodObject<
+  [Name in AppControlWriteToolName]: z.ZodObject<
     ShapeOf<(typeof appControlToolResultSchemas)[Name]> & typeof undoTokenShape
   >;
 };
@@ -2229,8 +2544,9 @@ const agentStagedItemSchema = z.object({
   updatesWorkItemId: z.string().optional(),
 });
 
-/** What the app control reads return (#1171). */
-const appControlReadToolOutputSchemas = {
+/** What each app control read returns, by MCP tool name: no `undoToken`. */
+export const appControlReadToolOutputSchemas = {
+  get_preferences: agentPreferencesSchema,
   list_held_changes: z.object({
     heldChanges: z.array(agentHeldChangeSchema),
     descriptionConflicts: z.array(agentDescriptionConflictSchema),
@@ -2249,8 +2565,8 @@ const appControlReadToolOutputSchemas = {
 export const dataToolOutputSchemas = {
   ...readToolOutputSchemas,
   ...writeToolOutputSchemas,
-  ...appControlToolOutputSchemas,
   ...appControlReadToolOutputSchemas,
+  ...appControlToolOutputSchemas,
 } as const satisfies Record<WindowToolName, z.AnyZodObject>;
 export type DataToolOutput<Name extends WindowToolName> = z.infer<
   (typeof dataToolOutputSchemas)[Name]

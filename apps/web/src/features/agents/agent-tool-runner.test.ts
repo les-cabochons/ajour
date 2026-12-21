@@ -63,6 +63,11 @@ const {
   dismissBacklogImportCandidates,
   restoreDismissedBacklogImports,
   syncTeamConnection,
+  getDeckCacheStorage,
+  saveDeckCacheCap,
+  saveDeckReviewClonesCap,
+  getWorktreeSettings,
+  saveWorktreeSettings,
 } = vi.hoisted(() => ({
   offerUndo: vi.fn(),
   canWriteToSource: vi.fn((_item: { title: string }) => false),
@@ -95,6 +100,11 @@ const {
   dismissBacklogImportCandidates: vi.fn(),
   restoreDismissedBacklogImports: vi.fn(),
   syncTeamConnection: vi.fn(),
+  getDeckCacheStorage: vi.fn(),
+  saveDeckCacheCap: vi.fn(),
+  saveDeckReviewClonesCap: vi.fn(),
+  getWorktreeSettings: vi.fn(),
+  saveWorktreeSettings: vi.fn(),
 }));
 vi.mock("@/features/feedback/undo-toast", () => ({ offerUndo }));
 /**
@@ -146,6 +156,11 @@ function mockAppApi() {
     commitSelectedBacklogImports,
     dismissBacklogImportCandidates,
     restoreDismissedBacklogImports,
+    getDeckCacheStorage,
+    saveDeckCacheCap,
+    saveDeckReviewClonesCap,
+    getWorktreeSettings,
+    saveWorktreeSettings,
   }));
 }
 mockAppApi();
@@ -8786,6 +8801,708 @@ describe("Sync now and Sync review (#1171)", () => {
             { id: "s2", title: "Staged 202" },
           ],
         },
+      });
+    });
+  });
+});
+
+describe("preferences and workflow states (#1170)", () => {
+  const HOUR = 3_600_000;
+  const GB = 1024 ** 3;
+
+  /**
+   * The desktop app's bridge and the local API, keeping their settings as
+   * the real ones do: each save answers what it now holds.
+   */
+  function outsideSettings() {
+    const kept = {
+      keepRunning: false,
+      terminal: "com.apple.Terminal",
+      log: {
+        enabled: false,
+        retention_days: 7,
+        size_limit_mb: 250,
+        include_sensitive: false,
+      },
+      storage: { capBytes: GB, reviewClones: { capBytes: 10 * GB } },
+      worktrees: {
+        startIn: "worktree",
+        cleanUp: {
+          finished: { enabled: true, days: 3 },
+          unused: { enabled: false, days: 30 },
+        },
+      },
+    };
+    const bridge = {
+      runtime: { platform: "darwin" },
+      getWindowSettings: vi.fn(async () => ({ keepRunning: kept.keepRunning })),
+      configureWindowSettings: vi.fn(
+        async ({ keepRunning }: { keepRunning: boolean }) => {
+          kept.keepRunning = keepRunning;
+          return { keepRunning };
+        },
+      ),
+      getTerminalApp: vi.fn(async () => ({
+        value: kept.terminal,
+        choices: [
+          { value: "com.apple.Terminal", label: "Terminal" },
+          { value: "com.googlecode.iterm2", label: "iTerm2" },
+        ],
+      })),
+      setTerminalApp: vi.fn(async (value: string) => {
+        kept.terminal = value;
+        return value;
+      }),
+      getLogsStatus: vi.fn(async () => ({ settings: { ...kept.log } })),
+      configureLogs: vi.fn(async (changes: Partial<typeof kept.log>) => {
+        Object.assign(kept.log, changes);
+        return { settings: { ...kept.log } };
+      }),
+    };
+    Object.assign(window, { ajourDesktop: bridge });
+    getDeckCacheStorage.mockReset();
+    getDeckCacheStorage.mockImplementation(async () =>
+      structuredClone(kept.storage),
+    );
+    saveDeckCacheCap.mockReset();
+    saveDeckCacheCap.mockImplementation(async (capBytes: number) => {
+      kept.storage.capBytes = capBytes;
+      return structuredClone(kept.storage);
+    });
+    saveDeckReviewClonesCap.mockReset();
+    saveDeckReviewClonesCap.mockImplementation(async (capBytes: number) => {
+      kept.storage.reviewClones.capBytes = capBytes;
+      return structuredClone(kept.storage);
+    });
+    getWorktreeSettings.mockReset();
+    getWorktreeSettings.mockImplementation(async () =>
+      structuredClone(kept.worktrees),
+    );
+    saveWorktreeSettings.mockReset();
+    saveWorktreeSettings.mockImplementation(
+      async (update: {
+        startIn?: string;
+        cleanUp?: Partial<typeof kept.worktrees.cleanUp>;
+      }) => {
+        kept.worktrees = {
+          startIn: update.startIn ?? kept.worktrees.startIn,
+          cleanUp: { ...kept.worktrees.cleanUp, ...update.cleanUp },
+        };
+        return structuredClone(kept.worktrees);
+      },
+    );
+    return { kept, bridge };
+  }
+
+  /** A hidden recurring meeting, as Hide this meeting leaves it. */
+  function hideStandup(
+    localStore: Awaited<ReturnType<typeof setup>>["localStore"],
+  ) {
+    localStore.hideCalendarMeeting({
+      pluginId: "calendar",
+      connectionId: "work",
+      seriesId: "standup-series",
+      title: "Daily standup",
+      untitled: false,
+    } as never);
+    return localStore.snapshot().calendarEventRules![0]!;
+  }
+
+  describe("get_preferences", () => {
+    it("reads every preference as Settings shows it, with the workflow and the remembered meetings", async () => {
+      const { call, localStore } = await setup();
+      outsideSettings();
+      const meeting = hideStandup(localStore);
+
+      const result = await call("get_preferences");
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: {
+          time: {
+            weekdayHours: { monday: 8, friday: 8, saturday: 0 },
+            hideNonWorkingDays: false,
+            overCapacityWarning: true,
+            paceTolerancePercent: 20,
+            rounding: { mode: "nearest", stepMinutes: 1, minimumMinutes: 0 },
+          },
+          calendar: {
+            hideAllDay: true,
+            rememberedMeetings: [
+              { id: meeting._id, title: "Daily standup", hidden: true },
+            ],
+          },
+          backlog: { closeParentSubitems: "ask" },
+          general: {
+            changesEndSnoozeEarly: false,
+            keepRunning: false,
+            terminalApp: "com.apple.Terminal",
+            terminalApps: [
+              { value: "com.apple.Terminal", label: "Terminal" },
+              { value: "com.googlecode.iterm2", label: "iTerm2" },
+            ],
+          },
+          appearance: {
+            colorMode: "system",
+            sidebarDensity: "comfortable",
+            sidebarGrouping: "list",
+          },
+          storage: { cacheSizeLimit: "1 GB", reviewClonesSizeLimit: "10 GB" },
+          worktrees: {
+            startIn: "worktree",
+            removeFinished: { enabled: true, days: 3 },
+            removeUnused: { enabled: false, days: 30 },
+          },
+          diagnostics: { writeEventsToLocalFile: false, keepLogsForDays: 7 },
+          workflow: {
+            states: [
+              { name: "To do", position: 1, done: false, itemCount: 0 },
+              { name: "In progress", position: 2 },
+              { name: "In review", position: 3 },
+              { name: "Done", position: 4, done: true },
+            ],
+          },
+        },
+      });
+      expect(result).not.toHaveProperty("output.unread");
+      // A read: no Undo and no line in a chat.
+      expect(result).not.toHaveProperty("activity");
+      expect(offerUndo).not.toHaveBeenCalled();
+    });
+
+    it("says what it couldn't read in the browser, where the desktop app's settings aren't", async () => {
+      const { call } = await setup();
+      getDeckCacheStorage.mockRejectedValue(new Error("Ajour isn't running."));
+      getWorktreeSettings.mockRejectedValue(new Error("Ajour isn't running."));
+
+      const result = await call("get_preferences");
+
+      expect(result).toMatchObject({ ok: true });
+      const output = (result as { output: Record<string, unknown> }).output;
+      expect(output).not.toHaveProperty("storage");
+      expect(output).not.toHaveProperty("diagnostics");
+      expect(output).not.toHaveProperty("general.keepRunning");
+      expect(output.unread).toEqual([
+        "diagnostics: only in Ajour's desktop app.",
+        "general.keepRunning: only in Ajour's desktop app.",
+        "general.terminalApp: only in Ajour's desktop app, on macOS and Windows.",
+        "storage: Ajour's local API didn't answer.",
+        "worktrees: Ajour's local API didn't answer.",
+      ]);
+    });
+  });
+
+  describe("update_preferences", () => {
+    it("changes the window's preferences as their Settings controls do, in one action whose Undo puts them back", async () => {
+      const { call, localStore, sink } = await setup();
+      const before = localStore.snapshot().userPreferences;
+
+      const result = await call("update_preferences", {
+        time: {
+          weekdayHours: { friday: 6, saturday: 0 },
+          hideNonWorkingDays: true,
+          overCapacityWarning: false,
+          underTargetSubmitWarning: false,
+          paceTolerancePercent: 30,
+          rounding: { mode: "up", stepMinutes: 15, minimumMinutes: 15 },
+        },
+        calendar: { hideFree: false, hideShorterThanMinutes: 10 },
+        backlog: { closeParentSubitems: "include" },
+        general: { changesEndSnoozeEarly: true },
+        appearance: { colorMode: "dark" },
+      });
+
+      // Saturday is already 0: a value already set isn't a change.
+      expect(result).toMatchObject({
+        ok: true,
+        output: {
+          changed: {
+            time: {
+              weekdayHours: { friday: 6 },
+              hideNonWorkingDays: true,
+              paceTolerancePercent: 30,
+              rounding: { mode: "up", stepMinutes: 15, minimumMinutes: 15 },
+            },
+            calendar: { hideFree: false, hideShorterThanMinutes: 10 },
+            backlog: { closeParentSubitems: "include" },
+            general: { changesEndSnoozeEarly: true },
+            appearance: { colorMode: "dark" },
+          },
+          undoToken: expect.any(String),
+        },
+        activity: {
+          action: "Changed 13 preferences",
+          objectTitle: "Settings",
+        },
+      });
+      expect(result).not.toHaveProperty(
+        "output.changed.time.weekdayHours.saturday",
+      );
+      // What each Settings control saves.
+      expect(localStore.snapshot().userPreferences).toMatchObject({
+        weeklyCapacityTargets: {
+          ...before.weeklyCapacityTargets,
+          friday: 6 * HOUR,
+        },
+        hideNonWorkingDays: true,
+        warnWhenOverCapacity: false,
+        warnWhenSubmittingUnderCapacity: false,
+        paceTolerancePercent: 30,
+        timeRounding: {
+          mode: "up",
+          stepMinutes: 15,
+          minimumMinutes: 15,
+          roundTypedHours: true,
+        },
+        calendarSuggestions: {
+          hideAllDay: true,
+          hideFree: false,
+          minimumMinutes: 10,
+          refreshMinutes: 10,
+        },
+        closeParentSubitems: "include",
+        changesEndSnoozeEarly: true,
+        themeMode: "dark",
+      });
+      expect(agentCommands(sink)).toEqual([
+        { name: "preferences.update", trigger: "agent", surface: null },
+      ]);
+
+      const [token, options] = offerUndo.mock.calls.at(-1)!;
+      expect(options.title).toBe("Claude Code: Changed 13 preferences");
+      expect(localStore.undo(token)).toBe("restored");
+      expect(localStore.snapshot().userPreferences).toEqual(before);
+    });
+
+    it("saves the desktop app's and the local API's settings through their own saves, and Undo puts back those not changed since", async () => {
+      const { call, localStore } = await setup();
+      const { kept, bridge } = outsideSettings();
+      const { getSidebarLayout } = await import("@/lib/sidebar-layout");
+
+      const result = await call("update_preferences", {
+        general: { keepRunning: true, terminalApp: "com.googlecode.iterm2" },
+        appearance: { sidebarDensity: "compact", sidebarGrouping: "project" },
+        storage: { cacheSizeLimit: "5 GB", reviewClonesSizeLimit: "20 GB" },
+        worktrees: {
+          startIn: "ask",
+          removeUnused: { enabled: true },
+        },
+        diagnostics: { writeEventsToLocalFile: true, keepLogsForDays: 30 },
+      });
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: {
+          changed: {
+            general: {
+              keepRunning: true,
+              terminalApp: "com.googlecode.iterm2",
+            },
+            appearance: {
+              sidebarDensity: "compact",
+              sidebarGrouping: "project",
+            },
+            storage: { cacheSizeLimit: "5 GB", reviewClonesSizeLimit: "20 GB" },
+            worktrees: { startIn: "ask", removeUnused: { enabled: true } },
+            diagnostics: { writeEventsToLocalFile: true, keepLogsForDays: 30 },
+          },
+          undoToken: expect.any(String),
+        },
+      });
+      expect(bridge.configureWindowSettings).toHaveBeenCalledWith({
+        keepRunning: true,
+      });
+      expect(bridge.setTerminalApp).toHaveBeenCalledWith(
+        "com.googlecode.iterm2",
+      );
+      expect(bridge.configureLogs).toHaveBeenCalledWith(
+        { enabled: true },
+        undefined,
+      );
+      expect(bridge.configureLogs).toHaveBeenCalledWith(
+        { retention_days: 30 },
+        undefined,
+      );
+      expect(saveDeckCacheCap).toHaveBeenCalledWith(5 * GB);
+      expect(saveDeckReviewClonesCap).toHaveBeenCalledWith(20 * GB);
+      expect(saveWorktreeSettings).toHaveBeenCalledWith({ startIn: "ask" });
+      // The rule's other value stays: the page saves the whole rule.
+      expect(saveWorktreeSettings).toHaveBeenCalledWith({
+        cleanUp: { unused: { enabled: true, days: 30 } },
+      });
+      expect(getSidebarLayout()).toMatchObject({
+        density: "compact",
+        grouping: "project",
+      });
+      // The user turns Keep running off again before Undo.
+      kept.keepRunning = false;
+      bridge.configureWindowSettings.mockClear();
+
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+
+      await vi.waitFor(() =>
+        expect(kept.worktrees).toEqual({
+          startIn: "worktree",
+          cleanUp: {
+            finished: { enabled: true, days: 3 },
+            unused: { enabled: false, days: 30 },
+          },
+        }),
+      );
+      expect(kept.terminal).toBe("com.apple.Terminal");
+      expect(kept.log).toMatchObject({ enabled: false, retention_days: 7 });
+      expect(kept.storage).toEqual({
+        capBytes: GB,
+        reviewClones: { capBytes: 10 * GB },
+      });
+      expect(getSidebarLayout()).toMatchObject({
+        density: "comfortable",
+        grouping: "list",
+      });
+      // Changed since: Undo leaves it as the user set it.
+      expect(bridge.configureWindowSettings).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [{ updateTrack: "nightly" }, "updateTrack isn't a preference"],
+      [
+        { diagnostics: { includeSensitiveFields: true } },
+        "includeSensitiveFields isn't a preference",
+      ],
+      [
+        { backlog: { askBeforeOpeningDescriptionLinks: false } },
+        "askBeforeOpeningDescriptionLinks isn't a preference",
+      ],
+      [{ time: { weekdayHours: { funday: 4 } } }, "funday isn't a preference"],
+    ])(
+      "refuses %j, a trust setting or a field it doesn't know, and changes nothing",
+      async (refused, message) => {
+        const { call, localStore } = await setup();
+        const { bridge } = outsideSettings();
+        const before = localStore.snapshot();
+
+        const result = await call("update_preferences", {
+          ...refused,
+          general: { keepRunning: true },
+          appearance: { colorMode: "dark" },
+        });
+
+        expect(result).toMatchObject({ ok: false });
+        expect((result as { error: string }).error).toContain(message);
+        expect((result as { error: string }).error).toContain(
+          "These stay with the user in Ajour's Settings: the trust settings",
+        );
+        expect(localStore.snapshot()).toBe(before);
+        expect(bridge.configureWindowSettings).not.toHaveBeenCalled();
+        expect(offerUndo).not.toHaveBeenCalled();
+      },
+    );
+
+    it("puts back what it saved and changes nothing when a save fails", async () => {
+      const { call, localStore } = await setup();
+      const { kept } = outsideSettings();
+      saveDeckCacheCap.mockRejectedValue(new Error("Ajour isn't running."));
+      const before = localStore.snapshot();
+
+      const result = await call("update_preferences", {
+        general: { keepRunning: true },
+        storage: { cacheSizeLimit: "5 GB" },
+        appearance: { colorMode: "dark" },
+      });
+
+      expect(result).toMatchObject({
+        ok: false,
+        error:
+          "Ajour couldn't save the cache's size limit, so it changed nothing.",
+      });
+      expect(kept.keepRunning).toBe(false);
+      expect(localStore.snapshot()).toBe(before);
+    });
+
+    it("refuses a desktop app setting in the browser", async () => {
+      const { call } = await setup();
+
+      expect(
+        await call("update_preferences", { general: { keepRunning: true } }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "Keep running is a setting of Ajour's desktop app, so Ajour changed nothing.",
+      });
+    });
+
+    it("refuses a terminal app that isn't installed, naming those that are", async () => {
+      const { call } = await setup();
+      const { bridge } = outsideSettings();
+
+      expect(
+        await call("update_preferences", { general: { terminalApp: "Warp" } }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "No installed terminal app is Warp, so Ajour changed nothing. Name one of: com.apple.Terminal, com.googlecode.iterm2.",
+      });
+      expect(bridge.setTerminalApp).not.toHaveBeenCalled();
+    });
+
+    it("removes a remembered meeting as Remove does, so a hidden one shows again, with Undo", async () => {
+      const { call, localStore, sink } = await setup();
+      const meeting = hideStandup(localStore);
+      sink.events.length = 0;
+
+      expect(
+        await call("update_preferences", {
+          calendar: { removeRememberedMeetings: [meeting._id] },
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          changed: { calendar: { removeRememberedMeetings: [meeting._id] } },
+        },
+        activity: { action: "Changed a preference" },
+      });
+      expect(localStore.snapshot().calendarEventRules).toEqual([]);
+      expect(agentCommands(sink)).toEqual([
+        { name: "event_rule.forget", trigger: "agent", surface: null },
+      ]);
+
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(localStore.snapshot().calendarEventRules).toEqual([meeting]);
+
+      expect(
+        await call("update_preferences", {
+          calendar: { removeRememberedMeetings: ["nope"] },
+          appearance: { colorMode: "dark" },
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "Ajour remembers no meeting with the id nope, so it changed nothing. get_preferences lists them under calendar.rememberedMeetings.",
+      });
+      expect(localStore.snapshot().userPreferences.themeMode).toBe("system");
+    });
+
+    it("answers a value already set with no change and no Undo, and refuses an empty call", async () => {
+      const { call } = await setup();
+
+      expect(
+        await call("update_preferences", {
+          appearance: { colorMode: "system" },
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: { changed: {}, undoToken: null },
+        activity: { action: "Preferences already set" },
+      });
+      expect(offerUndo).not.toHaveBeenCalled();
+      expect(await call("update_preferences", { time: {} })).toMatchObject({
+        ok: false,
+        error:
+          "Name at least one preference to change. get_preferences lists them.",
+      });
+    });
+  });
+
+  describe("workflow state tools", () => {
+    const states = (
+      localStore: Awaited<ReturnType<typeof setup>>["localStore"],
+    ) => localStore.snapshot().workflowStates.map((status) => status.name);
+
+    it("adds a state at the end as Add state does, with Undo", async () => {
+      const { call, localStore, sink } = await setup();
+
+      const result = await call("add_workflow_state", { name: "  Blocked " });
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: {
+          name: "Blocked",
+          color: "#64748b",
+          done: false,
+          position: 5,
+          itemCount: 0,
+          undoToken: expect.any(String),
+        },
+        activity: {
+          action: "Added the workflow state",
+          objectTitle: "Blocked",
+        },
+      });
+      expect(agentCommands(sink)).toEqual([
+        { name: "workflow_state.create", trigger: "agent", surface: null },
+      ]);
+      expect(
+        await call("add_workflow_state", { name: "blocked" }),
+      ).toMatchObject({ ok: false, error: "Workflow state already exists." });
+
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(states(localStore)).toEqual([
+        "To do",
+        "In progress",
+        "In review",
+        "Done",
+      ]);
+    });
+
+    it("renames a state and changes its color and Done switch as its row does, by id or name, with Undo", async () => {
+      const { call, localStore, sink } = await setup();
+      const review = localStore
+        .snapshot()
+        .workflowStates.find((status) => status.name === "In review")!;
+
+      expect(
+        await call("rename_workflow_state", {
+          state: "in review",
+          name: "Code review",
+          color: "#2563EB",
+          done: true,
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          id: review._id,
+          name: "Code review",
+          color: "#2563eb",
+          done: true,
+          position: 3,
+        },
+        activity: { action: "Renamed In review to Code review" },
+      });
+      expect(agentCommands(sink)).toEqual([
+        { name: "workflow_state.update", trigger: "agent", surface: null },
+      ]);
+
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(
+        localStore
+          .snapshot()
+          .workflowStates.find((status) => status._id === review._id),
+      ).toEqual(review);
+
+      // The page's refusals.
+      expect(
+        await call("rename_workflow_state", { state: "Done", done: false }),
+      ).toMatchObject({
+        ok: false,
+        error: "The workflow needs at least one done state.",
+      });
+      expect(
+        await call("rename_workflow_state", { state: "To do", name: "done" }),
+      ).toMatchObject({ ok: false, error: "Workflow state already exists." });
+      expect(
+        await call("rename_workflow_state", { state: "Shipped", name: "Out" }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "Ajour has no workflow state Shipped. get_preferences lists them under workflow.states.",
+      });
+    });
+
+    it("moves a state to a position as Move up and Move down do, in one action with one Undo", async () => {
+      const { call, localStore, sink } = await setup();
+
+      expect(
+        await call("move_workflow_state", { state: "In review", position: 1 }),
+      ).toMatchObject({
+        ok: true,
+        output: { name: "In review", position: 1 },
+        activity: { action: "Moved the workflow state to position 1" },
+      });
+      expect(states(localStore)).toEqual([
+        "In review",
+        "To do",
+        "In progress",
+        "Done",
+      ]);
+      // Two places, as two presses of Move up: one event, one Undo.
+      expect(agentCommands(sink)).toEqual([
+        { name: "workflow_state.move", trigger: "agent", surface: null },
+      ]);
+      expect(offerUndo).toHaveBeenCalledTimes(1);
+
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(states(localStore)).toEqual([
+        "To do",
+        "In progress",
+        "In review",
+        "Done",
+      ]);
+      expect(
+        await call("move_workflow_state", { state: "Done", position: 5 }),
+      ).toMatchObject({
+        ok: false,
+        error: "The workflow has 4 states: give a position from 1 to 4.",
+      });
+    });
+
+    it("removes a state as Remove does: its items go where the dialog sends them, with Undo", async () => {
+      const { call, localStore, sink } = await setup();
+      const workflow = localStore.snapshot().workflowStates;
+      const [todo, doing, review] = workflow;
+      localStore.addWorkItem({
+        title: "Ship it",
+        workflowStateId: review!._id,
+      } as never);
+      const itemId = localStore
+        .snapshot()
+        .workItems.find((item) => item.title === "Ship it")!._id;
+      sink.events.length = 0;
+
+      // The dialog asks where the items go: an agent says so.
+      expect(
+        await call("delete_workflow_state", { state: "In review" }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "1 item is in In review. Call again with moveItemsTo, one of: To do, In progress.",
+      });
+
+      expect(
+        await call("delete_workflow_state", {
+          state: review!._id,
+          moveItemsTo: "In progress",
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          id: review!._id,
+          name: "In review",
+          itemCount: 1,
+          movedTo: { id: doing!._id, name: "In progress" },
+          undoToken: expect.any(String),
+        },
+        activity: { action: "Removed the workflow state In review" },
+      });
+      expect(agentCommands(sink)).toEqual([
+        { name: "workflow_state.delete", trigger: "agent", surface: null },
+      ]);
+      expect(
+        localStore.snapshot().workItems.find((item) => item._id === itemId),
+      ).toMatchObject({ workflowStateId: doing!._id });
+
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(localStore.snapshot().workflowStates).toEqual(workflow);
+
+      expect(
+        await call("delete_workflow_state", { state: "Done" }),
+      ).toMatchObject({
+        ok: false,
+        error: "The workflow needs at least one done state.",
+      });
+      expect(
+        await call("delete_workflow_state", {
+          state: todo!._id,
+          moveItemsTo: "Done",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: "Pick another state of the same kind for its items.",
       });
     });
   });

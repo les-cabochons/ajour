@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  appControlReadToolInputSchemas,
-  appControlToolInputSchemas,
-} from "../agent-tools";
+import { appControlToolInputSchemas } from "../agent-tools";
 import {
   agentTaskMcpToolNames,
   deriveHostAddress,
@@ -803,12 +800,29 @@ describe("the API 4 manifest", () => {
       },
     );
 
+    it.each([
+      "get_preferences",
+      "update_preferences",
+      "add_workflow_state",
+      "rename_workflow_state",
+      "move_workflow_state",
+      "delete_workflow_state",
+    ])(
+      "refuses %s, an app control tool: a plugin's task never reads or changes the user's preferences or workflow (#1170)",
+      (tool) => {
+        const manifest = workdayAgentManifest();
+        manifest.capabilities.agentTask.tasks[0]!.tools = [tool];
+
+        expect(issuesOf(manifest)).not.toEqual([]);
+        expect(agentTaskMcpToolNames).not.toContain(tool);
+      },
+    );
+
     it("leaves every app control tool out of what a task may declare (ADR 0042)", () => {
       expect(
-        [
-          ...Object.keys(appControlToolInputSchemas),
-          ...Object.keys(appControlReadToolInputSchemas),
-        ].filter((tool) => agentTaskMcpToolNames.includes(tool)),
+        [...Object.keys(appControlToolInputSchemas)].filter((tool) =>
+          agentTaskMcpToolNames.includes(tool),
+        ),
       ).toEqual([]);
     });
   });
