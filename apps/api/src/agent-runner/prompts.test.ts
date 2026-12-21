@@ -114,6 +114,17 @@ describe("a timesheet chat's prompts (ADR 0025)", () => {
     );
   });
 
+  it("adds meetings from the calendar suggestions Ajour already has (#1167)", () => {
+    const prompt = buildTimesheetChatPrompt();
+
+    expect(prompt).toContain(
+      "When the user asks to add meetings from their calendar, read them with list_calendar_suggestions and add them with accept_calendar_suggestions",
+    );
+    expect(prompt).toContain(
+      "with `remember: true` when the user says where a recurring meeting goes",
+    );
+  });
+
   it("follows the prompt's sign-in steps, never a secret, and leaves Chrome open for the user (#1047)", () => {
     const prompt = buildTimesheetChatPrompt({ browser: true });
 

@@ -707,6 +707,16 @@ const TOOL_DESCRIPTIONS: Record<
     "Every time entry, on any day, whose `shortId` starts with `idPrefix` (4 to 32 lowercase hex characters), in list_time_entries' shape, and the running entry in `running` when its `shortId` starts with it. A `shortId` is the entry's UUID without dashes, or its whole id when it has none.",
   get_last_saved_entry:
     "The saved time entry used most recently, on any day, in list_time_entries' shape: the one saved or edited last. Never the running entry. `entry` is null when nothing is saved.",
+  list_calendar_suggestions:
+    "The meetings from the user's calendar that Ajour suggests adding as time entries, as the Day and Week pages show them, from `from` to `to` (at most 31 days), oldest first. Events already added or dismissed, hidden meetings, cancelled events and days of a submitted week are left out. Each has its suggestionId, day, local start and end, minutes, title, whether it is a recurring meeting, and the project and task Ajour remembers for that meeting, if any. The ones the user's calendar settings hide, such as declined or all-day events, are only counted in `hidden`, unless `includeHidden` is true. `errors` names a calendar Ajour couldn't read. Refused when no calendar is connected.",
+  accept_calendar_suggestions:
+    "Adds calendar suggestions as time entries, 1 to 100, in one action with one Undo, as Add and Choose project… do: each on its day, for the event's time, with its title as the note. Pass the suggestionId from list_calendar_suggestions. Without `projectId`, it goes on the project and task Ajour remembers for its meeting. `remember: true` keeps the project and task for every later occurrence of a recurring meeting, as Choose project… does, such as when the user says where a meeting goes. Each suggestion is then marked added. Returns the new entries in the order asked. Refuses the whole call, adding nothing, when a suggestion is gone (call list_calendar_suggestions again), has no project, names an unknown or archived project or task, or is in a submitted week.",
+  dismiss_calendar_suggestions:
+    "Dismisses calendar suggestions, 1 to 100, in one action with one Undo, as Dismiss does: those occurrences are no longer suggested, and the meeting's other occurrences still are. Refuses the whole call, dismissing nothing, when a suggestion is gone or in a submitted week.",
+  hide_calendar_meeting:
+    "Hides every occurrence of a suggestion's recurring meeting, as Hide this meeting does, with Undo. The user brings it back in Settings › Calendar. Refused for a one-off event: dismiss it instead.",
+  forget_calendar_meeting:
+    "Forgets the project and task Ajour remembers for a suggestion's recurring meeting, as Forget this meeting does, with Undo: its occurrences come without a project again. Refused when nothing is remembered for it.",
   begin_session:
     "Call before any work longer than a minute: a title and your estimate in minutes. Ajour shows it to the user and adds a 25% margin. Send update_session at least every few minutes, extend before the deadline passes, and always call end_session.",
   update_session:

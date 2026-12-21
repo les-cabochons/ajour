@@ -5,10 +5,11 @@ import type {
 
 /**
  * The 32-bit FNV-1a hash of `text`, as 8 lowercase hex characters. FNV-1a is
- * enough to tell a week's entries and changes apart, and Web Crypto's SHA-256
- * would need an await the read tools cannot make.
+ * enough to tell a week's entries and changes, or a day's calendar
+ * suggestions, apart, and Web Crypto's SHA-256 would need an await the read
+ * tools cannot make.
  */
-function fnv1aHex(text: string): string {
+export function fnv1aHex(text: string): string {
   let hash = 0x811c9dc5;
   for (let index = 0; index < text.length; index += 1) {
     hash ^= text.charCodeAt(index);

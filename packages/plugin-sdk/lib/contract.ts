@@ -232,6 +232,11 @@ export type PluginManifest = {
             id: string;
             tools: (
               | "refresh_work_items"
+              | "list_calendar_suggestions"
+              | "accept_calendar_suggestions"
+              | "dismiss_calendar_suggestions"
+              | "hide_calendar_meeting"
+              | "forget_calendar_meeting"
               | "create_spec"
               | "create_work_item"
               | "find_entries"

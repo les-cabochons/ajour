@@ -2209,6 +2209,12 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       // Recommit and reopen, as the Commit page does (#1162).
       expect(names).toContain("mark_entries_not_committed");
       expect(names).toContain("reopen_week");
+      // The Day and Week pages' calendar suggestions (#1167).
+      expect(names).toContain("list_calendar_suggestions");
+      expect(names).toContain("accept_calendar_suggestions");
+      expect(names).toContain("dismiss_calendar_suggestions");
+      expect(names).toContain("hide_calendar_meeting");
+      expect(names).toContain("forget_calendar_meeting");
       for (const tool of Object.keys(sessionToolInputSchemas)) {
         expect(names).not.toContain(tool);
       }
