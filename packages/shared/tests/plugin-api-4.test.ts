@@ -666,6 +666,25 @@ describe("the API 4 manifest", () => {
       expect(issuesOf(manifest)).toEqual([]);
     });
 
+    it.each([
+      "list_pull_requests",
+      "read_pull_request",
+      "add_draft_comment",
+      "edit_draft_comment",
+      "remove_draft_comment",
+      "settle_pull_request",
+      "snooze_pull_request",
+      "propose_verdict",
+    ])(
+      "refuses %s: Deck's tools stay with clients the user created and the agent panel's chat (ADR 0027, #1172)",
+      (tool) => {
+        const manifest = workdayAgentManifest();
+        manifest.capabilities.agentTask.tasks[0]!.tools = [tool];
+
+        expect(issuesOf(manifest)).not.toEqual([]);
+      },
+    );
+
     it.each(["create_scheduled_task", "delete_scheduled_task"])(
       "refuses %s: a plugin's task never plants or deletes the user's scheduled tasks",
       (tool) => {

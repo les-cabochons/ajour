@@ -1,5 +1,7 @@
 # MCP clients may add to the user's draft review, and only to the draft
 
+Amended by [ADR 0042](0042-agents-may-do-what-the-app-does-except-change-trust-settings.md): the agent panel's chat gets these tools too, without `propose_verdict`, and an agent edits and removes draft comments and settles and snoozes pull requests, each with Undo ([#1172](https://github.com/les-cabochons/ajour/issues/1172)). Still only the draft: no client posts, replies, resolves, submits, votes or merges.
+
 Deck's review handoff ([#980](https://github.com/les-cabochons/ajour/issues/980)) hands a pull request to a coding tool, such as Claude Code or T3 Code, that reviews it with Ajour's MCP. The user also asks the same tools to "review my open pull requests" without opening Deck. Until now only Deck's own chat could write a review comment (ADR 0024), and only inside a chat turn the user started. We decided that any MCP client the user created may read the pull requests Deck lists (#981) and add comments to the user's draft review (#982), and that no client may post, vote or merge.
 
 - **Only the draft.** A client's `add_draft_comment` goes to the draft review in the window, over the bridge, as the chat's draft comments do. Nothing reaches the code host until the user sends Finish review, so every word a tool wrote is read, edited or removed by the user first. A client has no tool that posts a comment, replies, resolves, submits a review, approves or merges.
