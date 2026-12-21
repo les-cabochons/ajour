@@ -1,6 +1,8 @@
 import { ZodError } from "zod";
 import {
+  appControlToolInputSchemas,
   readToolInputSchemas,
+  type AppControlToolName,
   type BridgeToolCall,
   type BridgeToolResult,
   type DataToolOutput,
@@ -68,6 +70,7 @@ import {
   type WithWriteTool,
 } from "@/features/agents/agent-with-tools";
 import { runRefreshTool } from "@/features/agents/agent-refresh-tools";
+import { runScheduledTaskTool } from "@/features/agents/agent-scheduled-task-tools";
 import {
   WORK_ITEM_WRITE_TOOLS,
   runWorkItemWriteTool,
@@ -93,11 +96,13 @@ import type { Unit } from "@ajour/wide-events";
 import { reentry } from "@/lib/wide-events";
 
 /**
- * Runs the data tools an agent calls through the local API's bridge. Inputs
- * are validated again here: the renderer does not trust the API's parsing.
- * A refusal returns a sentence the agent can act on. A write the local store
- * refuses because it would change a submitted week, or because another
- * window changed the submitted weeks, returns its reason the same way. Anything else throws, and the bridge reports it as a failure.
+ * Runs the data tools and app control tools an agent calls through the
+ * local API's bridge. Inputs are validated again here: the renderer does
+ * not trust the API's parsing. A refusal returns a sentence the agent can
+ * act on. A write the local store refuses because it would change a
+ * submitted week, or because another window changed the submitted weeks,
+ * returns its reason the same way. Anything else throws, and the bridge
+ * reports it as a failure.
  */
 
 function isReadTool(tool: string): tool is ReadToolName {
@@ -243,6 +248,22 @@ const readTools: {
   },
 };
 
+/**
+ * Each app control tool the window runs (ADR 0042), by name: a new one in
+ * `appControlToolInputSchemas` fails the typecheck until it has its runner.
+ */
+const appControlTools: {
+  [Name in AppControlToolName]: (
+    rawInput: unknown,
+  ) => Promise<AgentWriteOutcome>;
+} = {
+  run_scheduled_task: runScheduledTaskTool,
+};
+
+function isAppControlTool(tool: string): tool is AppControlToolName {
+  return Object.hasOwn(appControlToolInputSchemas, tool);
+}
+
 function isEntryWriteTool(tool: string): tool is EntryWriteTool {
   return (ENTRY_WRITE_TOOLS as readonly string[]).includes(tool);
 }
@@ -258,12 +279,13 @@ function isWithWriteTool(tool: string): tool is WithWriteTool {
 /**
  * A write a timesheet chat's turn made (the agent panel): the window tells
  * the chat itself, as one action of the turn. An entry write carries its
- * receipt, the entries it changed from `before`, and its Undo; any other
- * write is its line alone.
+ * receipt, the entries it changed from `before`, and its Undo; a write that
+ * started a chat names it, for the line's Open; any other write is its
+ * line alone.
  */
 function reportTurnWrite(
   call: BridgeToolCall,
-  outcome: Pick<AgentWriteOutcome, "action" | "undoToken">,
+  outcome: Pick<AgentWriteOutcome, "action" | "undoToken" | "chat">,
   before: LocalAppState | undefined,
 ) {
   const { turn } = call;
@@ -283,6 +305,7 @@ function reportTurnWrite(
         ? { entries: receipt.entries, entryCount: receipt.count }
         : {}),
       ...(outcome.undoToken ? { undoToken: outcome.undoToken } : {}),
+      ...(outcome.chat ? { chat: outcome.chat } : {}),
     },
   });
 }
@@ -496,6 +519,10 @@ export async function runAgentToolCall(
       const outcome = await asAgent(() =>
         runWithWriteTool(tool, call.input, call.client),
       );
+      return asAgent(() => finishWrite(call, outcome, unit));
+    }
+    if (isAppControlTool(tool)) {
+      const outcome = await asAgent(() => appControlTools[tool](call.input));
       return asAgent(() => finishWrite(call, outcome, unit));
     }
     if (tool === "refresh_work_items") {

@@ -1,5 +1,7 @@
 import {
   writeToolInputSchemas,
+  type AppControlToolName,
+  type AppControlToolResult,
   type WriteToolName,
   type WriteToolResult,
 } from "@ajour/shared/agent-tools";
@@ -60,7 +62,8 @@ export interface AgentWriteOutcome {
    * The API checks it against the tool's output schema, once the runner
    * adds `undoToken`.
    */
-  output: WriteToolResult<WriteToolName>;
+  output:
+    WriteToolResult<WriteToolName> | AppControlToolResult<AppControlToolName>;
   undoToken: string | null;
   /** Past tense, shown in the Undo toast and the activity list. */
   action: string;
@@ -68,6 +71,11 @@ export interface AgentWriteOutcome {
   objectTitle: string;
   /** For "Can't undo. The <subject> changed after that action." */
   undoSubject: string;
+  /**
+   * The chat the write started, such as a scheduled task's run (#1163),
+   * which a timesheet chat's receipt opens.
+   */
+  chat?: string;
 }
 
 /** Throws the action's disabled reason, or a refusal when the set lacks it. */
