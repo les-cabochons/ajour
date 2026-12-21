@@ -309,7 +309,7 @@ function runningSourceOf(
 type ManagedProject = LocalProject & { source: LocalProjectSourceLink };
 
 /** Whether the connection's project source manages the project. */
-function isManagedBy(
+export function isManagedBy(
   project: LocalProject,
   connection: TimeSyncConnectionRef,
 ): project is ManagedProject {

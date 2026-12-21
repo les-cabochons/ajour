@@ -37,9 +37,13 @@ import {
   getProjectSourceLabel,
   sourceNameOf,
 } from "@/domain/projects/source-link";
-import { listTimeSyncTargetChoices } from "@/domain/projects/time-sync";
+import {
+  isManagedBy,
+  listTimeSyncTargetChoices,
+} from "@/domain/projects/time-sync";
 import {
   assertAllowed,
+  requireProject,
   type AgentWriteOutcome,
 } from "@/features/agents/agent-write-tools";
 import {
@@ -125,18 +129,6 @@ async function readTimeSyncConnections() {
       "Ajour couldn't read the time sync connections. Try again.",
     );
   }
-}
-
-function requireProject(state: LocalAppState, projectId: string) {
-  const project = state.projects.find(
-    (candidate) => candidate._id === projectId,
-  );
-  if (!project) {
-    throw new AgentToolRefusal(
-      `No project has the id ${projectId}. Call list_projects.`,
-    );
-  }
-  return project;
 }
 
 /** The project as list_projects lists it now, archived or not. */
@@ -244,17 +236,6 @@ function describeConnections(connections: readonly ActiveTimeSyncConnection[]) {
   return `Time sync connections: ${listed.length > 0 ? listed.join(", ") : "none"}.`;
 }
 
-/** Whether the connection's project source manages the project. */
-function manages(
-  connection: TimeSyncTargetConnection,
-  project: Pick<LocalProject, "source">,
-) {
-  return (
-    project.source?.pluginId === connection.pluginId &&
-    project.source.connectionId === connection.connectionId
-  );
-}
-
 interface TimeSyncChange {
   connection: TimeSyncTargetConnection;
   /** Undefined is Don't send. */
@@ -278,8 +259,8 @@ function resolveTimeSyncTarget(
   const connection = connections.find(
     (candidate) =>
       targetProject !== undefined &&
-      manages(candidate, targetProject) &&
-      !manages(candidate, project),
+      isManagedBy(targetProject, candidate) &&
+      !isManagedBy(project, candidate),
   );
   const choice = connection
     ? listTimeSyncTargetChoices(state.projects, connection).find(

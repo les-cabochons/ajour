@@ -774,11 +774,23 @@ describe("Deck's draft comments and pull requests from an agent (#1172)", () => 
         undoToken: (settled as { output: { undoToken: string } }).output
           .undoToken,
       },
-      { id: "req-2", kind: "timesheet", text: "Added a draft comment" },
+      {
+        id: "req-2",
+        kind: "timesheet",
+        text: "Added a draft comment",
+        undoToken: expect.any(String),
+      },
     ]);
-    expect(
-      localStore.snapshot().deckDraftReviews?.[0]?.comments.at(-1)?.source,
-    ).toEqual({ client: "Claude Code" });
+    const comments = () =>
+      localStore.snapshot().deckDraftReviews?.[0]?.comments ?? [];
+    expect(comments().at(-1)?.source).toEqual({ client: "Claude Code" });
+
+    // The comment stays in Ajour until the user sends the review, so the
+    // chat's line undoes it (ADR 0042).
+    const count = comments().length;
+    const { undoToken } = events[1]!.action as { undoToken: string };
+    expect(localStore.undo(undoToken)).toBe("restored");
+    expect(comments()).toHaveLength(count - 1);
   });
 });
 
@@ -2769,7 +2781,7 @@ describe("agent task tools (#1165)", () => {
       expect(activeIds()).toEqual([build, run._id]);
     });
 
-    it("refuses a list that leaves out an active task, or names another project's", async () => {
+    it("refuses a list that leaves out an active task, repeats one, or names another project's", async () => {
       const { call, localStore, project, task } = await setup();
       localStore.addProjectTask(project._id, { name: "Run" });
       const before = localStore.snapshot().projects;
@@ -2792,6 +2804,15 @@ describe("agent task tools (#1165)", () => {
       ).toMatchObject({
         ok: false,
         error: `Acme has no active task with the id ${task("Old")._id}. Call list_projects.`,
+      });
+      expect(
+        await call("reorder_tasks", {
+          projectId: project._id,
+          taskIds: [task("Build")._id, task("Build")._id],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: "Ajour changed nothing: list each task once.",
       });
       expect(localStore.snapshot().projects).toBe(before);
     });

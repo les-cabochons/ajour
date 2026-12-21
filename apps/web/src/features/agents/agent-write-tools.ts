@@ -101,12 +101,8 @@ export function assertAllowed<Id extends string>(
   if (action.disabledReason) throw new AgentToolRefusal(action.disabledReason);
 }
 
-/** Finds an active project and task an entry can go to. */
-export function requireProjectTask(
-  state: LocalAppState,
-  projectId: string,
-  taskId?: string,
-) {
+/** Finds a project by its id, active or archived. */
+export function requireProject(state: LocalAppState, projectId: string) {
   const project = state.projects.find(
     (candidate) => candidate._id === projectId,
   );
@@ -115,6 +111,16 @@ export function requireProjectTask(
       `No project has the id ${projectId}. Call list_projects.`,
     );
   }
+  return project;
+}
+
+/** Finds an active project and task an entry can go to. */
+export function requireProjectTask(
+  state: LocalAppState,
+  projectId: string,
+  taskId?: string,
+) {
+  const project = requireProject(state, projectId);
   if (taskId === undefined) {
     assertAllowed(getProjectActions(project), "edit");
     return {

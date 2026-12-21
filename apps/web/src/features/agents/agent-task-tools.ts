@@ -39,9 +39,13 @@ import {
   TASK_MERGE_REFUSALS,
 } from "@/domain/projects/task-merge";
 import { formatTaskImportName } from "@/domain/projects/task-import";
-import { listTimeSyncTargetChoices } from "@/domain/projects/time-sync";
+import {
+  isManagedBy,
+  listTimeSyncTargetChoices,
+} from "@/domain/projects/time-sync";
 import {
   assertAllowed,
+  requireProject,
   type AgentWriteOutcome,
 } from "@/features/agents/agent-write-tools";
 import { getPluginsOverview } from "@/lib/app-api";
@@ -129,18 +133,6 @@ function requireTask(state: LocalAppState, taskId: string) {
   throw new AgentToolRefusal(
     `No task has the id ${taskId}. Call list_projects.`,
   );
-}
-
-function requireProject(state: LocalAppState, projectId: string) {
-  const project = state.projects.find(
-    (candidate) => candidate._id === projectId,
-  );
-  if (!project) {
-    throw new AgentToolRefusal(
-      `No project has the id ${projectId}. Call list_projects.`,
-    );
-  }
-  return project;
 }
 
 /** "Acme · Build", as the Undo toast and the activity list name a task. */
@@ -424,10 +416,7 @@ function readTimeSync(
           : "Ajour has no active time sync connection.",
       );
     }
-    if (
-      project.source?.pluginId === connection.pluginId &&
-      project.source.connectionId === connection.connectionId
-    ) {
+    if (isManagedBy(project, connection)) {
       throw new AgentToolRefusal(
         `${connection.label} manages ${getLocalProjectDisplayName(project)}, so its tasks' time goes there as themselves.`,
       );
@@ -695,7 +684,11 @@ function reorderTasks(
   // An archived project can't change, as its Edit says.
   assertAllowed(getProjectActions(project), "edit");
   const active = project.tasks.filter((task) => task.status === "active");
-  const taskIds = [...new Set(input.taskIds)];
+  const { taskIds } = input;
+  // A repeat is refused, as reorder_entries and reorder_projects refuse one.
+  if (new Set(taskIds).size !== taskIds.length) {
+    throw new AgentToolRefusal("Ajour changed nothing: list each task once.");
+  }
   for (const taskId of taskIds) {
     if (!active.some((task) => task._id === taskId)) {
       throw new AgentToolRefusal(

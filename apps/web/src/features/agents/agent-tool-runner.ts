@@ -449,21 +449,26 @@ function addClientDraftComment(call: BridgeToolCall): BridgeToolResult {
       "The user's draft review of this pull request is on another head, so Ajour added nothing. Call list_pull_requests for its current head, or tell the user to finish or discard their draft.",
     );
   }
-  const added = localStore.addClientDraftComment(ref, {
-    headSha: input.headSha,
-    anchor: input.anchor,
-    body: input.body,
-    lineText: input.lineText,
-    source: {
-      client: chatAgentName(call.client),
-      ...(input.review ? { review: input.review } : {}),
-    },
-  });
+  // The comment stays in Ajour until the user sends the review, so the
+  // chat's line gets an Undo, as every write that stays in Ajour does
+  // (ADR 0042).
+  const { result: added, undoToken } = localStore.runWithUndo(() =>
+    localStore.addClientDraftComment(ref, {
+      headSha: input.headSha,
+      anchor: input.anchor,
+      body: input.body,
+      lineText: input.lineText,
+      source: {
+        client: chatAgentName(call.client),
+        ...(input.review ? { review: input.review } : {}),
+      },
+    }),
+  );
   if (!added) throw new AgentToolRefusal("The draft comment is blank.");
   if (!added.existing) {
     reportTurnWrite(
       call,
-      { action: "Added a draft comment", undoToken: null },
+      { action: "Added a draft comment", undoToken },
       undefined,
     );
   }

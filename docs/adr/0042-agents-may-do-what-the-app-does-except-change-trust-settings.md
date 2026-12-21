@@ -20,4 +20,4 @@ The agent panel's chat answered "I can't do that from this chat" to "recommit th
 
 - The chat's prompt calls it the user's assistant inside Ajour, not a timesheet assistant, and names the trust settings it leaves to the user.
 - Each new tool lists for the chat and for a client the user added, and for a plugin's task only when it is a data tool the task declares. A data tool a plugin declares is a new manifest value: a plugin release that uses one first parses its real `ajour.json` entry with `parseSourceManifest`.
-- Tool names and descriptions name no product: "the external timesheet", never a plugin's.
+- The new tools' names and descriptions name no product. They say "the external timesheet", never a plugin's name.

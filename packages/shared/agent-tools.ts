@@ -269,11 +269,16 @@ export const agentCommitsAsSchema = z.object({
 });
 export type AgentCommitsAs = z.infer<typeof agentCommitsAsSchema>;
 
+/**
+ * A task's pinned slot, as list_projects gives it: 1 to 9 is that number
+ * key, 10 is the key 0.
+ */
+const pinnedSlotNumberSchema = z.number().int().min(1).max(10);
 export const agentProjectTaskSchema = z.object({
   taskId: z.string(),
   name: z.string(),
   /** The number key 1 to 9 is that slot; 0 is slot 10. Absent when unpinned. */
-  pinnedSlot: z.number().int().min(1).max(10).optional(),
+  pinnedSlot: pinnedSlotNumberSchema.optional(),
   commitsAs: agentCommitsAsSchema.optional(),
   /** Only with list_projects' `includeArchived`: Restore the task first. */
   archived: z.literal(true).optional(),
@@ -445,6 +450,8 @@ const noteSchema = z.string().max(2000);
 const priorityInputSchema = z
   .union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)])
   .nullable();
+/** 1 Urgent to 4 Low, with no way to clear it. */
+const priorityLevelInputSchema = priorityInputSchema.unwrap();
 /** Hours, as the item editor takes them. Null clears the estimate. */
 const estimateInputSchema = z.number().min(0).max(1000).nullable();
 const workItemReferenceInput = z.object(workItemReferenceShape);
@@ -499,11 +506,6 @@ const blockerReferencesSchema = z
 export const CREATE_WORK_ITEM_PLACEMENT_REFUSAL =
   "create_work_item doesn't take area or iteration: an item under a parent takes its parent's, and one at the top goes in the project's root. Leave out area and iteration, or give them to create_spec.";
 
-/**
- * A task's pinned slot, as list_projects gives it: 1 to 9 is that number
- * key, 10 is the key 0.
- */
-const pinnedSlotNumberSchema = z.number().int().min(1).max(10);
 const taskNameInputSchema = z.string().trim().min(1).max(400);
 const taskIdsInputSchema = z.array(z.string().min(1)).min(1).max(200);
 /** The task editor's hour fields allow up to 100,000 hours. */
@@ -886,9 +888,7 @@ export const writeToolInputSchemas = {
      * For a synced item, as the Settle dialog's Priority: 1 Urgent to 4
      * Low, written with the settle.
      */
-    priority: z
-      .union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)])
-      .optional(),
+    priority: priorityLevelInputSchema.optional(),
     /**
      * For a synced item, as the Settle dialog's Assignee: who has it after
      * the settle, as `assign_work_item`'s `person` names them, "me" for the
@@ -1760,7 +1760,7 @@ const taskWriteToolResultSchemas = {
     projectId: z.string(),
     favorite: z.boolean(),
     /** 1 to 9 is that number key, 10 is the key 0. Absent when it has none. */
-    pinnedSlot: z.number().int().min(1).max(10).optional(),
+    pinnedSlot: pinnedSlotNumberSchema.optional(),
     /** The task that held the slot before, and lost it. */
     slotTakenFrom: agentTaskRefSchema.optional(),
   }),
