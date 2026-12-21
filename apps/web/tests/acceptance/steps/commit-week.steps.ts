@@ -264,6 +264,55 @@ Then(
   },
 );
 
+When(
+  "I right-click Monday's {string} line and choose {string}",
+  async ({ page }, task: string, item: string) => {
+    await mondayLine(page, task).click({ button: "right", timeout: 15_000 });
+    await page.getByRole("menuitem", { name: item }).click();
+  },
+);
+
+When(
+  "I choose {string} with the keyboard from the {string} menu of Monday's {string} line",
+  async ({ page }, item: string, _button: string, task: string) => {
+    // Tab from the line's first copy button reaches its "…", which mounts its
+    // menu once the line has focus.
+    await mondayLine(page, task)
+      .getByRole("button", { name: /^Copy project and task: / })
+      .focus();
+    await page.keyboard.press("Tab");
+    await expect(
+      mondayLine(page, task).getByRole("button", {
+        name: `Actions for ${task}`,
+      }),
+    ).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menuitem", { name: item })).toBeFocused();
+    await page.keyboard.press("Enter");
+  },
+);
+
+Then(
+  "the Commit page lists {int} {string} changes that say {string}",
+  async ({ page }, count: number, kind: string, text: string) => {
+    await expect(changeList(page).getByRole("listitem")).toHaveCount(count, {
+      timeout: 15_000,
+    });
+    const rows = changeRow(page, kind);
+    await expect(rows).toHaveCount(count);
+    for (const row of await rows.all()) await expect(row).toContainText(text);
+  },
+);
+
+Then(
+  "focus is on the hours of Monday's {string} line",
+  async ({ page }, task: string) => {
+    await expect(
+      mondayLine(page, task).getByRole("button", { name: /^Copy hours: / }),
+    ).toBeFocused();
+  },
+);
+
 When("I show line names from {string}", async ({ page }, source: string) => {
   await page
     .getByRole("group", { name: "Names" })

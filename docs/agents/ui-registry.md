@@ -501,7 +501,10 @@ button (chevron, `aria-expanded`, no transition) that hides the list and its
 per change: a `Checkbox`, the kind's symbol (Added, Updated, Deleted; an icon
 with its own color, named for screen readers), the day, the project and task,
 the hours as a `Value` and the note, each as "old → new" when the committed
-copy differs. "Everything is committed." replaces the list when there is none.
+copy differs. An Updated change whose values all match its copy, so it was only
+marked as not committed, shows a neutral `Chip` "Marked not committed" after
+the note, inside `.commit-change-note`, whose text (`.commit-change-note-text`)
+ellipsizes before the chip shrinks. "Everything is committed." replaces the list when there is none.
 The plugin actions and "Mark as committed" (with the Undo toast) sit in a
 wrapping row below; collapsing Changes leaves them visible. Submit week
 follows in the same row, primary once no change waits unless a plugin submit task
@@ -519,7 +522,18 @@ lines under day `SectionHeading`s. A line's project, its full name or the
 plugin's name field, and its task are one value shown as "Project · Task" and
 copied as "Project Task"; while a saved plugin choice waits for the plugins
 to load, it shows "Loading names…" and copies nothing. Every value copies on click with an always-visible
-icon; hours copy as decimals. Change rules live in
+icon; hours copy as decimals. A line with a committed entry is an
+`ObjectContextMenu` and has an `ObjectActionsButton` ("Actions for <task>",
+`.submit-line-actions`) in a fixed track before the hours, so the hours keep
+the Changes' edge; with a mouse it shows on hover and focus. As on Deck and
+Backlog rows, the button mounts its menu and tooltip only while the line is
+hovered or focused (`useHoverOrFocusWithin`), and always in the narrow view.
+When the action leaves nothing committed, `focusWhenLost` moves focus to the
+line's hours (`data-line-key`). Its one action,
+from `getCommitLineActions` in `domain/actions/object-actions.ts`, marks the
+line's committed entries as not committed with an Undo toast, and a submitted
+week greys it with its lock reason. A line with nothing committed has no menu.
+Change rules live in
 `domain/time/timesheet-commit.ts`, line grouping and the summary in
 `domain/time/timesheet-submission.ts`, and the unchecked changes in
 `lib/commit-selection.ts`, which agents read too.

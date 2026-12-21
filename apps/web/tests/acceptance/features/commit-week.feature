@@ -37,6 +37,19 @@ Feature: Commit the week
     When I open the Commit page for the week of 2026-10-05
     Then the Commit page lists 2 changes
 
+  Scenario: Mark a line's entries as not committed from the Commit page
+    Given I have a committed week of entries
+    When I open the Commit page for the week of 2026-10-05
+    Then the Commit page says everything is committed
+    When I right-click Monday's "Development" line and choose "Mark 2 entries as not committed"
+    Then a toast says "Marked 2 entries as not committed"
+    And the Commit page lists 2 "Updated" changes that say "Marked not committed"
+    When I undo with the toast button
+    Then the Commit page says everything is committed
+    When I choose "Mark 2 entries as not committed" with the keyboard from the "…" menu of Monday's "Development" line
+    Then the Commit page lists 2 "Updated" changes that say "Marked not committed"
+    And focus is on the hours of Monday's "Development" line
+
   Scenario: Collapse the Changes section
     Given I have a committed week of entries
     When I mark Monday's "API" entry as not committed

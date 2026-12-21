@@ -3,6 +3,7 @@ import { lockedWeekMessage } from "@/domain/time/locked-weeks";
 import {
   addTimeEntryClipboardActions,
   getCalendarSuggestionActions,
+  getCommitLineActions,
   getBacklogItemActions,
   getObjectActionSections,
   getProjectActions,
@@ -207,6 +208,44 @@ describe("time entry selection actions", () => {
       "mark-not-committed",
       "delete",
     ]);
+  });
+
+  it("lists Mark as not committed on a Commit page line with a committed entry", () => {
+    expect(
+      getCommitLineActions({ entries: 1, committed: 1 }).map(
+        (action) => action.label,
+      ),
+    ).toEqual(["Mark as not committed"]);
+    // A line of several entries names how many it marks, as a selection does.
+    expect(
+      getCommitLineActions({ entries: 3, committed: 2 }).map(
+        (action) => action.label,
+      ),
+    ).toEqual(["Mark 2 entries as not committed"]);
+    expect(
+      getCommitLineActions({ entries: 3, committed: 1 }).map(
+        (action) => action.label,
+      ),
+    ).toEqual(["Mark 1 entry as not committed"]);
+  });
+
+  it("lists nothing on a Commit page line without a committed entry", () => {
+    expect(getCommitLineActions({ entries: 2, committed: 0 })).toEqual([]);
+  });
+
+  it("greys a Commit page line's action on a submitted week", () => {
+    const reason = lockedWeekMessage("2026-10-05");
+
+    const actions = getCommitLineActions({
+      entries: 2,
+      committed: 2,
+      lockedReason: reason,
+    });
+
+    expect(disabledReasons(actions)).toEqual({
+      "mark-not-committed": reason,
+    });
+    expect(lockedIds(actions)).toEqual(["mark-not-committed"]);
   });
 
   it("marks only the actions the submitted week disables as locked", () => {

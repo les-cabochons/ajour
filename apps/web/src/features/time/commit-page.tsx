@@ -8,6 +8,10 @@ import {
 } from "@remixicon/react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { DisabledReason } from "@/components/disabled-reason";
+import {
+  ObjectActionsButton,
+  ObjectContextMenu,
+} from "@/components/object-actions-menu";
 import { PageHeader } from "@/components/page-header";
 import { SectionHeading } from "@/components/section-heading";
 import { TooltipButton } from "@/components/tooltip-button";
@@ -31,12 +35,20 @@ import {
   formatDecimalHours,
 } from "@/domain/time/duration";
 import {
+  formatEntryCount,
+  getCommitLineActions,
+  type CommitLineActionId,
+  type ObjectAction,
+} from "@/domain/actions/object-actions";
+import {
   getLockedWeek,
   getSubmitWeekRefusal,
+  lockedWeekMessage,
   type SubmitWeekRefusal,
 } from "@/domain/time/locked-weeks";
 import {
   isChangeCommittable,
+  isTimesheetEntryCommitted,
   listWeekChanges,
 } from "@/domain/time/timesheet-commit";
 import {
@@ -97,6 +109,9 @@ import {
   getTimerContributionMs,
   getTimerDurationsMs,
 } from "@/lib/timer-totals";
+import { focusWhenLost } from "@/lib/focus-return";
+import { useHoverOrFocusWithin } from "@/lib/use-hover-or-focus-within";
+import { useIsNarrowView } from "@/lib/use-narrow-view";
 import { useRunningClock, useTodayIsoDate } from "@/lib/use-now";
 
 const GROUP_BY_OPTIONS: { value: SubmitGroupBy; label: string }[] = [
@@ -318,21 +333,34 @@ function CopyValue({
 /**
  * One line: the project and task as one copy button ("Project · Task", copied
  * as "Project Task" for the timesheet's search box), then the hours and the
- * comments. `names` comes from `describeLineNames`.
+ * comments. `names` comes from `describeLineNames`. A line with a committed
+ * entry opens its actions, Mark as not committed, on right-click and from its
+ * "…" button, which sits before the hours so they keep the Changes' edge. The
+ * button mounts its menu and tooltip only while the line is hovered or
+ * focused, as list rows do, unless `alwaysLive`.
  */
 function SubmitLineRow({
   line,
   names,
   projectColor,
   projectIcon,
+  actions,
+  onAction,
+  alwaysLive,
 }: {
   line: SubmitLine;
   names?: LineNames;
   projectColor?: string;
   projectIcon?: LocalProjectIcon;
+  /** From `getCommitLineActions`: empty when nothing on the line is committed. */
+  actions: ObjectAction<CommitLineActionId>[];
+  onAction: (id: CommitLineActionId) => void;
+  /** The narrow view always shows the "…", so its menu is always mounted. */
+  alwaysLive: boolean;
 }) {
-  return (
-    <li className="submit-line">
+  const reveal = useHoverOrFocusWithin();
+  const children = (
+    <>
       <div className="submit-line-main">
         <ProjectIcon
           icon={projectIcon}
@@ -353,6 +381,15 @@ function SubmitLineRow({
           />
         )}
       </div>
+      {actions.length > 0 ? (
+        <ObjectActionsButton
+          actions={actions}
+          onAction={onAction}
+          label={`Actions for ${line.taskName ?? line.projectName ?? "this line"}`}
+          className="submit-line-actions"
+          live={alwaysLive || reveal.active}
+        />
+      ) : null}
       <CopyValue
         label="hours"
         text={formatClockDuration(line.durationMs)}
@@ -366,7 +403,23 @@ function SubmitLineRow({
         placeholder="No comments"
         className="submit-line-comments"
       />
-    </li>
+    </>
+  );
+  // `data-line-key` lets focus find the line again once its "…" is gone.
+  const rowProps = {
+    ...reveal.props,
+    className: "submit-line",
+    "data-line-key": line.key,
+  };
+  if (actions.length === 0) return <li {...rowProps}>{children}</li>;
+  return (
+    <ObjectContextMenu
+      actions={actions}
+      onAction={onAction}
+      render={<li {...rowProps} />}
+    >
+      {children}
+    </ObjectContextMenu>
   );
 }
 
@@ -375,9 +428,10 @@ function SubmitLineRow({
  * commit, each with a checkbox, under a heading that counts them by kind and
  * collapses them, saved per device, then the week's lines to copy into the
  * external timesheet. The Names switch picks Ajour's or a plugin's project
- * names for the lines, and is saved in the user preferences. Mark as committed
- * saves the checked changes. Submit week checks the pace, then locks the week;
- * a submitted week shows its lock and Reopen week instead.
+ * names for the lines, and is saved in the user preferences. A line's menu
+ * marks its committed entries as not committed. Mark as committed saves the
+ * checked changes. Submit week checks the pace, then locks the week; a
+ * submitted week shows its lock and Reopen week instead.
  */
 /**
  * "The running entry's 0:47 isn't counted until it stops.": the time the
@@ -416,6 +470,7 @@ export function CommitPage({
 }) {
   const navigate = useNavigate();
   const state = useLocalState();
+  const narrow = useIsNarrowView();
   // Every project: a line may be on an archived one.
   const projects = state.projects;
   const weekDates = useMemo(() => getIsoWeekDates(date), [date]);
@@ -514,6 +569,10 @@ export function CommitPage({
     () => new Map(projects.map((project) => [project._id, project])),
     [projects],
   );
+  const entryMap = useMemo(
+    () => new Map(weekEntries.map((entry) => [entry._id, entry])),
+    [weekEntries],
+  );
   // Refreshes at local midnight, so a day that arrives moves out of "still ahead".
   const today = useTodayIsoDate();
   const summary = useMemo(
@@ -560,6 +619,29 @@ export function CommitPage({
       title: `${count} ${count === 1 ? "change" : "changes"} committed`,
       subject: "entry",
     });
+  }
+
+  /**
+   * A line's Mark as not committed: its committed entries go back to Changes
+   * as updated, for when the timesheet must get them again though nothing
+   * Ajour compares changed, such as a project's new timesheet link.
+   */
+  function markLineNotCommitted(line: SubmitLine, committedIds: string[]) {
+    offerUndo(localStore.markTimesheetEntriesNotCommitted(committedIds), {
+      title:
+        line.entryIds.length === 1
+          ? "Marked as not committed"
+          : `Marked ${formatEntryCount(committedIds.length)} as not committed`,
+      subject: "entry",
+    });
+    // With nothing committed left, the line's "…" goes away with its menu:
+    // focus moves to the line's hours, as Stop on the timer card moves it to
+    // Start ("Focus after an action" in docs/agents/ux-spec.md).
+    focusWhenLost(() =>
+      document.querySelector<HTMLElement>(
+        `.submit-line[data-line-key="${CSS.escape(line.key)}"] .submit-copy-hours`,
+      ),
+    );
   }
 
   function lockWeek(paceWarningShown: boolean) {
@@ -612,6 +694,9 @@ export function CommitPage({
       search: { view: returnView } as never,
     });
   }
+
+  // Every line of a submitted week greys its action with the week's reason.
+  const lineLockedReason = lockedWeek ? lockedWeekMessage(weekOf) : undefined;
 
   const daysAhead = summary.warnings.find(
     (warning) => warning.kind === "days-ahead",
@@ -985,10 +1070,23 @@ export function CommitPage({
                       const project = line.projectId
                         ? projectMap.get(line.projectId)
                         : undefined;
+                      const committedIds = line.entryIds.filter((entryId) => {
+                        const entry = entryMap.get(entryId);
+                        return entry ? isTimesheetEntryCommitted(entry) : false;
+                      });
                       return (
                         <SubmitLineRow
                           key={line.key}
                           line={line}
+                          actions={getCommitLineActions({
+                            entries: line.entryIds.length,
+                            committed: committedIds.length,
+                            lockedReason: lineLockedReason,
+                          })}
+                          onAction={() =>
+                            markLineNotCommitted(line, committedIds)
+                          }
+                          alwaysLive={narrow}
                           names={describeLineNames(
                             line,
                             nameSource,

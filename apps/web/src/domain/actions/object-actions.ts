@@ -297,6 +297,44 @@ export function getTimeEntrySelectionActions({
   return markLockedActions(actions, lockedReason);
 }
 
+/** The one action of a line under Lines on the Commit page. */
+export type CommitLineActionId = "mark-not-committed";
+
+/**
+ * Lists the actions of a line under Lines on the Commit page: Mark as not
+ * committed, for when the timesheet must get the line's committed entries
+ * again though no value Ajour compares changed, such as a project's new
+ * timesheet link. A line of several entries names how many it marks, as in
+ * "Mark 2 entries as not committed". `entries` counts the line's entries and
+ * `committed` the committed ones among them. Without a committed entry the
+ * line lists nothing, as entries do (rule 9 of the action model).
+ * `lockedReason` is set on a submitted week and disables the action.
+ */
+export function getCommitLineActions({
+  entries,
+  committed,
+  lockedReason,
+}: {
+  entries: number;
+  committed: number;
+  lockedReason?: string;
+}): ObjectAction<CommitLineActionId>[] {
+  if (committed === 0) return [];
+  return markLockedActions(
+    [
+      {
+        id: "mark-not-committed",
+        label:
+          entries === 1
+            ? "Mark as not committed"
+            : `Mark ${formatEntryCount(committed)} as not committed`,
+        disabledReason: lockedReason,
+      },
+    ],
+    lockedReason,
+  );
+}
+
 /** The reason Paste is disabled until entries are copied or cut. */
 export const PASTE_NEEDS_ENTRIES = "Copy or cut entries first";
 

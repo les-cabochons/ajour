@@ -160,6 +160,10 @@ function CommitChangeRow({
   const nonWorkingDay =
     change.kind !== "deleted" && change.nonWorkingDay === true;
   const held = waiting || nonWorkingDay;
+  // Marked as not committed with no value changed: the row has no "old → new",
+  // so the chip says why it is listed.
+  const markedOnly =
+    change.kind === "updated" && change.changedFields.length === 0;
 
   return (
     <li
@@ -217,11 +221,16 @@ function CommitChangeRow({
       <Value className="commit-change-hours">
         <ChangeValue before={before?.hours} after={after?.hours} />
       </Value>
-      <ChangeValue
-        className="commit-change-note"
-        before={before?.note}
-        after={after?.note}
-      />
+      {/* The chip follows the note, whose wide track keeps it whole; a long
+          note gives way first. */}
+      <span className="commit-change-note">
+        <ChangeValue
+          className="commit-change-note-text"
+          before={before?.note}
+          after={after?.note}
+        />
+        {markedOnly ? <Chip>Marked not committed</Chip> : null}
+      </span>
     </li>
   );
 }
@@ -258,7 +267,8 @@ export function CommitChangeStat({ changes }: { changes: TimesheetChange[] }) {
 /**
  * The week's changes since its last commit, one row each, with its kind's
  * symbol and color and a checkbox. Unchecked changes stay out of the commit,
- * and so do changes on a Not known yet task, whose checkbox is locked.
+ * and so do changes on a Not known yet task, whose checkbox is locked. An
+ * updated change that was only marked as not committed shows a chip saying so.
  */
 export function CommitChangeList({
   changes,
