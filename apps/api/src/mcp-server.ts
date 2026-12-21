@@ -658,6 +658,10 @@ const TOOL_DESCRIPTIONS: Record<
   move_entry: "Moves an entry to another date. Refused on a submitted week.",
   duplicate_entry:
     "Copies an entry, to the same date or another one. Refused on a submitted week.",
+  relocate_entries:
+    'Moves or copies saved entries, 1 to 500, to `toDate` in one action with one Undo, as Move to…, Duplicate to…, cut and paste and a drag do in Ajour. `mode` "move" moves them, "duplicate" adds copies with the same project, task, note and minutes. They land in the order of `entryIds`, at the end of the day, or in front of `beforeEntryId`, an entry on `toDate` that isn\'t being moved. Returns the moved entries or the copies, in that order. Refuses the whole call, changing nothing, when one of them is the running entry, `toDate` is in a submitted week, or a move takes an entry out of a submitted week. A copy may come from a submitted week. Prefer it to several move_entry or duplicate_entry calls.',
+  reorder_entries:
+    "Sets the order of a day's saved entries, top first, as a drag or Move up and Move down does in Ajour, with one Undo. List every entry of `localDate` once, in the new order: list_time_entries gives them in their current order. Refuses, changing nothing, when an entry is missing, listed twice or on another day, or when the day is in a submitted week.",
   mark_entries_committed:
     "Marks changes as committed once the external timesheet saved them: saves each entry's committed copy, or forgets a deleted entry. Pass each change's entryId and version from get_week_changes. When any change differs from its version, because the user edited, deleted or restored the entry since, Ajour refuses the whole call: call get_week_changes again and apply the current values. A deleted change's ID is accepted once: after its tombstone is cleared, the ID is unknown and the call refuses. Never mark a change you did not apply. Refused on a submitted week.",
   mark_entries_not_committed:

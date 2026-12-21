@@ -261,6 +261,8 @@ export type PluginManifest = {
               | "edit_entries"
               | "move_entry"
               | "duplicate_entry"
+              | "relocate_entries"
+              | "reorder_entries"
               | "mark_entries_committed"
               | "mark_entries_not_committed"
               | "submit_week"

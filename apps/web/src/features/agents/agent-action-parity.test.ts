@@ -51,13 +51,14 @@ const TIME_ENTRY: Record<TimeEntryActionId, Coverage> = {
   edit: { tools: ["edit_entry", "edit_entries"] },
   continue: { tools: ["continue_entry"] },
   stop: { tools: ["stop_timer"] },
-  // An agent names the entries and the day at once: no clipboard.
-  cut: { tools: ["move_entry"] },
-  copy: { tools: ["duplicate_entry"] },
-  paste: { tools: ["move_entry", "duplicate_entry"] },
+  // An agent names the entries and the day at once: no clipboard. Several
+  // entries go in one write with one Undo, as a paste does (#1166).
+  cut: { tools: ["move_entry", "relocate_entries"] },
+  copy: { tools: ["duplicate_entry", "relocate_entries"] },
+  paste: { tools: ["move_entry", "duplicate_entry", "relocate_entries"] },
   duplicate: { tools: ["duplicate_entry"] },
-  "duplicate-to": { tools: ["duplicate_entry"] },
-  "move-to": { tools: ["move_entry"] },
+  "duplicate-to": { tools: ["duplicate_entry", "relocate_entries"] },
+  "move-to": { tools: ["move_entry", "relocate_entries"] },
   "mark-not-committed": { tools: ["mark_entries_not_committed"] },
   delete: { tools: ["delete_entries"] },
   discard: { tools: ["discard_timer"] },
