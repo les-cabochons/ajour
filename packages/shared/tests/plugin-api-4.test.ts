@@ -666,6 +666,16 @@ describe("the API 4 manifest", () => {
       expect(issuesOf(manifest)).toEqual([]);
     });
 
+    it("may declare the data tools that move entries and order a day (#1166)", () => {
+      const manifest = workdayAgentManifest();
+      manifest.capabilities.agentTask.tasks[0]!.tools = [
+        "relocate_entries",
+        "reorder_entries",
+      ];
+
+      expect(issuesOf(manifest)).toEqual([]);
+    });
+
     it.each(["create_scheduled_task", "delete_scheduled_task"])(
       "refuses %s: a plugin's task never plants or deletes the user's scheduled tasks",
       (tool) => {

@@ -1150,10 +1150,10 @@ describe("MCP endpoint", () => {
     const agent = await connectAgent(baseUrl, token);
 
     const { tools } = await agent.listTools();
-    // 51 data, session and log tools, Deck's eight for a client the user
+    // 53 data, session and log tools, Deck's eight for a client the user
     // created (#981, #982, #988), and the four the API answers itself
     // (#1023, #1024).
-    expect(tools).toHaveLength(63);
+    expect(tools).toHaveLength(65);
     expect(tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         "list_pull_requests",
@@ -1161,6 +1161,8 @@ describe("MCP endpoint", () => {
         "start_timer",
         "create_entries",
         "edit_entries",
+        "relocate_entries",
+        "reorder_entries",
         "delete_entries",
         "discard_timer",
         "undo",
@@ -2683,6 +2685,31 @@ describe("an agent task's declared tools", () => {
       );
       expect(toolNames(undeclared.replies[0]!.reply)).not.toContain(
         "mark_entries_not_committed",
+      );
+    },
+  );
+
+  it(
+    "lists relocate_entries and reorder_entries only when an API 4 task declares them (#1166)",
+    { timeout: 20_000 },
+    async () => {
+      const declared = await runTask(
+        { apiVersion: 4, tools: ["relocate_entries", "reorder_entries"] },
+        [{ method: "tools/list" }],
+      );
+      const undeclared = await runTask(
+        { apiVersion: 4, tools: ["move_entry"] },
+        [{ method: "tools/list" }],
+      );
+
+      expect(toolNames(declared.replies[0]!.reply)).toEqual(
+        ["relocate_entries", "reorder_entries", ...SESSION_TOOLS].sort(),
+      );
+      expect(toolNames(undeclared.replies[0]!.reply)).not.toContain(
+        "relocate_entries",
+      );
+      expect(toolNames(undeclared.replies[0]!.reply)).not.toContain(
+        "reorder_entries",
       );
     },
   );

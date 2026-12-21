@@ -2209,6 +2209,9 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       // Recommit and reopen, as the Commit page does (#1162).
       expect(names).toContain("mark_entries_not_committed");
       expect(names).toContain("reopen_week");
+      // Several entries in one write, and a day's order (#1166).
+      expect(names).toContain("relocate_entries");
+      expect(names).toContain("reorder_entries");
       for (const tool of Object.keys(sessionToolInputSchemas)) {
         expect(names).not.toContain(tool);
       }
