@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { appControlToolInputSchemas } from "../agent-tools";
 import {
+  agentTaskMcpToolNames,
   deriveHostAddress,
   endpointPatternMatches,
   isDeniedRequestHeader,
@@ -722,6 +724,25 @@ describe("the API 4 manifest", () => {
         expect(issuesOf(manifest)).not.toEqual([]);
       },
     );
+
+    it.each(["run_scheduled_task", "edit_scheduled_task"])(
+      "refuses %s, an app control tool: a plugin's task never runs or changes the user's scheduled tasks (#1163)",
+      (tool) => {
+        const manifest = workdayAgentManifest();
+        manifest.capabilities.agentTask.tasks[0]!.tools = [tool];
+
+        expect(issuesOf(manifest)).not.toEqual([]);
+        expect(agentTaskMcpToolNames).not.toContain(tool);
+      },
+    );
+
+    it("leaves every app control tool out of what a task may declare (ADR 0042)", () => {
+      expect(
+        Object.keys(appControlToolInputSchemas).filter((tool) =>
+          agentTaskMcpToolNames.includes(tool),
+        ),
+      ).toEqual([]);
+    });
   });
 
   describe("project data shapes", () => {

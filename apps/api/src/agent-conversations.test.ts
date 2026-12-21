@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentTurnEvent } from "../../../packages/shared/agent-runs.ts";
 import {
+  appControlToolInputSchemas,
   readToolInputSchemas,
   sessionToolInputSchemas,
   writeToolInputSchemas,
@@ -2202,6 +2203,7 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
           ...Object.keys(writeToolInputSchemas),
           ...Object.keys(apiReadToolInputSchemas),
           ...Object.keys(apiWriteToolInputSchemas),
+          ...Object.keys(appControlToolInputSchemas),
         ].sort(),
       );
       expect(names).toContain("edit_entries");
@@ -2232,6 +2234,9 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       ]) {
         expect(names).toContain(tool);
       }
+      // Run now and Edit on a scheduled task, app control tools (#1163).
+      expect(names).toContain("run_scheduled_task");
+      expect(names).toContain("edit_scheduled_task");
       for (const tool of Object.keys(sessionToolInputSchemas)) {
         expect(names).not.toContain(tool);
       }
@@ -3198,6 +3203,184 @@ describe("a timesheet chat's scheduled tasks (#1023)", () => {
         ["ok", undefined],
         ["refused", "undo_expired"],
       ]);
+    },
+  );
+
+  it(
+    "edits a task from the chat with a receipt whose Undo puts back what it changed, unless the user changed it since (#1163)",
+    { timeout: 20_000 },
+    async () => {
+      let taskId = "";
+      const edit = (args: Record<string, unknown>) => ({
+        mcp: {
+          method: "tools/call",
+          params: {
+            name: "edit_scheduled_task",
+            arguments: { id: taskId, ...args },
+          },
+        },
+      });
+      const api = await startConversationApi(() => [
+        { readTurn: true },
+        edit({ enabled: false }),
+        edit({ name: "Evening commits", time: "19:00" }),
+        { stream: ["Evening commits is off, at 19:00."] },
+        { result: true },
+        { readTurn: true },
+      ]);
+      const added = await apiRequest(api.baseUrl, "/api/scheduled-tasks", {
+        name: "Daily commits",
+        prompt: "Turn today's commits into entries.",
+        time: "18:00",
+        days: [1, 2, 3, 4, 5],
+        timeZone: "America/Montreal",
+      });
+      taskId = added.body.id;
+
+      const turn = (
+        await api.chat("chat-1", {
+          message: "Turn off my daily commits and move them to 19:00",
+        })
+      ).body;
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === turn.id && event.outcome === "done",
+      );
+
+      const receipts = api
+        .eventsOf(turn.id)
+        .flatMap((event) => (event.type === "action" ? [event.action] : []));
+      expect(receipts).toEqual([
+        {
+          id: expect.any(String),
+          kind: "scheduled_task",
+          text: "Turned off Daily commits",
+          undoToken: expect.any(String),
+        },
+        {
+          id: expect.any(String),
+          kind: "scheduled_task",
+          text: "Edited Evening commits · Weekdays at 19:00 · Off",
+          undoToken: expect.any(String),
+        },
+      ]);
+      const [turnedOff, renamed] = receipts;
+      const undo = (token: string | undefined) =>
+        apiRequest(api.baseUrl, "/api/scheduled-tasks/undo", { token });
+
+      // The rename's Undo puts back the name and time, and leaves it off.
+      expect((await undo(renamed!.undoToken)).body).toEqual([
+        expect.objectContaining({
+          name: "Daily commits",
+          time: "18:00",
+          enabled: false,
+        }),
+      ]);
+      // The user turns it on in Settings: the switch's Undo leaves it.
+      await apiRequest(api.baseUrl, `/api/scheduled-tasks/${taskId}`, {
+        enabled: true,
+      });
+      expect(await undo(turnedOff!.undoToken)).toEqual({
+        status: 409,
+        body: {
+          error: "That scheduled task changed since, so Undo leaves it.",
+        },
+      });
+      expect(
+        (await apiRequest(api.baseUrl, "/api/scheduled-tasks")).body,
+      ).toEqual([expect.objectContaining({ enabled: true })]);
+    },
+  );
+
+  it(
+    "starts a run the chat asked for once the chat's reply ended, as its own chat (#1163)",
+    { timeout: 30_000 },
+    async () => {
+      const TASK = {
+        name: "Daily commits",
+        prompt: "Turn today's commits into entries.",
+        time: "18:00",
+        days: [1, 2, 3, 4, 5],
+        timeZone: "America/Montreal",
+      };
+      let taskId = "";
+      const api = await startConversationApi(({ index }) =>
+        index === 0
+          ? [
+              { readTurn: true },
+              {
+                mcp: {
+                  method: "tools/call",
+                  params: {
+                    name: "run_scheduled_task",
+                    arguments: { id: taskId },
+                  },
+                },
+              },
+              { stream: ["Daily commits starts once this reply ends."] },
+              { result: true },
+              { readTurn: true },
+            ]
+          : [...answer("Added 3 entries."), { readTurn: true }],
+      );
+      taskId = (await apiRequest(api.baseUrl, "/api/scheduled-tasks", TASK))
+        .body.id;
+
+      const asking = (
+        await api.chat("chat-1", { message: "Run my daily commits now" })
+      ).body;
+      await vi.waitFor(() => expect(api.toolCalls()).toHaveLength(1));
+      const [call] = api.toolCalls();
+      // The window runs it as Run now, in the asking chat's turn.
+      expect(call).toMatchObject({
+        tool: "run_scheduled_task",
+        input: { id: taskId },
+        claim: { turnId: asking.id },
+        turn: { turnId: asking.id },
+      });
+      // Run now's claim, then its start: refused while the asking reply
+      // goes, so the run waits and that reply is left whole.
+      const occurrence = new Date().toISOString();
+      expect(
+        (
+          await apiRequest(
+            api.baseUrl,
+            `/api/scheduled-tasks/${taskId}/occurrences`,
+            { kind: "now", occurrence, outcome: "running", chat: "run-1" },
+          )
+        ).status,
+      ).toBe(200);
+      const start = () =>
+        api.chat("run-1", {
+          whenIdle: true,
+          message: TASK.prompt,
+          scheduled: { taskId, occurrence, kind: "now" },
+        });
+      expect((await start()).status).toBe(409);
+      await apiRequest(api.baseUrl, "/api/mcp/bridge/results", {
+        requestId: call!.requestId,
+        ok: true,
+        output: {
+          id: taskId,
+          name: TASK.name,
+          chatId: "run-1",
+          run: "waiting",
+          undoToken: null,
+        },
+      });
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === asking.id && event.outcome === "done",
+      );
+
+      // Once the reply ended, the run starts as its own chat.
+      const run = await start();
+      expect(run.status).toBe(201);
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === run.body.id && event.outcome === "done",
+      );
+      expect(await api.launches()).toHaveLength(2);
     },
   );
 });

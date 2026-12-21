@@ -13,6 +13,7 @@ import {
 import {
   describeSchedule,
   scheduledTaskInputSchema,
+  scheduledTaskUpdateSchema,
   type ScheduledTask,
 } from "../../../packages/shared/scheduled-tasks.ts";
 import { listCommits, type ListCommitsOptions } from "./commit-log.ts";
@@ -26,8 +27,9 @@ import type { AppApiStorage } from "./storage.ts";
  * (ADR 0022). A timesheet chat's scheduled task write shows in its chat as
  * a receipt, an `action` of its turn that the window draws as it draws an
  * entry write's, and its Undo comes back here by token: Undo of a create
- * removes the task, Undo of a delete puts it back with the same id and
- * last run, its times counting from then. Every change sends the list to the window, so Settings shows
+ * removes the task, Undo of an edit puts back what it changed, and Undo of
+ * a delete puts it back with the same id and last run, its times counting
+ * from then. Every change sends the list to the window, so Settings shows
  * a task an agent added at once.
  */
 
@@ -50,7 +52,11 @@ export interface ApiAgentToolsOptions {
 
 type Undo =
   | { change: "created"; task: ScheduledTask }
+  | { change: "edited"; before: ScheduledTask; after: ScheduledTask }
   | { change: "deleted"; task: ScheduledTask };
+
+const NO_SUCH_TASK =
+  "Ajour has no scheduled task with that id. Call list_scheduled_tasks for the ids.";
 
 export function scheduledTaskForAgent(task: ScheduledTask): AgentScheduledTask {
   return {
@@ -91,6 +97,25 @@ export function scheduledTaskForAgent(task: ScheduledTask): AgentScheduledTask {
 
 const localTimeZone = () =>
   Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
+/**
+ * An edit's receipt: "Turned off Daily commits" for the switch alone, else
+ * "Edited Daily commits · Weekdays at 18:00".
+ */
+function editReceipt(
+  input: ApiToolInput<"edit_scheduled_task">,
+  task: ScheduledTask,
+) {
+  const named = Object.keys(input).filter(
+    (key) => key !== "id" && input[key as keyof typeof input] !== undefined,
+  );
+  if (named.length === 1 && input.enabled !== undefined) {
+    return task.enabled
+      ? `Turned on ${task.name} · ${describeSchedule(task)}`
+      : `Turned off ${task.name}`;
+  }
+  return `Edited ${task.name} · ${describeSchedule(task)}${task.enabled ? "" : " · Off"}`;
+}
 
 const shorten = (text: string) =>
   text.length > AGENT_TURN_ACTION_TEXT_MAX
@@ -179,6 +204,51 @@ export function createApiAgentTools(options: ApiAgentToolsOptions) {
       return { task: scheduledTaskForAgent(task) };
     },
 
+    /**
+     * Changes what the input names, as Settings' Edit and switch do
+     * (`updateScheduledTask`): never the window a run reads (ADR 0031). In
+     * a chat's turn the chat shows it with Undo.
+     */
+    async editScheduledTask(
+      input: ApiToolInput<"edit_scheduled_task">,
+      turn?: BridgeCallTurn,
+    ): Promise<ApiToolOutput<"edit_scheduled_task">> {
+      const { id, days, ...fields } = input;
+      const parsed = scheduledTaskUpdateSchema.safeParse({
+        ...fields,
+        ...(days ? { days: dayNumbersOf(days) } : {}),
+      });
+      if (!parsed.success) {
+        throw new ApiToolRefused(
+          parsed.error.issues[0]?.message === "Nothing to change."
+            ? "Name what to change: name, prompt, time, days, timeZone, browser or enabled."
+            : (parsed.error.issues[0]?.message ?? "Ajour refused the change."),
+        );
+      }
+      const before = (await storage.listScheduledTasks()).find(
+        (task) => task.id === id,
+      );
+      if (!before) throw new ApiToolRefused(NO_SUCH_TASK);
+      let task: ScheduledTask;
+      try {
+        task = await storage.updateScheduledTask(id, parsed.data);
+      } catch (error) {
+        if (error instanceof ScheduledTaskRefused) {
+          throw new ApiToolRefused(NO_SUCH_TASK);
+        }
+        throw error;
+      }
+      if (turn) {
+        receipt(turn, editReceipt(input, task), {
+          change: "edited",
+          before,
+          after: task,
+        });
+      }
+      await changed();
+      return { task: scheduledTaskForAgent(task) };
+    },
+
     /** Removes a task. In a chat's turn the chat shows it with Undo. */
     async deleteScheduledTask(
       input: ApiToolInput<"delete_scheduled_task">,
@@ -189,9 +259,7 @@ export function createApiAgentTools(options: ApiAgentToolsOptions) {
         removed = await storage.removeScheduledTask(input.id);
       } catch (error) {
         if (error instanceof ScheduledTaskRefused) {
-          throw new ApiToolRefused(
-            "Ajour has no scheduled task with that id. Call list_scheduled_tasks for the ids.",
-          );
+          throw new ApiToolRefused(NO_SUCH_TASK);
         }
         throw error;
       }
@@ -213,10 +281,10 @@ export function createApiAgentTools(options: ApiAgentToolsOptions) {
       ),
 
     /**
-     * Undo on a receipt: removes the task a create added, unless the user
-     * edited it since, or puts back the one a delete removed, its times
-     * counting from now. Each token works once. Answers the
-     * tasks after it.
+     * Undo on a receipt: removes the task a create added, or puts back
+     * what an edit changed, unless the user changed it since, or puts back
+     * the one a delete removed, its times counting from now. Each token
+     * works once. Answers the tasks after it.
      */
     async undo(token: string): Promise<ScheduledTask[]> {
       const undo = undos.get(token);
@@ -229,6 +297,21 @@ export function createApiAgentTools(options: ApiAgentToolsOptions) {
       }
       if (undo.change === "created") {
         await storage.removeScheduledTask(undo.task.id, undo.task);
+      } else if (undo.change === "edited") {
+        const { before } = undo;
+        await storage.updateScheduledTask(
+          before.id,
+          {
+            name: before.name,
+            prompt: before.prompt,
+            time: before.time,
+            days: before.days,
+            timeZone: before.timeZone,
+            browser: before.browser,
+            enabled: before.enabled,
+          },
+          undo.after,
+        );
       } else {
         await storage.restoreScheduledTask(undo.task);
       }

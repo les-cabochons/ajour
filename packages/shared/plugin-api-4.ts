@@ -856,9 +856,11 @@ export type PluginRuntime = z.infer<typeof pluginRuntimeSchema>;
 
 /**
  * The Ajour MCP tools an agent task may declare: the window's data tools,
- * and the two reads the local API answers itself (#1023, #1024). Never
- * create_scheduled_task or delete_scheduled_task: a plugin's task could plant
- * a lasting prompt that later runs with every tool, or delete the user's.
+ * and the two reads the local API answers itself (#1023, #1024). Never an
+ * app control tool (ADR 0042): not `appControlToolInputSchemas`, such as
+ * run_scheduled_task, nor the local API's writes, such as
+ * create_scheduled_task: a plugin's task could plant or run a lasting
+ * prompt that runs with every tool, or delete the user's.
  */
 export const agentTaskMcpToolNames = [
   ...Object.keys(readToolInputSchemas),

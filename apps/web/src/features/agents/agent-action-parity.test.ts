@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  appControlToolInputSchemas,
   readToolInputSchemas,
   writeToolInputSchemas,
-  type ReadToolName,
-  type WriteToolName,
+  type WindowToolName,
 } from "@ajour/shared/agent-tools";
 import {
   apiReadToolInputSchemas,
@@ -37,7 +37,7 @@ import {
  * does it. A new action id with none of them fails this test, and the
  * `Record` types fail the typecheck first.
  */
-type AgentToolName = ReadToolName | WriteToolName | ApiToolName;
+type AgentToolName = WindowToolName | ApiToolName;
 
 type Coverage =
   /** The tools an agent calls for it, as Ajour's MCP server lists them. */
@@ -239,6 +239,7 @@ function listedActionIds(): Record<ObjectKind, Set<string>> {
 const AGENT_TOOLS = new Set<string>([
   ...Object.keys(readToolInputSchemas),
   ...Object.keys(writeToolInputSchemas),
+  ...Object.keys(appControlToolInputSchemas),
   ...Object.keys(apiReadToolInputSchemas),
   ...Object.keys(apiWriteToolInputSchemas),
 ]);

@@ -379,6 +379,11 @@ export const agentTurnActionSchema = z.object({
   /** How many entries the write changed in all, when `entries` holds fewer. */
   entryCount: z.number().int().nonnegative().optional(),
   undoToken: z.string().min(1).optional(),
+  /**
+   * The chat the write started, such as a scheduled task's run (#1163):
+   * the line's Open opens it once Recent has it.
+   */
+  chat: chatIdSchema.optional(),
   /** What Delete removes: a comment or reply it posted, or a draft comment it added. */
   posted: z
     .discriminatedUnion("kind", [

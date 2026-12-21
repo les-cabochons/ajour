@@ -9,6 +9,11 @@ import {
 } from "vitest";
 import { processProfileSchema } from "@ajour/shared";
 import { dataToolOutputSchemas } from "@ajour/shared/agent-tools";
+import type {
+  ScheduledRunClaim,
+  ScheduledRunEnd,
+  ScheduledTask,
+} from "@ajour/shared/scheduled-tasks";
 import { deckDraftCommentResultSchema } from "@ajour/shared/deck";
 import { HEX_COLOR_ERROR } from "@/domain/hex-color";
 import { PROJECT_CODE_ERROR } from "@/domain/projects/project-names";
@@ -41,6 +46,10 @@ const {
   syncBacklogConnection,
   searchBacklogAssignees,
   createBacklogItemInSource,
+  listScheduledTasks,
+  claimScheduledRun,
+  endScheduledRun,
+  startTimesheetChat,
 } = vi.hoisted(() => ({
   offerUndo: vi.fn(),
   canWriteToSource: vi.fn((_item: { title: string }) => false),
@@ -62,6 +71,10 @@ const {
   syncBacklogConnection: vi.fn(),
   searchBacklogAssignees: vi.fn(),
   createBacklogItemInSource: vi.fn(),
+  listScheduledTasks: vi.fn(),
+  claimScheduledRun: vi.fn(),
+  endScheduledRun: vi.fn(),
+  startTimesheetChat: vi.fn(),
 }));
 vi.mock("@/features/feedback/undo-toast", () => ({ offerUndo }));
 /**
@@ -96,6 +109,10 @@ vi.mock("@/lib/app-api", async (importOriginal) => ({
   syncBacklogConnection,
   searchBacklogAssignees,
   createBacklogItemInSource,
+  listScheduledTasks,
+  claimScheduledRun,
+  endScheduledRun,
+  startTimesheetChat,
 }));
 vi.mock("@/components/ui/toast", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -6601,6 +6618,194 @@ describe("a timesheet chat's writes", () => {
       kind: "timesheet",
       text: "Discarded the running entry",
     });
+  });
+});
+
+describe("running a scheduled task now (#1163)", () => {
+  const turn = { turnId: "turn-1", conversationId: "conv-1" };
+  /** A task that is off: Run now runs it all the same. */
+  const DAILY: ScheduledTask = {
+    id: "daily",
+    name: "Daily commits",
+    prompt: "Turn today's commits into entries.",
+    time: "18:00",
+    days: [1, 2, 3, 4, 5],
+    timeZone: "America/Montreal",
+    enabled: false,
+    browser: false,
+    createdBy: "settings",
+    createdAt: 1,
+    activeFrom: 1,
+  };
+
+  /**
+   * The desktop app's local API, which keeps the task, claims and ends its
+   * runs as the real one does, and refuses a run's start as busy until
+   * `free()`, as while a chat's reply goes.
+   */
+  async function desktopApi() {
+    Object.assign(window, { ajourDesktop: {} });
+    const { AppApiError } = await import("@/lib/app-api");
+    let kept = structuredClone(DAILY);
+    listScheduledTasks.mockReset();
+    listScheduledTasks.mockImplementation(async () => [structuredClone(kept)]);
+    claimScheduledRun.mockReset();
+    claimScheduledRun.mockImplementation(
+      async (_id: string, claim: ScheduledRunClaim) => {
+        if (kept.lastRun?.outcome === "running") {
+          throw new AppApiError("That task already runs.", 409);
+        }
+        const { kind: _kind, activeFrom: _from, ...run } = claim;
+        kept = { ...kept, lastRun: { ...run, at: Date.now() } };
+        return structuredClone(kept);
+      },
+    );
+    endScheduledRun.mockReset();
+    endScheduledRun.mockImplementation(
+      async (_id: string, end: ScheduledRunEnd) => {
+        kept = {
+          ...kept,
+          lastRun: { ...kept.lastRun!, ...end, at: Date.now() },
+        };
+        return structuredClone(kept);
+      },
+    );
+    let busy = true;
+    startTimesheetChat.mockReset();
+    startTimesheetChat.mockImplementation(async () => {
+      if (busy) {
+        throw new AppApiError("Another agent turn or run is going.", 409);
+      }
+      return { id: "run-turn", conversationId: "conv-run" };
+    });
+    return {
+      free: () => {
+        busy = false;
+      },
+    };
+  }
+
+  it("runs it as Run now from a chat, whose own reply holds the agent, so its chat starts once that reply ended", async () => {
+    await setup();
+    const api = await desktopApi();
+    const { runAgentToolCall } =
+      await import("@/features/agents/agent-tool-runner");
+    const { watchAgentTurn } = await import("@/lib/agent-turns");
+    const { tickScheduledTasks } = await import("@/lib/scheduled-tasks");
+    const { getTimesheetChats } = await import("@/lib/timesheet-chats");
+    const events: { action?: unknown }[] = [];
+    watchAgentTurn("turn-1", (event) => events.push(event as never));
+    offerUndo.mockClear();
+
+    const result = await runAgentToolCall({
+      requestId: "req-run",
+      tool: "run_scheduled_task",
+      input: { id: "daily" },
+      client,
+      turn,
+    });
+
+    expect(result).toEqual({
+      requestId: "req-run",
+      ok: true,
+      output: {
+        id: "daily",
+        name: "Daily commits",
+        chatId: expect.any(String),
+        run: "waiting",
+        undoToken: null,
+      },
+      activity: {
+        action: "Started Daily commits",
+        objectId: "daily",
+        objectTitle: "Daily commits",
+      },
+    });
+    dataToolOutputSchemas.run_scheduled_task.parse(
+      (result as { output: unknown }).output,
+    );
+    const { chatId } = (result as { output: { chatId: string } }).output;
+    // Settings' Run now: a claim of the moment, then a start that waits.
+    expect(claimScheduledRun).toHaveBeenCalledWith(
+      "daily",
+      expect.objectContaining({
+        kind: "now",
+        outcome: "running",
+        chat: chatId,
+      }),
+    );
+    expect(startTimesheetChat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chat: chatId,
+        message: "Turn today's commits into entries.",
+        whenIdle: true,
+        scheduled: expect.objectContaining({ taskId: "daily", kind: "now" }),
+      }),
+    );
+    // The asking chat's line, with Open on the run's chat; no Undo.
+    expect(events.map((event) => event.action)).toEqual([
+      {
+        id: "req-run",
+        kind: "timesheet",
+        text: "Started Daily commits",
+        chat: chatId,
+      },
+    ]);
+    expect(offerUndo).not.toHaveBeenCalled();
+    expect(getTimesheetChats().chats.map((chat) => chat.id)).not.toContain(
+      chatId,
+    );
+
+    // As Run now is off while a run of the task goes.
+    expect(
+      await runAgentToolCall({
+        requestId: "req-again",
+        tool: "run_scheduled_task",
+        input: { id: "daily" },
+        client,
+      }),
+    ).toEqual({
+      requestId: "req-again",
+      ok: false,
+      error: "Daily commits is already running.",
+    });
+
+    // The asking reply ends: the scheduler's next tick starts the run.
+    api.free();
+    await tickScheduledTasks();
+    expect(getTimesheetChats().chats.map((chat) => chat.id)).toContain(chatId);
+  });
+
+  it("starts the run's chat at once for a client the user created, with no turn running", async () => {
+    const { call } = await setup();
+    const api = await desktopApi();
+    api.free();
+    const { getTimesheetChats } = await import("@/lib/timesheet-chats");
+
+    const result = await call("run_scheduled_task", { id: "daily" });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: { id: "daily", run: "started", undoToken: null },
+    });
+    const { chatId } = (result as { output: { chatId: string } }).output;
+    expect(
+      getTimesheetChats().chats.find((chat) => chat.id === chatId),
+    ).toMatchObject({
+      origin: { kind: "scheduled", taskId: "daily", taskName: "Daily commits" },
+    });
+  });
+
+  it("refuses a task Ajour doesn't have, and runs nothing", async () => {
+    const { call } = await setup();
+    await desktopApi();
+
+    expect(await call("run_scheduled_task", { id: "nope" })).toMatchObject({
+      ok: false,
+      error:
+        "Ajour has no scheduled task with that id. Call list_scheduled_tasks for the ids.",
+    });
+    expect(claimScheduledRun).not.toHaveBeenCalled();
   });
 });
 

@@ -1,4 +1,4 @@
-import { memo, useId, useState } from "react";
+import { memo, useId, useState, useSyncExternalStore } from "react";
 import { RiCheckLine } from "@remixicon/react";
 import type {
   AgentTurnAction,
@@ -10,6 +10,11 @@ import type { ReceiptUndo } from "@/domain/agents/timesheet-chat";
 import { formatClockDuration } from "@/domain/time/duration";
 import type { LocalProject } from "@/domain/local-state";
 import { useLocalState } from "@/lib/local-hooks";
+import {
+  getTimesheetChats,
+  openTimesheetChat,
+  subscribeTimesheetChats,
+} from "@/lib/timesheet-chats";
 import { ProjectIcon } from "@/lib/project-icons";
 import { cn } from "@/lib/utils";
 
@@ -19,7 +24,8 @@ import { cn } from "@/lib/utils";
  * the Day view draws them, the changed parts tinted with the accent and
  * the old value read out to assistive technology and in a tooltip. The
  * first three show; the rest open under "N more". Any other write is a
- * quiet line.
+ * quiet line, with Open when it started a chat, such as a scheduled task's
+ * run (#1163).
  */
 
 /** How many of a receipt's entries show before "N more". */
@@ -130,6 +136,28 @@ function ReceiptRow({
   );
 }
 
+/**
+ * Open on a write that started a chat, once Recent has it: a scheduled
+ * task's run waits while the agent is busy, so its chat starts only once
+ * the reply that asked for it ended. Subscribed to that alone, so a reply
+ * that streams in draws no line again.
+ */
+function OpenChat({ chatId }: { chatId: string }) {
+  const kept = useSyncExternalStore(subscribeTimesheetChats, () =>
+    getTimesheetChats().chats.some((chat) => chat.id === chatId),
+  );
+  if (!kept) return null;
+  return (
+    <button
+      type="button"
+      className="agent-link-button"
+      onClick={() => openTimesheetChat(chatId)}
+    >
+      Open
+    </button>
+  );
+}
+
 /** Undo on a write, then what it did. */
 function UndoControl({
   undo,
@@ -191,6 +219,7 @@ export const ChatAction = memo(function ChatAction({
         <span className={cn(undo === "undone" && "line-through")}>
           {action.text}
         </span>
+        {action.chat ? <OpenChat chatId={action.chat} /> : null}
         {undoControl}
         {refused ? (
           <span role="alert" className="agent-card-error">
