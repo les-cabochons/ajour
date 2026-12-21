@@ -82,6 +82,11 @@ import {
   type WorkItemWriteTool,
 } from "@/features/agents/agent-work-item-tools";
 import {
+  isTaskWriteTool,
+  loadTaskToolContext,
+  runTaskWriteTool,
+} from "@/features/agents/agent-task-tools";
+import {
   NO_PROPERTY_PLUGINS,
   type PropertyPlugins,
 } from "@/domain/projects/plugin-properties";
@@ -497,8 +502,30 @@ export async function runAgentToolCall(
         call.input,
         loadNamingPlugins,
       );
+      // Read only for a chat's turn: archive and rounding change entries.
+      const before = call.turn ? localStore.snapshot() : undefined;
       return asAgent(() =>
-        finishWrite(call, runProjectWriteTool(tool, call.input, context), unit),
+        finishWrite(
+          call,
+          runProjectWriteTool(tool, call.input, context),
+          unit,
+          before,
+        ),
+      );
+    }
+    if (isTaskWriteTool(tool)) {
+      // edit_task reads the plugins' task fields and time sync connections
+      // first: the write itself runs in one go.
+      const context = await loadTaskToolContext(tool, call.input);
+      // Read only for a chat's turn: archive and merge change entries.
+      const before = call.turn ? localStore.snapshot() : undefined;
+      return asAgent(() =>
+        finishWrite(
+          call,
+          runTaskWriteTool(tool, call.input, context),
+          unit,
+          before,
+        ),
       );
     }
     // A spec, or an item with `source`, goes to its tracker at once (#1091).

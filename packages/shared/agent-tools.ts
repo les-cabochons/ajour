@@ -475,6 +475,101 @@ const blockerReferencesSchema = z
 export const CREATE_WORK_ITEM_PLACEMENT_REFUSAL =
   "create_work_item doesn't take area or iteration: an item under a parent takes its parent's, and one at the top goes in the project's root. Leave out area and iteration, or give them to create_spec.";
 
+/**
+ * A task's pinned slot, as list_projects gives it: 1 to 9 is that number
+ * key, 10 is the key 0.
+ */
+const pinnedSlotNumberSchema = z.number().int().min(1).max(10);
+const taskNameInputSchema = z.string().trim().min(1).max(400);
+const taskIdsInputSchema = z.array(z.string().min(1)).min(1).max(200);
+/** The task editor's hour fields allow up to 100,000 hours. */
+const TASK_HOURS_LIMIT = 100_000;
+
+/**
+ * The task tools (#1165), as the Projects page's task actions. Each refuses
+ * the whole call, changing nothing, when one of its changes can't happen.
+ */
+const taskWriteToolInputSchemas = {
+  /**
+   * A task of this name in the project, as typing it in a task picker gives:
+   * the active task of that name, else an archived one restored, else a new
+   * one. Names compare without case, accents or extra spaces.
+   */
+  create_task: z.object({
+    projectId: z.string().min(1),
+    name: taskNameInputSchema,
+  }),
+  /**
+   * The task editor's fields, Assign shortcut… and the star. Only the fields
+   * given change. A slot another task holds moves to this one.
+   */
+  edit_task: z.object({
+    taskId: z.string().min(1),
+    name: taskNameInputSchema.optional(),
+    billable: z.boolean().optional(),
+    /** Null clears it. */
+    budgetHours: z.number().min(0).max(TASK_HOURS_LIMIT).nullable().optional(),
+    /** Added to the hours worked, below 0 to take some off. Null clears it. */
+    adjustmentHours: z
+      .number()
+      .min(-TASK_HOURS_LIMIT)
+      .max(TASK_HOURS_LIMIT)
+      .nullable()
+      .optional(),
+    commitsAs: z
+      .discriminatedUnion("kind", [
+        z.object({ kind: z.literal("own") }),
+        z.object({ kind: z.literal("task"), name: taskNameInputSchema }),
+        z.object({ kind: z.literal("not-known-yet") }),
+        z.object({ kind: z.literal("local-only") }),
+      ])
+      .optional(),
+    /** Plugin task fields, by their section and field label or id. */
+    properties: z
+      .array(
+        z.object({
+          section: z.string().trim().min(1).max(200),
+          field: z.string().trim().min(1).max(200),
+          /** Empty gives the field its default back. */
+          value: z.string().max(400),
+        }),
+      )
+      .min(1)
+      .max(20)
+      .optional(),
+    /** Where its time goes, per time sync connection, by its id or name. */
+    timeSync: z
+      .array(
+        z.object({
+          connection: z.string().trim().min(1).max(200),
+          sendTo: z.union([
+            z.enum(["same-as-project", "dont-send"]),
+            z.object({ taskId: z.string().min(1) }),
+          ]),
+        }),
+      )
+      .min(1)
+      .max(20)
+      .optional(),
+    favorite: z.boolean().optional(),
+    /** Null clears it. */
+    pinnedSlot: pinnedSlotNumberSchema.nullable().optional(),
+  }),
+  /** Archive stops and saves a running entry on one of them. */
+  archive_tasks: z.object({ taskIds: taskIdsInputSchema }),
+  restore_tasks: z.object({ taskIds: taskIdsInputSchema }),
+  /** Merge into…, on a managed project's tasks. */
+  merge_task: z.object({
+    taskId: z.string().min(1),
+    intoTaskId: z.string().min(1),
+  }),
+  /** Every active task of the project once, in the new order. */
+  reorder_tasks: z.object({
+    projectId: z.string().min(1),
+    taskIds: z.array(z.string().min(1)).min(1).max(500),
+  }),
+} as const;
+
 /** Input schemas of the write tools, by MCP tool name. */
 export const writeToolInputSchemas = {
   /** Without a workItemId or projectId, an empty entry, as S starts one. */
@@ -889,6 +984,7 @@ export const writeToolInputSchemas = {
   reorder_projects: z.object({
     projectIds: z.array(z.string().min(1)).min(1).max(500),
   }),
+  ...taskWriteToolInputSchemas,
 } as const;
 export type WriteToolName = keyof typeof writeToolInputSchemas;
 export type WriteToolInput<Name extends WriteToolName> = z.infer<
@@ -1464,6 +1560,53 @@ const agentCreatedItemSchema = agentWorkItemSchema.partial().extend({
   missing: z.array(z.string()).optional(),
 });
 
+/** A task the task tools name, with its project. */
+const agentTaskRefSchema = z.object({
+  taskId: z.string(),
+  name: z.string(),
+  projectId: z.string(),
+  projectName: z.string(),
+});
+
+/** What the task tools (#1165) return, besides the Undo token. */
+const taskWriteToolResultSchemas = {
+  create_task: z.object({
+    taskId: z.string(),
+    name: z.string(),
+    projectId: z.string(),
+    /** `existing`: the project had an active task of that name. Nothing changed. */
+    outcome: z.enum(["created", "restored", "existing"]),
+  }),
+  edit_task: z.object({
+    taskId: z.string(),
+    name: z.string(),
+    projectId: z.string(),
+    favorite: z.boolean(),
+    /** 1 to 9 is that number key, 10 is the key 0. Absent when it has none. */
+    pinnedSlot: z.number().int().min(1).max(10).optional(),
+    /** The task that held the slot before, and lost it. */
+    slotTakenFrom: agentTaskRefSchema.optional(),
+  }),
+  archive_tasks: z.object({
+    archived: z.number(),
+    /** A running entry on one of them stopped and was saved. */
+    savedRunningEntry: z.boolean(),
+  }),
+  restore_tasks: z.object({ restored: z.number() }),
+  merge_task: z.object({
+    intoTaskId: z.string(),
+    movedEntries: z.number(),
+    /** Entries in submitted weeks, which stay on the merged task. */
+    keptEntries: z.number(),
+    movedRunningEntry: z.boolean(),
+  }),
+  /** The project's active tasks, in their new order. */
+  reorder_tasks: z.object({
+    projectId: z.string(),
+    taskIds: z.array(z.string()),
+  }),
+} as const;
+
 /**
  * What each write tool returns, by MCP tool name, before Ajour adds the
  * write's `undoToken`.
@@ -1588,6 +1731,7 @@ export const writeToolResultSchemas = {
   restore_project: agentProjectSchema,
   /** The active projects' ids, in their new order. */
   reorder_projects: z.object({ projectIds: z.array(z.string()) }),
+  ...taskWriteToolResultSchemas,
 } as const satisfies Record<WriteToolName, z.AnyZodObject>;
 export type WriteToolResult<Name extends WriteToolName> = z.infer<
   (typeof writeToolResultSchemas)[Name]

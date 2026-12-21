@@ -29,9 +29,9 @@ import {
   sourceNameOf,
 } from "@/domain/projects/source-link";
 import {
+  describeTaskMerge,
   findTaskMergeSuggestions,
-  type TaskMerged,
-  type TaskMergeRefusal,
+  TASK_MERGE_REFUSALS,
   type TaskMergeSuggestion,
 } from "@/domain/projects/task-merge";
 import { offerUndo } from "@/features/feedback/undo-toast";
@@ -47,28 +47,6 @@ import { withEventAttribution } from "@/lib/wide-events";
  * Merge into… on a managed project's tasks (#507): the task picker, the
  * suggestion rows under a suggested pair, and the toasts after a merge.
  */
-
-const REFUSALS: Record<TaskMergeRefusal, string> = {
-  not_managed: "Only the tasks of a managed project merge.",
-  missing: "One of the tasks is gone.",
-  other_project: "That task belongs to another project.",
-  same_task: "Pick another task.",
-  archived_target: "That task is archived.",
-  local_only_target:
-    "That task is Local only, so these entries would leave your timesheet.",
-};
-
-/** The Undo toast's title: what moved, and what a submitted week kept. */
-export function describeTaskMerge(result: TaskMerged, intoName: string) {
-  const moved =
-    result.movedEntryCount === 0
-      ? `Merged into ${intoName}`
-      : `${formatEntryCount(result.movedEntryCount)} moved to ${intoName}`;
-  if (result.keptEntryCount === 0) return moved;
-  return `${moved}. ${formatEntryCount(result.keptEntryCount)} in submitted weeks ${
-    result.keptEntryCount === 1 ? "stays" : "stay"
-  }.`;
-}
 
 /** Merges with the Undo toast, or says why it can't. */
 export function mergeTaskWithUndo(
@@ -86,7 +64,7 @@ export function mergeTaskWithUndo(
     suggestion ? { suggestion } : {},
   );
   if (result.kind === "refused") {
-    showToast(`Can't merge. ${REFUSALS[result.reason]}`);
+    showToast(`Can't merge. ${TASK_MERGE_REFUSALS[result.reason]}`);
     return;
   }
   offerUndo(undoToken, {

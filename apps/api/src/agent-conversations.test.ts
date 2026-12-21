@@ -2221,6 +2221,17 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       expect(names).toContain("archive_project");
       expect(names).toContain("restore_project");
       expect(names).toContain("reorder_projects");
+      // A project's tasks, as the Projects page's task actions (#1165).
+      for (const tool of [
+        "create_task",
+        "edit_task",
+        "archive_tasks",
+        "restore_tasks",
+        "merge_task",
+        "reorder_tasks",
+      ]) {
+        expect(names).toContain(tool);
+      }
       for (const tool of Object.keys(sessionToolInputSchemas)) {
         expect(names).not.toContain(tool);
       }
