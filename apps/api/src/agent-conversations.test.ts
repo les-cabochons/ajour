@@ -2217,6 +2217,16 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       expect(names).toContain("dismiss_calendar_suggestions");
       expect(names).toContain("hide_calendar_meeting");
       expect(names).toContain("forget_calendar_meeting");
+      // Delete, pin, reorder and change the source state of items (#1168).
+      for (const tool of [
+        "delete_work_item",
+        "pin_work_item",
+        "unpin_work_item",
+        "reorder_work_items",
+        "set_source_state",
+      ]) {
+        expect(names).toContain(tool);
+      }
       // Edit and react to comments, as the item's thread does (#1169).
       expect(names).toContain("edit_work_item_comment");
       expect(names).toContain("react_to_work_item_comment");

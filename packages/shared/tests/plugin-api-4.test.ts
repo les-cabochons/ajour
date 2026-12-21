@@ -681,6 +681,19 @@ describe("the API 4 manifest", () => {
       expect(issuesOf(manifest)).toEqual([]);
     });
 
+    it("may declare the backlog tools that delete, pin, reorder and change a source state (#1168)", () => {
+      const manifest = workdayAgentManifest();
+      manifest.capabilities.agentTask.tasks[0]!.tools = [
+        "delete_work_item",
+        "pin_work_item",
+        "unpin_work_item",
+        "reorder_work_items",
+        "set_source_state",
+      ];
+
+      expect(issuesOf(manifest)).toEqual([]);
+    });
+
     it("may declare the data tools that edit and react to comments (#1169)", () => {
       const manifest = workdayAgentManifest();
       manifest.capabilities.agentTask.tasks[0]!.tools = [

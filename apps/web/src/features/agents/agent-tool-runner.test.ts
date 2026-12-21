@@ -3954,6 +3954,255 @@ describe("agent work item tools", () => {
       error: expect.stringContaining("done state"),
     });
   });
+
+  it("edits the original and completed estimates with Undo, as the editor does (#1168)", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = localStore.addWorkItem({
+      title: "Estimated",
+      remainingEstimateHours: 5,
+    });
+
+    expect(
+      await call("edit_work_item", {
+        item: workItemId,
+        originalEstimateHours: 8,
+        completedEstimateHours: 3,
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        originalEstimateHours: 8,
+        remainingEstimateHours: 5,
+        completedEstimateHours: 3,
+        undoToken: expect.any(String),
+      },
+    });
+    const find = () =>
+      localStore.snapshot().workItems.find((item) => item._id === workItemId)!;
+    // Null clears one, as an empty field in the editor does.
+    expect(
+      await call("edit_work_item", {
+        item: workItemId,
+        completedEstimateHours: null,
+      }),
+    ).toMatchObject({ ok: true });
+    expect(find()).toMatchObject({
+      originalEstimateHours: 8,
+      completedEstimateHours: undefined,
+    });
+
+    const [token] = offerUndo.mock.calls.at(-1)!;
+    expect(localStore.undo(token)).toBe("restored");
+    expect(find()).toMatchObject({
+      originalEstimateHours: 8,
+      completedEstimateHours: 3,
+    });
+  });
+});
+
+describe("deleting, pinning and reordering backlog items (#1168)", () => {
+  it("deletes an item with its subitems, as Delete does, and its one Undo brings them all back", async () => {
+    const { call, localStore, sink } = await setup();
+    const parentId = localStore.addWorkItem({ title: "Parent" });
+    const childId = localStore.addWorkItem({
+      title: "Child",
+      parentWorkItemId: parentId,
+    });
+    localStore.addWorkItem({ title: "Grandchild", parentWorkItemId: childId });
+    localStore.addWorkItem({ title: "Other" });
+    sink.events.length = 0;
+
+    expect(await call("delete_work_item", { item: parentId })).toMatchObject({
+      ok: true,
+      output: {
+        workItemId: parentId,
+        deleted: 3,
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Deleted a backlog item and 2 subitems" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "backlog_item.delete", trigger: "agent", surface: null },
+    ]);
+    const titles = () =>
+      localStore
+        .snapshot()
+        .workItems.map((item) => item.title)
+        .sort();
+    expect(titles()).toEqual(["Other"]);
+
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe(
+      "Claude Code: Deleted a backlog item and 2 subitems",
+    );
+    expect(localStore.undo(token)).toBe("restored");
+    expect(titles()).toEqual(["Child", "Grandchild", "Other", "Parent"]);
+  });
+
+  it("deletes a synced item in Ajour only, writing nothing to its tracker", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+
+    expect(await call("delete_work_item", { item: workItemId })).toMatchObject({
+      ok: true,
+      output: { deleted: 1, undoToken: expect.any(String) },
+      activity: { action: "Deleted a backlog item" },
+    });
+    expect(writeBacklogSettle).not.toHaveBeenCalled();
+    expect(localStore.snapshot().workItems).toEqual([]);
+  });
+
+  it("pins and unpins an item, each with an Undo, as the menu does", async () => {
+    const { call, localStore, sink } = await setup();
+    const workItemId = localStore.addWorkItem({ title: "Keep in view" });
+    const find = () =>
+      localStore.snapshot().workItems.find((item) => item._id === workItemId)!;
+    sink.events.length = 0;
+
+    expect(await call("pin_work_item", { item: workItemId })).toMatchObject({
+      ok: true,
+      output: { pinned: true, undoToken: expect.any(String) },
+      activity: { action: "Pinned a backlog item" },
+    });
+    expect(agentCommands(sink)).toContainEqual({
+      name: "backlog_item.pin",
+      trigger: "agent",
+      surface: null,
+    });
+    expect(find().pinnedAt).toEqual(expect.any(Number));
+    const [pinToken] = offerUndo.mock.calls.at(-1)!;
+    expect(localStore.undo(pinToken)).toBe("restored");
+    expect(find().pinnedAt).toBeUndefined();
+
+    await call("pin_work_item", { item: workItemId });
+    sink.events.length = 0;
+    const unpinned = await call("unpin_work_item", { item: workItemId });
+    expect(unpinned).toMatchObject({
+      ok: true,
+      output: { undoToken: expect.any(String) },
+      activity: { action: "Unpinned a backlog item" },
+    });
+    expect(unpinned.ok && unpinned.output).not.toHaveProperty("pinned");
+    expect(agentCommands(sink)).toContainEqual({
+      name: "backlog_item.unpin",
+      trigger: "agent",
+      surface: null,
+    });
+    const [unpinToken] = offerUndo.mock.calls.at(-1)!;
+    expect(localStore.undo(unpinToken)).toBe("restored");
+    expect(find().pinnedAt).toEqual(expect.any(Number));
+  });
+
+  it("refuses to pin a settled item, and to unpin one that isn't pinned, with the menu's reason", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = localStore.addWorkItem({ title: "Waiting" });
+    localStore.addWorkItem({ title: "Other" });
+
+    expect(await call("unpin_work_item", { item: workItemId })).toMatchObject({
+      ok: false,
+      error: "The item isn't pinned.",
+    });
+    localStore.settleWorkItem(workItemId);
+    // A settled manual item is archived.
+    expect(await call("pin_work_item", { item: workItemId })).toMatchObject({
+      ok: false,
+      error: "Restore the item first",
+    });
+  });
+
+  it("reorders items among the slots they hold, as a drag does, with Undo", async () => {
+    const { call, localStore, sink } = await setup();
+    localStore.setBacklogSortMode("custom");
+    const [a, b, c] = ["A", "B", "C"].map((title) =>
+      localStore.addWorkItem({ title }),
+    );
+    localStore.addWorkItem({ title: "D" });
+    const order = () =>
+      localStore.snapshot().workItems.map((item) => item.title);
+    const before = order();
+    sink.events.length = 0;
+
+    expect(
+      await call("reorder_work_items", { items: [c, a, b] }),
+    ).toMatchObject({
+      ok: true,
+      output: { reordered: 3, undoToken: expect.any(String) },
+      activity: { action: "Reordered 3 backlog items" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "backlog_item.reorder", trigger: "agent", surface: null },
+    ]);
+    // D keeps its slot; A, B and C take theirs in the new order.
+    const after = order();
+    expect(after.filter((title) => title !== "D")).toEqual(["C", "A", "B"]);
+    expect(after.indexOf("D")).toBe(before.indexOf("D"));
+
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe("Claude Code: Reordered 3 backlog items");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(order()).toEqual(before);
+  });
+
+  it("refuses items that no drag could reorder together, reordering nothing", async () => {
+    const { call, localStore } = await setup();
+    localStore.setBacklogSortMode("custom");
+    const parentId = localStore.addWorkItem({ title: "Parent" });
+    const childId = localStore.addWorkItem({
+      title: "Child",
+      parentWorkItemId: parentId,
+    });
+    const urgent = localStore.addWorkItem({ title: "Urgent", priority: 1 });
+    const low = localStore.addWorkItem({ title: "Low", priority: 4 });
+    const before = localStore.snapshot().workItems;
+
+    // The custom order moves top-level items: a subitem sits below its parent.
+    expect(
+      await call("reorder_work_items", { items: [childId, parentId] }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        'The custom order moves top-level items only: "Child" is a subitem, which sits below its parent.',
+    });
+    // Priority order moves an item among the items of its level only.
+    localStore.setBacklogSortMode("priority_asc");
+    expect(
+      await call("reorder_work_items", { items: [low, urgent] }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        'Priority order moves an item among the items of its level only: "Low" and "Urgent" have different priorities. Change a priority with edit_work_item.',
+    });
+    localStore.setBacklogSortMode("created");
+    expect(
+      await call("reorder_work_items", { items: [urgent, low] }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "The backlog is sorted by a field, so no order can be set by hand. The user picks Custom or Priority in the Backlog page's sort to order items.",
+    });
+    expect(
+      await call("reorder_work_items", { items: [urgent, urgent] }),
+    ).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("twice"),
+    });
+    expect(localStore.snapshot().workItems).toEqual(before);
+  });
+
+  it("refuses an order the items already have", async () => {
+    const { call, localStore } = await setup();
+    localStore.setBacklogSortMode("custom");
+    const [a, b] = ["A", "B"].map((title) => localStore.addWorkItem({ title }));
+    const inOrder = localStore
+      .snapshot()
+      .workItems.filter((item) => item._id === a || item._id === b)
+      .map((item) => item._id);
+
+    expect(await call("reorder_work_items", { items: inOrder })).toMatchObject({
+      ok: false,
+      error: "The items are already in this order.",
+    });
+  });
 });
 
 /** The synced item's plugin, with comments, and its connection's agent access. */
@@ -4334,6 +4583,135 @@ describe("an agent's tracker writes (ADR 0034)", () => {
   });
 });
 
+describe("an agent's change of source state (#1168)", () => {
+  beforeEach(() => {
+    getCachedPluginsOverview.mockReturnValue(pluginsOverview("readWrite"));
+  });
+
+  /**
+   * A synced item in source state Active, in workflow state Doing, which
+   * stands for Active and, unless `alone`, In QA too.
+   */
+  async function setupDoing({ alone = false } = {}) {
+    const context = await setup();
+    const doing = context.localStore.addWorkflowState("Doing", "#2563eb");
+    for (const sourceStatusLabel of alone ? ["Active"] : ["Active", "In QA"]) {
+      context.localStore.setWorkflowStateMapping({
+        source: "azure_devops",
+        connectionId: "ado-1",
+        sourceStatusKey: sourceStatusLabel.toLowerCase(),
+        sourceStatusLabel,
+        workflowStateId: doing,
+      });
+    }
+    const workItemId = importSyncedItem(context.localStore);
+    const find = () =>
+      context.localStore
+        .snapshot()
+        .workItems.find((item) => item._id === workItemId)!;
+    return { ...context, doing, workItemId, find };
+  }
+
+  it("changes only the source state, as Change source state… does, and writes it at once with no Undo", async () => {
+    const { call, doing, workItemId, find, sink } = await setupDoing();
+    sink.events.length = 0;
+
+    expect(
+      await call("set_source_state", {
+        item: workItemId,
+        sourceState: "in qa",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        workflowStateId: doing,
+        undoToken: null,
+        trackerWrite: {
+          outcome: "written",
+          message: "Written to Azure DevOps.",
+        },
+      },
+      activity: { action: "Set the source state to In QA" },
+    });
+    expect(agentCommands(sink)).toContainEqual({
+      name: "backlog_item.change_source_state",
+      trigger: "agent",
+      surface: null,
+    });
+    expect(writeBacklogSettle).toHaveBeenCalledExactlyOnceWith(
+      "azure_devops",
+      "ado-1",
+      expect.objectContaining({ sourceId: "101", state: "In QA" }),
+    );
+    expect(find()).toMatchObject({
+      workflowStateId: doing,
+      sourceStatusLabel: "In QA",
+      pendingSourceWrite: undefined,
+    });
+    expect(offerUndo).not.toHaveBeenCalled();
+  });
+
+  it("refuses a state its workflow state doesn't stand for, naming the ones it does", async () => {
+    const { call, workItemId, find } = await setupDoing();
+    const before = find();
+
+    expect(
+      await call("set_source_state", {
+        item: workItemId,
+        sourceState: "Closed",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "Closed is not another state that Doing stands for in the item's source. Call again with sourceState, one of: In QA. To change the workflow state too, use move_work_item.",
+    });
+    expect(writeBacklogSettle).not.toHaveBeenCalled();
+    expect(find()).toEqual(before);
+  });
+
+  it("refuses an item whose workflow state stands for no other source state, and a manual item", async () => {
+    const { call, workItemId, localStore } = await setupDoing({ alone: true });
+    const manualId = localStore.addWorkItem({ title: "Manual" });
+
+    expect(
+      await call("set_source_state", {
+        item: workItemId,
+        sourceState: "In QA",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "Doing stands for no other state in the item's source. Use move_work_item to move the item to another workflow state.",
+    });
+    // A manual item has no source to write to.
+    canWriteToSource.mockReturnValue(false);
+    expect(
+      await call("set_source_state", { item: manualId, sourceState: "Done" }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "This item is only in Ajour, or its plugin can't write to its source, so it has no source state to change.",
+    });
+    expect(writeBacklogSettle).not.toHaveBeenCalled();
+  });
+
+  it("refuses with the reason when the item's source states don't load", async () => {
+    const { call, workItemId } = await setupDoing();
+    listBacklogSettleStates.mockRejectedValue(new Error("Offline."));
+
+    expect(
+      await call("set_source_state", {
+        item: workItemId,
+        sourceState: "In QA",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: "Ajour couldn't load the item's source states: Offline.",
+    });
+    expect(writeBacklogSettle).not.toHaveBeenCalled();
+  });
+});
+
 describe("an agent's title edit on a synced item (#1094)", () => {
   beforeEach(() => {
     writeBacklogSettle.mockReset();
@@ -4498,8 +4876,14 @@ describe("Agent access on an agent's tracker writes (spec #1067)", () => {
     );
   });
 
-  type Write = "title" | "priority" | "move" | "settle";
-  const writes: Write[] = ["title", "priority", "move", "settle"];
+  type Write = "title" | "priority" | "move" | "settle" | "sourceState";
+  const writes: Write[] = [
+    "title",
+    "priority",
+    "move",
+    "settle",
+    "sourceState",
+  ];
 
   /**
    * Makes the agent's `write` on a synced item at level High, with `access`
@@ -4511,6 +4895,18 @@ describe("Agent access on an agent's tracker writes (spec #1067)", () => {
     editWorkItems: boolean,
   ) {
     const { call, localStore } = await setup();
+    // The item's workflow state stands for Active and In QA, so its source
+    // state can change without a move (#1168).
+    const doing = localStore.addWorkflowState("Doing", "#2563eb");
+    for (const sourceStatusLabel of ["Active", "In QA"]) {
+      localStore.setWorkflowStateMapping({
+        source: "azure_devops",
+        connectionId: "ado-1",
+        sourceStatusKey: sourceStatusLabel.toLowerCase(),
+        sourceStatusLabel,
+        workflowStateId: doing,
+      });
+    }
     const workItemId = importSyncedItem(localStore, undefined, "high");
     const done = localStore
       .snapshot()
@@ -4539,6 +4935,10 @@ describe("Agent access on an agent's tracker writes (spec #1067)", () => {
       priority: ["edit_work_item", { item: workItemId, priority: 3 }],
       move: ["move_work_item", { item: workItemId, workflowStateId: done._id }],
       settle: ["settle_work_item", { item: workItemId, sourceState: "In QA" }],
+      sourceState: [
+        "set_source_state",
+        { item: workItemId, sourceState: "In QA" },
+      ],
     }[write] as [string, unknown];
     const result = await call(tool, input);
     return { result, before, after: find() };
@@ -9060,6 +9460,164 @@ describe("agents change who has an item (#1085)", () => {
         ),
       });
       expect(find("Export CSV")).toEqual(before);
+    });
+  });
+
+  describe("settle_work_item's priority, assignee and hand-back (#1168)", () => {
+    /** Two PBIs of the Feature with the user by their ready-for-human label. */
+    async function setupWithYou() {
+      const context = await setupItems();
+      context.localStore.importSyncedWorkItems(
+        ["104", "105"].map((sourceId, at) =>
+          adoItem(sourceId, `Ask ${"AB"[at]}`, "Product Backlog Item", {
+            parentSourceId: "100",
+            labels: [{ name: "ready-for-human" }],
+            assignee: ana,
+          }),
+        ),
+      );
+      return context;
+    }
+
+    it("replies and hands back in one call, writing the same change as the Settle dialog", async () => {
+      const { call, idOf, find, localStore } = await setupWithYou();
+      const { states } = await listBacklogSettleStates();
+      // The user settles Ask A in the dialog: Resolved, High, assigned to
+      // themselves, with the hand-back chip on.
+      const { settleBacklogItemWithUndo } =
+        await import("@/features/backlog/settle-dialog");
+      const { sendSourceWritesNow } =
+        await import("@/features/backlog/backlog-source-writes");
+      await settleBacklogItemWithUndo(
+        find("Ask A"),
+        { state: { name: "Resolved", done: false }, priority: 2, assignee: me },
+        undefined,
+        "ask",
+        false,
+        true,
+        states,
+      );
+      const [dialogToken] = offerUndo.mock.calls.at(-1)!;
+      localStore.writeSourceAtOnce(dialogToken, [idOf("Ask A")]);
+      await sendSourceWritesNow([idOf("Ask A")]);
+      const [, , dialogWrite] = writeBacklogSettle.mock.calls.at(-1)!;
+      writeBacklogSettle.mockClear();
+      offerUndo.mockClear();
+
+      const result = await call("settle_work_item", {
+        item: idOf("Ask B"),
+        sourceState: "Resolved",
+        priority: 2,
+        assigneeId: "me",
+        comment: "CSV, please.",
+      });
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: {
+          status: "settled",
+          undoToken: null,
+          handBack: { outcome: "handedBack" },
+          trackerWrite: {
+            outcome: "written",
+            message: "Written to Azure DevOps, with the comment.",
+          },
+        },
+        activity: { action: "Settled and handed back a backlog item" },
+      });
+      const [, , agentWrite] = writeBacklogSettle.mock.calls.at(-1)!;
+      expect(agentWrite).toEqual({ ...dialogWrite, sourceId: "105" });
+      expect(agentWrite).toMatchObject({
+        state: "Resolved",
+        addLabels: ["ready-for-agent"],
+        removeLabels: ["ready-for-human"],
+        assignee: "me",
+      });
+      expect(postItemComment).toHaveBeenCalledExactlyOnceWith(
+        "azure_devops",
+        "ado-1",
+        { sourceId: "105", body: "CSV, please." },
+        { agent: true },
+      );
+      expect(offerUndo).not.toHaveBeenCalled();
+    });
+
+    it("settles without the hand-back when handBack is false, as the dialog's chip does", async () => {
+      const { call, idOf } = await setupWithYou();
+
+      const result = await call("settle_work_item", {
+        item: idOf("Ask B"),
+        sourceState: "Resolved",
+        handBack: false,
+      });
+
+      expect(result).toMatchObject({
+        ok: true,
+        activity: { action: "Settled a backlog item" },
+      });
+      expect(result.ok && result.output).not.toHaveProperty("handBack");
+      expect(writeBacklogSettle).toHaveBeenCalledExactlyOnceWith(
+        "azure_devops",
+        "ado-1",
+        { sourceId: "105", state: "Resolved" },
+      );
+    });
+
+    it("settles in Ajour and says why it didn't hand back when the item's plugin can't write", async () => {
+      const { call, idOf } = await setupWithYou();
+      canWriteToSource.mockReturnValue(false);
+
+      expect(
+        await call("settle_work_item", { item: idOf("Ask B") }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          status: "settled",
+          undoToken: expect.any(String),
+          handBack: {
+            outcome: "refused",
+            reason: "Its plugin can't write to the source now.",
+          },
+        },
+      });
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+    });
+
+    it("refuses a priority or an assignee on an item that settles in Ajour only, changing nothing", async () => {
+      const { call, localStore } = await setupWithYou();
+      const manualId = localStore.addWorkItem({ title: "Manual" });
+      // A manual item has no source to write to.
+      canWriteToSource.mockReturnValue(false);
+
+      for (const extra of [{ priority: 1 }, { assigneeId: "me" }]) {
+        expect(
+          await call("settle_work_item", { item: manualId, ...extra }),
+        ).toMatchObject({
+          ok: false,
+          error:
+            "This item settles in Ajour only, so no priority or assignee goes with it. Change its priority with edit_work_item.",
+        });
+      }
+      expect(
+        localStore.snapshot().workItems.find((item) => item._id === manualId),
+      ).toMatchObject({ status: "active" });
+    });
+
+    it("refuses an assignee when the item's plugin can't write assignees", async () => {
+      const { call, idOf } = await setupWithYou();
+      useOverview(overview("readWrite", { assign: false }));
+
+      expect(
+        await call("settle_work_item", {
+          item: idOf("Ask B"),
+          sourceState: "Resolved",
+          assigneeId: "me",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: "Azure DevOps can't write assignees.",
+      });
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
     });
   });
 
