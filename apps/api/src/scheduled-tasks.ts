@@ -6,6 +6,7 @@ import type {
 import {
   SCHEDULED_TASKS_MAX,
   sameScheduledCapture,
+  sameScheduledCatchUp,
   scheduledTaskSchema,
   type ScheduledRunClaim,
   type ScheduledRunEnd,
@@ -21,7 +22,9 @@ import {
  * no run of the task goes and the occurrence is later than the one last
  * recorded, and an end is recorded only on the run it claimed. A claim of
  * a time the window found due is recorded only while the task is on and
- * its times are the ones that window read.
+ * its times are the ones that window read. Whether a missed time runs late
+ * (#1158) is the window's call too: a claim records when it came
+ * (`claimedAt`), so the window tells a late run from one claimed on time.
  */
 
 /** Why a change was refused, with the status and event reason it answers. */
@@ -105,6 +108,7 @@ export function addScheduledTask(
     enabled: parsed.enabled ?? true,
     browser: parsed.browser ?? false,
     ...(parsed.capture ? { capture: parsed.capture } : {}),
+    ...(parsed.catchUp ? { catchUp: parsed.catchUp } : {}),
     createdBy: options.createdBy,
     createdAt: options.now,
     activeFrom: options.now,
@@ -114,8 +118,9 @@ export function addScheduledTask(
 
 /**
  * Changes what `update` names. Turning the task on, or changing when it
- * runs, starts its times again from now: a time it passed meanwhile is
- * neither run nor skipped.
+ * runs or which missed times it runs (#1158), starts its times again from
+ * now: a time it passed meanwhile is neither run nor skipped, and a window
+ * that read the task before can't claim one.
  */
 export function updateScheduledTask(
   tasks: readonly ScheduledTask[],
@@ -124,16 +129,19 @@ export function updateScheduledTask(
   now: number,
 ): { tasks: ScheduledTask[]; task: ScheduledTask } {
   return replace(tasks, id, (task) => {
-    const { capture, ...rest } = update;
+    const { capture, catchUp, ...rest } = update;
     const next: ScheduledTask = { ...task, ...rest };
-    // Null takes the desktop app away; absent leaves it.
+    // Null takes the desktop app or the missed times away; absent leaves it.
     if (capture === null) delete next.capture;
     else if (capture) next.capture = capture;
+    if (catchUp === null) delete next.catchUp;
+    else if (catchUp) next.catchUp = catchUp;
     const rescheduled =
       (next.enabled && !task.enabled) ||
       next.time !== task.time ||
       next.timeZone !== task.timeZone ||
-      next.days.join() !== task.days.join();
+      next.days.join() !== task.days.join() ||
+      !sameScheduledCatchUp(next.catchUp, task.catchUp);
     return rescheduled ? { ...next, activeFrom: now } : next;
   });
 }
@@ -173,7 +181,8 @@ export function scheduledTaskEdited(
     before.timeZone !== after.timeZone ||
     before.enabled !== after.enabled ||
     before.browser !== after.browser ||
-    !sameScheduledCapture(before.capture, after.capture)
+    !sameScheduledCapture(before.capture, after.capture) ||
+    !sameScheduledCatchUp(before.catchUp, after.catchUp)
   );
 }
 
@@ -270,6 +279,7 @@ export function claimScheduledRun(
       lastRun: {
         occurrence: new Date(occurrence).toISOString(),
         at: now,
+        claimedAt: now,
         outcome: claim.outcome,
         ...(claim.chat ? { chat: claim.chat } : {}),
         ...(claim.reason ? { reason: claim.reason } : {}),
@@ -303,6 +313,7 @@ export function endScheduledRun(
       lastRun: {
         occurrence: run.occurrence,
         at: now,
+        ...(run.claimedAt !== undefined ? { claimedAt: run.claimedAt } : {}),
         outcome: end.outcome,
         ...(chat ? { chat } : {}),
         ...(end.summary ? { summary: end.summary } : {}),

@@ -7,8 +7,9 @@ import { AGENT_TURN_MESSAGE_MAX, chatIdSchema } from "./agent-runs.ts";
  * records each occurrence once; the window decides when one is due
  * (`apps/web/src/domain/agents/scheduled-tasks.ts`) and runs it as a
  * timesheet chat. A time that passed while Ajour was closed is recorded as
- * skipped, never run. See ADR 0030. This file holds what the API and the
- * window both read: the schemas and their limits.
+ * skipped, unless the task runs missed times (#1158), and then it runs late.
+ * See ADR 0030 and ADR 0041. This file holds what the API and the window
+ * both read: the schemas and their limits.
  */
 
 /** The longest name, as Settings shows it on the row and the chat's title. */
@@ -23,6 +24,8 @@ export const SCHEDULED_RUN_NOTE_MAX = 200;
 export const SCHEDULED_CAPTURE_MATCH_MAX = 120;
 /** The longest path of the app a capture starts. */
 export const SCHEDULED_CAPTURE_LAUNCH_MAX = 1024;
+/** The most missed times one task runs late, and the most days it looks back. */
+export const SCHEDULED_CATCH_UP_MAX = 30;
 
 const isTimeZone = (value: string) => {
   try {
@@ -70,6 +73,12 @@ export const scheduledRunSchema = z.object({
   occurrence: z.string().datetime(),
   /** When the local API recorded its claim or its end. */
   at: z.number(),
+  /**
+   * When the local API recorded its claim (#1158), which tells a late run,
+   * a missed time run after Ajour opened, from one claimed on time. Older
+   * records have none: their claim came with their time.
+   */
+  claimedAt: z.number().optional(),
   outcome: scheduledRunOutcomeSchema,
   /** The timesheet chat it runs in. */
   chat: chatIdSchema.optional(),
@@ -291,6 +300,45 @@ export function sameScheduledCapture(
   );
 }
 
+/**
+ * "Run missed times" (#1158): when Ajour was closed at the task's times, it
+ * runs the latest `runs` of them once it opens, oldest first, one after the
+ * other, among those of the last `days` days. Without it, a missed time is
+ * skipped.
+ */
+export const scheduledTaskCatchUpSchema = z
+  .object({
+    runs: z
+      .number()
+      .int("Use a whole number.")
+      .min(1, "Run at least 1 missed time.")
+      .max(
+        SCHEDULED_CATCH_UP_MAX,
+        `Run at most ${SCHEDULED_CATCH_UP_MAX} missed times.`,
+      ),
+    days: z
+      .number()
+      .int("Use a whole number.")
+      .min(1, "Look back at least 1 day.")
+      .max(
+        SCHEDULED_CATCH_UP_MAX,
+        `Look back at most ${SCHEDULED_CATCH_UP_MAX} days.`,
+      ),
+  })
+  .strict();
+export type ScheduledTaskCatchUp = z.infer<typeof scheduledTaskCatchUpSchema>;
+
+/** What Run missed times starts with: the latest missed time, of the last 7 days. */
+export const DEFAULT_CATCH_UP: ScheduledTaskCatchUp = { runs: 1, days: 7 };
+
+/** Whether two tasks run the same missed times. */
+export function sameScheduledCatchUp(
+  left: ScheduledTaskCatchUp | undefined,
+  right: ScheduledTaskCatchUp | undefined,
+): boolean {
+  return left?.runs === right?.runs && left?.days === right?.days;
+}
+
 export const scheduledTaskSchema = z.object({
   id: z.string().min(1).max(64),
   name: z
@@ -314,13 +362,16 @@ export const scheduledTaskSchema = z.object({
   browser: z.boolean(),
   /** "Read a desktop app" (#1025): the window each run captures. */
   capture: scheduledTaskCaptureSchema.optional(),
+  /** "Run missed times" (#1158); without it a missed time is skipped. */
+  catchUp: scheduledTaskCatchUpSchema.optional(),
   /** "settings", or the name of the agent client that added it (#1023). */
   createdBy: z.string().trim().min(1).max(SCHEDULED_TASK_NAME_MAX),
   createdAt: z.number(),
   /**
    * The instant its times count from: when it was added, turned on, or its
-   * time, days or time zone changed. A time before it is neither run nor
-   * skipped, so turning a task on never records a skip for the day before.
+   * time, days, time zone or missed times changed. A time before it is
+   * neither run nor skipped, so turning a task on never records a skip for
+   * the day before.
    */
   activeFrom: z.number(),
   lastRun: scheduledRunSchema.optional(),
@@ -339,6 +390,8 @@ export const scheduledTaskInputSchema = z
     browser: z.boolean().optional(),
     /** The window to read; null reads none, as a change that removes it. */
     capture: scheduledTaskCaptureSchema.nullable().optional(),
+    /** The missed times to run; null skips them, as a change that removes it. */
+    catchUp: scheduledTaskCatchUpSchema.nullable().optional(),
   })
   .strict();
 export type ScheduledTaskInput = z.input<typeof scheduledTaskInputSchema>;

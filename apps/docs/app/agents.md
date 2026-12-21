@@ -119,6 +119,8 @@ The agent's change goes through your own save, with the same rules:
 
 In the desktop app, **Settings › Scheduled tasks** lists prompts Ajour sends to your agent at a time of day, such as "Turn today's commits into entries" every weekday at 18:00. Each one runs as a chat in the agent panel.
 
+A task runs only while Ajour runs. A time Ajour missed because it was closed is skipped, unless the task has **Run missed times** on. Then Ajour runs it once it opens, for the day it was due: a calendar scan at 9:00 that Ajour missed until 11:00 runs at 11:00. **Missed times to run** says how many of the latest missed times run, 1 by default, and **Days back** how old one can be, 7 days by default.
+
 You can also ask for one in the agent panel: type **/schedule**, finish the sentence, and send it. The agent reads the time and days from your words, asks when the time isn't clear, and confirms the schedule back, such as "Weekdays at 18:00". Its change shows with **Undo**, which removes the task again, or brings back one it removed. An agent connected over MCP can add and remove tasks too, and the task's row says who added it, such as **Added by Claude Code**.
 
 ### Commits

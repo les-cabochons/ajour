@@ -27,9 +27,9 @@ export {
  */
 
 /**
- * How late a time can still run: the window checks every 30 seconds, and
- * a time it sees later than this, as after a launch or a wake from sleep,
- * is skipped.
+ * How late a time can still run on time: the window checks every 30
+ * seconds, and a time it sees later than this, as after a launch or a wake
+ * from sleep, is skipped, unless the task runs missed times (#1158).
  */
 export const SCHEDULED_RUN_GRACE_MS = 5 * 60_000;
 /** How long a due run waits for the agent before it fails as "Busy". */
@@ -181,6 +181,31 @@ function* occurrences(task: ScheduleOf, from: number, step: 1 | -1) {
   }
 }
 
+/**
+ * The task's times from `from` to `to`, both included, oldest first. It
+ * walks the calendar days between them, and the day on either side, which
+ * a time the clock shifts can reach.
+ */
+function occurrencesBetween(task: ScheduleOf, from: number, to: number) {
+  const [hours, minutes] = task.time.split(":").map(Number) as [number, number];
+  const first = wallClock(from, task.timeZone);
+  const last = wallClock(to, task.timeZone);
+  const found: number[] = [];
+  for (
+    let day = first - (first % DAY_MS) - DAY_MS;
+    day <= last - (last % DAY_MS) + DAY_MS;
+    day += DAY_MS
+  ) {
+    if (!task.days.includes(new Date(day).getUTCDay())) continue;
+    const instant = instantOf(
+      day + (hours * 60 + minutes) * 60_000,
+      task.timeZone,
+    );
+    if (instant >= from && instant <= to) found.push(instant);
+  }
+  return found;
+}
+
 /** The task's latest time at or before `now`, or undefined when it has no day. */
 export function latestOccurrence(
   task: ScheduleOf,
@@ -209,40 +234,93 @@ export type ScheduledTaskDecision =
   | { kind: "none" };
 
 /**
- * What the window does with the task at `now`: run its latest time when it
- * came at most `SCHEDULED_RUN_GRACE_MS` ago, record it as skipped when it
- * came earlier, or nothing. Nothing for an off task, a time before
- * `activeFrom`, or while a run of the task still goes. A time is covered,
- * and neither runs nor is skipped, when the last run's time is no earlier
- * than it, or when the last run was recorded (`at`: its claim, or its end)
- * at or after it, which means a run was going at that time: a Run now at
- * 17:58 that lasts past 18:05 stands for 18:00, though it started before.
- * So a task runs at most once per time.
+ * Whether the task's last run stands for its time `instant`: the run was
+ * for that time or a later one, or it was claimed on time and still going
+ * at that time, until `at` (its end, or its claim while it goes). A Run now
+ * at 17:58 that lasts past 18:05 was going at 18:00, so it stands for
+ * 18:00. A late run, a missed time run after Ajour opened (#1158), does
+ * that day's work only: Monday's 18:00 still runs when Friday's late run
+ * goes across it. A record without `claimedAt` was claimed on time.
+ */
+function coveredBy(last: ScheduledRun | undefined, instant: number): boolean {
+  if (!last) return false;
+  const occurrence = Date.parse(last.occurrence);
+  if (instant <= occurrence) return true;
+  const late =
+    last.claimedAt !== undefined &&
+    last.claimedAt - occurrence > SCHEDULED_RUN_GRACE_MS;
+  return !late && instant <= last.at;
+}
+
+/**
+ * What the window does with the task at `now`. Nothing for an off task, a
+ * time before `activeFrom`, a time the last run stands for (`coveredBy`),
+ * or while a run of the task still goes. So a task runs at most once per
+ * time.
+ *
+ * Without Run missed times, the latest time runs when it came at most
+ * `SCHEDULED_RUN_GRACE_MS` ago, and is recorded as skipped when it came
+ * earlier, as after a launch or a wake from sleep.
+ *
+ * With Run missed times (#1158), the times of the last `catchUp.days` days
+ * that are still due run, the latest `catchUp.runs` of them, oldest first:
+ * this answers the first, and once its run ends the next decision answers
+ * the one after. The older ones are left. When every missed time is older
+ * than those days, the latest is recorded as skipped.
  */
 export function scheduledTaskDecision(
   task: Pick<
     ScheduledTask,
-    "time" | "days" | "timeZone" | "enabled" | "activeFrom" | "lastRun"
+    | "time"
+    | "days"
+    | "timeZone"
+    | "enabled"
+    | "activeFrom"
+    | "lastRun"
+    | "catchUp"
   >,
   now: number,
 ): ScheduledTaskDecision {
   if (!task.enabled || task.lastRun?.outcome === "running") {
     return { kind: "none" };
   }
-  const occurrence = latestOccurrence(task, now);
-  if (occurrence === undefined || occurrence < task.activeFrom) {
-    return { kind: "none" };
+  const latest = latestOccurrence(task, now);
+  const latestDue =
+    latest !== undefined &&
+    latest >= task.activeFrom &&
+    !coveredBy(task.lastRun, latest);
+  if (task.catchUp) {
+    const due = occurrencesBetween(
+      task,
+      Math.max(task.activeFrom, now - task.catchUp.days * DAY_MS),
+      now,
+    ).filter((instant) => !coveredBy(task.lastRun, instant));
+    const first = due.at(-Math.min(task.catchUp.runs, due.length));
+    if (first !== undefined) return { kind: "fire", occurrence: first };
   }
-  const last = task.lastRun;
-  if (
-    last &&
-    (Date.parse(last.occurrence) >= occurrence || last.at >= occurrence)
-  ) {
-    return { kind: "none" };
-  }
-  return now - occurrence <= SCHEDULED_RUN_GRACE_MS
-    ? { kind: "fire", occurrence }
-    : { kind: "skip", occurrence };
+  if (!latestDue) return { kind: "none" };
+  return now - latest <= SCHEDULED_RUN_GRACE_MS
+    ? { kind: "fire", occurrence: latest }
+    : { kind: "skip", occurrence: latest };
+}
+
+/**
+ * The day and time, in `timeZone`, a scheduled run claimed at `claimedAt`
+ * was due at `occurrence`, when it runs late: a time Ajour missed while it
+ * was closed (#1158). Undefined for a run claimed on time.
+ */
+export function lateRunOf(
+  occurrence: number,
+  claimedAt: number,
+  timeZone: string,
+): { date: string; time: string } | undefined {
+  if (claimedAt - occurrence <= SCHEDULED_RUN_GRACE_MS) return undefined;
+  const due = wallParts(occurrence, timeZone);
+  const two = (value: number) => String(value).padStart(2, "0");
+  return {
+    date: `${due.year}-${two(due.month)}-${two(due.day)}`,
+    time: `${two(due.hour)}:${two(due.minute)}`,
+  };
 }
 
 /**

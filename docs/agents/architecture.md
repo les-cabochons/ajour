@@ -1862,6 +1862,14 @@ after 30 minutes, or ends it `stopped` when its task was turned off or removed m
 its receipts changed), `failed` or `stopped`. Run now in Settings claims the
 moment it was pressed. Each route emits a `scheduled_task.*` request event
 with the task id and the run's outcome, never the name, prompt or summary.
+A task's `catchUp` (`{ runs, days }`, #1158, ADR 0041) makes the decision
+fire missed times instead of skipping them: the latest `runs` of the last
+`days` days, oldest first, one per run. A claim records `claimedAt`, kept at
+its end: a run claimed on time stands for the times up to `at`, a late one
+only for its own time and the ones before it. A
+run claimed more than 5 minutes after its time sends `lateRun` (its due day
+and time in the task's zone) in the chat's context, and
+`agent-runner/prompts.ts` tells the agent to do the task for that day.
 
 **What a scheduled run reads (#1025, #1026, ADR 0031).** A task's `browser`
 flag gives its chat Playwright MCP. The window never says so: the admission

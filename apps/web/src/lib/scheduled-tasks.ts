@@ -9,6 +9,7 @@ import {
   busyWaitOver,
   CHANGED_REASON,
   captureLabel,
+  lateRunOf,
   leftRunExpired,
   LOST_REPLY_REASON,
   note,
@@ -47,7 +48,9 @@ import { captureTaskWindow } from "@/lib/window-capture";
  * shows, and the runs. The local API keeps the tasks and records each time
  * once; this window decides when one is due (`scheduledTaskDecision`, from
  * `ScheduledTaskScheduler`'s tick or Run now), claims it, and runs it as a
- * timesheet chat Ajour starts. A run waits while the agent is busy and
+ * timesheet chat Ajour starts. A time Ajour missed while it was closed runs
+ * late when its task runs missed times, and its chat names the day it was
+ * due (#1158). A run waits while the agent is busy and
  * fails as "Busy" after 30 minutes. When its chat's reply ends, the run's
  * outcome goes back to the API as the task's last run, and a notice says
  * how it went (#1026). A task that reads a desktop app captures its window
@@ -233,6 +236,21 @@ async function agentFree(chat: string): Promise<boolean> {
 }
 
 /**
+ * What the run's chat tells the agent of a time Ajour missed while it was
+ * closed (#1158): the day and time it was due, so it does the task for that
+ * day. A run of a time claimed on time, and Run now, tell nothing.
+ */
+function lateRunContext(run: HeldRun) {
+  if (run.kind !== "scheduled") return {};
+  const lateRun = lateRunOf(
+    Date.parse(run.occurrence),
+    run.claimedAt,
+    run.task.timeZone,
+  );
+  return lateRun ? { lateRun } : {};
+}
+
+/**
  * Starts the run's chat, or leaves it waiting while the agent is busy. A
  * run that waited 30 minutes fails as "Busy", checked before each try, so
  * one woken from sleep never starts that late.
@@ -280,7 +298,7 @@ async function attemptStart(run: HeldRun, now: number) {
         taskName: run.task.name,
       },
       text: run.task.prompt,
-      context: { today: todayIsoDate() },
+      context: { today: todayIsoDate(), ...lateRunContext(run) },
       scheduled: {
         taskId: run.task.id,
         occurrence: run.occurrence,
