@@ -596,7 +596,7 @@ A prompt Ajour sends to the user's agent at a time of day, on the days the user 
 _Avoid_: Rule, routine, cron job, automation
 
 **Scheduled run**:
-One time of a scheduled task, claimed once with the local API: it runs as a timesheet chat Ajour starts, or is skipped when Ajour was closed at that time. Its outcome is the task's last run: done, failed, stopped or skipped.
+One time of a scheduled task, claimed once with the local API: it runs as a timesheet chat Ajour starts, or is skipped when Ajour was closed at that time. A task with Run missed times runs such a time late instead, for the day it was due (ADR 0041). Its outcome is the task's last run: done, failed, stopped or skipped.
 _Avoid_: Job, execution
 
 **Occurrence**:

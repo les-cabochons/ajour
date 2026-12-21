@@ -274,7 +274,8 @@ export function SettingsScheduledTasksPage() {
         </div>
         <p className="settings-section-desc">
           Ajour sends each prompt to your agent at its time, as a chat in the
-          agent panel. Only while Ajour runs: a time it misses is skipped.
+          agent panel. Only while Ajour runs: a time it misses is skipped,
+          unless the task runs missed times.
         </p>
         {tasks.kind === "error" ? (
           <MessagePanel tone="warning" role="alert">

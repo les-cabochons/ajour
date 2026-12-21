@@ -17,7 +17,7 @@ A scheduled task is a name, a prompt, a time of day ("HH:mm"), the days of the w
 ## Considered options
 
 - **A ticker in the local API that starts the run itself** (the spec's first plan). Rejected for now: the run is a timesheet chat, whose records and tools live in the window, and a run without a window would fail anyway. The API keeps what has to be single: the record of each time.
-- **Catch up missed runs.** Rejected: a run writes entries; one the user didn't see coming, a day late, costs more than one skipped.
+- **Catch up missed runs.** Rejected: a run writes entries; one the user didn't see coming, a day late, costs more than one skipped. [ADR 0041](0041-a-scheduled-task-can-run-the-times-ajour-missed.md) makes it a per-task choice, off by default.
 - **Queue the scheduled turn behind the user's.** Rejected: a chat's turn replaces another chat's conversation, so queuing would close the user's chat under them. Refusing and retrying keeps the user's turn whole.
 - **Cron syntax or intervals.** Out of scope: a time on chosen days covers the examples.
 
