@@ -36,6 +36,16 @@ import {
   getUndoProjectIds,
   restoreUndo,
 } from "@/domain/local-state-undo";
+import {
+  addDraftComment,
+  editDraftComment,
+  removeDraftComment,
+} from "@/domain/deck/draft-review";
+import {
+  changePullRequest,
+  type LocalPullRequest,
+} from "@/domain/pull-requests/pull-request-lifecycle";
+import { pullRequestFacts } from "../../tests/fixtures/pull-requests";
 
 const HOUR = 60 * 60 * 1000;
 
@@ -916,6 +926,142 @@ describe("preferences and workflow order (#1170)", () => {
     expect(order(restoreUndo(after, undo).state)).toEqual(order(before));
     expect(restoreUndo(before, undo).result).toBe("stale");
   });
+});
+
+describe("Deck undo (#1172)", () => {
+  const ref = {
+    pluginId: "github",
+    connectionId: "work",
+    repository: "acme/api",
+    number: 1,
+  };
+  const listed: LocalPullRequest = {
+    _id: "pull-request-1",
+    pluginId: "github",
+    pluginName: "GitHub",
+    connectionId: "work",
+    connectionLabel: "Work",
+    viewerLogin: "alex",
+    facts: pullRequestFacts,
+    status: "active",
+    activeAt: 50,
+    reason: "review-requested",
+    missingFromSync: false,
+  };
+
+  /** Deck lists one pull request, whose draft review holds one comment. */
+  function deckState(): LocalAppState {
+    const { reviews } = addDraftComment(
+      [],
+      ref,
+      {
+        headSha: "one",
+        anchor: { path: "src/api.ts", side: "head", line: 2 },
+        body: "Why upper case?",
+        lineText: "TWO",
+      },
+      { now: 10, createId: () => "draft-1" },
+    );
+    return {
+      ...createState(),
+      pullRequests: [listed],
+      deckDraftReviews: [...reviews],
+    };
+  }
+
+  const settled = (state: LocalAppState): LocalAppState => ({
+    ...state,
+    pullRequests: state.pullRequests!.map((item) =>
+      changePullRequest(item, { type: "settle" }, 100),
+    ),
+  });
+
+  it("puts a pull request back where Deck had it, and keeps the facts a sync brought since", () => {
+    const before = deckState();
+    const after = settled(before);
+    const undo = captureUndo(before, after)!;
+    const facts = { ...pullRequestFacts, title: "Renamed", updatedAt: 200 };
+    const synced = {
+      ...after,
+      pullRequests: after.pullRequests!.map((item) => ({ ...item, facts })),
+    };
+
+    const restored = restoreUndo(synced, undo);
+
+    expect(restored.result).toBe("restored");
+    expect(restored.state.pullRequests).toEqual([{ ...listed, facts }]);
+  });
+
+  it("refuses once the pull request's place in Deck changed again", () => {
+    const before = deckState();
+    const after = settled(before);
+    const undo = captureUndo(before, after)!;
+    const unsettled = {
+      ...after,
+      pullRequests: after.pullRequests!.map((item) =>
+        changePullRequest(item, { type: "unsettle" }, 200),
+      ),
+    };
+
+    expect(restoreUndo(unsettled, undo)).toMatchObject({
+      result: "stale",
+      staleReason: "changed_since",
+    });
+  });
+
+  it("brings a removed draft comment back, with the draft review it emptied", () => {
+    const before = deckState();
+    const after = {
+      ...before,
+      deckDraftReviews: [
+        ...removeDraftComment(before.deckDraftReviews!, ref, "draft-1"),
+      ],
+    };
+    expect(after.deckDraftReviews).toEqual([]);
+
+    const restored = restoreUndo(after, captureUndo(before, after)!);
+
+    expect(restored.result).toBe("restored");
+    expect(restored.state.deckDraftReviews).toEqual(before.deckDraftReviews);
+  });
+
+  it("refuses once the draft review changed again", () => {
+    const before = deckState();
+    const edit = (state: LocalAppState, body: string, now: number) => ({
+      ...state,
+      deckDraftReviews: [
+        ...editDraftComment(state.deckDraftReviews!, ref, "draft-1", body, now),
+      ],
+    });
+    const after = edit(before, "Why shout?", 100);
+    const undo = captureUndo(before, after)!;
+
+    expect(restoreUndo(edit(after, "Why?", 200), undo)).toMatchObject({
+      result: "stale",
+      staleReason: "changed_since",
+    });
+  });
+});
+
+it("restores the projects' order and refuses undo after another reorder (#1164)", () => {
+  const project = (_id: string) => ({
+    _id,
+    name: _id,
+    color: "#123456",
+    icon: { kind: "preset" as const, name: "dot" as const },
+    status: "active" as const,
+    tasks: [],
+  });
+  const before: LocalAppState = {
+    ...createState(),
+    projects: [project("a"), project("b")],
+  };
+  const after = { ...before, projects: [...before.projects].reverse() };
+  const undo = captureUndo(before, after)!;
+  expect(
+    restoreUndo(after, undo).state.projects.map((item) => item._id),
+  ).toEqual(["a", "b"]);
+  expect(restoreUndo(before, undo).result).toBe("stale");
 });
 
 describe("undoing a creation that later records depend on", () => {

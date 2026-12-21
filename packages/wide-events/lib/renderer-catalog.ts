@@ -44,6 +44,9 @@ export const rendererCounters = {
   changed_write_rule_count: operational<number>(),
   changed_calendar_decision_count: operational<number>(),
   changed_event_rule_count: operational<number>(),
+  /** An agent's Deck writes (#1172): a pull request's place in Deck's list, and draft reviews. */
+  changed_pull_request_count: operational<number>(),
+  changed_draft_review_count: operational<number>(),
   /** 1 when the action reordered the backlog. */
   changed_backlog_order_count: operational<number>(),
   /** 1 when the action changed Deck's sections (#1033). */

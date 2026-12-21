@@ -11,11 +11,16 @@ import {
   type ApiToolName,
 } from "@ajour/shared/api-agent-tools";
 import {
+  deckClientWriteToolInputSchemas,
+  type DeckClientWriteToolName,
+} from "@ajour/shared/deck";
+import {
   addTimeEntryClipboardActions,
   getBacklogItemActions,
   getCalendarSuggestionActions,
   getCommitLineActions,
   getProjectActions,
+  getPullRequestActions,
   getTaskActions,
   getTaskSelectionActions,
   getTimeEntryActions,
@@ -26,9 +31,12 @@ import {
   type CommitLineActionId,
   type HandOffActionId,
   type ProjectActionId,
+  type PullRequestActionId,
   type TaskActionId,
   type TimeEntryActionId,
 } from "@/domain/actions/object-actions";
+import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
+import { pullRequestFacts } from "../../../tests/fixtures/pull-requests";
 
 /**
  * Agents may do what the app does, except change trust settings (ADR 0042,
@@ -37,7 +45,7 @@ import {
  * does it. A new action id with none of them fails this test, and the
  * `Record` types fail the typecheck first.
  */
-type AgentToolName = WindowToolName | ApiToolName;
+type AgentToolName = WindowToolName | ApiToolName | DeckClientWriteToolName;
 
 type Coverage =
   /** The tools an agent calls for it, as Ajour's MCP server lists them. */
@@ -79,12 +87,12 @@ const COMMIT_LINE: Record<CommitLineActionId, Coverage> = {
 };
 
 const PROJECT: Record<ProjectActionId, Coverage> = {
-  edit: { ticket: 1164 },
+  edit: { tools: ["edit_project"] },
   "new-task": { tools: ["create_task"] },
-  favorite: { ticket: 1164 },
-  unfavorite: { ticket: 1164 },
-  archive: { ticket: 1164 },
-  restore: { ticket: 1164 },
+  favorite: { tools: ["edit_project"] },
+  unfavorite: { tools: ["edit_project"] },
+  archive: { tools: ["archive_project"] },
+  restore: { tools: ["restore_project"] },
 };
 
 const TASK: Record<TaskActionId, Coverage> = {
@@ -113,24 +121,36 @@ const BACKLOG_ITEM: Record<
   "add-subitem": { tools: ["create_work_item"] },
   snooze: { tools: ["snooze_work_item"] },
   unsnooze: { tools: ["unsnooze_work_item"] },
-  pin: { ticket: 1168 },
-  unpin: { ticket: 1168 },
+  pin: { tools: ["pin_work_item"] },
+  unpin: { tools: ["unpin_work_item"] },
   settle: { tools: ["settle_work_item"] },
   unsettle: { tools: ["unsettle_work_item"] },
   restore: { tools: ["restore_work_item"] },
-  "reply-hand-back": { ticket: 1168 },
-  "change-source-state": { ticket: 1168 },
+  // A comment with the hand-back, in one settle.
+  "reply-hand-back": { tools: ["settle_work_item"] },
+  "change-source-state": { tools: ["set_source_state"] },
   "open-in-source": {
     out: "It opens the item's page in the browser. Agents read its sourceUrl from get_work_item.",
   },
   archive: { tools: ["archive_work_item"] },
-  delete: { ticket: 1168 },
+  delete: { tools: ["delete_work_item"] },
   "choose-handoff-tools": {
     out: "It leads to the plugin switches that pick the coding tools a hand off may start: a trust setting (ADR 0042).",
   },
   // Starts a coding tool outside Ajour, with no Undo: waits for the Allow
   // card (#1040).
   [HAND_OFF]: { ticket: 1174 },
+};
+
+/** A pull request's row in Deck's list, the sidebar and its page's header. */
+const PULL_REQUEST: Record<PullRequestActionId, Coverage> = {
+  "open-in-source": {
+    out: "It opens the pull request's page in the browser. Agents read its url from list_pull_requests.",
+  },
+  settle: { tools: ["settle_pull_request"] },
+  unsettle: { tools: ["unsettle_pull_request"] },
+  snooze: { tools: ["snooze_pull_request"] },
+  unsnooze: { tools: ["unsnooze_pull_request"] },
 };
 
 const COVERAGE = {
@@ -140,6 +160,7 @@ const COVERAGE = {
   project: PROJECT,
   task: TASK,
   "backlog item": BACKLOG_ITEM,
+  "pull request": PULL_REQUEST,
 } satisfies Record<string, Record<string, Coverage>>;
 
 type ObjectKind = keyof typeof COVERAGE;
@@ -226,6 +247,26 @@ function listedActionIds(): Record<ObjectKind, Set<string>> {
     ),
   );
 
+  // Open and closed, settled and active, snoozed and not.
+  const pullRequest = (["open", "merged"] as const).flatMap((state) =>
+    (["active", "settled"] as const).flatMap((status) =>
+      [undefined, Number.MAX_SAFE_INTEGER].flatMap((snoozedUntil) =>
+        ids(
+          getPullRequestActions(
+            {
+              pluginName: "GitHub",
+              facts: { ...pullRequestFacts, state },
+              status,
+              snoozedUntil,
+            } as LocalPullRequest,
+            0,
+            "Cmd-click",
+          ),
+        ),
+      ),
+    ),
+  );
+
   return {
     "time entry": new Set(timeEntry),
     "calendar suggestion": new Set(calendarSuggestion),
@@ -235,6 +276,7 @@ function listedActionIds(): Record<ObjectKind, Set<string>> {
     "backlog item": new Set(
       backlogItem.map((id) => (isHandOffAction(id) ? HAND_OFF : id)),
     ),
+    "pull request": new Set(pullRequest),
   };
 }
 
@@ -244,6 +286,7 @@ const AGENT_TOOLS = new Set<string>([
   ...Object.keys(appControlToolInputSchemas),
   ...Object.keys(apiReadToolInputSchemas),
   ...Object.keys(apiWriteToolInputSchemas),
+  ...Object.keys(deckClientWriteToolInputSchemas),
 ]);
 
 describe("agents can do what the menus do (ADR 0042)", () => {

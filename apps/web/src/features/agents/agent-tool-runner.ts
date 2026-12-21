@@ -60,6 +60,11 @@ import {
 } from "@/features/agents/agent-write-tools";
 import { readAgentProcess } from "@/features/agents/agent-process";
 import {
+  isProjectWriteTool,
+  loadProjectToolContext,
+  runProjectWriteTool,
+} from "@/features/agents/agent-project-tools";
+import {
   CALENDAR_WRITE_TOOLS,
   listCalendarSuggestions,
   prepareCalendarWrite,
@@ -87,6 +92,10 @@ import {
   prepareUpdatePreferences,
 } from "@/features/agents/agent-preference-tools";
 import { WORKFLOW_STATE_TOOLS } from "@/features/agents/agent-workflow-state-tools";
+import {
+  isDeckWriteTool,
+  runDeckWriteTool,
+} from "@/features/agents/agent-deck-tools";
 import {
   WORK_ITEM_WRITE_TOOLS,
   runWorkItemWriteTool,
@@ -192,8 +201,14 @@ const readTools: {
       readToolInputSchemas.list_time_entries.parse(rawInput),
       Date.now(),
     ),
-  list_projects: async () =>
-    listProjectsForAgent(localStore.snapshot(), await loadNamingPlugins()),
+  list_projects: async (rawInput) => {
+    const input = readToolInputSchemas.list_projects.parse(rawInput);
+    return listProjectsForAgent(
+      localStore.snapshot(),
+      await loadNamingPlugins(),
+      input,
+    );
+  },
   list_work_items: (rawInput) =>
     listWorkItemsForAgent(
       localStore.snapshot(),
@@ -450,7 +465,9 @@ function addDeckDraftComment(call: BridgeToolCall): BridgeToolResult {
 
 /**
  * A client's draft comment (#982), named by the client the API says made
- * the call: the user reads, edits and sends it with Finish review.
+ * the call: the user reads, edits and sends it with Finish review. A
+ * chat's comment is named by its agent alone, and shows as a line of its
+ * turn (#1172).
  */
 function addClientDraftComment(call: BridgeToolCall): BridgeToolResult {
   const input = deckClientDraftCommentCallSchema.parse(call.input);
@@ -477,11 +494,18 @@ function addClientDraftComment(call: BridgeToolCall): BridgeToolResult {
     body: input.body,
     lineText: input.lineText,
     source: {
-      client: call.client.name,
+      client: chatAgentName(call.client),
       ...(input.review ? { review: input.review } : {}),
     },
   });
   if (!added) throw new AgentToolRefusal("The draft comment is blank.");
+  if (!added.existing) {
+    reportTurnWrite(
+      call,
+      { action: "Added a draft comment", undoToken: null },
+      undefined,
+    );
+  }
   return {
     requestId: call.requestId,
     ok: true,
@@ -553,6 +577,24 @@ export async function runAgentToolCall(
         finishWrite(
           call,
           runEntryWriteTool(tool, call.input, { propertyPlugins }),
+          unit,
+          before,
+        ),
+      );
+    }
+    if (isProjectWriteTool(tool)) {
+      // Its reads come first: the write after them stays the agent's.
+      const context = await loadProjectToolContext(
+        tool,
+        call.input,
+        loadNamingPlugins,
+      );
+      // Read only for a chat's turn: archive and rounding change entries.
+      const before = call.turn ? localStore.snapshot() : undefined;
+      return asAgent(() =>
+        finishWrite(
+          call,
+          runProjectWriteTool(tool, call.input, context),
           unit,
           before,
         ),
@@ -644,6 +686,11 @@ export async function runAgentToolCall(
     }
     if (tool === DECK_DRAFT_COMMENT_TOOL) {
       return asAgent(() => addDeckDraftComment(call));
+    }
+    if (isDeckWriteTool(tool)) {
+      return asAgent(() =>
+        finishWrite(call, runDeckWriteTool(tool, call.input), unit),
+      );
     }
     if (tool === "post_work_item_comment") {
       const result = await postCommentForAgent(call, unit);

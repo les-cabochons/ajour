@@ -15,7 +15,11 @@ import {
   ObjectContextMenu,
 } from "@/components/object-actions-menu";
 import { Chip } from "@/components/ui/chip";
-import type { ObjectAction } from "@/domain/actions/object-actions";
+import {
+  getPullRequestActions,
+  type ObjectAction,
+  type PullRequestActionId,
+} from "@/domain/actions/object-actions";
 import {
   mergeStatusOf,
   plateActorOf,
@@ -47,8 +51,7 @@ import { getShortcutPlatform } from "@/lib/shortcuts";
 import { useHoverOrFocusWithin } from "@/lib/use-hover-or-focus-within";
 import { cn } from "@/lib/utils";
 
-type PullRequestAction =
-  "open" | "open-in-source" | "settle" | "unsettle" | "snooze" | "unsnooze";
+type PullRequestAction = PullRequestActionId | "open";
 const keys: ActionKeys<PullRequestAction> = {
   open: "item.edit",
   settle: "item.settle",
@@ -56,40 +59,16 @@ const keys: ActionKeys<PullRequestAction> = {
   snooze: "item.snooze",
 };
 
+/** The pull request's action set, with this platform's modified click. */
 export function pullRequestActions(
   item: LocalPullRequest,
   now: number,
-): ObjectAction<PullRequestAction>[] {
-  return [
-    {
-      id: "open-in-source",
-      label: `Open in ${item.pluginName}`,
-      group: "source",
-      hint: getShortcutPlatform() === "mac" ? "Cmd-click" : "Ctrl-click",
-    },
-    ...(item.facts.state !== "open"
-      ? []
-      : [
-          item.status === "settled"
-            ? { id: "unsettle" as const, label: "Unsettle", group: "triage" }
-            : { id: "settle" as const, label: "Settle", group: "triage" },
-          ...(item.status !== "active"
-            ? []
-            : [
-                isPullRequestSnoozed(item, now)
-                  ? {
-                      id: "unsnooze" as const,
-                      label: "Unsnooze",
-                      group: "triage",
-                    }
-                  : {
-                      id: "snooze" as const,
-                      label: "Snooze…",
-                      group: "triage",
-                    },
-              ]),
-        ]),
-  ];
+): ObjectAction<PullRequestActionId>[] {
+  return getPullRequestActions(
+    item,
+    now,
+    getShortcutPlatform() === "mac" ? "Cmd-click" : "Ctrl-click",
+  );
 }
 
 export function runPullRequestAction(

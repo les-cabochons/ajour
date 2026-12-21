@@ -343,7 +343,12 @@ import {
   type ApiEvents,
   type ApiLaunch,
 } from "./events.ts";
-import { BridgeCallError, McpBridge } from "./mcp-bridge.ts";
+import {
+  BridgeCallError,
+  McpBridge,
+  type BridgeCallTurn,
+  type BridgeClaim,
+} from "./mcp-bridge.ts";
 import { createMcpClient } from "./mcp-clients.ts";
 import { handleMcpRequest, MAX_WAIT_FOR_ANSWER_MS } from "./mcp-server.ts";
 import type { LocalLogReader } from "./local-log-reader.ts";
@@ -2979,12 +2984,15 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
 
   /**
    * A client's draft comment (#982): checked against the diff at the head
-   * it names, then added by the window, where the draft review lives.
+   * it names, then added by the window, where the draft review lives. A
+   * timesheet chat's comment goes with its turn, and the window adds it
+   * only once its claim is granted, while the turn still runs (#1172).
    */
   const deckClientDrafts = {
     async add(
       client: AgentClientRef,
       input: DeckClientDraftCommentInput,
+      chat?: { turn: BridgeCallTurn; claim: BridgeClaim },
     ): Promise<DeckClientDraftCommentOutput> {
       const { pullRequest, head, body, ...lines } = input;
       const { review, ...anchor } = lines;
@@ -3033,6 +3041,9 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             ...(review ? { review } : {}),
           },
           client,
+          undefined,
+          chat?.claim,
+          chat?.turn,
         );
       } catch (error) {
         if (!(error instanceof BridgeCallError)) throw error;

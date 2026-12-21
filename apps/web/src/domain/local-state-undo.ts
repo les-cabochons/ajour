@@ -5,6 +5,7 @@ import {
 } from "@/domain/backlog/backlog-item-lifecycle";
 import { holdSourceWrite } from "@/domain/backlog/held-edits";
 import type { DeckSectionDefinition } from "@/domain/deck/deck-sections";
+import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
 import type {
   LocalAppState,
   LocalTimesheetEntry,
@@ -19,7 +20,9 @@ import { getSubmitWeekRefusal } from "@/domain/time/locked-weeks";
  * The local state lists that undoable actions change. A project's tasks live
  * inside the project record, so archiving a task changes its project. Deleting
  * a committed entry adds a tombstone, so Undo takes it back with the entry.
- * Submitting or reopening a week changes `lockedWeeks`.
+ * Submitting or reopening a week changes `lockedWeeks`. An agent's Deck
+ * write (#1172) changes a pull request's place in Deck's list, or a draft
+ * review, whole.
  */
 const UNDO_COLLECTIONS = [
   "projects",
@@ -34,6 +37,8 @@ const UNDO_COLLECTIONS = [
   "workflowStateWriteRules",
   "calendarDecisions",
   "calendarEventRules",
+  "pullRequests",
+  "deckDraftReviews",
 ] as const satisfies readonly (keyof LocalAppState)[];
 
 type UndoCollection = (typeof UNDO_COLLECTIONS)[number];
@@ -67,6 +72,15 @@ const recordKeys: {
     `${rule.source}:${rule.connectionId}:${rule.sourceProjectName ?? ""}:${rule.workflowStateId}`,
   calendarDecisions: (decision) => decision._id,
   calendarEventRules: (rule) => rule._id,
+  pullRequests: (pullRequest) => pullRequest._id,
+  // A draft review is the pull request's: the same ref, the repository by any case.
+  deckDraftReviews: (review) =>
+    JSON.stringify([
+      review.pluginId,
+      review.connectionId,
+      review.repository.toLowerCase(),
+      review.number,
+    ]),
 };
 
 /**
@@ -92,6 +106,8 @@ export type LocalStateUndo = {
   workItemOrder?: { before: string[]; after: string[] };
   /** The board order of the workflow states, when the action only reordered them (#1170). */
   workflowStateOrder?: { before: string[]; after: string[] };
+  /** The projects' ids before and after a reorder that kept the same projects. */
+  projectOrder?: { before: string[]; after: string[] };
   /** Deck's sections, whole, when the action changed them; undefined is the defaults. */
   deckSections?: {
     before: DeckSectionDefinition[] | undefined;
@@ -282,19 +298,29 @@ export function emptyUndo(): LocalStateUndo {
   ) as unknown as LocalStateUndo;
 }
 
-/** The ids of a list in its order, when the action kept the same records. */
-function reordered<T>(
-  before: readonly T[],
-  after: readonly T[],
-  idOf: (record: T) => string,
+/**
+ * The records' ids before and after an action that only reordered them,
+ * the same records in another order. Undefined for any other change.
+ */
+function diffOrder(
+  before: readonly { _id: string }[],
+  after: readonly { _id: string }[],
 ) {
-  const beforeOrder = before.map(idOf);
-  const afterOrder = after.map(idOf);
+  const beforeOrder = before.map((record) => record._id);
+  const afterOrder = after.map((record) => record._id);
   return beforeOrder.length === afterOrder.length &&
     beforeOrder.every((id) => afterOrder.includes(id)) &&
     !recordsEqual(beforeOrder, afterOrder)
     ? { before: beforeOrder, after: afterOrder }
     : undefined;
+}
+
+/** The records sorted into `order`, the ids `diffOrder` kept. */
+function inOrder<T extends { _id: string }>(records: T[], order: string[]) {
+  const indexes = new Map(order.map((id, index) => [id, index]));
+  return [...records].sort(
+    (left, right) => indexes.get(left._id)! - indexes.get(right._id)!,
+  );
 }
 
 /** The preferences that differ, each as `before` and `after` hold it. */
@@ -352,18 +378,19 @@ export function captureUndo(
     ),
     calendarDecisions: diffCollection("calendarDecisions", before, after),
     calendarEventRules: diffCollection("calendarEventRules", before, after),
+    pullRequests: diffCollection("pullRequests", before, after),
+    deckDraftReviews: diffCollection("deckDraftReviews", before, after),
   };
 
-  const workItemOrder = reordered(
-    before.workItems,
-    after.workItems,
-    (item) => item._id,
-  );
+  const workItemOrder = diffOrder(before.workItems, after.workItems);
   if (workItemOrder) undo.workItemOrder = workItemOrder;
-  const workflowStateOrder = reordered(
+  // The Projects page's drag, which an agent's reorder_projects runs (#1164).
+  const projectOrder = diffOrder(before.projects, after.projects);
+  if (projectOrder) undo.projectOrder = projectOrder;
+  // Settings › Workflow's Move up and down, which move_workflow_state runs (#1170).
+  const workflowStateOrder = diffOrder(
     before.workflowStates,
     after.workflowStates,
-    (status) => status._id,
   );
   if (workflowStateOrder) undo.workflowStateOrder = workflowStateOrder;
   if (!recordsEqual(before.deckSections, after.deckSections)) {
@@ -379,6 +406,7 @@ export function captureUndo(
   if (userPreferences) undo.userPreferences = userPreferences;
 
   return undo.workItemOrder ||
+    undo.projectOrder ||
     undo.workflowStateOrder ||
     undo.deckSections ||
     undo.userPreferences ||
@@ -583,6 +611,31 @@ export function restoreUndo(
       };
     }),
   };
+  // A pull request's facts are the code host's, which a Deck sync brings:
+  // a sync since neither blocks Undo nor gets rolled back by it, unless the
+  // action changed them itself.
+  const currentPullRequests = new Map(
+    (state.pullRequests ?? []).map((item) => [item._id, item]),
+  );
+  undo = {
+    ...undo,
+    pullRequests: undo.pullRequests.map((change) => {
+      const current = currentPullRequests.get(change.key);
+      if (!current || !recordsEqual(change.before?.facts, change.after?.facts))
+        return change;
+      const synced = <T extends LocalPullRequest>(record: T | undefined) =>
+        record && {
+          ...record,
+          facts: current.facts,
+          missingFromSync: current.missingFromSync,
+        };
+      return {
+        ...change,
+        before: synced(change.before),
+        after: synced(change.after),
+      };
+    }),
+  };
   const changedTimeEntries = undo.timesheetEntries.length > 0;
   const strictCollections = UNDO_COLLECTIONS.filter(
     (collection) => !(changedTimeEntries && collection === "workItems"),
@@ -592,6 +645,11 @@ export function restoreUndo(
       !recordsEqual(
         state.workItems.map((item) => item._id),
         undo.workItemOrder.after,
+      )) ||
+    (undo.projectOrder &&
+      !recordsEqual(
+        state.projects.map((project) => project._id),
+        undo.projectOrder.after,
       )) ||
     (undo.workflowStateOrder &&
       !recordsEqual(
@@ -618,25 +676,19 @@ export function restoreUndo(
     ? restoreLoggedTime(state, undo)
     : restoreCollection("workItems", state, undo);
   if (undo.workItemOrder) {
-    const indexes = new Map(
-      undo.workItemOrder.before.map((id, index) => [id, index]),
-    );
-    workItems = [...workItems].sort(
-      (left, right) => indexes.get(left._id)! - indexes.get(right._id)!,
-    );
+    workItems = inOrder(workItems, undo.workItemOrder.before);
+  }
+  let projects = restoreCollection("projects", state, undo);
+  if (undo.projectOrder) {
+    projects = inOrder(projects, undo.projectOrder.before);
   }
   let workflowStates = restoreCollection("workflowStates", state, undo);
   if (undo.workflowStateOrder) {
-    const indexes = new Map(
-      undo.workflowStateOrder.before.map((id, index) => [id, index]),
-    );
-    workflowStates = [...workflowStates].sort(
-      (left, right) => indexes.get(left._id)! - indexes.get(right._id)!,
-    );
+    workflowStates = inOrder(workflowStates, undo.workflowStateOrder.before);
   }
   const restored: LocalAppState = {
     ...state,
-    projects: restoreCollection("projects", state, undo),
+    projects,
     timesheetEntries: restoreCollection("timesheetEntries", state, undo),
     timesheetTombstones: restoreCollection("timesheetTombstones", state, undo),
     lockedWeeks: restoreCollection("lockedWeeks", state, undo),
@@ -660,6 +712,13 @@ export function restoreUndo(
     ),
     calendarDecisions: restoreCollection("calendarDecisions", state, undo),
     calendarEventRules: restoreCollection("calendarEventRules", state, undo),
+    // Deck's lists stay as they were, even when missing, unless Undo changes them.
+    ...(undo.pullRequests.length > 0
+      ? { pullRequests: restoreCollection("pullRequests", state, undo) }
+      : {}),
+    ...(undo.deckDraftReviews.length > 0
+      ? { deckDraftReviews: restoreCollection("deckDraftReviews", state, undo) }
+      : {}),
     ...(undo.deckSections ? { deckSections: undo.deckSections.before } : {}),
     ...(undo.userPreferences
       ? {

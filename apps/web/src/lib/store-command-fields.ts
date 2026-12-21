@@ -46,10 +46,16 @@ const UNDO_COUNTERS = {
   workflowStateWriteRules: "changed_write_rule_count",
   calendarDecisions: "changed_calendar_decision_count",
   calendarEventRules: "changed_event_rule_count",
+  pullRequests: "changed_pull_request_count",
+  deckDraftReviews: "changed_draft_review_count",
 } as const satisfies Record<
   Exclude<
     keyof LocalStateUndo,
-    "workItemOrder" | "workflowStateOrder" | "deckSections" | "userPreferences"
+    | "workItemOrder"
+    | "projectOrder"
+    | "workflowStateOrder"
+    | "deckSections"
+    | "userPreferences"
   >,
   CounterName<AjourCatalog>
 >;

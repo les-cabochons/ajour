@@ -49,10 +49,7 @@ export function PullRequestHeader({
           },
         ]
       : []),
-    ...pullRequestActions(pullRequest, now).filter(
-      (action): action is ObjectAction<Exclude<HeaderAction, "draft">> =>
-        action.id !== "open",
-    ),
+    ...pullRequestActions(pullRequest, now),
   ];
   const plate =
     pullRequest.status === "settled"

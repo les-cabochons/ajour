@@ -279,6 +279,29 @@ export const agentProjectTaskSchema = z.object({
   /** The number key 1 to 9 is that slot; 0 is slot 10. Absent when unpinned. */
   pinnedSlot: z.number().int().min(1).max(10).optional(),
   commitsAs: agentCommitsAsSchema.optional(),
+  /** Only with list_projects' `includeArchived`: Restore the task first. */
+  archived: z.literal(true).optional(),
+});
+
+/** How a project's entries round: the step first, then the minimum. */
+export const agentTimeRoundingSchema = z.object({
+  /** `off` keeps the exact time, to the second. */
+  mode: z.enum(["off", "nearest", "up", "down"]),
+  stepMinutes: z.union([
+    z.literal(1),
+    z.literal(5),
+    z.literal(10),
+    z.literal(15),
+  ]),
+  /** 0 is no minimum. */
+  minimumMinutes: z.union([
+    z.literal(0),
+    z.literal(5),
+    z.literal(10),
+    z.literal(15),
+    z.literal(30),
+    z.literal(60),
+  ]),
 });
 
 export const agentProjectSchema = z.object({
@@ -291,8 +314,20 @@ export const agentProjectSchema = z.object({
   displayName: z.string().optional(),
   /** Its time never goes to the external timesheet. */
   localOnly: z.boolean().optional(),
+  /** The user starred it. */
+  favorite: z.literal(true).optional(),
+  /** Its own rounding. Absent while it rounds as Settings › Time says. */
+  rounding: agentTimeRoundingSchema.optional(),
+  /** Only with list_projects' `includeArchived`: Restore the project first. */
+  archived: z.literal(true).optional(),
   tasks: z.array(agentProjectTaskSchema),
 });
+
+/** A project's name, as an agent gives it. The project form sets no limit. */
+const projectNameSchema = z.string().trim().min(1).max(500);
+
+/** The longest plugin property value, as the Properties card keeps it. */
+const PLUGIN_PROPERTY_VALUE_MAX = 240;
 
 /**
  * A backlog item as a work item tool names it: Ajour's id, or the reference
@@ -330,6 +365,8 @@ export const MAX_SPECS_PER_PAGE = 200;
 export const MAX_SPEC_ROWS_PER_PAGE = 200;
 /** The most items one refresh_work_items call names (#1087). */
 export const MAX_REFRESHED_ITEMS = 50;
+/** The most items one reorder_work_items call orders (#1168). */
+export const MAX_REORDERED_ITEMS = 200;
 /** The most blockers a read lists for one item; `blockerCount` has them all. */
 export const MAX_LISTED_BLOCKERS = 20;
 /** The most specs inside a spec's tree that get_spec names. */
@@ -339,7 +376,8 @@ export const MAX_SPECS_INSIDE = 50;
 export const readToolInputSchemas = {
   get_running_timer: z.object({}),
   list_time_entries: z.object({ from: isoDateSchema, to: isoDateSchema }),
-  list_projects: z.object({}),
+  /** `includeArchived` lists archived projects and tasks too, marked as such. */
+  list_projects: z.object({ includeArchived: z.boolean().optional() }),
   list_work_items: z.object({
     filter: z
       .enum(["sidebar", "active", "settled", "archived", "all"])
@@ -411,6 +449,8 @@ const noteSchema = z.string().max(2000);
 const priorityInputSchema = z
   .union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)])
   .nullable();
+/** Hours, as the item editor takes them. Null clears the estimate. */
+const estimateInputSchema = z.number().min(0).max(1000).nullable();
 const workItemReferenceInput = z.object(workItemReferenceShape);
 /**
  * Markdown. A mention is `[@Name](mention:<id>)`, with an author id. It reaches
@@ -826,7 +866,11 @@ export const writeToolInputSchemas = {
     title: z.string().trim().min(1).max(500).optional(),
     description: z.string().max(10_000).optional(),
     priority: priorityInputSchema.optional(),
-    remainingEstimateHours: z.number().min(0).max(1000).nullable().optional(),
+    remainingEstimateHours: estimateInputSchema.optional(),
+    /** The estimate before work started, as the editor's "estimated". */
+    originalEstimateHours: estimateInputSchema.optional(),
+    /** The hours already worked on it, as the editor's "completed". */
+    completedEstimateHours: estimateInputSchema.optional(),
     projectId: z.string().nullable().optional(),
     taskId: z.string().nullable().optional(),
   }),
@@ -842,6 +886,25 @@ export const writeToolInputSchemas = {
     includeSubitems: z.boolean().optional(),
     /** For a synced item: the source state it settles in. */
     sourceState: sourceStateInputSchema.optional(),
+    /**
+     * For a synced item, as the Settle dialog's Priority: 1 Urgent to 4
+     * Low, written with the settle.
+     */
+    priority: z
+      .union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)])
+      .optional(),
+    /**
+     * For a synced item, as the Settle dialog's Assignee: who has it after
+     * the settle, as `assign_work_item`'s `person` names them, "me" for the
+     * user, or null for no one.
+     */
+    assigneeId: z.string().trim().min(1).max(400).nullable().optional(),
+    /**
+     * Whether the settle hands the item back to an agent when it is with the
+     * user under a process profile (#1082), as the Settle dialog's chip.
+     * On unless false.
+     */
+    handBack: z.boolean().optional(),
     /** Posted after the settle. Needs Read and write on the item's connection. */
     comment: commentBodySchema.optional(),
   }),
@@ -940,7 +1003,95 @@ export const writeToolInputSchemas = {
   unsnooze_work_item: workItemReferenceInput,
   archive_work_item: workItemReferenceInput,
   restore_work_item: workItemReferenceInput,
+  // Projects, as the Projects page and its Properties card (#1164).
+  /**
+   * `name` is the short name Ajour shows, and `fullName` the name the
+   * external timesheet knows, the same as `name` when left out. `icon` is a
+   * preset icon's name. Ajour refuses a code, color or icon the project form
+   * refuses.
+   */
+  create_project: z.object({
+    name: projectNameSchema,
+    fullName: projectNameSchema.optional(),
+    code: z.string().max(100).optional(),
+    color: z.string().max(20).optional(),
+    icon: z.string().max(40).optional(),
+    localOnly: z.boolean().optional(),
+  }),
+  /**
+   * Changes only the fields given, in one action with one Undo. On a
+   * project its source manages, the full name and code are the source's.
+   */
+  edit_project: z.object({
+    projectId: z.string().min(1),
+    name: projectNameSchema.optional(),
+    fullName: projectNameSchema.optional(),
+    /** Null or "" removes the code. */
+    code: z.string().max(100).nullable().optional(),
+    color: z.string().max(20).optional(),
+    icon: z.string().max(40).optional(),
+    localOnly: z.boolean().optional(),
+    favorite: z.boolean().optional(),
+    /** Null rounds as Settings › Time says again. */
+    rounding: agentTimeRoundingSchema.nullable().optional(),
+    /** Plugin project properties. A blank value puts the field's default back. */
+    properties: z
+      .array(
+        z.object({
+          pluginId: z.string().min(1).max(200),
+          fieldId: z.string().min(1).max(200),
+          value: z.string().max(PLUGIN_PROPERTY_VALUE_MAX),
+        }),
+      )
+      .min(1)
+      .max(20)
+      .optional(),
+    /**
+     * Where the project's time goes for the time sync connection that
+     * manages the target's project: one of its active tasks.
+     */
+    timeSyncTarget: z
+      .object({ projectId: z.string().min(1), taskId: z.string().min(1) })
+      .optional(),
+    /** A time sync connection, by its id or its name, that gets none of its time. */
+    stopTimeSyncTo: z.string().trim().min(1).max(200).optional(),
+  }),
+  /** Stops and saves a running entry on the project, as Archive does. */
+  archive_project: z.object({ projectId: z.string().min(1) }),
+  /** Refused for a project its source archived. */
+  restore_project: z.object({ projectId: z.string().min(1) }),
+  /** Every active project, once, in the order the Projects page lists them. */
+  reorder_projects: z.object({
+    projectIds: z.array(z.string().min(1)).min(1).max(500),
+  }),
   ...taskWriteToolInputSchemas,
+  /** Deletes the item and its subitems from Ajour, with one Undo (#1168). */
+  delete_work_item: workItemReferenceInput,
+  pin_work_item: workItemReferenceInput,
+  unpin_work_item: workItemReferenceInput,
+  /**
+   * Puts the items in this order among the places they hold in the
+   * backlog, as a drag does (#1168). Items a drag couldn't order together
+   * are refused.
+   */
+  reorder_work_items: z.object({
+    items: z
+      .array(workItemReferenceShape.item)
+      .min(2)
+      .max(MAX_REORDERED_ITEMS)
+      .describe(
+        "The backlog items in their new order: Ajour's workItemIds, or their trackers' references, such as AB#4123, owner/repo#12 or a URL.",
+      ),
+    connection: workItemReferenceShape.connection,
+  }),
+  /**
+   * Changes only a synced item's state in its source, to another state its
+   * workflow state stands for, as Change source state… does (#1168).
+   */
+  set_source_state: z.object({
+    ...workItemReferenceShape,
+    sourceState: sourceStateInputSchema,
+  }),
 } as const;
 export type WriteToolName = keyof typeof writeToolInputSchemas;
 export type WriteToolInput<Name extends WriteToolName> = z.infer<
@@ -1281,6 +1432,8 @@ export const agentWorkItemSchema = z.object({
   /** 1 Urgent to 4 Low. Null is No priority. */
   priority: z.number().nullable(),
   remainingEstimateHours: z.number().optional(),
+  originalEstimateHours: z.number().optional(),
+  completedEstimateHours: z.number().optional(),
   parentWorkItemId: z.string().optional(),
   source: z.string(),
   sourceProjectName: z.string().optional(),
@@ -1293,6 +1446,8 @@ export const agentWorkItemSchema = z.object({
   /** The item's page in its tracker, when its plugin gives one. */
   sourceUrl: z.string().optional(),
   snoozedUntil: z.string().optional(),
+  /** True when the user pinned it to the top of the sidebar. */
+  pinned: z.literal(true).optional(),
 });
 export type AgentWorkItem = z.infer<typeof agentWorkItemSchema>;
 
@@ -1939,6 +2094,17 @@ export const writeToolResultSchemas = {
   }),
   settle_work_item: agentWorkItemSchema.extend({
     trackerWrite: trackerWriteSchema.optional(),
+    /**
+     * Present when the item was with the user under a process profile:
+     * handed back to an agent with the settle (#1082), or refused, with the
+     * reason, while the settle stands.
+     */
+    handBack: z
+      .object({
+        outcome: z.enum(["handedBack", "refused"]),
+        reason: z.string().optional(),
+      })
+      .optional(),
   }),
   /** The comment goes to the item's tracker at once. */
   post_work_item_comment: agentCommentWriteResultSchema,
@@ -1968,7 +2134,29 @@ export const writeToolResultSchemas = {
   unsnooze_work_item: agentWorkItemSchema,
   archive_work_item: agentWorkItemSchema,
   restore_work_item: agentWorkItemSchema,
+  /** The new project, as list_projects lists it. */
+  create_project: agentProjectSchema,
+  edit_project: agentProjectSchema.extend({
+    /** Entries of the weeks not submitted that a rounding change re-rounded. */
+    reroundedEntries: z.number().optional(),
+  }),
+  archive_project: agentProjectSchema.extend({
+    /** It stopped and saved the running entry on the project. */
+    savedRunningEntry: z.boolean(),
+  }),
+  restore_project: agentProjectSchema,
+  /** The active projects' ids, in their new order. */
+  reorder_projects: z.object({ projectIds: z.array(z.string()) }),
   ...taskWriteToolResultSchemas,
+  /** How many items Ajour deleted: the item and its subitems. */
+  delete_work_item: z.object({ workItemId: z.string(), deleted: z.number() }),
+  pin_work_item: agentWorkItemSchema,
+  unpin_work_item: agentWorkItemSchema,
+  /** How many items are now in the order given. */
+  reorder_work_items: z.object({ reordered: z.number() }),
+  set_source_state: agentWorkItemSchema.extend({
+    trackerWrite: trackerWriteSchema.optional(),
+  }),
 } as const satisfies Record<WriteToolName, z.AnyZodObject>;
 export type WriteToolResult<Name extends WriteToolName> = z.infer<
   (typeof writeToolResultSchemas)[Name]

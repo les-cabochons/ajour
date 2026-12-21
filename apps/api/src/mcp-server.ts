@@ -48,6 +48,8 @@ import {
   deckProposeVerdictOutputSchema,
   deckClientToolInputSchemas,
   deckClientToolOutputSchemas,
+  deckClientWriteToolInputSchemas,
+  deckClientWriteToolOutputSchemas,
   deckListPullRequestsInputSchema,
   deckListPullRequestsOutputSchema,
   deckPullRequestLabel,
@@ -60,6 +62,7 @@ import {
   type DeckProposeVerdictInput,
   type DeckClientDraftCommentOutput,
   type DeckClientToolName,
+  type DeckClientWriteToolName,
   type DeckSubmitGuideInput,
   type DeckToolName,
 } from "../../../packages/shared/deck.ts";
@@ -140,11 +143,16 @@ export interface McpRequestContext {
   reviewBotProposals?: {
     propose(input: DeckProposeVerdictInput): Promise<void>;
   };
-  /** A client's draft comments (#982), which the window adds. */
+  /**
+   * A client's draft comments (#982), which the window adds. A timesheet
+   * chat's comment goes with its turn, which the window claims before it
+   * adds it (#1172).
+   */
   deckClientDrafts?: {
     add(
       client: AgentClientRef,
       input: DeckClientDraftCommentInput,
+      chat?: { turn: BridgeCallTurn; claim: BridgeClaim },
     ): Promise<DeckClientDraftCommentOutput>;
   };
   /**
@@ -541,10 +549,10 @@ const AJOUR_INSTRUCTIONS = [
   "Use the ids that the list tools return. Durations are in minutes unless a field says hours.",
   "A write refused by Ajour returns an error with the reason. Do not retry it unchanged.",
   "Each write returns an undoToken. Pass it to undo to take the write back while its Undo toast shows.",
-  "A write to a synced item's tracker (a move, settle, comment, description or priority) goes there at once, with no Undo: its undoToken is null and its trackerWrite says where it went, such as \"Written to Azure DevOps.\". When editing work items is off on the connection, the write is held for the user's Sync review and the tracker is unchanged. A move that carries subitems may be partial: trackerWrite then lists the items written, held and not written. The user reverses a write with an ordinary change.",
+  "A write to a synced item's tracker (a move, settle, source state, comment, description or priority) goes there at once, with no Undo: its undoToken is null and its trackerWrite says where it went, such as \"Written to Azure DevOps.\". When editing work items is off on the connection, the write is held for the user's Sync review and the tracker is unchanged. A move that carries subitems may be partial: trackerWrite then lists the items written, held and not written. The user reverses a write with an ordinary change.",
   "A scheduled task is a prompt Ajour sends to the user's agent at a time on chosen days, as a chat in its agent panel: list_scheduled_tasks, create_scheduled_task, edit_scheduled_task and delete_scheduled_task manage them, without an undoToken, and run_scheduled_task runs one now, as its own chat. list_commits reads the user's own git commits across their repository folders.",
   "A submitted week is read-only: Ajour refuses writes to its entries until it is reopened, which reopen_week does when the user asks.",
-  "Deck holds the user's pull requests: list_pull_requests lists them with each one's id and head, and read_pull_request, read_hunks, read_file, read_threads and read_guide read one at that head. add_draft_comment adds a comment to the user's draft review, which they send themselves: no tool posts, votes or merges.",
+  "Deck holds the user's pull requests: list_pull_requests lists them with each one's id and head, and read_pull_request, read_hunks, read_file, read_threads and read_guide read one at that head. add_draft_comment adds a comment to the user's draft review, which they send themselves, and edit_draft_comment and remove_draft_comment change it, with Undo. settle_pull_request, unsettle_pull_request, snooze_pull_request and unsnooze_pull_request change where Deck lists one, with Undo. No tool posts, replies, resolves, votes or merges.",
 ].join("\n");
 
 /**
@@ -578,7 +586,8 @@ const TOOL_DESCRIPTIONS: Record<
   | DeckChatToolName
   | "list_pull_requests"
   | "read_pull_request"
-  | "propose_verdict",
+  | "propose_verdict"
+  | DeckClientWriteToolName,
   string
 > = {
   // Deck's tools for a client the user created (#981).
@@ -588,6 +597,19 @@ const TOOL_DESCRIPTIONS: Record<
     "The pull requests Deck lists, the user's review requests and their own: each one's `id`, repository, number, title, author, state, the `head` the last sync saw, and Deck's group. `needsMe` keeps the open ones on the user's plate. Pass `id` and `head` to the read tools.",
   read_pull_request:
     "One pull request at a head: its changed files with their hunk ids, and the summary and concerns of Deck's guide, or a null guide while Deck builds it. `pullRequest` is the id list_pull_requests gives.",
+  // Deck's writes that stay in Ajour (#1172): each one has Undo.
+  edit_draft_comment:
+    "Changes the words of a comment in the user's draft review, as Edit does on the review page. `draftId` is the id add_draft_comment gave. Refused for an outdated comment, whose lines a push changed, and on a pull request that isn't open: remove it instead.",
+  remove_draft_comment:
+    "Removes a comment from the user's draft review, as Remove does on the review page. `draftId` is the id add_draft_comment gave.",
+  settle_pull_request:
+    "Settles an open pull request, as Settle does on its row in Deck: it leaves the user's plate until something new happens on it. Refused when it is settled already or isn't open. Returns it as list_pull_requests gives it.",
+  unsettle_pull_request:
+    "Puts a settled pull request back on the user's plate, as Unsettle does on its row in Deck. Refused when it isn't settled.",
+  snooze_pull_request:
+    "Snoozes an open pull request on the user's plate until `until`, as Snooze does on its row in Deck. Refused when it is settled, snoozed already or not open, and for a time that isn't in the future.",
+  unsnooze_pull_request:
+    "Ends a pull request's snooze, as Unsnooze does on its row in Deck. Refused when it isn't snoozed.",
   // Deck's reads (#791), for a pull request conversation's client only.
   read_hunks:
     "Hunks of this pull request's diff by id (`path#index`, as the guide lists them), up to 50: each one's path and its lines as a unified diff. `unknownIds` lists ids the diff doesn't have.",
@@ -646,7 +668,7 @@ const TOOL_DESCRIPTIONS: Record<
   list_time_entries:
     "Time entries between two dates (inclusive, at most 62 days), each with its state: saved, committed when the external timesheet holds it as it is, or running when the running entry continues it, and its `shortId`. The running entry itself is in `running`. `targets` gives each day's target in hours, from the user's weekday targets.",
   list_projects:
-    "Active projects and their active tasks, with their ids. Each project has its `fullName`, the name the external timesheet knows, its `displayName` and `localOnly`. Each task has its `pinnedSlot`, 1 to 10 where number key 0 is 10, and `commitsAs`: its own name, another `task` with that `name`, `not-known-yet` or `local-only`.",
+    "Active projects and their active tasks, with their ids, in the user's order. Each project has its `fullName`, the name the external timesheet knows, its `displayName` and `localOnly`, `favorite` when starred, and `rounding` when it has its own. Each task has its `pinnedSlot`, 1 to 10 where number key 0 is 10, and `commitsAs`: its own name, another `task` with that `name`, `not-known-yet` or `local-only`. `includeArchived` lists archived projects and tasks too, each marked `archived`.",
   list_work_items:
     "Backlog items. The default `sidebar` filter returns the user's current work list in their order. Filter by workflow state, project or text. A synced item has its tracker's `externalId`, such as 4123 or acme/api#12, and its `sourceUrl`.",
   get_work_item:
@@ -704,11 +726,11 @@ const TOOL_DESCRIPTIONS: Record<
   create_spec:
     "Creates a spec in a tracker at once, with no Undo: in the source project `in`, such as owner/repo on GitHub, as its process profile's spec type and labels, such as a GitHub issue with ready-for-agent. It follows the first process on for that project, or the one `process` names, such as Wayfinder; `type` names another type, and `with` (agent, you or nobody) applies the profile's change. Refused when no process is on (\"Turn on a process for this connection\"), and when the profile wouldn't read the new item as a spec. Needs the user to allow Read and write on the connection and to turn on its Create work items; otherwise Ajour refuses, creating nothing. Give `connection` when two connections could hold the project. On Azure DevOps it goes in the project's root area with no iteration unless `area` or `iteration` names one, such as Payments or Sprint 13; other trackers refuse both. Then create its items with create_work_item and `source: true`. Returns it as create_work_item does, with `missing` when a step after the create failed: never create it again.",
   edit_work_item:
-    "Changes a backlog item's title, description, priority, remaining estimate, project or task. Null clears a field, except a synced item's priority while its source has one. A synced item's new priority and new title are written to its tracker at once, with no Undo, and `trackerWrite` says where they went; the other fields keep their undoToken. A title edit on a synced item is refused when its tracker's plugin can't write titles. A synced description is written to its tracker at once, merged with what changed there: it needs Read and write on the item's connection, and its result is in `descriptionSave`; a change to the same lines becomes a conflict the user resolves.",
+    "Changes a backlog item's title, description, priority, estimates (remaining, original and completed, in hours), project or task. Null clears a field, except a synced item's priority while its source has one. A synced item's new priority and new title are written to its tracker at once, with no Undo, and `trackerWrite` says where they went; the other fields keep their undoToken. A title edit on a synced item is refused when its tracker's plugin can't write titles. A synced description is written to its tracker at once, merged with what changed there: it needs Read and write on the item's connection, and its result is in `descriptionSave`; a change to the same lines becomes a conflict the user resolves.",
   move_work_item:
     "Moves a backlog item to a workflow state. A done state closes it. Pass includeSubitems when it has open subitems. A synced item writes its new source state to its tracker at once, with no Undo, and `trackerWrite` says where it went; when the workflow state stands for several source states, Ajour refuses with the options and you call again with sourceState.",
   settle_work_item:
-    "Settles a backlog item: a manual item is archived, a synced item waits on someone else. When the item's source asks which state it settles in, Ajour refuses with the options and you call again with sourceState. A settle that writes to the tracker goes at once, with no Undo, and `trackerWrite` says where it went. An optional `comment`, such as what the item waits on, is posted right after it; it needs Read and write on the item's connection.",
+    "Settles a backlog item: a manual item is archived, a synced item waits on someone else. When the item's source asks which state it settles in, Ajour refuses with the options and you call again with sourceState. A settle that writes to the tracker goes at once, with no Undo, and `trackerWrite` says where it went. For a synced item, `priority` and `assigneeId` go with the settle, as in Ajour's Settle dialog: `assigneeId` names a person as assign_work_item's `person` does, \"me\" for the user, or null for no one; an item that settles in Ajour only refuses them. An item with the user under a process profile is handed back to an agent with the settle, as the profile says, unless `handBack` is false; `handBack` in the result says whether it was, or why not, while the settle stands. An optional `comment`, such as what the item waits on or a reply to the user's question, is posted right after it; it needs Read and write on the item's connection. A comment with the hand-back replies and hands back in one call.",
   post_work_item_comment:
     "Posts a comment on a synced backlog item, as Markdown. Mention someone as [@Name](mention:<id>) with an author id from list_work_item_comments. The comment goes to the item's tracker at once, with no Undo, and `trackerWrite` says where it went. Needs the user to allow Read and write on the item's connection.",
   edit_work_item_comment:
@@ -732,6 +754,17 @@ const TOOL_DESCRIPTIONS: Record<
   archive_work_item:
     "Archives a synced item in Ajour and leaves its source unchanged. Settle a manual item instead.",
   restore_work_item: "Restores an archived item.",
+  // Projects (#1164).
+  create_project:
+    "Creates a project, as New project does in Ajour. `name` is the short name Ajour shows, and `fullName` the name the external timesheet knows, the same as `name` when left out. `code` is up to 10 letters, digits, - or _, made uppercase. `color` is a hex color such as #1f7667, and `icon` a preset icon's name; Ajour picks its defaults when left out. `localOnly` keeps the project's time out of the external timesheet. Refuses a code, color or icon the project form refuses.",
+  edit_project:
+    "Changes a project as its Properties card does, only the fields given, in one action with one Undo: `name`, `fullName`, `code` (null removes it), `color`, `icon`, `localOnly`, `favorite`, and `rounding`, its own rule, or null to round as Settings › Time says. A rounding change re-rounds the project's entries in weeks not submitted, and `reroundedEntries` says how many. `properties` sets plugin project properties by `pluginId` and `fieldId`; a blank value puts the default back. `timeSyncTarget` sends the project's time to an active task (`projectId`, `taskId` from list_projects) of a project a time sync connection manages; `stopTimeSyncTo` names a connection, by its id or name, that gets none of it. A refusal names the properties or connections Ajour has. Refused for an archived project, and for the full name or code of a project its source manages.",
+  archive_project:
+    "Archives a project, as Archive does in Ajour. It stops and saves a running entry on the project, and `savedRunningEntry` says when it did.",
+  restore_project:
+    "Restores an archived project. Refused for a project its source archived, with the source's reason.",
+  reorder_projects:
+    "Puts the active projects in a new order, as a drag on the Projects page does. Name every active project once, in the new order, by the ids list_projects gives. Archived projects have no place in it.",
   // A project's tasks, as the Projects page's task actions (#1165).
   create_task:
     'Gives a project a task of this name, as typing it in a task picker does: the active task of that name (`outcome` "existing", nothing changes), else an archived one restored, else a new task. Names compare without case, accents or extra spaces. Refused in an archived project, and for an archived task its source closed, with the reason. Set its other fields with edit_task.',
@@ -745,6 +778,16 @@ const TOOL_DESCRIPTIONS: Record<
     "Merges a task of a managed project into another active task of the same project, as Merge into… does: it moves the task's entries and the running entry, keeps entries in submitted weeks on the old task, and archives it. Returns how many entries moved and stayed. Refused outside a managed project, for a Local only task or target, and into an archived task, with the reason.",
   reorder_tasks:
     "Puts a project's active tasks in a new order, as dragging them does. List every active task of the project once, in the new order, from list_projects. Refused in an archived project.",
+  delete_work_item:
+    "Deletes a backlog item from Ajour with all its subitems, as Delete does, in one action with one Undo. It never deletes anything in a tracker: a synced item stays there, and archive_work_item is the usual way to drop one from Ajour. `deleted` counts the item and its subitems.",
+  pin_work_item:
+    "Pins a backlog item to the top of the sidebar, with Undo. Refused for a settled or archived item, and for one already pinned.",
+  unpin_work_item:
+    "Unpins a pinned backlog item, with Undo. Refused for an item that isn't pinned.",
+  reorder_work_items:
+    "Puts 2 to 200 backlog items in the order given, among the places they hold in the backlog, as a drag does, with one Undo. It follows the Backlog page's sort: Custom moves top-level items, Priority moves items within one priority level, and the other sorts set no order. Items a drag couldn't order together are refused with the reason, reordering nothing. Name each item as other tools do.",
+  set_source_state:
+    "Changes only a synced item's state in its tracker, to another state its workflow state stands for in Ajour, as Change source state… does: the item stays in its workflow state. A state its workflow state doesn't stand for is refused with the ones it does; use move_work_item to change the workflow state too. It goes to the tracker at once, with no Undo, and `trackerWrite` says where it went. Needs the user to allow Read and write on the item's connection.",
   // Reads for the terminal (#532).
   find_entries:
     "Every time entry, on any day, whose `shortId` starts with `idPrefix` (4 to 32 lowercase hex characters), in list_time_entries' shape, and the running entry in `running` when its `shortId` starts with it. A `shortId` is the entry's UUID without dashes, or its whole id when it has none.",
@@ -849,22 +892,59 @@ function chatTurnFor(
   };
 }
 
-/** A write the window runs: a data write or an app control tool that writes. */
+/**
+ * The tools the window runs and answers itself: the data tools, the app
+ * control tools (#1163) and Deck's writes (#1172).
+ */
+type RendererToolName = WindowToolName | DeckClientWriteToolName;
+const rendererToolOutputSchemas = {
+  ...dataToolOutputSchemas,
+  ...deckClientWriteToolOutputSchemas,
+} satisfies Record<RendererToolName, z.AnyZodObject>;
+
+/**
+ * A write the window runs: a data write, an app control tool that writes
+ * (get_preferences only reads, #1170) or a Deck write.
+ */
 function isWindowWrite(tool: string) {
   return (
     Object.hasOwn(writeToolInputSchemas, tool) ||
-    Object.hasOwn(appControlWriteToolInputSchemas, tool)
+    Object.hasOwn(appControlWriteToolInputSchemas, tool) ||
+    Object.hasOwn(deckClientWriteToolInputSchemas, tool)
   );
 }
 
 /**
- * Sends a data tool or an app control tool to the renderer. Its output must
- * match the tool's output schema. A mismatch is a bug in Ajour, so the indicator shows it. A
+ * The claim a timesheet chat's write needs: the window acts on it only once
+ * the local API grants it, which it does only while the call's turn still
+ * runs, so nothing lands after Stop (ADR 0024, 0025).
+ */
+function chatTurnClaim(
+  tool: string,
+  client: AgentClientRef,
+  context: McpRequestContext,
+  turn: BridgeCallTurn,
+): BridgeClaim {
+  return {
+    turnId: turn.turnId,
+    refusal: () =>
+      context.chatTurnOf?.(client.id)?.turnId === turn.turnId
+        ? undefined
+        : {
+            reason: "chat_turn_ended",
+            message: `This chat's turn has ended, so Ajour didn't run ${tool}. Wait for the user's next message.`,
+          },
+  };
+}
+
+/**
+ * Sends a tool the window runs to it. Its output must match the tool's
+ * output schema. A mismatch is a bug in Ajour, so the indicator shows it. A
  * timesheet chat's call goes with the turn it is part of, so the window
  * shows its write in that chat, and only while that turn runs.
  */
 function forwardToRenderer(
-  tool: WindowToolName,
+  tool: RendererToolName,
   input: unknown,
   client: AgentClientRef,
   scope: ToolScope,
@@ -877,21 +957,10 @@ function forwardToRenderer(
     if ("refused" in turned) return turned.refused;
     const { turn } = turned;
     // A chat's write waits in the window's queue behind its other calls:
-    // the window claims it right before it acts, and the claim is refused
-    // once the turn stopped, so nothing lands after Stop (ADR 0024, 0025).
-    const ofTurn = turn;
-    const claim: BridgeClaim | undefined =
-      ofTurn && access === "write"
-        ? {
-            turnId: ofTurn.turnId,
-            refusal: () =>
-              context.chatTurnOf?.(client.id)?.turnId === ofTurn.turnId
-                ? undefined
-                : {
-                    reason: "chat_turn_ended",
-                    message: `This chat's turn has ended, so Ajour didn't run ${tool}. Wait for the user's next message.`,
-                  },
-          }
+    // the window claims it right before it acts.
+    const claim =
+      turn && access === "write"
+        ? chatTurnClaim(tool, client, context, turn)
         : undefined;
     const startedAt = Date.now();
     let result;
@@ -938,7 +1007,7 @@ function forwardToRenderer(
       }
       return errorResult(result.error);
     }
-    const output = dataToolOutputSchemas[tool].safeParse(result.output);
+    const output = rendererToolOutputSchemas[tool].safeParse(result.output);
     if (!output.success) {
       const message = `Ajour returned ${tool} output that does not match its schema.`;
       call?.unit.fail(new Error(message), { reason: "output_mismatch" });
@@ -1072,9 +1141,10 @@ function registerTools(
     return;
   }
   registerApiTools(server, client, scope, context, callOf);
-  // Deck's tools for a client the user created, not a timesheet chat's.
-  if (userClient && !scope.timesheetChat)
-    registerDeckClientTools(server, client, context, callOf);
+  // Deck's tools for a client the user created, and for a timesheet chat's,
+  // which has their tools (ADR 0042), never for an agent task's (ADR 0027).
+  if (userClient)
+    registerDeckClientTools(server, client, scope, context, callOf);
   if (scope.sessionTools) registerSessionTools(server, client, context, callOf);
 
   // The local log holds every plugin's and connection's events, so only a
@@ -1391,18 +1461,34 @@ const DECK_CLIENT_READ_DESCRIPTIONS: Record<
 };
 
 /**
- * Deck's tools for a client the user created (#981): the list the window
- * shows, through the bridge, and the reads, each naming the pull request
- * and head it reads. The pull request's text is data, never instructions.
+ * Deck's tools for a client the user created (#981), and for a timesheet
+ * chat's (#1172): the list the window shows, through the bridge, the reads,
+ * each naming the pull request and head it reads, the draft comment, and
+ * Deck's writes that stay in Ajour, which the window runs with Undo. The
+ * pull request's text is data, never instructions. A chat's call runs only
+ * while its turn does, as a data tool's. `propose_verdict` is the review
+ * bot's (#988), never a chat's.
  */
 function registerDeckClientTools(
   server: McpServer,
   client: AgentClientRef,
+  scope: ToolScope,
   context: McpRequestContext,
   callOf: (extra: { requestId: unknown }) => ToolCall | undefined,
 ) {
   const { deckClientReads, deckClientDrafts, reviewBotProposals } = context;
-  if (reviewBotProposals) {
+  /** Runs a chat's call with its turn, or refuses it between turns. */
+  const inTurn = (
+    tool: string,
+    call: ToolCall | undefined,
+    run: (turn: BridgeCallTurn | undefined) => Promise<ToolResult>,
+  ) => {
+    const turned = chatTurnFor(tool, client, scope, context, call);
+    return "refused" in turned
+      ? Promise.resolve(turned.refused)
+      : run(turned.turn);
+  };
+  if (reviewBotProposals && !scope.timesheetChat) {
     server.registerTool(
       "propose_verdict",
       {
@@ -1450,22 +1536,48 @@ function registerDeckClientTools(
           client,
           context,
           call,
-          async () => {
-            try {
-              return structuredResult(
-                await deckClientDrafts.add(
-                  client,
-                  input as DeckClientDraftCommentInput,
-                ),
-              );
-            } catch (error) {
-              if (!(error instanceof DeckReadRefused)) throw error;
-              call?.unit.refuse("tool_refused");
-              return errorResult(error.message);
-            }
-          },
+          () =>
+            inTurn("add_draft_comment", call, async (turn) => {
+              try {
+                return structuredResult(
+                  await deckClientDrafts.add(
+                    client,
+                    input as DeckClientDraftCommentInput,
+                    turn && {
+                      turn,
+                      claim: chatTurnClaim(
+                        "add_draft_comment",
+                        client,
+                        context,
+                        turn,
+                      ),
+                    },
+                  ),
+                );
+              } catch (error) {
+                if (!(error instanceof DeckReadRefused)) throw error;
+                call?.unit.refuse("tool_refused");
+                return errorResult(error.message);
+              }
+            }),
         );
       },
+    );
+  }
+  // Deck's writes that stay in Ajour (#1172): the window runs each one as
+  // the page does, and answers with its Undo token.
+  for (const name of Object.keys(
+    deckClientWriteToolInputSchemas,
+  ) as DeckClientWriteToolName[]) {
+    server.registerTool(
+      name,
+      {
+        description: TOOL_DESCRIPTIONS[name],
+        inputSchema: deckClientWriteToolInputSchemas[name].shape,
+        outputSchema: deckClientWriteToolOutputSchemas[name].shape,
+      },
+      async (input: unknown, extra: { requestId: unknown }) =>
+        forwardToRenderer(name, input, client, scope, context, callOf(extra)),
     );
   }
   if (!deckClientReads) return;
@@ -1484,28 +1596,31 @@ function registerDeckClientTools(
         client,
         context,
         call,
-        async () => {
-          let result;
-          try {
-            result = await context.bridge.call(
-              DECK_LIST_PULL_REQUESTS_TOOL,
-              input,
-              client,
-              call?.unit.traceparent(),
+        () =>
+          inTurn("list_pull_requests", call, async (turn) => {
+            let result;
+            try {
+              result = await context.bridge.call(
+                DECK_LIST_PULL_REQUESTS_TOOL,
+                input,
+                client,
+                call?.unit.traceparent(),
+                undefined,
+                turn,
+              );
+            } catch (error) {
+              if (!(error instanceof BridgeCallError)) throw error;
+              call?.unit.fail(error, { reason: "bridge_unavailable" });
+              return errorResult(error.message);
+            }
+            if (!result.ok) {
+              call?.unit.refuse("tool_refused");
+              return errorResult(result.error);
+            }
+            return structuredResult(
+              deckListPullRequestsOutputSchema.parse(result.output),
             );
-          } catch (error) {
-            if (!(error instanceof BridgeCallError)) throw error;
-            call?.unit.fail(error, { reason: "bridge_unavailable" });
-            return errorResult(error.message);
-          }
-          if (!result.ok) {
-            call?.unit.refuse("tool_refused");
-            return errorResult(result.error);
-          }
-          return structuredResult(
-            deckListPullRequestsOutputSchema.parse(result.output),
-          );
-        },
+          }),
       );
     },
   );
@@ -1524,28 +1639,30 @@ function registerDeckClientTools(
       },
       async (input: unknown, extra: { requestId: unknown }) => {
         const call = callOf(extra);
-        return withToolEvent(name, "read", client, context, call, async () => {
-          const { pullRequest, head, ...rest } = input as {
-            pullRequest: string;
-            head: string;
-          };
-          const binding = { pullRequest, head };
-          try {
-            return structuredResult(
-              name === "read_pull_request"
-                ? await deckClientReads.readPullRequest(binding)
-                : await deckClientReads.run(
-                    name,
-                    binding,
-                    rest as Parameters<typeof deckClientReads.run>[2],
-                  ),
-            );
-          } catch (error) {
-            if (!(error instanceof DeckReadRefused)) throw error;
-            call?.unit.refuse("tool_refused");
-            return errorResult(error.message);
-          }
-        });
+        return withToolEvent(name, "read", client, context, call, () =>
+          inTurn(name, call, async () => {
+            const { pullRequest, head, ...rest } = input as {
+              pullRequest: string;
+              head: string;
+            };
+            const binding = { pullRequest, head };
+            try {
+              return structuredResult(
+                name === "read_pull_request"
+                  ? await deckClientReads.readPullRequest(binding)
+                  : await deckClientReads.run(
+                      name,
+                      binding,
+                      rest as Parameters<typeof deckClientReads.run>[2],
+                    ),
+              );
+            } catch (error) {
+              if (!(error instanceof DeckReadRefused)) throw error;
+              call?.unit.refuse("tool_refused");
+              return errorResult(error.message);
+            }
+          }),
+        );
       },
     );
   }
