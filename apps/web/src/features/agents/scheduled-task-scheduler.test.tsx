@@ -121,7 +121,7 @@ function apiKeeps(...tasks: ScheduledTask[]) {
         throw new api.AppApiError("That time already has a run.", 409);
       }
       const { kind: _kind, activeFrom: _from, ...run } = claim;
-      found.lastRun = { ...run, at: Date.now() };
+      found.lastRun = { ...run, at: Date.now(), claimedAt: Date.now() };
       return structuredClone(found);
     },
   );
@@ -544,6 +544,82 @@ it("ticks every 30 seconds, one tick at a time", async () => {
   await act(async () => answer([]));
   await act(() => vi.advanceTimersByTimeAsync(SCHEDULED_TASK_POLL_MS));
   expect(api.listScheduledTasks).toHaveBeenCalledTimes(4);
+});
+
+describe("a task that runs missed times (#1158)", () => {
+  const DAY = 24 * 60 * MINUTE;
+  // Friday December 4, 2026, 9:00 in Montreal.
+  const FRIDAY_NINE = Date.parse("2026-12-04T14:00:00Z");
+
+  /** Ends the run going as done, as its turn's end does. */
+  async function replyEnds() {
+    send({ type: "ended", ...turnIds, outcome: "done" });
+    await vi.waitFor(() => expect(holdsScheduledRun("daily")).toBe(false));
+  }
+
+  it("runs the 9:00 time Ajour missed when it opens at 11:00, for the day it was due", async () => {
+    vi.setSystemTime(FRIDAY_NINE + 2 * 60 * MINUTE);
+    apiKeeps(task({ time: "09:00", catchUp: { runs: 1, days: 7 } }));
+
+    await tickScheduledTasks();
+
+    expect(api.claimScheduledRun).toHaveBeenCalledWith(
+      "daily",
+      expect.objectContaining({
+        kind: "scheduled",
+        occurrence: new Date(FRIDAY_NINE).toISOString(),
+        outcome: "running",
+      }),
+    );
+    expect(api.startTimesheetChat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: "Turn today's commits into entries.",
+        context: {
+          today: expect.any(String),
+          lateRun: { date: "2026-12-04", time: "09:00" },
+        },
+      }),
+    );
+    expect(getTimesheetChats().chats[0]?.title).toBe("Daily commits · Dec 4");
+  });
+
+  it("runs the latest 3 of 5 missed days, oldest first, one after the other", async () => {
+    // Saturday December 5, 10:00: Monday to Friday at 18:00 went by.
+    vi.setSystemTime(FRIDAY_SIX + 16 * 60 * MINUTE);
+    apiKeeps(
+      task({
+        catchUp: { runs: 3, days: 7 },
+        lastRun: {
+          occurrence: new Date(FRIDAY_SIX - 7 * DAY).toISOString(),
+          at: FRIDAY_SIX - 7 * DAY + 5 * MINUTE,
+          outcome: "done",
+        },
+      }),
+    );
+
+    const claimed: string[] = [];
+    for (let tick = 0; tick < 4; tick += 1) {
+      turnIds.turnId = `catch-up-turn-${tick}`;
+      vi.mocked(api.claimScheduledRun).mockClear();
+      await tickScheduledTasks();
+      const claim = vi.mocked(api.claimScheduledRun).mock.calls[0]?.[1];
+      if (!claim) break;
+      claimed.push(claim.occurrence);
+      await replyEnds();
+      vi.setSystemTime(Date.now() + MINUTE);
+    }
+
+    expect(claimed).toEqual([
+      new Date(FRIDAY_SIX - 2 * DAY).toISOString(),
+      new Date(FRIDAY_SIX - DAY).toISOString(),
+      new Date(FRIDAY_SIX).toISOString(),
+    ]);
+    expect(
+      vi
+        .mocked(api.startTimesheetChat)
+        .mock.calls.map(([start]) => start.context.lateRun?.date),
+    ).toEqual(["2026-12-02", "2026-12-03", "2026-12-04"]);
+  });
 });
 
 describe("a task that reads a desktop app (#1025)", () => {
