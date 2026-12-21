@@ -28,6 +28,7 @@ import {
   type PropertyPlugins,
 } from "@/domain/projects/plugin-properties";
 import {
+  formatShortLocalDate,
   getWeekDates,
   getWeekOf,
   isValidLocalDate,
@@ -35,6 +36,10 @@ import {
 import { getDateLockReason, getLockedWeek } from "@/domain/time/locked-weeks";
 import { isTimesheetEntryCommitted } from "@/domain/time/timesheet-commit";
 import { findWorkItemTimer } from "@/domain/time/running-entry";
+import {
+  selectSortableDayEntryIds,
+  type RelocateTimesheetEntryValues,
+} from "@/domain/time/timesheet-entry";
 import {
   getLocalProjectDisplayName,
   type LocalAppState,
@@ -178,6 +183,77 @@ function projectTaskTitle(value: { projectName?: string; taskName?: string }) {
   return [value.projectName, value.taskName].filter(Boolean).join(" · ");
 }
 
+/** One change of edit_entry or edit_entries, as the agent passed it. */
+interface EntryEdit {
+  entryId: string;
+  localDate?: string;
+  projectId?: string;
+  taskId?: string;
+  note?: string;
+  minutes?: number;
+}
+
+/** An entry edit, checked and ready to write. */
+interface PlannedEntryEdit {
+  entry: LocalTimesheetEntry;
+  values: RelocateTimesheetEntryValues;
+}
+
+/**
+ * Checks one entry edit before any write, so a refusal changes nothing: the
+ * running entry, a submitted week on the entry's day or on its new day, and
+ * an unknown project or task are refused. A field left out keeps its value.
+ */
+function planEntryEdit(
+  state: LocalAppState,
+  change: EntryEdit,
+): PlannedEntryEdit {
+  const entry = requireEntry(state, change.entryId);
+  if (isEntryRunning(state, entry)) {
+    throw new AgentToolRefusal("Use edit_running_entry for the running entry.");
+  }
+  const actions = entryActions(state, entry);
+  assertAllowed(actions, "edit");
+  // Edit opens an entry of a submitted week read-only: it can't be saved.
+  const lockReason = getDateLockReason(state, entry.localDate);
+  if (lockReason) throw new AgentToolRefusal(lockReason);
+  const localDate = change.localDate ?? entry.localDate;
+  if (localDate !== entry.localDate) {
+    assertAllowed(actions, "move-to");
+    const targetLockReason = getDateLockReason(state, localDate);
+    if (targetLockReason) throw new AgentToolRefusal(targetLockReason);
+  }
+  const projectId = change.projectId ?? entry.projectId;
+  const taskId = nextTaskId(entry, projectId, change.taskId);
+  if (projectId) requireProjectTask(state, projectId, taskId);
+  return {
+    entry,
+    values: {
+      localDate,
+      projectId,
+      taskId,
+      note: change.note ?? entry.note,
+      durationMs:
+        change.minutes !== undefined
+          ? change.minutes * MINUTE
+          : entry.durationMs,
+    },
+  };
+}
+
+/**
+ * Writes a planned entry edit as the side panel saves it: a new day moves
+ * the entry there with its other changes, else the entry is updated.
+ */
+function writeEntryEdit({ entry, values }: PlannedEntryEdit) {
+  if (values.localDate === entry.localDate) {
+    const { localDate: _sameDay, ...fields } = values;
+    localStore.updateTimesheetEntry(entry._id, fields);
+  } else {
+    localStore.moveTimesheetEntry(entry._id, values);
+  }
+}
+
 /** The running entry after a write that leaves one running. */
 function requireRunningTimer() {
   const running = readRunningTimer(localStore.snapshot(), Date.now());
@@ -222,6 +298,8 @@ export const ENTRY_WRITE_TOOLS = [
   "edit_entries",
   "move_entry",
   "duplicate_entry",
+  "relocate_entries",
+  "reorder_entries",
   "mark_entries_committed",
   "mark_entries_not_committed",
   "submit_week",
@@ -399,26 +477,10 @@ export function runEntryWriteTool(
 
     case "edit_entry": {
       const input = writeToolInputSchemas.edit_entry.parse(rawInput);
-      const entry = requireEntry(state, input.entryId);
-      if (isEntryRunning(state, entry)) {
-        throw new AgentToolRefusal(
-          "Use edit_running_entry for the running entry.",
-        );
-      }
-      assertAllowed(entryActions(state, entry), "edit");
-      const projectId = input.projectId ?? entry.projectId;
-      const taskId = nextTaskId(entry, projectId, input.taskId);
-      if (projectId) requireProjectTask(state, projectId, taskId);
+      const planned = planEntryEdit(state, input);
+      const { entry } = planned;
       const { undoToken } = localStore.runWithUndo(() =>
-        localStore.updateTimesheetEntry(entry._id, {
-          projectId,
-          taskId,
-          note: input.note ?? entry.note,
-          durationMs:
-            input.minutes !== undefined
-              ? input.minutes * MINUTE
-              : entry.durationMs,
-        }),
+        writeEntryEdit(planned),
       );
       const after = localStore.snapshot();
       const updated = requireEntry(after, entry._id);
@@ -500,17 +562,7 @@ export function runEntryWriteTool(
       // one, so a refusal names its entry and changes nothing.
       const planned = input.changes.map((change) => {
         try {
-          const entry = requireEntry(state, change.entryId);
-          if (isEntryRunning(state, entry)) {
-            throw new AgentToolRefusal(
-              "Use edit_running_entry for the running entry.",
-            );
-          }
-          assertAllowed(entryActions(state, entry), "edit");
-          const projectId = change.projectId ?? entry.projectId;
-          const taskId = nextTaskId(entry, projectId, change.taskId);
-          if (projectId) requireProjectTask(state, projectId, taskId);
-          return { entry, change, projectId, taskId };
+          return planEntryEdit(state, change);
         } catch (error) {
           if (!(error instanceof AgentToolRefusal)) throw error;
           throw new AgentToolRefusal(
@@ -525,17 +577,7 @@ export function runEntryWriteTool(
         );
       }
       const { undoToken } = localStore.runWithUndo(() => {
-        for (const { entry, change, projectId, taskId } of planned) {
-          localStore.updateTimesheetEntry(entry._id, {
-            projectId,
-            taskId,
-            note: change.note ?? entry.note,
-            durationMs:
-              change.minutes !== undefined
-                ? change.minutes * MINUTE
-                : entry.durationMs,
-          });
-        }
+        for (const edit of planned) writeEntryEdit(edit);
       });
       const after = localStore.snapshot();
       const entries = entryIds.map((entryId) =>
@@ -604,6 +646,130 @@ export function runEntryWriteTool(
           tool === "move_entry" ? "Moved an entry" : "Duplicated an entry",
         objectId: result._id,
         objectTitle: entryTitle(state, entry),
+        undoSubject: "entry",
+      };
+    }
+
+    case "relocate_entries": {
+      const input = writeToolInputSchemas.relocate_entries.parse(rawInput);
+      const { entryIds, toDate } = input;
+      // Every entry is checked before any write, so a refusal changes
+      // nothing. A copy may leave a submitted week, as Duplicate to… does.
+      const action = input.mode === "move" ? "move-to" : "duplicate-to";
+      for (const entryId of entryIds) {
+        // A new running entry has only its timer's id.
+        if (state.timers.some((timer) => timer._id === entryId)) {
+          throw new AgentToolRefusal(STOP_RUNNING_FIRST);
+        }
+        assertAllowed(
+          entryActions(state, requireEntry(state, entryId)),
+          action,
+        );
+      }
+      if (new Set(entryIds).size !== entryIds.length) {
+        throw new AgentToolRefusal(
+          "Ajour changed nothing: list each entry once.",
+        );
+      }
+      // Paste is disabled where it would land in a submitted week.
+      const lockReason = getDateLockReason(state, toDate);
+      if (lockReason) throw new AgentToolRefusal(lockReason);
+      if (input.beforeEntryId) {
+        const before = requireEntry(state, input.beforeEntryId);
+        if (before.localDate !== toDate) {
+          throw new AgentToolRefusal(
+            `The entry ${before._id} is on ${before.localDate}, not on ${toDate}. Pass an entry of ${toDate} as beforeEntryId.`,
+          );
+        }
+        if (input.mode === "move" && entryIds.includes(before._id)) {
+          throw new AgentToolRefusal(
+            "beforeEntryId can't be one of the entries you move.",
+          );
+        }
+      }
+      // The store action of Move N entries to…, Duplicate N entries to…,
+      // cut and paste, which land them at the end of the day. A drop line
+      // in front of an entry then orders the day, in the same Undo.
+      const { result: landedIds, undoToken } = localStore.runWithUndo(() => {
+        const landed = localStore.relocateTimesheetEntries(
+          entryIds.map((entryId) => ({ entryId, localDate: toDate })),
+          input.mode === "move" ? "cut" : "copy",
+        ).entryIds;
+        if (input.beforeEntryId) {
+          const block = new Set(landed);
+          const staying = selectSortableDayEntryIds(
+            localStore.snapshot().timesheetEntries,
+            toDate,
+          ).filter((entryId) => !block.has(entryId));
+          const at = staying.indexOf(input.beforeEntryId);
+          localStore.reorderTimesheetEntries(toDate, [
+            ...staying.slice(0, at),
+            ...landed,
+            ...staying.slice(at),
+          ]);
+        }
+        return landed;
+      });
+      const after = localStore.snapshot();
+      const entries = landedIds.map((entryId) =>
+        toAgentEntry(after, requireEntry(after, entryId)),
+      );
+      const count = formatEntryCount(entries.length);
+      const day = formatShortLocalDate(toDate, new Date(now).getFullYear());
+      return {
+        output: { entries },
+        undoToken,
+        action: `${input.mode === "move" ? "Moved" : "Duplicated"} ${count} to ${day}`,
+        objectId: landedIds[0]!,
+        objectTitle:
+          entries.length === 1
+            ? entryTitle(after, requireEntry(after, landedIds[0]!))
+            : count,
+        undoSubject: "entry",
+      };
+    }
+
+    case "reorder_entries": {
+      const input = writeToolInputSchemas.reorder_entries.parse(rawInput);
+      const { localDate, entryIds } = input;
+      for (const entryId of entryIds) {
+        const entry = requireEntry(state, entryId);
+        if (entry.localDate !== localDate) {
+          throw new AgentToolRefusal(
+            `The entry ${entryId} is on ${entry.localDate}, not on ${localDate}.`,
+          );
+        }
+      }
+      if (new Set(entryIds).size !== entryIds.length) {
+        throw new AgentToolRefusal(
+          "Ajour changed nothing: list each entry once.",
+        );
+      }
+      // The store orders only the entries it gets, within their own slots of
+      // the day. A list without every entry could leave the day in an order
+      // the agent didn't mean, so it takes the whole day.
+      const missing = selectSortableDayEntryIds(
+        state.timesheetEntries,
+        localDate,
+      ).filter((entryId) => !entryIds.includes(entryId));
+      if (missing.length > 0) {
+        throw new AgentToolRefusal(
+          `Ajour changed nothing: list every entry of ${localDate} once, in the new order. Missing: ${missing.join(", ")}.`,
+        );
+      }
+      const lockReason = getDateLockReason(state, localDate);
+      if (lockReason) throw new AgentToolRefusal(lockReason);
+      // A drag and Move up or down have no Undo in the window; an agent's
+      // write always has one (ADR 0042).
+      const { undoToken } = localStore.runWithUndo(() =>
+        localStore.reorderTimesheetEntries(localDate, entryIds),
+      );
+      return {
+        output: { localDate, entryIds },
+        undoToken,
+        action: `Reordered the entries of ${formatShortLocalDate(localDate, new Date(now).getFullYear())}`,
+        objectId: entryIds[0]!,
+        objectTitle: formatEntryCount(entryIds.length),
         undoSubject: "entry",
       };
     }

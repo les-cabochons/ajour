@@ -4902,6 +4902,413 @@ describe("edit_entries", () => {
   });
 });
 
+describe("moving, copying and ordering several entries (#1166)", () => {
+  // Thursday, October 15, 2026: today is in the week of the 12th.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 9, 15, 9));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  /**
+   * Two entries on Monday the 12th, "standup" and "review", and two on
+   * Friday the 16th, "planning" and "demo", saved a minute apart, so each
+   * day reads in the order they were added.
+   */
+  async function twoDays() {
+    const context = await setup();
+    const add = (localDate: string, note: string) => {
+      vi.setSystemTime(Date.now() + 60_000);
+      context.localStore.saveManualTimeEntry({
+        localDate,
+        projectId: context.project._id,
+        taskId: context.task("Build")._id,
+        note,
+        durationMs: 30 * 60_000,
+      });
+      return context.localStore.snapshot().timesheetEntries.at(-1)!._id;
+    };
+    const standup = add("2026-10-12", "standup");
+    const review = add("2026-10-12", "review");
+    const planning = add("2026-10-16", "planning");
+    const demo = add("2026-10-16", "demo");
+    vi.setSystemTime(Date.now() + 60_000);
+    /** The notes of a day's entries, in the order list_time_entries gives. */
+    const dayNotes = async (date: string) =>
+      (
+        (await context.call("list_time_entries", { from: date, to: date })) as {
+          output: { entries: { note: string }[] };
+        }
+      ).output.entries.map((entry) => entry.note);
+    context.sink.events.length = 0;
+    offerUndo.mockClear();
+    return { ...context, standup, review, planning, demo, dayNotes };
+  }
+
+  it("moves several entries to a day in one write, and one Undo takes them all back", async () => {
+    const { call, localStore, standup, review, dayNotes, sink } =
+      await twoDays();
+
+    expect(
+      await call("relocate_entries", {
+        entryIds: [review, standup],
+        toDate: "2026-10-16",
+        mode: "move",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        entries: [
+          { entryId: review, date: "2026-10-16", note: "review" },
+          { entryId: standup, date: "2026-10-16", note: "standup" },
+        ],
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Moved 2 entries to Oct 16" },
+    });
+    // The store action of Move 2 entries to…, cut and paste.
+    expect(agentCommands(sink)).toEqual([
+      { name: "time_entry.move", trigger: "agent", surface: null },
+    ]);
+    // They land at the end of the day, in the order asked.
+    expect(await dayNotes("2026-10-16")).toEqual([
+      "planning",
+      "demo",
+      "review",
+      "standup",
+    ]);
+    expect(await dayNotes("2026-10-12")).toEqual([]);
+
+    expect(offerUndo).toHaveBeenCalledTimes(1);
+    const [token, options] = offerUndo.mock.calls[0]!;
+    expect(options.title).toBe("Claude Code: Moved 2 entries to Oct 16");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(await dayNotes("2026-10-12")).toEqual(["standup", "review"]);
+    expect(await dayNotes("2026-10-16")).toEqual(["planning", "demo"]);
+  });
+
+  it("copies entries in front of beforeEntryId, with one Undo", async () => {
+    const { call, localStore, standup, review, demo, dayNotes, sink } =
+      await twoDays();
+
+    const result = await call("relocate_entries", {
+      entryIds: [standup, review],
+      toDate: "2026-10-16",
+      mode: "duplicate",
+      beforeEntryId: demo,
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        entries: [
+          { date: "2026-10-16", note: "standup" },
+          { date: "2026-10-16", note: "review" },
+        ],
+      },
+      activity: { action: "Duplicated 2 entries to Oct 16" },
+    });
+    // The copies are new entries; the originals stay on Monday.
+    const copies = (
+      result as { output: { entries: { entryId: string }[] } }
+    ).output.entries.map((entry) => entry.entryId);
+    expect(copies).not.toContain(standup);
+    expect(copies).not.toContain(review);
+    expect(await dayNotes("2026-10-12")).toEqual(["standup", "review"]);
+    expect(await dayNotes("2026-10-16")).toEqual([
+      "planning",
+      "standup",
+      "review",
+      "demo",
+    ]);
+    // The store action of Duplicate 2 entries to… and a paste of a copy.
+    expect(agentCommands(sink)).toEqual([
+      { name: "time_entry.duplicate", trigger: "agent", surface: null },
+    ]);
+
+    expect(offerUndo).toHaveBeenCalledTimes(1);
+    expect(localStore.undo(offerUndo.mock.calls[0]![0])).toBe("restored");
+    expect(await dayNotes("2026-10-16")).toEqual(["planning", "demo"]);
+  });
+
+  it("moves an entry in front of beforeEntryId, as a drag does", async () => {
+    const { call, review, planning, dayNotes } = await twoDays();
+
+    expect(
+      await call("relocate_entries", {
+        entryIds: [review],
+        toDate: "2026-10-16",
+        mode: "move",
+        beforeEntryId: planning,
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: { entries: [{ entryId: review, date: "2026-10-16" }] },
+      activity: { action: "Moved 1 entry to Oct 16" },
+    });
+    expect(await dayNotes("2026-10-16")).toEqual([
+      "review",
+      "planning",
+      "demo",
+    ]);
+  });
+
+  it("refuses the whole call, changing nothing, when one entry can't go", async () => {
+    const { call, localStore, standup, review, planning } = await twoDays();
+    // Continue on today's entry makes it the running entry.
+    localStore.saveManualTimeEntry({
+      localDate: "2026-10-15",
+      durationMs: 60_000,
+      note: "today",
+    });
+    const today = localStore.snapshot().timesheetEntries.at(-1)!._id;
+    localStore.continueTimesheetEntry(today);
+    const timerId = localStore.snapshot().timers[0]!._id;
+    const before = localStore.snapshot().timesheetEntries;
+
+    for (const [input, error] of [
+      [{ entryIds: [standup, today] }, "Stop the running entry first"],
+      [{ entryIds: [timerId] }, "Stop the running entry first"],
+      [
+        { entryIds: [standup, "nope"] },
+        "No entry has the id nope. Call list_time_entries.",
+      ],
+      [
+        { entryIds: [standup, standup] },
+        "Ajour changed nothing: list each entry once.",
+      ],
+      [
+        { entryIds: [standup], beforeEntryId: review },
+        `The entry ${review} is on 2026-10-12, not on 2026-10-16. Pass an entry of 2026-10-16 as beforeEntryId.`,
+      ],
+      [
+        { entryIds: [standup, planning], beforeEntryId: planning },
+        "beforeEntryId can't be one of the entries you move.",
+      ],
+    ] as const) {
+      expect(
+        await call("relocate_entries", {
+          toDate: "2026-10-16",
+          mode: "move",
+          ...input,
+        }),
+        JSON.stringify(input),
+      ).toMatchObject({ ok: false, error });
+    }
+    expect(localStore.snapshot().timesheetEntries).toEqual(before);
+  });
+
+  it("refuses to change a submitted week, and copies out of one, as Duplicate to… does", async () => {
+    const { call, localStore, standup, review, planning, demo, dayNotes } =
+      await twoDays();
+    localStore.submitWeek("2026-10-19");
+    const before = localStore.snapshot().timesheetEntries;
+
+    // A paste into a submitted week is disabled in the menus.
+    expect(
+      await call("relocate_entries", {
+        entryIds: [standup],
+        toDate: "2026-10-20",
+        mode: "duplicate",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: "The week of Oct 19 is submitted. Reopen it to change it.",
+    });
+    expect(localStore.snapshot().timesheetEntries).toEqual(before);
+
+    localStore.markTimesheetEntriesCommitted([standup, review, planning, demo]);
+    localStore.submitWeek("2026-10-12");
+    const locked = localStore.snapshot().timesheetEntries;
+    expect(
+      await call("relocate_entries", {
+        entryIds: [standup],
+        toDate: "2026-10-27",
+        mode: "move",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: "The week of Oct 12 is submitted. Reopen it to change it.",
+    });
+    expect(localStore.snapshot().timesheetEntries).toEqual(locked);
+
+    expect(
+      await call("relocate_entries", {
+        entryIds: [standup, review],
+        toDate: "2026-10-27",
+        mode: "duplicate",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(await dayNotes("2026-10-27")).toEqual(["standup", "review"]);
+  });
+
+  it("sets a day's order, as a drag does, with Undo", async () => {
+    const { call, localStore, planning, demo, dayNotes, sink } =
+      await twoDays();
+
+    expect(
+      await call("reorder_entries", {
+        localDate: "2026-10-16",
+        entryIds: [demo, planning],
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        localDate: "2026-10-16",
+        entryIds: [demo, planning],
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Reordered the entries of Oct 16" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "time_entry.reorder", trigger: "agent", surface: null },
+    ]);
+    expect(await dayNotes("2026-10-16")).toEqual(["demo", "planning"]);
+
+    // The window has no Undo for a reorder; an agent's gets one (ADR 0042).
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe("Claude Code: Reordered the entries of Oct 16");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(await dayNotes("2026-10-16")).toEqual(["planning", "demo"]);
+  });
+
+  it("refuses an order that leaves out, repeats or borrows an entry, or a submitted day", async () => {
+    const { call, localStore, standup, review, planning, demo } =
+      await twoDays();
+    const before = localStore.snapshot().timesheetEntries;
+    const reorder = (entryIds: string[]) =>
+      call("reorder_entries", { localDate: "2026-10-16", entryIds });
+
+    expect(await reorder([demo])).toMatchObject({
+      ok: false,
+      error: `Ajour changed nothing: list every entry of 2026-10-16 once, in the new order. Missing: ${planning}.`,
+    });
+    expect(await reorder([demo, planning, demo])).toMatchObject({
+      ok: false,
+      error: "Ajour changed nothing: list each entry once.",
+    });
+    expect(await reorder([demo, planning, standup])).toMatchObject({
+      ok: false,
+      error: `The entry ${standup} is on 2026-10-12, not on 2026-10-16.`,
+    });
+    expect(await reorder([demo, "nope"])).toMatchObject({
+      ok: false,
+      error: "No entry has the id nope. Call list_time_entries.",
+    });
+    expect(localStore.snapshot().timesheetEntries).toEqual(before);
+
+    localStore.markTimesheetEntriesCommitted([standup, review, planning, demo]);
+    localStore.submitWeek("2026-10-12");
+    expect(await reorder([demo, planning])).toMatchObject({
+      ok: false,
+      error: "The week of Oct 12 is submitted. Reopen it to change it.",
+    });
+  });
+
+  it("changes an entry's date and note in one write, as the side panel saves them", async () => {
+    const { call, localStore, standup, dayNotes, sink } = await twoDays();
+
+    expect(
+      await call("edit_entry", {
+        entryId: standup,
+        localDate: "2026-10-16",
+        note: "standup, moved",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        entryId: standup,
+        date: "2026-10-16",
+        note: "standup, moved",
+        undoToken: expect.any(String),
+      },
+    });
+    // The side panel's save of a new day.
+    expect(agentCommands(sink)).toEqual([
+      { name: "time_entry.move", trigger: "agent", surface: null },
+    ]);
+    expect(offerUndo).toHaveBeenCalledTimes(1);
+    expect(localStore.undo(offerUndo.mock.calls[0]![0])).toBe("restored");
+    expect(await dayNotes("2026-10-12")).toEqual(["standup", "review"]);
+  });
+
+  it("changes several entries' dates in one edit_entries write, with one Undo", async () => {
+    const { call, localStore, standup, review, dayNotes } = await twoDays();
+
+    expect(
+      await call("edit_entries", {
+        changes: [
+          { entryId: standup, localDate: "2026-10-16" },
+          { entryId: review, note: "code review" },
+        ],
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        entries: [
+          { entryId: standup, date: "2026-10-16", note: "standup" },
+          { entryId: review, date: "2026-10-12", note: "code review" },
+        ],
+      },
+    });
+    expect(await dayNotes("2026-10-16")).toEqual([
+      "planning",
+      "demo",
+      "standup",
+    ]);
+    expect(offerUndo).toHaveBeenCalledTimes(1);
+    expect(localStore.undo(offerUndo.mock.calls[0]![0])).toBe("restored");
+    expect(await dayNotes("2026-10-12")).toEqual(["standup", "review"]);
+  });
+
+  it("refuses an edit that changes a submitted week, changing nothing", async () => {
+    const { call, localStore, standup, review, planning, demo } =
+      await twoDays();
+    localStore.submitWeek("2026-10-19");
+    const before = localStore.snapshot().timesheetEntries;
+    const reason = "The week of Oct 19 is submitted. Reopen it to change it.";
+
+    expect(
+      await call("edit_entry", { entryId: standup, localDate: "2026-10-20" }),
+    ).toMatchObject({ ok: false, error: reason });
+    const result = await call("edit_entries", {
+      changes: [
+        { entryId: review, note: "first" },
+        { entryId: standup, localDate: "2026-10-20" },
+      ],
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      error: `Ajour changed nothing: entry ${standup} can't change. ${reason}`,
+    });
+    expect(localStore.snapshot().timesheetEntries).toEqual(before);
+
+    // An entry already in a submitted week refuses the whole call too.
+    localStore.reopenWeek("2026-10-19");
+    localStore.markTimesheetEntriesCommitted([standup, review, planning, demo]);
+    localStore.submitWeek("2026-10-12");
+    localStore.saveManualTimeEntry({
+      localDate: "2026-10-20",
+      note: "open",
+      durationMs: 60_000,
+    });
+    const open = localStore.snapshot().timesheetEntries.at(-1)!._id;
+    const lockedBefore = localStore.snapshot().timesheetEntries;
+    expect(
+      await call("edit_entries", {
+        changes: [
+          { entryId: open, note: "changed" },
+          { entryId: review, note: "changed" },
+        ],
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: `Ajour changed nothing: entry ${review} can't change. The week of Oct 12 is submitted. Reopen it to change it.`,
+    });
+    expect(localStore.snapshot().timesheetEntries).toEqual(lockedBefore);
+  });
+});
+
 describe("a timesheet chat's writes", () => {
   const turn = { turnId: "turn-1", conversationId: "conv-1" };
 

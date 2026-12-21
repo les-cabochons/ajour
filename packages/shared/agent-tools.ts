@@ -495,8 +495,13 @@ export const writeToolInputSchemas = {
       .min(1)
       .max(200),
   }),
+  /**
+   * A new `localDate` moves the entry to that day in the same write, as the
+   * side panel saves a changed date with the other fields.
+   */
   edit_entry: z.object({
     entryId: z.string(),
+    localDate: isoDateSchema.optional(),
     projectId: z.string().optional(),
     taskId: z.string().optional(),
     note: noteSchema.optional(),
@@ -512,6 +517,7 @@ export const writeToolInputSchemas = {
       .array(
         z.object({
           entryId: z.string(),
+          localDate: isoDateSchema.optional(),
           projectId: z.string().optional(),
           taskId: z.string().optional(),
           note: noteSchema.optional(),
@@ -525,6 +531,27 @@ export const writeToolInputSchemas = {
   duplicate_entry: z.object({
     entryId: z.string(),
     date: isoDateSchema.optional(),
+  }),
+  /**
+   * Moves or copies several saved entries to one day in one action with one
+   * Undo, as Move N entries to…, Duplicate N entries to…, cut and paste and
+   * a drag do. They land in the order of `entryIds`, at the end of the day,
+   * or in front of `beforeEntryId`, an entry already on `toDate`. Ajour
+   * refuses the whole call, changing nothing, when one of them can't go.
+   */
+  relocate_entries: z.object({
+    entryIds: z.array(z.string().min(1)).min(1).max(500),
+    toDate: isoDateSchema,
+    mode: z.enum(["move", "duplicate"]),
+    beforeEntryId: z.string().min(1).optional(),
+  }),
+  /**
+   * Sets the order of a day's saved entries, top first, as a drag or Move
+   * up and Move down does. `entryIds` lists every entry of the day once.
+   */
+  reorder_entries: z.object({
+    localDate: isoDateSchema,
+    entryIds: z.array(z.string().min(1)).min(1).max(500),
   }),
   /**
    * The changes the external timesheet saved, each with the version
@@ -1365,6 +1392,16 @@ export const writeToolResultSchemas = {
   edit_entries: z.object({ entries: z.array(agentTimeEntrySchema) }),
   move_entry: agentTimeEntrySchema,
   duplicate_entry: agentTimeEntrySchema,
+  /**
+   * The entries that landed, in the order asked: the moved entries, or the
+   * new copies.
+   */
+  relocate_entries: z.object({ entries: z.array(agentTimeEntrySchema) }),
+  /** The day's entry ids in their new order, top first. */
+  reorder_entries: z.object({
+    localDate: z.string(),
+    entryIds: z.array(z.string()),
+  }),
   /** How many of the listed changes Ajour committed. */
   mark_entries_committed: z.object({ committed: z.number() }),
   /** How many entries the Commit page now lists as updated. */
