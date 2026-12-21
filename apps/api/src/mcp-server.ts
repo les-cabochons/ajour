@@ -702,6 +702,19 @@ const TOOL_DESCRIPTIONS: Record<
   archive_work_item:
     "Archives a synced item in Ajour and leaves its source unchanged. Settle a manual item instead.",
   restore_work_item: "Restores an archived item.",
+  // A project's tasks, as the Projects page's task actions (#1165).
+  create_task:
+    'Gives a project a task of this name, as typing it in a task picker does: the active task of that name (`outcome` "existing", nothing changes), else an archived one restored, else a new task. Names compare without case, accents or extra spaces. Refused in an archived project, and for an archived task its source closed, with the reason. Set its other fields with edit_task.',
+  edit_task:
+    "Changes a task as its editor, Assign shortcut… and the star do, in one action with one Undo. Only the fields you give change: `name`, `billable`, `budgetHours` and `adjustmentHours` (null clears), `commitsAs` (`own`, `task` with another active task of the project, `not-known-yet`, `local-only`), `properties` (a plugin's task fields, by section and field, an empty value gives the default back), `timeSync` (per time sync connection, by its id or name: `same-as-project`, `dont-send`, or a `taskId` of a project that connection manages), `favorite`, and `pinnedSlot` (1 to 9, 10 for the key 0, null clears). A slot another task holds moves to this one, and `slotTakenFrom` names that task. Refused on an archived task or project, and for the name or billable of a task its source sets. A refused field changes nothing.",
+  archive_tasks:
+    "Archives tasks, 1 to 200, in one action, as Archive does. A running entry on one of them stops and is saved (`savedRunningEntry`). Refuses the whole call, archiving nothing, when a task is already archived or its project is.",
+  restore_tasks:
+    "Restores archived tasks, 1 to 200, in one action, as Restore does. Refuses the whole call, restoring nothing, when a task isn't archived, its project is archived, or its source closed it or left it out, with the reason.",
+  merge_task:
+    "Merges a task of a managed project into another active task of the same project, as Merge into… does: it moves the task's entries and the running entry, keeps entries in submitted weeks on the old task, and archives it. Returns how many entries moved and stayed. Refused outside a managed project, for a Local only task or target, and into an archived task, with the reason.",
+  reorder_tasks:
+    "Puts a project's active tasks in a new order, as dragging them does. List every active task of the project once, in the new order, from list_projects. Refused in an archived project.",
   // Reads for the terminal (#532).
   find_entries:
     "Every time entry, on any day, whose `shortId` starts with `idPrefix` (4 to 32 lowercase hex characters), in list_time_entries' shape, and the running entry in `running` when its `shortId` starts with it. A `shortId` is the entry's UUID without dashes, or its whole id when it has none.",

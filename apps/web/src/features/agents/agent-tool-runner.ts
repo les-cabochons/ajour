@@ -74,6 +74,11 @@ import {
   type WorkItemWriteTool,
 } from "@/features/agents/agent-work-item-tools";
 import {
+  isTaskWriteTool,
+  loadTaskToolContext,
+  runTaskWriteTool,
+} from "@/features/agents/agent-task-tools";
+import {
   NO_PROPERTY_PLUGINS,
   type PropertyPlugins,
 } from "@/domain/projects/plugin-properties";
@@ -467,6 +472,21 @@ export async function runAgentToolCall(
         finishWrite(
           call,
           runEntryWriteTool(tool, call.input, { propertyPlugins }),
+          unit,
+          before,
+        ),
+      );
+    }
+    if (isTaskWriteTool(tool)) {
+      // edit_task reads the plugins' task fields and time sync connections
+      // first: the write itself runs in one go.
+      const context = await loadTaskToolContext(tool, call.input);
+      // Read only for a chat's turn: archive and merge change entries.
+      const before = call.turn ? localStore.snapshot() : undefined;
+      return asAgent(() =>
+        finishWrite(
+          call,
+          runTaskWriteTool(tool, call.input, context),
           unit,
           before,
         ),
