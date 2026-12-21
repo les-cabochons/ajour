@@ -265,6 +265,29 @@ export const agentProjectTaskSchema = z.object({
   /** The number key 1 to 9 is that slot; 0 is slot 10. Absent when unpinned. */
   pinnedSlot: z.number().int().min(1).max(10).optional(),
   commitsAs: agentCommitsAsSchema.optional(),
+  /** Only with list_projects' `includeArchived`: Restore the task first. */
+  archived: z.literal(true).optional(),
+});
+
+/** How a project's entries round: the step first, then the minimum. */
+export const agentTimeRoundingSchema = z.object({
+  /** `off` keeps the exact time, to the second. */
+  mode: z.enum(["off", "nearest", "up", "down"]),
+  stepMinutes: z.union([
+    z.literal(1),
+    z.literal(5),
+    z.literal(10),
+    z.literal(15),
+  ]),
+  /** 0 is no minimum. */
+  minimumMinutes: z.union([
+    z.literal(0),
+    z.literal(5),
+    z.literal(10),
+    z.literal(15),
+    z.literal(30),
+    z.literal(60),
+  ]),
 });
 
 export const agentProjectSchema = z.object({
@@ -277,8 +300,20 @@ export const agentProjectSchema = z.object({
   displayName: z.string().optional(),
   /** Its time never goes to the external timesheet. */
   localOnly: z.boolean().optional(),
+  /** The user starred it. */
+  favorite: z.literal(true).optional(),
+  /** Its own rounding. Absent while it rounds as Settings › Time says. */
+  rounding: agentTimeRoundingSchema.optional(),
+  /** Only with list_projects' `includeArchived`: Restore the project first. */
+  archived: z.literal(true).optional(),
   tasks: z.array(agentProjectTaskSchema),
 });
+
+/** A project's name, as an agent gives it. The project form sets no limit. */
+const projectNameSchema = z.string().trim().min(1).max(500);
+
+/** The longest plugin property value, as the Properties card keeps it. */
+const PLUGIN_PROPERTY_VALUE_MAX = 240;
 
 /**
  * A backlog item as a work item tool names it: Ajour's id, or the reference
@@ -325,7 +360,8 @@ export const MAX_SPECS_INSIDE = 50;
 export const readToolInputSchemas = {
   get_running_timer: z.object({}),
   list_time_entries: z.object({ from: isoDateSchema, to: isoDateSchema }),
-  list_projects: z.object({}),
+  /** `includeArchived` lists archived projects and tasks too, marked as such. */
+  list_projects: z.object({ includeArchived: z.boolean().optional() }),
   list_work_items: z.object({
     filter: z
       .enum(["sidebar", "active", "settled", "archived", "all"])
@@ -737,6 +773,67 @@ export const writeToolInputSchemas = {
   unsnooze_work_item: workItemReferenceInput,
   archive_work_item: workItemReferenceInput,
   restore_work_item: workItemReferenceInput,
+  // Projects, as the Projects page and its Properties card (#1164).
+  /**
+   * `name` is the short name Ajour shows, and `fullName` the name the
+   * external timesheet knows, the same as `name` when left out. `icon` is a
+   * preset icon's name. Ajour refuses a code, color or icon the project form
+   * refuses.
+   */
+  create_project: z.object({
+    name: projectNameSchema,
+    fullName: projectNameSchema.optional(),
+    code: z.string().max(100).optional(),
+    color: z.string().max(20).optional(),
+    icon: z.string().max(40).optional(),
+    localOnly: z.boolean().optional(),
+  }),
+  /**
+   * Changes only the fields given, in one action with one Undo. On a
+   * project its source manages, the full name and code are the source's.
+   */
+  edit_project: z.object({
+    projectId: z.string().min(1),
+    name: projectNameSchema.optional(),
+    fullName: projectNameSchema.optional(),
+    /** Null or "" removes the code. */
+    code: z.string().max(100).nullable().optional(),
+    color: z.string().max(20).optional(),
+    icon: z.string().max(40).optional(),
+    localOnly: z.boolean().optional(),
+    favorite: z.boolean().optional(),
+    /** Null rounds as Settings › Time says again. */
+    rounding: agentTimeRoundingSchema.nullable().optional(),
+    /** Plugin project properties. A blank value puts the field's default back. */
+    properties: z
+      .array(
+        z.object({
+          pluginId: z.string().min(1).max(200),
+          fieldId: z.string().min(1).max(200),
+          value: z.string().max(PLUGIN_PROPERTY_VALUE_MAX),
+        }),
+      )
+      .min(1)
+      .max(20)
+      .optional(),
+    /**
+     * Where the project's time goes for the time sync connection that
+     * manages the target's project: one of its active tasks.
+     */
+    timeSyncTarget: z
+      .object({ projectId: z.string().min(1), taskId: z.string().min(1) })
+      .optional(),
+    /** A time sync connection, by its id or its name, that gets none of its time. */
+    stopTimeSyncTo: z.string().trim().min(1).max(200).optional(),
+  }),
+  /** Stops and saves a running entry on the project, as Archive does. */
+  archive_project: z.object({ projectId: z.string().min(1) }),
+  /** Refused for a project its source archived. */
+  restore_project: z.object({ projectId: z.string().min(1) }),
+  /** Every active project, once, in the order the Projects page lists them. */
+  reorder_projects: z.object({
+    projectIds: z.array(z.string().min(1)).min(1).max(500),
+  }),
 } as const;
 export type WriteToolName = keyof typeof writeToolInputSchemas;
 export type WriteToolInput<Name extends WriteToolName> = z.infer<
@@ -1398,6 +1495,19 @@ export const writeToolResultSchemas = {
   unsnooze_work_item: agentWorkItemSchema,
   archive_work_item: agentWorkItemSchema,
   restore_work_item: agentWorkItemSchema,
+  /** The new project, as list_projects lists it. */
+  create_project: agentProjectSchema,
+  edit_project: agentProjectSchema.extend({
+    /** Entries of the weeks not submitted that a rounding change re-rounded. */
+    reroundedEntries: z.number().optional(),
+  }),
+  archive_project: agentProjectSchema.extend({
+    /** It stopped and saved the running entry on the project. */
+    savedRunningEntry: z.boolean(),
+  }),
+  restore_project: agentProjectSchema,
+  /** The active projects' ids, in their new order. */
+  reorder_projects: z.object({ projectIds: z.array(z.string()) }),
 } as const satisfies Record<WriteToolName, z.AnyZodObject>;
 export type WriteToolResult<Name extends WriteToolName> = z.infer<
   (typeof writeToolResultSchemas)[Name]

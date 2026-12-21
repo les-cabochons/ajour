@@ -47,7 +47,10 @@ const UNDO_COUNTERS = {
   calendarDecisions: "changed_calendar_decision_count",
   calendarEventRules: "changed_event_rule_count",
 } as const satisfies Record<
-  Exclude<keyof LocalStateUndo, "workItemOrder" | "deckSections">,
+  Exclude<
+    keyof LocalStateUndo,
+    "workItemOrder" | "projectOrder" | "deckSections"
+  >,
   CounterName<AjourCatalog>
 >;
 

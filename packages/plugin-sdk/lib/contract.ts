@@ -277,6 +277,11 @@ export type PluginManifest = {
               | "unsnooze_work_item"
               | "archive_work_item"
               | "restore_work_item"
+              | "create_project"
+              | "edit_project"
+              | "archive_project"
+              | "restore_project"
+              | "reorder_projects"
               | "list_scheduled_tasks"
               | "list_commits"
             )[];

@@ -52,6 +52,11 @@ import {
   type EntryWriteTool,
 } from "@/features/agents/agent-write-tools";
 import { readAgentProcess } from "@/features/agents/agent-process";
+import {
+  isProjectWriteTool,
+  loadProjectToolContext,
+  runProjectWriteTool,
+} from "@/features/agents/agent-project-tools";
 import { rememberAgentWrite, runAgentUndo } from "@/features/agents/agent-undo";
 import {
   createsInTracker,
@@ -166,8 +171,14 @@ const readTools: {
       readToolInputSchemas.list_time_entries.parse(rawInput),
       Date.now(),
     ),
-  list_projects: async () =>
-    listProjectsForAgent(localStore.snapshot(), await loadNamingPlugins()),
+  list_projects: async (rawInput) => {
+    const input = readToolInputSchemas.list_projects.parse(rawInput);
+    return listProjectsForAgent(
+      localStore.snapshot(),
+      await loadNamingPlugins(),
+      input,
+    );
+  },
   list_work_items: (rawInput) =>
     listWorkItemsForAgent(
       localStore.snapshot(),
@@ -470,6 +481,17 @@ export async function runAgentToolCall(
           unit,
           before,
         ),
+      );
+    }
+    if (isProjectWriteTool(tool)) {
+      // Its reads come first: the write after them stays the agent's.
+      const context = await loadProjectToolContext(
+        tool,
+        call.input,
+        loadNamingPlugins,
+      );
+      return asAgent(() =>
+        finishWrite(call, runProjectWriteTool(tool, call.input, context), unit),
       );
     }
     // A spec, or an item with `source`, goes to its tracker at once (#1091).
