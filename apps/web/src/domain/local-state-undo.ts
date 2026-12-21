@@ -5,6 +5,7 @@ import {
 } from "@/domain/backlog/backlog-item-lifecycle";
 import { holdSourceWrite } from "@/domain/backlog/held-edits";
 import type { DeckSectionDefinition } from "@/domain/deck/deck-sections";
+import type { LocalPullRequest } from "@/domain/pull-requests/pull-request-lifecycle";
 import type {
   LocalAppState,
   LocalTimesheetEntry,
@@ -18,7 +19,9 @@ import { getSubmitWeekRefusal } from "@/domain/time/locked-weeks";
  * The local state lists that undoable actions change. A project's tasks live
  * inside the project record, so archiving a task changes its project. Deleting
  * a committed entry adds a tombstone, so Undo takes it back with the entry.
- * Submitting or reopening a week changes `lockedWeeks`.
+ * Submitting or reopening a week changes `lockedWeeks`. An agent's Deck
+ * write (#1172) changes a pull request's place in Deck's list, or a draft
+ * review, whole.
  */
 const UNDO_COLLECTIONS = [
   "projects",
@@ -33,6 +36,8 @@ const UNDO_COLLECTIONS = [
   "workflowStateWriteRules",
   "calendarDecisions",
   "calendarEventRules",
+  "pullRequests",
+  "deckDraftReviews",
 ] as const satisfies readonly (keyof LocalAppState)[];
 
 type UndoCollection = (typeof UNDO_COLLECTIONS)[number];
@@ -66,6 +71,15 @@ const recordKeys: {
     `${rule.source}:${rule.connectionId}:${rule.sourceProjectName ?? ""}:${rule.workflowStateId}`,
   calendarDecisions: (decision) => decision._id,
   calendarEventRules: (rule) => rule._id,
+  pullRequests: (pullRequest) => pullRequest._id,
+  // A draft review is the pull request's: the same ref, the repository by any case.
+  deckDraftReviews: (review) =>
+    JSON.stringify([
+      review.pluginId,
+      review.connectionId,
+      review.repository.toLowerCase(),
+      review.number,
+    ]),
 };
 
 /**
@@ -292,6 +306,8 @@ export function captureUndo(
     ),
     calendarDecisions: diffCollection("calendarDecisions", before, after),
     calendarEventRules: diffCollection("calendarEventRules", before, after),
+    pullRequests: diffCollection("pullRequests", before, after),
+    deckDraftReviews: diffCollection("deckDraftReviews", before, after),
   };
 
   const beforeOrder = before.workItems.map((item) => item._id);
@@ -513,6 +529,31 @@ export function restoreUndo(
       };
     }),
   };
+  // A pull request's facts are the code host's, which a Deck sync brings:
+  // a sync since neither blocks Undo nor gets rolled back by it, unless the
+  // action changed them itself.
+  const currentPullRequests = new Map(
+    (state.pullRequests ?? []).map((item) => [item._id, item]),
+  );
+  undo = {
+    ...undo,
+    pullRequests: undo.pullRequests.map((change) => {
+      const current = currentPullRequests.get(change.key);
+      if (!current || !recordsEqual(change.before?.facts, change.after?.facts))
+        return change;
+      const synced = <T extends LocalPullRequest>(record: T | undefined) =>
+        record && {
+          ...record,
+          facts: current.facts,
+          missingFromSync: current.missingFromSync,
+        };
+      return {
+        ...change,
+        before: synced(change.before),
+        after: synced(change.after),
+      };
+    }),
+  };
   const changedTimeEntries = undo.timesheetEntries.length > 0;
   const strictCollections = UNDO_COLLECTIONS.filter(
     (collection) => !(changedTimeEntries && collection === "workItems"),
@@ -574,6 +615,13 @@ export function restoreUndo(
     ),
     calendarDecisions: restoreCollection("calendarDecisions", state, undo),
     calendarEventRules: restoreCollection("calendarEventRules", state, undo),
+    // Deck's lists stay as they were, even when missing, unless Undo changes them.
+    ...(undo.pullRequests.length > 0
+      ? { pullRequests: restoreCollection("pullRequests", state, undo) }
+      : {}),
+    ...(undo.deckDraftReviews.length > 0
+      ? { deckDraftReviews: restoreCollection("deckDraftReviews", state, undo) }
+      : {}),
     ...(undo.deckSections ? { deckSections: undo.deckSections.before } : {}),
   };
   if (relocksWeekThatCannotSubmit(state, restored)) {

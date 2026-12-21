@@ -14,7 +14,13 @@ import type {
   ScheduledRunEnd,
   ScheduledTask,
 } from "@ajour/shared/scheduled-tasks";
-import { deckDraftCommentResultSchema } from "@ajour/shared/deck";
+import {
+  deckClientWriteToolOutputSchemas,
+  deckDraftCommentResultSchema,
+  deckPullRequestKey,
+  type DeckClientWriteToolName,
+} from "@ajour/shared/deck";
+import { pullRequestFacts } from "../../../tests/fixtures/pull-requests";
 import gitHubLabelWritesPlugin from "../../../../desktop/fixtures/ajour-plugins-github-label-writes-plugin.json";
 import azureDevOpsCreateItemsPlugin from "../../../../desktop/fixtures/ajour-plugins-azure-devops-create-items-plugin.json";
 import { fixtureSnapshot } from "../../../../../packages/example/index.ts";
@@ -193,7 +199,9 @@ async function setup() {
       // Deck's draft comment answers the local API's own schema (#796).
       (tool === "deck_add_draft_comment"
         ? deckDraftCommentResultSchema
-        : dataToolOutputSchemas[tool as DataToolName]
+        : Object.hasOwn(deckClientWriteToolOutputSchemas, tool)
+          ? deckClientWriteToolOutputSchemas[tool as DeckClientWriteToolName]
+          : dataToolOutputSchemas[tool as DataToolName]
       ).parse(result.output);
     }
     return result;
@@ -493,6 +501,282 @@ describe("a draft comment from Deck's chat (#796)", () => {
     expect(localStore.snapshot().deckDraftReviews?.[0]?.comments).toHaveLength(
       1,
     );
+  });
+});
+
+describe("Deck's draft comments and pull requests from an agent (#1172)", () => {
+  const ref = {
+    pluginId: "github",
+    connectionId: "work",
+    repository: "acme/api",
+    number: 1,
+  };
+  const pullRequest = deckPullRequestKey(ref);
+  const tomorrow = () => new Date(Date.now() + 86_400_000).toISOString();
+
+  /** Deck lists acme/api#1, open and on the user's plate, with one draft comment. */
+  async function deckSetup(state: "open" | "merged" = "open") {
+    const context = await setup();
+    const { localStore, sink } = context;
+    localStore.syncPullRequests(
+      {
+        pluginId: "github",
+        pluginName: "GitHub",
+        connectionId: "work",
+        connectionLabel: "Work",
+      },
+      {
+        viewer: { login: "alex", isBot: false },
+        pullRequests: [{ ...pullRequestFacts, state }],
+      },
+    );
+    const added = localStore.addClientDraftComment(ref, {
+      headSha: pullRequestFacts.headSha,
+      anchor: { path: "src/api.ts", side: "head", line: 2 },
+      body: "Why upper case?",
+      lineText: "TWO",
+      source: { client: "Claude Code" },
+    })!;
+    sink.events.length = 0;
+    const draftComments = () =>
+      localStore.snapshot().deckDraftReviews?.[0]?.comments ?? [];
+    const listed = () => localStore.snapshot().pullRequests![0]!;
+    return { ...context, draftId: added.comment.id, draftComments, listed };
+  }
+
+  it("edits a draft comment as Edit does, and its Undo brings the words back", async () => {
+    const { call, localStore, sink, draftId, draftComments } =
+      await deckSetup();
+
+    expect(
+      await call("edit_draft_comment", {
+        pullRequest,
+        draftId,
+        body: "Why shout?",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: { draftId, undoToken: expect.any(String) },
+      activity: { action: "Edited a draft comment", objectId: draftId },
+    });
+    expect(draftComments()).toEqual([
+      expect.objectContaining({ id: draftId, body: "Why shout?" }),
+    ]);
+    expect(agentCommands(sink)).toEqual([
+      { name: "deck.draft_comment_edit", trigger: "agent", surface: null },
+    ]);
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe("Claude Code: Edited a draft comment");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(draftComments()).toEqual([
+      expect.objectContaining({ id: draftId, body: "Why upper case?" }),
+    ]);
+  });
+
+  it("removes a draft comment as Remove does, and its Undo puts it back", async () => {
+    const { call, localStore, sink, draftId, draftComments } =
+      await deckSetup();
+
+    expect(
+      await call("remove_draft_comment", { pullRequest, draftId }),
+    ).toMatchObject({
+      ok: true,
+      output: { draftId, undoToken: expect.any(String) },
+      activity: { action: "Removed a draft comment" },
+    });
+    // The draft review goes with its last comment.
+    expect(localStore.snapshot().deckDraftReviews).toEqual([]);
+    expect(agentCommands(sink)).toEqual([
+      { name: "deck.draft_comment_remove", trigger: "agent", surface: null },
+    ]);
+    expect(localStore.undo(offerUndo.mock.calls.at(-1)![0])).toBe("restored");
+    expect(draftComments()).toEqual([
+      expect.objectContaining({ id: draftId, body: "Why upper case?" }),
+    ]);
+  });
+
+  it("refuses an edit the review page doesn't offer, and still removes the comment", async () => {
+    const { call, localStore, draftId, draftComments } = await deckSetup();
+
+    expect(
+      await call("edit_draft_comment", {
+        pullRequest,
+        draftId: "draft_comment_nope",
+        body: "Hi.",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "acme/api#1's draft review has no comment draft_comment_nope, so Ajour changed nothing. add_draft_comment gives each comment's draftId.",
+    });
+    // A push changed its line: the page offers Remove only.
+    localStore.refreshDraftReview(ref, {
+      headSha: "two",
+      baseSha: "base",
+      files: [],
+    });
+    expect(
+      await call("edit_draft_comment", { pullRequest, draftId, body: "Hi." }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "That draft comment is outdated: a push changed its lines, so Ajour changed nothing. Remove it, and add a new one on the lines read_hunks shows.",
+    });
+    expect(draftComments()[0]).toMatchObject({ body: "Why upper case?" });
+    expect(
+      await call("remove_draft_comment", { pullRequest, draftId }),
+    ).toMatchObject({ ok: true });
+  });
+
+  it("refuses an edit on a pull request that isn't open", async () => {
+    const { call, draftId } = await deckSetup("merged");
+
+    expect(
+      await call("edit_draft_comment", { pullRequest, draftId, body: "Hi." }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "acme/api#1 is merged, so its draft comments can be removed but not edited.",
+    });
+  });
+
+  it("settles, unsettles, snoozes and ends a snooze as the pull request's row does, each with Undo", async () => {
+    const { call, localStore, sink, listed } = await deckSetup();
+
+    expect(await call("settle_pull_request", { pullRequest })).toMatchObject({
+      ok: true,
+      output: {
+        id: pullRequest,
+        group: "settled",
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Settled a pull request", objectTitle: "acme/api#1" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "pull_request.settle", trigger: "agent", surface: null },
+    ]);
+    expect(offerUndo.mock.calls.at(-1)![1].title).toBe(
+      "Claude Code: Settled a pull request",
+    );
+    expect(localStore.undo(offerUndo.mock.calls.at(-1)![0])).toBe("restored");
+    expect(listed().status).toBe("active");
+
+    await call("settle_pull_request", { pullRequest });
+    expect(await call("unsettle_pull_request", { pullRequest })).toMatchObject({
+      ok: true,
+      output: { group: "active" },
+    });
+
+    const until = tomorrow();
+    expect(
+      await call("snooze_pull_request", { pullRequest, until }),
+    ).toMatchObject({ ok: true, output: { group: "snoozed" } });
+    expect(listed().snoozedUntil).toBe(Date.parse(until));
+    expect(await call("unsnooze_pull_request", { pullRequest })).toMatchObject({
+      ok: true,
+      output: { group: "active" },
+    });
+    expect(listed().snoozedUntil).toBeUndefined();
+  });
+
+  it("refuses what the row doesn't offer, with the reason", async () => {
+    const { call, localStore, listed } = await deckSetup();
+    const before = listed();
+
+    expect(
+      await call("snooze_pull_request", {
+        pullRequest,
+        until: new Date(Date.now() - 60_000).toISOString(),
+      }),
+    ).toMatchObject({ ok: false, error: "Pick a time in the future." });
+    expect(await call("unsettle_pull_request", { pullRequest })).toMatchObject({
+      ok: false,
+      error: "acme/api#1 isn't settled.",
+    });
+    expect(await call("unsnooze_pull_request", { pullRequest })).toMatchObject({
+      ok: false,
+      error: "acme/api#1 isn't snoozed.",
+    });
+    expect(listed()).toEqual(before);
+
+    localStore.changePullRequest(before._id, { type: "settle" });
+    expect(await call("settle_pull_request", { pullRequest })).toMatchObject({
+      ok: false,
+      error: "acme/api#1 is settled already.",
+    });
+    expect(
+      await call("snooze_pull_request", { pullRequest, until: tomorrow() }),
+    ).toMatchObject({
+      ok: false,
+      error: "acme/api#1 is settled: unsettle it first.",
+    });
+
+    const other = deckPullRequestKey({ ...ref, number: 2 });
+    expect(
+      await call("settle_pull_request", { pullRequest: other }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "Deck doesn't list acme/api#2. Call list_pull_requests for the id of a pull request it lists.",
+    });
+  });
+
+  it("refuses to settle or snooze a pull request that isn't open", async () => {
+    const { call } = await deckSetup("merged");
+
+    expect(await call("settle_pull_request", { pullRequest })).toMatchObject({
+      ok: false,
+      error:
+        "acme/api#1 is merged: Deck settles and snoozes open pull requests only.",
+    });
+  });
+
+  it("shows a chat's writes in its chat, and names its draft comments by the agent alone", async () => {
+    const { localStore, listed } = await deckSetup();
+    const { runAgentToolCall } =
+      await import("@/features/agents/agent-tool-runner");
+    const { watchAgentTurn } = await import("@/lib/agent-turns");
+    const turn = { turnId: "turn-1", conversationId: "conv-1" };
+    const chat = { id: "c2", name: "Claude Code, timesheet chat" };
+    const events: { action?: unknown }[] = [];
+    watchAgentTurn("turn-1", (event) => events.push(event as never));
+
+    const settled = await runAgentToolCall({
+      requestId: "req-1",
+      tool: "settle_pull_request",
+      input: { pullRequest },
+      client: chat,
+      turn,
+    });
+    const added = await runAgentToolCall({
+      requestId: "req-2",
+      tool: "deck_client_add_draft_comment",
+      input: {
+        ...ref,
+        headSha: pullRequestFacts.headSha,
+        anchor: { path: "src/api.ts", side: "head", line: 3 },
+        body: "And here.",
+        lineText: "three",
+      },
+      client: chat,
+      turn,
+    });
+
+    expect(listed().status).toBe("settled");
+    expect(added).toMatchObject({ ok: true });
+    expect(events.map((event) => event.action)).toEqual([
+      {
+        id: "req-1",
+        kind: "timesheet",
+        text: "Settled a pull request",
+        undoToken: (settled as { output: { undoToken: string } }).output
+          .undoToken,
+      },
+      { id: "req-2", kind: "timesheet", text: "Added a draft comment" },
+    ]);
+    expect(
+      localStore.snapshot().deckDraftReviews?.[0]?.comments.at(-1)?.source,
+    ).toEqual({ client: "Claude Code" });
   });
 });
 

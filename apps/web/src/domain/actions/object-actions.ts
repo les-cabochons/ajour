@@ -1,5 +1,9 @@
 import type { LocalProject, LocalProjectTask } from "@/domain/local-state";
 import { getCommitTarget } from "@/domain/projects/commit-target";
+import {
+  isPullRequestSnoozed,
+  type LocalPullRequest,
+} from "@/domain/pull-requests/pull-request-lifecycle";
 
 /**
  * Action sets for user-facing objects, from the action model in docs/agents/ux-spec.md.
@@ -832,5 +836,43 @@ export function getBacklogItemActions(
     destructive: true,
   });
 
+  return actions;
+}
+
+export type PullRequestActionId =
+  "open-in-source" | "settle" | "unsettle" | "snooze" | "unsnooze";
+
+/**
+ * A pull request's actions in Deck's list, the sidebar and its page's
+ * header, and what an agent's Deck tools allow (#1172). An open pull
+ * request is settled or unsettled; an open, active one is also snoozed or
+ * unsnoozed. A closed one only opens on its code host. `openHint` is the
+ * platform's modified click, such as "Cmd-click".
+ */
+export function getPullRequestActions(
+  item: LocalPullRequest,
+  now: number,
+  openHint: string,
+): ObjectAction<PullRequestActionId>[] {
+  const actions: ObjectAction<PullRequestActionId>[] = [
+    {
+      id: "open-in-source",
+      label: `Open in ${item.pluginName}`,
+      group: "source",
+      hint: openHint,
+    },
+  ];
+  if (item.facts.state !== "open") return actions;
+  actions.push(
+    item.status === "settled"
+      ? { id: "unsettle", label: "Unsettle", group: "triage" }
+      : { id: "settle", label: "Settle", group: "triage" },
+  );
+  if (item.status !== "active") return actions;
+  actions.push(
+    isPullRequestSnoozed(item, now)
+      ? { id: "unsnooze", label: "Unsnooze", group: "triage" }
+      : { id: "snooze", label: "Snooze…", group: "triage" },
+  );
   return actions;
 }

@@ -1287,6 +1287,74 @@ export type DeckClientDraftCommentOutput = z.infer<
 >;
 
 /**
+ * Deck's writes that stay in Ajour (#1172), for a client the user created
+ * and the agent panel's chat: a draft comment's words or its removal, as
+ * the review page's Edit and Remove do, and a pull request's place in
+ * Deck's list, as its row's actions do. The window runs each one, with
+ * Undo. Nothing reaches the code host, and no plugin's agent task declares
+ * them (ADR 0027).
+ */
+const deckClientPullRequestSchema = deckClientTargetSchema.pick({
+  pullRequest: true,
+});
+const deckClientDraftTargetSchema = deckClientPullRequestSchema.extend({
+  /** The id add_draft_comment gave. */
+  draftId: z.string().min(1).max(200),
+});
+
+export const deckClientWriteToolInputSchemas = {
+  edit_draft_comment: deckClientDraftTargetSchema.extend({
+    body: chatBodySchema,
+  }),
+  remove_draft_comment: deckClientDraftTargetSchema,
+  settle_pull_request: deckClientPullRequestSchema,
+  unsettle_pull_request: deckClientPullRequestSchema,
+  snooze_pull_request: deckClientPullRequestSchema.extend({
+    until: z.string().datetime({ offset: true }),
+  }),
+  unsnooze_pull_request: deckClientPullRequestSchema,
+} as const;
+export type DeckClientWriteToolName =
+  keyof typeof deckClientWriteToolInputSchemas;
+export type DeckClientWriteToolInput<Name extends DeckClientWriteToolName> =
+  z.infer<(typeof deckClientWriteToolInputSchemas)[Name]>;
+
+/**
+ * Pass it to undo to take the write back while its Undo toast shows. Null
+ * when the write changed nothing.
+ */
+const deckUndoTokenShape = { undoToken: z.string().nullable() };
+const deckDraftWriteOutputSchema = z.object({ draftId: z.string() });
+/** The pull request as list_pull_requests gives it, after the write. */
+const deckPullRequestWriteOutputSchema = deckListedPullRequestSchema;
+
+/** What the window answers, before the runner adds `undoToken`. */
+export const deckClientWriteToolResultSchemas = {
+  edit_draft_comment: deckDraftWriteOutputSchema,
+  remove_draft_comment: deckDraftWriteOutputSchema,
+  settle_pull_request: deckPullRequestWriteOutputSchema,
+  unsettle_pull_request: deckPullRequestWriteOutputSchema,
+  snooze_pull_request: deckPullRequestWriteOutputSchema,
+  unsnooze_pull_request: deckPullRequestWriteOutputSchema,
+} as const satisfies Record<DeckClientWriteToolName, z.AnyZodObject>;
+export type DeckClientWriteToolResult<Name extends DeckClientWriteToolName> =
+  z.infer<(typeof deckClientWriteToolResultSchemas)[Name]>;
+
+/** What the agent gets: the window's answer and its Undo token. */
+export const deckClientWriteToolOutputSchemas = {
+  edit_draft_comment: deckDraftWriteOutputSchema.extend(deckUndoTokenShape),
+  remove_draft_comment: deckDraftWriteOutputSchema.extend(deckUndoTokenShape),
+  settle_pull_request:
+    deckPullRequestWriteOutputSchema.extend(deckUndoTokenShape),
+  unsettle_pull_request:
+    deckPullRequestWriteOutputSchema.extend(deckUndoTokenShape),
+  snooze_pull_request:
+    deckPullRequestWriteOutputSchema.extend(deckUndoTokenShape),
+  unsnooze_pull_request:
+    deckPullRequestWriteOutputSchema.extend(deckUndoTokenShape),
+} as const satisfies Record<DeckClientWriteToolName, z.AnyZodObject>;
+
+/**
  * A review bot's tool proposes its verdict (#988): only for the bot's run
  * it names, while it runs. Ajour sends what the user's review policy
  * allows once the thread ends; nothing is sent now.
