@@ -738,10 +738,37 @@ export async function runWorkItemWriteTool(
       if (until <= now) {
         throw new AgentToolRefusal("Pick a time in the future.");
       }
+      // Checked first, so a refused comment leaves the item awake.
+      const { comment } = input;
+      const commentSource = comment
+        ? await requireAgentCommentAccess(item, "readWrite")
+        : undefined;
+      if (commentSource && comment) assertCommentFits(commentSource, comment);
       const undoToken = asAgent(() =>
         localStore.snoozeWorkItem(item._id, until),
       );
-      return outcome(item._id, undoToken, "Snoozed a backlog item");
+      if (!commentSource || !comment) {
+        return outcome(item._id, undoToken, "Snoozed a backlog item");
+      }
+      // Comment and snooze (#1169): the snooze stays in Ajour and keeps its
+      // Undo. The comment goes to the tracker at once, as a settle's does
+      // when the settle stays in Ajour, where the comment editor's waits
+      // for the Undo toast to close.
+      const trackerWrite = await asAgent(() =>
+        postSettleCommentAtOnce(
+          findWorkItemOrRefuse(localStore.snapshot(), item._id),
+          commentSource,
+          comment,
+          clientName,
+          undefined,
+        ),
+      );
+      return outcome(
+        item._id,
+        undoToken,
+        "Snoozed a backlog item",
+        trackerWrite,
+      );
     }
 
     case "archive_work_item": {

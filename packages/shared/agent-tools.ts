@@ -430,6 +430,8 @@ const workItemReferenceInput = z.object(workItemReferenceShape);
  * body with no text is refused.
  */
 const commentBodySchema = backlogCommentBodySchema;
+/** A comment's id in its source, as list_work_item_comments gives it. */
+const commentIdSchema = z.string().min(1).max(400);
 /** A state name in the item's source, such as "In QA". */
 const sourceStateInputSchema = z.string().trim().min(1).max(120);
 /** A label or tag name, as its tracker shows it. */
@@ -710,6 +712,27 @@ export const writeToolInputSchemas = {
     body: commentBodySchema,
   }),
   /**
+   * Replaces the text of one of the user's own comments, as its Edit does.
+   * Needs Read and write on the item's connection.
+   */
+  edit_work_item_comment: z.object({
+    ...workItemReferenceShape,
+    /** A commentId from list_work_item_comments. */
+    commentId: commentIdSchema,
+    body: commentBodySchema,
+  }),
+  /**
+   * Adds the user's reaction to a comment, or takes it back with `on:
+   * false`. Needs Read and write on the item's connection.
+   */
+  react_to_work_item_comment: z.object({
+    ...workItemReferenceShape,
+    /** A commentId from list_work_item_comments. */
+    commentId: commentIdSchema,
+    reaction: backlogReactionSchema,
+    on: z.boolean(),
+  }),
+  /**
    * Puts the item with an agent, the user or nobody, by writing what its
    * spec's process profile says to (#1085). Needs a profile on and Read
    * and write on the item's connection. `with: "you"` needs a `reason`,
@@ -769,6 +792,11 @@ export const writeToolInputSchemas = {
   snooze_work_item: z.object({
     ...workItemReferenceShape,
     until: z.string().datetime({ offset: true }),
+    /**
+     * Posted right after the snooze, as the comment editor's Comment and
+     * snooze does. Needs Read and write on the item's connection.
+     */
+    comment: commentBodySchema.optional(),
   }),
   unsnooze_work_item: workItemReferenceInput,
   archive_work_item: workItemReferenceInput,
@@ -1180,6 +1208,13 @@ const weekLinesOutputSchema = z.object({
     .nullable(),
 });
 
+/** A reaction on a comment: how many people gave it, and whether the user did. */
+const agentCommentReactionSchema = z.object({
+  reaction: backlogReactionSchema,
+  count: z.number(),
+  byUser: z.boolean(),
+});
+
 /** Output schemas of the read tools, by MCP tool name. */
 const readToolOutputSchemas = {
   get_running_timer: z.object({ running: agentRunningTimerSchema.nullable() }),
@@ -1246,15 +1281,7 @@ const readToolOutputSchemas = {
         body: z.string(),
         createdAt: z.string(),
         updatedAt: z.string().optional(),
-        reactions: z
-          .array(
-            z.object({
-              reaction: backlogReactionSchema,
-              count: z.number(),
-              byUser: z.boolean(),
-            }),
-          )
-          .optional(),
+        reactions: z.array(agentCommentReactionSchema).optional(),
       }),
     ),
     total: z.number().optional(),
@@ -1343,6 +1370,14 @@ export const trackerWriteSchema = z.object({
   notWritten: z.array(trackerWriteItemSchema).optional(),
 });
 export type TrackerWrite = z.infer<typeof trackerWriteSchema>;
+
+/** What a comment tool's write returns: the item, and where the write went. */
+const agentCommentWriteResultSchema = z.object({
+  workItemId: z.string(),
+  externalId: agentWorkItemSchema.shape.externalId,
+  sourceUrl: agentWorkItemSchema.shape.sourceUrl,
+  trackerWrite: trackerWriteSchema,
+});
 
 /**
  * What the tools that change who has an item return (#1085): the item after
@@ -1476,11 +1511,16 @@ export const writeToolResultSchemas = {
     trackerWrite: trackerWriteSchema.optional(),
   }),
   /** The comment goes to the item's tracker at once. */
-  post_work_item_comment: z.object({
-    workItemId: z.string(),
-    externalId: agentWorkItemSchema.shape.externalId,
-    sourceUrl: agentWorkItemSchema.shape.sourceUrl,
-    trackerWrite: trackerWriteSchema,
+  post_work_item_comment: agentCommentWriteResultSchema,
+  /** The edit goes to the item's tracker at once. */
+  edit_work_item_comment: agentCommentWriteResultSchema.extend({
+    commentId: z.string(),
+  }),
+  /** The reaction goes to the item's tracker at once. */
+  react_to_work_item_comment: agentCommentWriteResultSchema.extend({
+    commentId: z.string(),
+    /** The comment's reactions after the change. */
+    reactions: z.array(agentCommentReactionSchema),
   }),
   set_work_item_with: agentWithWriteResultSchema,
   assign_work_item: agentWithWriteResultSchema,
@@ -1491,7 +1531,10 @@ export const writeToolResultSchemas = {
     blockedBy: z.array(agentBlockerSchema.omit({ done: true })).optional(),
   }),
   unsettle_work_item: agentWorkItemSchema,
-  snooze_work_item: agentWorkItemSchema,
+  /** `trackerWrite` says where the comment went, when one was given. */
+  snooze_work_item: agentWorkItemSchema.extend({
+    trackerWrite: trackerWriteSchema.optional(),
+  }),
   unsnooze_work_item: agentWorkItemSchema,
   archive_work_item: agentWorkItemSchema,
   restore_work_item: agentWorkItemSchema,
