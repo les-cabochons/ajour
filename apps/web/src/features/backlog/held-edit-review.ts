@@ -2,6 +2,9 @@ import { connectionAccessAllows } from "@ajour/shared/connection-access";
 import type { PluginsOverview } from "@ajour/shared";
 import { showErrorToast } from "@/components/ui/toast";
 import { hasSameSourceWriteRequest } from "@/domain/backlog/backlog-item-lifecycle";
+import { heldBlockerNames } from "@/domain/backlog/held-edits";
+import { getPriorityLevelName } from "@/domain/backlog/priority";
+import type { LocalWorkItem } from "@/domain/local-state";
 import {
   announcePostedComment,
   commentThreadKey,
@@ -57,6 +60,85 @@ export function heldEditOperation(edit: HeldEdit) {
     case "commentDelete":
       return "deleteItemComment";
   }
+}
+
+/** What Sync review calls each estimate field's held change. */
+export const HELD_ESTIMATE_LABELS = {
+  originalEstimateHours: "Original estimate",
+  remainingEstimateHours: "Remaining estimate",
+  completedEstimateHours: "Completed",
+} as const;
+
+/**
+ * The held change's own key: a comment change's id, or its kind, item and
+ * field for a change the item keeps. An agent's send_held_change names it
+ * by this key (#1171).
+ */
+export function heldEditKey(edit: HeldEdit) {
+  return "id" in edit
+    ? edit.id
+    : `${edit.kind}:${edit.itemId}:${edit.kind === "estimate" ? edit.field : ""}`;
+}
+
+/** What the change is, in a few words. */
+export function heldEditLabel(edit: HeldEdit) {
+  switch (edit.kind) {
+    case "settle":
+      return "Settle or move";
+    case "estimate":
+      return HELD_ESTIMATE_LABELS[edit.field];
+    case "description":
+      return "Description";
+    case "comment":
+      return edit.agentClient ? `Comment by ${edit.agentClient}` : "Comment";
+    case "commentEdit":
+      return "Comment edit";
+    case "commentDelete":
+      return "Comment deleted";
+  }
+}
+
+/** The blockers a held write names, each in quotes. */
+function blockerNames(
+  item: LocalWorkItem | undefined,
+  sourceIds: readonly string[],
+  workItems: readonly LocalWorkItem[],
+) {
+  return heldBlockerNames(item, sourceIds, workItems)
+    .map((name) => `"${name}"`)
+    .join(", ");
+}
+
+/**
+ * What a held settle or move would send, such as `State "Closed" ·
+ * Priority High`.
+ */
+export function heldSettleSummary(
+  item: LocalWorkItem | undefined,
+  workItems: readonly LocalWorkItem[],
+) {
+  const write = item?.pendingSourceWrite;
+  const parts = [
+    write?.state ? `State "${write.state}"` : undefined,
+    write?.priority !== undefined
+      ? `Priority ${getPriorityLevelName(write.priority)}`
+      : undefined,
+    write?.assignee !== undefined
+      ? `Assignee → ${write.assignee?.displayName ?? "Unassigned"}`
+      : undefined,
+    write?.title !== undefined ? `Title "${write.title}"` : undefined,
+    write?.addLabels?.length ? `Adds ${write.addLabels.join(", ")}` : undefined,
+    write?.removeLabels?.length
+      ? `Removes ${write.removeLabels.join(", ")}`
+      : undefined,
+    write?.addBlockedBy?.length
+      ? `Blocked by ${blockerNames(item, write.addBlockedBy, workItems)}`
+      : undefined,
+    write?.removeBlockedBy?.length
+      ? `No longer blocked by ${blockerNames(item, write.removeBlockedBy, workItems)}`
+      : undefined,
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(" · ") : "Its state in the source";
 }
 
 /**

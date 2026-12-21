@@ -54,10 +54,15 @@ export const BRIDGE_CALL_TIMEOUT_MS = 10_000;
  * runs already (#1087). `run_scheduled_task` answers once the run's chat
  * started, after Ajour captured the desktop app's window the task reads,
  * which can wait 20 seconds for the app to start (ADR 0031).
+ * `sync_connection` runs each sync Sync now runs on the connection, one
+ * after the other, each waiting on its plugin (#1171). `send_held_change`
+ * waits for the tracker, and an estimate's send is a sync of its item.
  */
 export const BRIDGE_CALL_TIMEOUTS_MS: Readonly<Record<string, number>> = {
   refresh_work_items: 60_000,
   run_scheduled_task: 60_000,
+  sync_connection: 120_000,
+  send_held_change: 60_000,
   // The calendar tools may wait for the calendar plugin to read a week,
   // which it may take up to 30 seconds to do (#1167).
   list_calendar_suggestions: 40_000,
@@ -1094,28 +1099,102 @@ export type WriteToolInput<Name extends WriteToolName> = z.infer<
   (typeof writeToolInputSchemas)[Name]
 >;
 
+/** A staged backlog item's id from list_held_changes (#1171). */
+const stagedItemIdsSchema = z
+  .array(z.string().min(1).max(200))
+  .min(1)
+  .max(200)
+  .describe("The staged items' ids, from list_held_changes.");
+
+/**
+ * The kinds of change Sync review holds (#395): an item's settle or move,
+ * an estimate, a description, and a comment, its edit and its delete.
+ */
+const heldChangeKinds = [
+  "settle",
+  "estimate",
+  "description",
+  "comment",
+  "commentEdit",
+  "commentDelete",
+] as const;
+
+/** An estimate field, as the work item tools name it. */
+const estimateFieldSchema = z.enum([
+  "originalEstimateHours",
+  "remainingEstimateHours",
+  "completedEstimateHours",
+]);
+
 /*
  * App control tools (ADR 0042): what the user does to Ajour itself rather
- * than to their data, such as Run now on a scheduled task, and later their
- * preferences, Sync review and hand-offs. A timesheet chat and an MCP client
- * the user created list them, as they list the data tools. A plugin's agent
- * task never does: `agentTaskMcpToolNames` leaves this group out, so its
- * manifest can't declare one, as ADR 0030 keeps create_scheduled_task from
- * it, since a plugin's task could otherwise run a lasting prompt or change
- * what Ajour does for every agent. A new tool that acts on Ajour rather than
- * on entries, weeks, projects, tasks, the backlog or comments goes here.
- * The window runs these; the local API's own writes
+ * than to their data, such as Run now on a scheduled task and Sync review
+ * (#1171), and later their preferences and hand-offs. A timesheet chat and
+ * an MCP client the user created list them, as they list the data tools. A
+ * plugin's agent task never does: `agentTaskMcpToolNames` leaves this group
+ * out, so its manifest can't declare one, as ADR 0030 keeps
+ * create_scheduled_task from it, since a plugin's task could otherwise run a
+ * lasting prompt or change what Ajour does for every agent. A new tool that
+ * acts on Ajour rather than on entries, weeks, projects, tasks, the backlog
+ * or comments goes here, and one that only reads goes in
+ * `appControlReadToolInputSchemas`. The window runs these; the local API's
+ * own writes
  * (`apiWriteToolInputSchemas`, such as edit_scheduled_task) are app control
  * tools too, and stay out of `agentTaskMcpToolNames` the same way.
  */
 export const appControlToolInputSchemas = {
   /** A task's id from list_scheduled_tasks: Run now, as Settings does. */
   run_scheduled_task: z.object({ id: z.string().min(1).max(64) }),
+  /** Sync now on a connection of Settings › Plugins (#1171). */
+  sync_connection: z.object({
+    connection: z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      .describe(
+        "The connection, by its id or its name, as Settings › Plugins lists it.",
+      ),
+  }),
+  /** Send on a held change of Sync review (#1171). */
+  send_held_change: z.object({
+    id: z
+      .string()
+      .min(1)
+      .max(300)
+      .describe("The held change's id, from list_held_changes."),
+  }),
+  /** Keep mine or Take source on a description conflict (#1171). */
+  resolve_description_conflict: z.object({
+    ...workItemReferenceShape,
+    keep: z.enum(["mine", "source"]),
+  }),
+  /** Keep local, Accept remote or Dismiss on an estimate issue (#1171). */
+  resolve_estimate_conflict: z.object({
+    ...workItemReferenceShape,
+    field: estimateFieldSchema,
+    choice: z.enum(["keepLocal", "acceptRemote", "dismiss"]),
+  }),
+  /** Sync selected to backlog, for these staged items alone (#1171). */
+  import_staged_items: z.object({ ids: stagedItemIdsSchema }),
+  /** Dismiss selected, for these staged items (#1171). */
+  dismiss_staged_items: z.object({ ids: stagedItemIdsSchema }),
 } as const;
 export type AppControlToolName = keyof typeof appControlToolInputSchemas;
 
+/**
+ * App control tools that only read, such as Sync review (#1171): they list
+ * as the app control writes do, for the same clients, and have no Undo.
+ */
+export const appControlReadToolInputSchemas = {
+  list_held_changes: z.object({}),
+} as const;
+export type AppControlReadToolName =
+  keyof typeof appControlReadToolInputSchemas;
+
 /** The tools the window runs: data reads and writes, and app control. */
-export type WindowToolName = ReadToolName | WriteToolName | AppControlToolName;
+export type WindowToolName =
+  ReadToolName | WriteToolName | AppControlToolName | AppControlReadToolName;
 
 /** The project and task an entry or item is on, with their names. */
 const agentProjectRefShape = {
@@ -1998,6 +2077,76 @@ export const appControlToolResultSchemas = {
     run: z.enum(["started", "waiting", "ended"]),
     reason: z.string().optional(),
   }),
+  /**
+   * Each sync Sync now ran on the connection (#1171), in order: its
+   * `backlog`, its team's projects (`team`), the projects it manages
+   * (`projects`) and its pull requests (`pullRequests`). It has no Undo.
+   */
+  sync_connection: z.object({
+    connectionId: z.string(),
+    connection: z.string(),
+    syncs: z.array(
+      z.object({
+        kind: z.enum(["backlog", "team", "projects", "pullRequests"]),
+        outcome: z.enum(["synced", "failed"]),
+        /** What Settings › Plugins says after it, or why it failed. */
+        message: z.string(),
+      }),
+    ),
+  }),
+  /**
+   * What came of sending a held change (#1171), with no Undo: `sent` went
+   * to the tracker, `held` is still held with why, and `conflict` met a
+   * change in the tracker, which Sync review now lists as a conflict.
+   */
+  send_held_change: z.object({
+    id: z.string(),
+    kind: z.enum(heldChangeKinds),
+    workItemId: z.string(),
+    title: z.string().optional(),
+    outcome: z.enum(["sent", "held", "conflict", "failed"]),
+    message: z.string(),
+  }),
+  /**
+   * The item after the conflict ended (#1171). Keep mine's write went to
+   * the tracker at once, as `trackerWrite` says, with no Undo (ADR 0034);
+   * Take source stays in Ajour, with Undo.
+   */
+  resolve_description_conflict: z.object({
+    workItemId: z.string(),
+    title: z.string(),
+    /** The description in Ajour now. */
+    description: z.string(),
+    trackerWrite: trackerWriteSchema.optional(),
+  }),
+  /** The field after the issue ended (#1171), with Undo. */
+  resolve_estimate_conflict: z.object({
+    workItemId: z.string(),
+    title: z.string(),
+    field: estimateFieldSchema,
+    /** The field's value in Ajour now, in hours. Null is empty. */
+    value: z.number().nullable(),
+  }),
+  /**
+   * The backlog items the staged items became or updated (#1171). Undo
+   * takes them back out, and the next sync stages them again.
+   */
+  import_staged_items: z.object({
+    importedCount: z.number(),
+    updatedCount: z.number(),
+    workItems: z.array(
+      agentWorkItemSchema.pick({
+        workItemId: true,
+        title: true,
+        externalId: true,
+      }),
+    ),
+  }),
+  /**
+   * How many staged items left Sync review (#1171). Undo is the user's,
+   * in Ajour's toast: a sync no longer stages them.
+   */
+  dismiss_staged_items: z.object({ dismissedCount: z.number() }),
 } as const satisfies Record<AppControlToolName, z.AnyZodObject>;
 export type AppControlToolResult<Name extends AppControlToolName> = z.infer<
   (typeof appControlToolResultSchemas)[Name]
@@ -2014,6 +2163,84 @@ const appControlToolOutputSchemas = Object.fromEntries(
   >;
 };
 
+/** A held change of Sync review, as list_held_changes gives it (#1171). */
+const agentHeldChangeSchema = z.object({
+  /** What send_held_change takes. */
+  id: z.string(),
+  kind: z.enum(heldChangeKinds),
+  /** What the change is, as Sync review labels it, such as "Description". */
+  label: z.string(),
+  workItemId: z.string(),
+  /** Absent when the item is no longer in the backlog. */
+  title: z.string().optional(),
+  externalId: z.string().optional(),
+  connectionId: z.string(),
+  connection: z.string(),
+  /** The change as it would be sent. */
+  detail: z.string(),
+  /** Why it can't be sent now, as Sync review says. Absent when it can. */
+  blocked: z.string().optional(),
+});
+
+/** A description that changed on both sides since they last agreed. */
+const agentDescriptionConflictSchema = z.object({
+  workItemId: z.string(),
+  title: z.string(),
+  externalId: z.string().optional(),
+  /** The text in Ajour now. */
+  mine: z.string(),
+  /** The text in the item's tracker. */
+  source: z.string(),
+  /** Why keep "mine" can't write it, as Sync review then hides Keep mine. */
+  keepMineBlocked: z.string().optional(),
+});
+
+/** An estimate that conflicts with its tracker, or whose upload failed. */
+const agentEstimateIssueSchema = z.object({
+  workItemId: z.string(),
+  title: z.string(),
+  externalId: z.string().optional(),
+  field: estimateFieldSchema,
+  /** Both sides changed it since the last sync, in hours. Null is empty. */
+  conflict: z
+    .object({
+      local: z.number().nullable(),
+      remote: z.number().nullable(),
+      lastSynced: z.number().nullable(),
+    })
+    .optional(),
+  /** Why its upload failed: only `dismiss` ends such an issue. */
+  error: z.string().optional(),
+});
+
+/** A backlog item a sync staged for review, not in the backlog yet. */
+const agentStagedItemSchema = z.object({
+  /** What import_staged_items and dismiss_staged_items take. */
+  id: z.string(),
+  title: z.string(),
+  externalId: z.string(),
+  type: z.string(),
+  connectionId: z.string(),
+  connection: z.string(),
+  projectName: z.string().optional(),
+  state: z.string().optional(),
+  assignedTo: z.string().optional(),
+  /** The backlog item an import updates, when it has one. */
+  updatesWorkItemId: z.string().optional(),
+});
+
+/** What the app control reads return (#1171). */
+const appControlReadToolOutputSchemas = {
+  list_held_changes: z.object({
+    heldChanges: z.array(agentHeldChangeSchema),
+    descriptionConflicts: z.array(agentDescriptionConflictSchema),
+    estimateIssues: z.array(agentEstimateIssueSchema),
+    stagedItems: z.array(agentStagedItemSchema),
+    /** Why staged items couldn't be read, such as with no local API. */
+    stagedItemsUnavailable: z.string().optional(),
+  }),
+} as const satisfies Record<AppControlReadToolName, z.AnyZodObject>;
+
 /**
  * Output schemas of the tools the window runs, by MCP tool name: the read
  * and write tools and the app control tools. The API checks each renderer
@@ -2023,6 +2250,7 @@ export const dataToolOutputSchemas = {
   ...readToolOutputSchemas,
   ...writeToolOutputSchemas,
   ...appControlToolOutputSchemas,
+  ...appControlReadToolOutputSchemas,
 } as const satisfies Record<WindowToolName, z.AnyZodObject>;
 export type DataToolOutput<Name extends WindowToolName> = z.infer<
   (typeof dataToolOutputSchemas)[Name]

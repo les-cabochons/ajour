@@ -1,7 +1,10 @@
 import { ZodError } from "zod";
 import {
+  appControlReadToolInputSchemas,
   appControlToolInputSchemas,
   readToolInputSchemas,
+  type AgentClientRef,
+  type AppControlReadToolName,
   type AppControlToolName,
   type BridgeToolCall,
   type BridgeToolResult,
@@ -85,6 +88,15 @@ import {
 } from "@/features/agents/agent-with-tools";
 import { runRefreshTool } from "@/features/agents/agent-refresh-tools";
 import { runScheduledTaskTool } from "@/features/agents/agent-scheduled-task-tools";
+import {
+  dismissStagedItemsTool,
+  importStagedItemsTool,
+  listHeldChanges,
+  resolveDescriptionConflictTool,
+  resolveEstimateConflictTool,
+  sendHeldChangeTool,
+  syncConnectionTool,
+} from "@/features/agents/agent-sync-review-tools";
 import {
   isDeckWriteTool,
   runDeckWriteTool,
@@ -286,13 +298,41 @@ const readTools: {
 const appControlTools: {
   [Name in AppControlToolName]: (
     rawInput: unknown,
+    client: AgentClientRef,
   ) => Promise<AgentWriteOutcome>;
 } = {
   run_scheduled_task: runScheduledTaskTool,
+  // Sync now and Sync review (#1171).
+  sync_connection: syncConnectionTool,
+  send_held_change: sendHeldChangeTool,
+  resolve_description_conflict: resolveDescriptionConflictTool,
+  resolve_estimate_conflict: resolveEstimateConflictTool,
+  import_staged_items: importStagedItemsTool,
+  dismiss_staged_items: dismissStagedItemsTool,
 };
 
 function isAppControlTool(tool: string): tool is AppControlToolName {
   return Object.hasOwn(appControlToolInputSchemas, tool);
+}
+
+/**
+ * Each app control read the window answers, by name: a new one in
+ * `appControlReadToolInputSchemas` fails the typecheck until it has its
+ * reader. A read makes no write, so no receipt.
+ */
+const appControlReads: {
+  [Name in AppControlReadToolName]: (
+    rawInput: unknown,
+  ) => Promise<DataToolOutput<Name>>;
+} = {
+  list_held_changes: (rawInput) => {
+    appControlReadToolInputSchemas.list_held_changes.parse(rawInput);
+    return listHeldChanges();
+  },
+};
+
+function isAppControlRead(tool: string): tool is AppControlReadToolName {
+  return Object.hasOwn(appControlReadToolInputSchemas, tool);
 }
 
 function isEntryWriteTool(tool: string): tool is EntryWriteTool {
@@ -532,6 +572,13 @@ export async function runAgentToolCall(
         output: await readTools[tool](call.input),
       };
     }
+    if (isAppControlRead(tool)) {
+      return {
+        requestId: call.requestId,
+        ok: true,
+        output: await appControlReads[tool](call.input),
+      };
+    }
     if (isEntryWriteTool(tool)) {
       const propertyPlugins =
         tool === "submit_week" || tool === "mark_entries_committed"
@@ -623,7 +670,9 @@ export async function runAgentToolCall(
       return asAgent(() => finishWrite(call, outcome, unit));
     }
     if (isAppControlTool(tool)) {
-      const outcome = await asAgent(() => appControlTools[tool](call.input));
+      const outcome = await asAgent(() =>
+        appControlTools[tool](call.input, call.client),
+      );
       return asAgent(() => finishWrite(call, outcome, unit));
     }
     if (tool === "refresh_work_items") {

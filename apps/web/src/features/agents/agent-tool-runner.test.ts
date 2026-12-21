@@ -57,6 +57,12 @@ const {
   endScheduledRun,
   startTimesheetChat,
   listCalendarEvents,
+  listBacklogImportCandidates,
+  updateBacklogImportSelection,
+  commitSelectedBacklogImports,
+  dismissBacklogImportCandidates,
+  restoreDismissedBacklogImports,
+  syncTeamConnection,
 } = vi.hoisted(() => ({
   offerUndo: vi.fn(),
   canWriteToSource: vi.fn((_item: { title: string }) => false),
@@ -83,6 +89,12 @@ const {
   endScheduledRun: vi.fn(),
   startTimesheetChat: vi.fn(),
   listCalendarEvents: vi.fn(),
+  listBacklogImportCandidates: vi.fn(),
+  updateBacklogImportSelection: vi.fn(),
+  commitSelectedBacklogImports: vi.fn(),
+  dismissBacklogImportCandidates: vi.fn(),
+  restoreDismissedBacklogImports: vi.fn(),
+  syncTeamConnection: vi.fn(),
 }));
 vi.mock("@/features/feedback/undo-toast", () => ({ offerUndo }));
 /**
@@ -101,27 +113,45 @@ function mockSourceWrites() {
   );
 }
 mockSourceWrites();
-vi.mock("@/lib/app-api", async (importOriginal) => ({
+/**
+ * The local API's requests, mocked. Mocked again after each
+ * `vi.resetModules`, as `mockSourceWrites` is: its real functions, such as
+ * the import that follows Sync selected to backlog, then use the test's own
+ * local store.
+ */
+function mockAppApi() {
+  vi.doMock("@/lib/app-api", async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    listBacklogSettleStates,
+    fetchPluginsOverview,
+    listItemComments,
+    postItemComment,
+    editItemComment,
+    setItemCommentReaction,
+    readBacklogDescription,
+    writeBacklogDescription,
+    writeBacklogSettle,
+    getCachedPluginsOverview,
+    getPluginsOverview,
+    syncBacklogConnection,
+    searchBacklogAssignees,
+    createBacklogItemInSource,
+    listScheduledTasks,
+    claimScheduledRun,
+    endScheduledRun,
+    startTimesheetChat,
+    listCalendarEvents,
+    listBacklogImportCandidates,
+    updateBacklogImportSelection,
+    commitSelectedBacklogImports,
+    dismissBacklogImportCandidates,
+    restoreDismissedBacklogImports,
+  }));
+}
+mockAppApi();
+vi.mock("@/lib/team-sync", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  listBacklogSettleStates,
-  fetchPluginsOverview,
-  listItemComments,
-  postItemComment,
-  editItemComment,
-  setItemCommentReaction,
-  readBacklogDescription,
-  writeBacklogDescription,
-  writeBacklogSettle,
-  getCachedPluginsOverview,
-  getPluginsOverview,
-  syncBacklogConnection,
-  searchBacklogAssignees,
-  createBacklogItemInSource,
-  listScheduledTasks,
-  claimScheduledRun,
-  endScheduledRun,
-  startTimesheetChat,
-  listCalendarEvents,
+  syncTeamConnection,
 }));
 vi.mock("@/components/ui/toast", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -238,6 +268,7 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.resetModules();
   mockSourceWrites();
+  mockAppApi();
   installMockWindow();
   listPropertyPlugins.mockResolvedValue({ projects: [], tasks: [] });
   offerUndo.mockClear();
@@ -8093,6 +8124,670 @@ describe("running a scheduled task now (#1163)", () => {
         "Ajour has no scheduled task with that id. Call list_scheduled_tasks for the ids.",
     });
     expect(claimScheduledRun).not.toHaveBeenCalled();
+  });
+});
+
+describe("Sync now and Sync review (#1171)", () => {
+  const BASE = "Goal\n\nSteps\n\nDone when";
+
+  beforeEach(() => {
+    readBacklogDescription.mockReset();
+    writeBacklogDescription.mockReset();
+    listBacklogImportCandidates.mockReset();
+    updateBacklogImportSelection.mockReset();
+    updateBacklogImportSelection.mockResolvedValue({ updatedCount: 1 });
+    commitSelectedBacklogImports.mockReset();
+    dismissBacklogImportCandidates.mockReset();
+    restoreDismissedBacklogImports.mockReset();
+    syncTeamConnection.mockReset();
+    showUndoToast.mockClear();
+  });
+
+  /** A Settings › Plugins overview whose one connection has `connection`'s fields. */
+  function overviewWith(
+    connection: Record<string, unknown> = {},
+    capabilities: Record<string, unknown> = {},
+  ) {
+    const overview = descriptionOverview("readWrite");
+    const group = overview.connectionGroups[0]!;
+    Object.assign(group.plugin.capabilities, capabilities);
+    Object.assign(group.connections[0]!, connection);
+    return overview;
+  }
+
+  /** What a review-mode backlog sync answers, as the local API does. */
+  const backlogSyncResult = {
+    connection: { label: "Main connection" },
+    mode: "review",
+    stagedCount: 2,
+    updatedCount: 1,
+    skippedCount: 0,
+    workItemUpdates: [],
+  };
+
+  /** A staged item of the Main connection, as the local API lists it. */
+  function stagedItem(id: string, sourceId: string, selected = false) {
+    return {
+      id,
+      source: "azure_devops",
+      connectionId: "ado-1",
+      connectionLabel: "Main connection",
+      tenantLabel: "Contoso",
+      sourceId,
+      externalId: sourceId,
+      title: `Staged ${sourceId}`,
+      projectName: "Mercury",
+      workItemType: "Task",
+      state: "Active",
+      selected,
+      pushedAt: 1,
+    };
+  }
+
+  describe("sync_connection", () => {
+    it("runs Sync now's syncs on the connection named by its name: its backlog as the agent's, then its team's projects, in Settings' words", async () => {
+      const { call } = await setup();
+      fetchPluginsOverview.mockResolvedValue(overviewWith({}, { team: {} }));
+      syncBacklogConnection.mockResolvedValue(backlogSyncResult);
+      syncTeamConnection.mockResolvedValue({
+        rounds: 1,
+        sentProjectCount: 0,
+        createdProjectIds: ["p1"],
+        updatedProjectIds: [],
+        heldArrivals: [],
+        unsendable: [],
+        incomplete: false,
+      });
+
+      const result = await call("sync_connection", {
+        connection: "main connection",
+      });
+
+      expect(result).toEqual({
+        requestId: expect.any(String),
+        ok: true,
+        output: {
+          connectionId: "ado-1",
+          connection: "Main connection",
+          syncs: [
+            {
+              kind: "backlog",
+              outcome: "synced",
+              message: "Main connection · 2 staged · 1 refreshed · 0 skipped",
+            },
+            {
+              kind: "team",
+              outcome: "synced",
+              message: "Main connection · 1 added",
+            },
+          ],
+          undoToken: null,
+        },
+        activity: expect.objectContaining({ action: "Synced Main connection" }),
+      });
+      expect(syncBacklogConnection).toHaveBeenCalledWith(
+        "azure_devops",
+        "ado-1",
+        undefined,
+        { byAgent: true },
+      );
+      expect(syncTeamConnection).toHaveBeenCalledWith("azure_devops", "ado-1");
+      expect(offerUndo).not.toHaveBeenCalled();
+    });
+
+    it("says which sync failed, and still runs the others", async () => {
+      const { call } = await setup();
+      fetchPluginsOverview.mockResolvedValue(overviewWith({}, { team: {} }));
+      syncBacklogConnection.mockRejectedValue(new Error("The token expired."));
+      syncTeamConnection.mockResolvedValue({
+        rounds: 1,
+        sentProjectCount: 0,
+        createdProjectIds: [],
+        updatedProjectIds: [],
+        heldArrivals: [],
+        unsendable: [],
+        incomplete: false,
+      });
+
+      expect(
+        await call("sync_connection", { connection: "ado-1" }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          syncs: [
+            {
+              kind: "backlog",
+              outcome: "failed",
+              message: "The token expired.",
+            },
+            { kind: "team", outcome: "synced" },
+          ],
+        },
+        activity: { action: "Synced Main connection, 1 sync failed" },
+      });
+    });
+
+    it("is refused on a paused connection with the reason its row shows, as Sync now is off then", async () => {
+      const { call } = await setup();
+      fetchPluginsOverview.mockResolvedValue(
+        overviewWith({
+          paused: { reason: "secret_rejected", message: "401" },
+        }),
+      );
+
+      expect(
+        await call("sync_connection", { connection: "Main connection" }),
+      ).toEqual({
+        requestId: expect.any(String),
+        ok: false,
+        error:
+          "Main connection is paused, so it can't sync. Azure DevOps refused the token. Sync is paused. Edit the connection to replace it.",
+      });
+      expect(syncBacklogConnection).not.toHaveBeenCalled();
+    });
+
+    it("is refused while a rate limit holds the connection, as the scheduler holds it, and runs once its interval passed", async () => {
+      const { call } = await setup();
+      const now = Date.now();
+      fetchPluginsOverview.mockResolvedValue(
+        overviewWith({ backlogRetryAfterAt: now + 10 * 60_000 }),
+      );
+      const held = await call("sync_connection", { connection: "ado-1" });
+      expect(held).toMatchObject({ ok: false });
+      expect(!held.ok && held.error).toMatch(
+        /^Main connection is held by a rate limit: Azure DevOps takes requests again at .+\. Sync it after that\.$/,
+      );
+
+      fetchPluginsOverview.mockResolvedValue(
+        overviewWith({ backlogRateLimitedAt: now - 5 * 60_000 }),
+      );
+      expect(
+        await call("sync_connection", { connection: "ado-1" }),
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("met a rate limit at Azure DevOps"),
+      });
+      expect(syncBacklogConnection).not.toHaveBeenCalled();
+
+      // Its 15-minute interval passed since the rate limit.
+      fetchPluginsOverview.mockResolvedValue(
+        overviewWith({ backlogRateLimitedAt: now - 16 * 60_000 }),
+      );
+      syncBacklogConnection.mockResolvedValue(backlogSyncResult);
+      expect(
+        await call("sync_connection", { connection: "ado-1" }),
+      ).toMatchObject({ ok: true });
+    });
+
+    it("names the connections when none has that name", async () => {
+      const { call } = await setup();
+      fetchPluginsOverview.mockResolvedValue(overviewWith());
+
+      expect(
+        await call("sync_connection", { connection: "Personal" }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          'Ajour has no connection named "Personal". Its connections: "Main connection".',
+      });
+    });
+  });
+
+  describe("held changes", () => {
+    /** An item whose description change Ajour held, as with editing off. */
+    async function heldDescription() {
+      const context = await setup();
+      const { localStore } = context;
+      const workItemId = importDescribedItem(localStore, BASE);
+      localStore.updateSyncedDescription(workItemId, (item) => ({
+        description: "Mine",
+        descriptionSync: item.descriptionSync!,
+      }));
+      localStore.holdDescription(workItemId);
+      return { ...context, workItemId };
+    }
+
+    it("lists a held change with the id send_held_change takes, and sends it through Sync review's Send, at once with no Undo", async () => {
+      const { call, localStore, workItemId } = await heldDescription();
+      fetchPluginsOverview.mockResolvedValue(overviewWith());
+      listBacklogImportCandidates.mockResolvedValue({
+        items: [],
+        totalCount: 0,
+        selectedCount: 0,
+      });
+      readBacklogDescription.mockResolvedValue({ description: { text: BASE } });
+      writeBacklogDescription.mockImplementation(
+        async (
+          _plugin: string,
+          _connection: string,
+          request: { text: string },
+        ) => ({
+          outcome: "written",
+          description: { text: request.text },
+        }),
+      );
+
+      const listed = await call("list_held_changes");
+      expect(listed).toMatchObject({
+        ok: true,
+        output: {
+          heldChanges: [
+            {
+              kind: "description",
+              label: "Description",
+              workItemId,
+              title: "Synced",
+              connection: "Main connection",
+              detail: "Mine",
+            },
+          ],
+        },
+      });
+      const { id } = (listed as { output: { heldChanges: { id: string }[] } })
+        .output.heldChanges[0]!;
+
+      const sent = await call("send_held_change", { id });
+
+      expect(sent).toMatchObject({
+        ok: true,
+        output: {
+          id,
+          kind: "description",
+          workItemId,
+          outcome: "sent",
+          undoToken: null,
+        },
+      });
+      expect(writeBacklogDescription).toHaveBeenCalledWith(
+        "azure_devops",
+        "ado-1",
+        { sourceId: "101", text: "Mine", expected: BASE },
+        false,
+      );
+      expect(
+        localStore.snapshot().workItems.find((item) => item._id === workItemId)
+          ?.descriptionSync?.held,
+      ).toBeUndefined();
+      expect(offerUndo).not.toHaveBeenCalled();
+    });
+
+    it("is refused with Sync review's reason while editing work items is off, which only the user turns on", async () => {
+      const { call } = await heldDescription();
+      const overview = overviewWith({ access: [] });
+      Object.assign(overview.connectionGroups[0]!, {
+        connectionAccess: [
+          {
+            id: "editWorkItems",
+            label: "Edit work items",
+            always: false,
+            operations: ["writeDescription"],
+          },
+        ],
+      });
+      fetchPluginsOverview.mockResolvedValue(overview);
+      listBacklogImportCandidates.mockRejectedValue(new Error("No API."));
+
+      const listed = (await call("list_held_changes")) as {
+        output: {
+          heldChanges: { id: string; blocked?: string }[];
+          stagedItemsUnavailable?: string;
+        };
+      };
+      const [held] = listed.output.heldChanges;
+      expect(held!.blocked).toBe(
+        "Editing work items is off for its connection. The user turns it on in Ajour's Settings › Plugins.",
+      );
+      expect(listed.output.stagedItemsUnavailable).toContain("No API.");
+
+      expect(await call("send_held_change", { id: held!.id })).toMatchObject({
+        ok: false,
+        error: held!.blocked,
+      });
+      expect(readBacklogDescription).not.toHaveBeenCalled();
+    });
+
+    it("is refused without Read and write on the connection, as the agent's other tracker writes are", async () => {
+      const { call } = await heldDescription();
+      fetchPluginsOverview.mockResolvedValue(descriptionOverview("read"));
+      listBacklogImportCandidates.mockResolvedValue({
+        items: [],
+        totalCount: 0,
+        selectedCount: 0,
+      });
+      const listed = (await call("list_held_changes")) as {
+        output: { heldChanges: { id: string }[] };
+      };
+
+      expect(
+        await call("send_held_change", {
+          id: listed.output.heldChanges[0]!.id,
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('"Agent access" to "Read and write"'),
+      });
+      expect(readBacklogDescription).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("conflicts", () => {
+    /** A synced item whose description conflicts: Mine here, Theirs there. */
+    async function describedConflict() {
+      const context = await setup();
+      const { localStore } = context;
+      const workItemId = importDescribedItem(localStore, BASE);
+      localStore.updateSyncedDescription(workItemId, (item) => ({
+        description: "Mine",
+        descriptionSync: {
+          ...item.descriptionSync!,
+          remote: "Theirs",
+          conflict: { detectedAt: 1, localText: "Mine", remoteText: "Theirs" },
+        },
+      }));
+      fetchPluginsOverview.mockResolvedValue(overviewWith());
+      // The overview the app keeps once it read it, which names the tracker.
+      getCachedPluginsOverview.mockReturnValue(overviewWith());
+      return { ...context, workItemId };
+    }
+    const find = (
+      localStore: Awaited<ReturnType<typeof setup>>["localStore"],
+      workItemId: string,
+    ) =>
+      localStore.snapshot().workItems.find((item) => item._id === workItemId)!;
+
+    it("keeps mine through Keep mine's save, written to the tracker at once with no Undo (ADR 0034)", async () => {
+      const { call, localStore, workItemId, sink } = await describedConflict();
+      readBacklogDescription.mockResolvedValue({
+        description: { text: "Theirs" },
+      });
+      writeBacklogDescription.mockImplementation(
+        async (
+          _plugin: string,
+          _connection: string,
+          request: { text: string },
+        ) => ({
+          outcome: "written",
+          description: { text: request.text },
+        }),
+      );
+      sink.events.length = 0;
+
+      expect(
+        await call("resolve_description_conflict", {
+          item: workItemId,
+          keep: "mine",
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          workItemId,
+          description: "Mine",
+          trackerWrite: {
+            outcome: "written",
+            message: "Written to Azure DevOps.",
+          },
+          undoToken: null,
+        },
+      });
+      expect(writeBacklogDescription).toHaveBeenCalledWith(
+        "azure_devops",
+        "ado-1",
+        { sourceId: "101", text: "Mine", expected: "Theirs" },
+        true,
+      );
+      expect(
+        find(localStore, workItemId).descriptionSync?.conflict,
+      ).toBeUndefined();
+      expect(offerUndo).not.toHaveBeenCalled();
+      expect(agentCommands(sink)).toEqual([
+        {
+          name: "backlog_item.save_description",
+          trigger: "agent",
+          surface: null,
+        },
+      ]);
+    });
+
+    it("takes the source's text through Take source, whose Undo brings the conflict back", async () => {
+      const { call, localStore, workItemId } = await describedConflict();
+
+      const result = await call("resolve_description_conflict", {
+        item: workItemId,
+        keep: "source",
+      });
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: { description: "Theirs", undoToken: expect.any(String) },
+      });
+      expect(writeBacklogDescription).not.toHaveBeenCalled();
+      const token = (result as { output: { undoToken: string } }).output
+        .undoToken;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(find(localStore, workItemId)).toMatchObject({
+        description: "Mine",
+        descriptionSync: { conflict: { remoteText: "Theirs" } },
+      });
+    });
+
+    it("is refused on a description with no conflict", async () => {
+      const { call, localStore } = await setup();
+      const workItemId = importDescribedItem(localStore, BASE);
+
+      expect(
+        await call("resolve_description_conflict", {
+          item: workItemId,
+          keep: "source",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "This item's description has no conflict. Call list_held_changes for those that do.",
+      });
+    });
+
+    /** A synced item whose remaining estimate conflicts: 2 here, 7 there. */
+    async function estimateConflict() {
+      const context = await setup();
+      const { localStore } = context;
+      const workItemId = importSyncedItem(localStore);
+      localStore.applyBacklogSyncWorkItemUpdates([
+        {
+          localWorkItemId: workItemId,
+          sourceId: "101",
+          fields: {
+            remainingEstimateHours: {
+              status: "conflict",
+              localValue: 2,
+              remoteValue: 7,
+              baselineValue: 3,
+            },
+          },
+        },
+      ]);
+      return { ...context, workItemId };
+    }
+
+    it("lists an estimate conflict, and accepts the remote value through Accept remote's store action, with Undo", async () => {
+      const { call, localStore, workItemId, sink } = await estimateConflict();
+      listBacklogImportCandidates.mockResolvedValue({
+        items: [],
+        totalCount: 0,
+        selectedCount: 0,
+      });
+
+      expect(await call("list_held_changes")).toMatchObject({
+        ok: true,
+        output: {
+          estimateIssues: [
+            {
+              workItemId,
+              field: "remainingEstimateHours",
+              conflict: { local: 2, remote: 7, lastSynced: 3 },
+            },
+          ],
+        },
+      });
+      sink.events.length = 0;
+      const result = await call("resolve_estimate_conflict", {
+        item: workItemId,
+        field: "remainingEstimateHours",
+        choice: "acceptRemote",
+      });
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: {
+          field: "remainingEstimateHours",
+          value: 7,
+          undoToken: expect.any(String),
+        },
+      });
+      expect(agentCommands(sink)).toContainEqual({
+        name: "backlog_item.resolve_estimate",
+        trigger: "agent",
+        surface: null,
+      });
+      const token = (result as { output: { undoToken: string } }).output
+        .undoToken;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(
+        find(localStore, workItemId).estimateSync?.remainingEstimateHours
+          ?.conflict,
+      ).toMatchObject({ localValue: 2, remoteValue: 7 });
+    });
+
+    it("refuses Keep local on an estimate with no conflict", async () => {
+      const { call, localStore } = await setup();
+      const workItemId = importSyncedItem(localStore);
+
+      expect(
+        await call("resolve_estimate_conflict", {
+          item: workItemId,
+          field: "remainingEstimateHours",
+          choice: "keepLocal",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "This estimate has no conflict. Call list_held_changes for those that do.",
+      });
+    });
+  });
+
+  describe("staged items", () => {
+    it("imports only the named staged items, puts the user's own selection back, and its Undo takes them out of the backlog", async () => {
+      const { call, localStore } = await setup();
+      listBacklogImportCandidates.mockResolvedValue({
+        items: [stagedItem("s1", "201"), stagedItem("s2", "202", true)],
+        totalCount: 2,
+        selectedCount: 1,
+      });
+      commitSelectedBacklogImports.mockResolvedValue({
+        items: [stagedItem("s1", "201", true)],
+        committedCount: 1,
+      });
+
+      const result = await call("import_staged_items", { ids: ["s1"] });
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: {
+          importedCount: 1,
+          updatedCount: 0,
+          workItems: [{ title: "Staged 201", externalId: "201" }],
+          undoToken: expect.any(String),
+        },
+      });
+      // Sync selected to backlog, for s1 alone: the user's s2 waits, selected.
+      expect(updateBacklogImportSelection.mock.calls).toEqual([
+        [["s2"], false],
+        [["s1"], true],
+        [["s2"], true],
+      ]);
+      expect(commitSelectedBacklogImports).toHaveBeenCalledTimes(1);
+      const titles = () =>
+        localStore.snapshot().workItems.map((item) => item.title);
+      expect(titles()).toContain("Staged 201");
+
+      const token = (result as { output: { undoToken: string } }).output
+        .undoToken;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(titles()).not.toContain("Staged 201");
+    });
+
+    it("refuses an id Sync review doesn't stage, importing nothing", async () => {
+      const { call } = await setup();
+      listBacklogImportCandidates.mockResolvedValue({
+        items: [stagedItem("s1", "201")],
+        totalCount: 1,
+        selectedCount: 0,
+      });
+
+      expect(await call("import_staged_items", { ids: ["s9"] })).toMatchObject({
+        ok: false,
+        error:
+          "Sync review has no staged item s9. Call list_held_changes for the ids.",
+      });
+      expect(updateBacklogImportSelection).not.toHaveBeenCalled();
+      expect(commitSelectedBacklogImports).not.toHaveBeenCalled();
+    });
+
+    it("dismisses staged items as Dismiss does, with the user's Undo toast, which restores them", async () => {
+      const { call } = await setup();
+      listBacklogImportCandidates.mockResolvedValue({
+        items: [stagedItem("s1", "201"), stagedItem("s2", "202")],
+        totalCount: 2,
+        selectedCount: 0,
+      });
+      dismissBacklogImportCandidates.mockResolvedValue({
+        dismissedCount: 2,
+        undoToken: "restore-1",
+      });
+      restoreDismissedBacklogImports.mockResolvedValue("restored");
+
+      expect(
+        await call("dismiss_staged_items", { ids: ["s1", "s2"] }),
+      ).toMatchObject({
+        ok: true,
+        output: { dismissedCount: 2, undoToken: null },
+        activity: { action: "Dismissed 2 staged items" },
+      });
+      expect(dismissBacklogImportCandidates).toHaveBeenCalledWith(["s1", "s2"]);
+      expect(showUndoToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Claude Code: Dismissed 2 staged items",
+        }),
+      );
+
+      showUndoToast.mock.calls.at(-1)![0].onUndo();
+      expect(restoreDismissedBacklogImports).toHaveBeenCalledWith("restore-1");
+    });
+
+    it("lists a staged item with the backlog item an import would update", async () => {
+      const { call, localStore } = await setup();
+      const workItemId = importSyncedItem(localStore);
+      listBacklogImportCandidates.mockResolvedValue({
+        items: [stagedItem("s1", "101"), stagedItem("s2", "202")],
+        totalCount: 2,
+        selectedCount: 0,
+      });
+
+      expect(await call("list_held_changes")).toMatchObject({
+        ok: true,
+        output: {
+          stagedItems: [
+            {
+              id: "s1",
+              title: "Staged 101",
+              connection: "Main connection",
+              updatesWorkItemId: workItemId,
+            },
+            { id: "s2", title: "Staged 202" },
+          ],
+        },
+      });
+    });
   });
 });
 

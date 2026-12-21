@@ -2931,8 +2931,12 @@ export async function restoreDismissedBacklogImports(undoToken: string) {
   return result;
 }
 
-export async function commitSelectedBacklogImportsToLocalStore() {
-  const committed = await appApiRequest(
+/**
+ * Takes the selected staged items out of Sync review, for
+ * `importCommittedBacklogItems` to put in the backlog.
+ */
+export function commitSelectedBacklogImports() {
+  return appApiRequest(
     "commitSelectedBacklogImportsToLocalStore",
     "/api/backlog/imports/commit-selected",
     {
@@ -2941,17 +2945,30 @@ export async function commitSelectedBacklogImportsToLocalStore() {
     },
     backlogImportCommitResponseSchema,
   );
+}
 
+/**
+ * Puts staged items the local API let go of in the backlog: new ones are
+ * added, those a backlog item matches update it. Its store commands keep
+ * no Undo; an agent's import_staged_items runs it in one (#1171).
+ */
+export function importCommittedBacklogItems(items: BacklogImportCandidate[]) {
   const beforeImport = localStore.snapshot().workItems;
-  const importResult = localStore.importSyncedWorkItems(committed.items, {
+  const importResult = localStore.importSyncedWorkItems(items, {
     stateBucketOf: readStateBucketLookup(),
   });
   // Updating an item from review can put its description in conflict too.
   announceDescriptionConflicts(
     newDescriptionConflicts(beforeImport, localStore.snapshot().workItems),
   );
+  return importResult;
+}
+
+/** Sync selected to backlog in Sync review: the selected staged items. */
+export async function commitSelectedBacklogImportsToLocalStore() {
+  const committed = await commitSelectedBacklogImports();
   return {
-    ...importResult,
+    ...importCommittedBacklogItems(committed.items),
     committedCount: committed.committedCount,
   };
 }

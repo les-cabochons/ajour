@@ -295,7 +295,7 @@ async function withSettleChoices(
  * was written against the text it saw, and saving it over newer text would
  * erase that text without a merge.
  */
-async function prepareAgentDescription(
+export async function prepareAgentDescription(
   seen: LocalWorkItem,
   text: string,
 ): Promise<{
