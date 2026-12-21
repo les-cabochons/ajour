@@ -648,34 +648,7 @@ export function createPluginSettingsWorkflow(deps: PluginSettingsDependencies) {
           );
           if (!isCurrent()) return false;
           await refreshPlugins();
-          const conflictCount = result.workItemUpdates.reduce(
-            (sum, item) =>
-              sum +
-              Object.values(item.fields).filter(
-                (field) => field?.status === "conflict",
-              ).length,
-            0,
-          );
-          const counts =
-            result.mode === "backlog"
-              ? [
-                  `${result.backlogImportedCount} imported`,
-                  `${result.backlogUpdatedCount} updated`,
-                ]
-              : [
-                  `${result.stagedCount} staged`,
-                  `${result.updatedCount} refreshed`,
-                  `${result.skippedCount} skipped`,
-                ];
-          finish(
-            [
-              result.connection.label,
-              ...counts,
-              ...(conflictCount
-                ? [`${conflictCount} conflict${conflictCount === 1 ? "" : "s"}`]
-                : []),
-            ].join(" · "),
-          );
+          finish(describeBacklogSync(result));
           break;
         }
         case "teamSync": {
@@ -1042,6 +1015,41 @@ export function describeConnectionRemoval(
   return shared === 0
     ? removal
     : `${removal} Its ${count(shared, "shared project", "shared projects")} become local here, with their tasks and time entries. The team keeps ${shared === 1 ? "it" : "them"}.`;
+}
+
+/**
+ * The status line after a backlog sync, such as "Work · 2 staged · 1
+ * refreshed · 0 skipped", with its estimate conflicts. An agent's
+ * sync_connection says it too (#1171).
+ */
+export function describeBacklogSync(
+  result: Awaited<ReturnType<typeof appApi.syncBacklogConnection>>,
+) {
+  const conflictCount = result.workItemUpdates.reduce(
+    (sum, item) =>
+      sum +
+      Object.values(item.fields).filter((field) => field?.status === "conflict")
+        .length,
+    0,
+  );
+  const counts =
+    result.mode === "backlog"
+      ? [
+          `${result.backlogImportedCount} imported`,
+          `${result.backlogUpdatedCount} updated`,
+        ]
+      : [
+          `${result.stagedCount} staged`,
+          `${result.updatedCount} refreshed`,
+          `${result.skippedCount} skipped`,
+        ];
+  return [
+    result.connection.label,
+    ...counts,
+    ...(conflictCount
+      ? [`${conflictCount} conflict${conflictCount === 1 ? "" : "s"}`]
+      : []),
+  ].join(" · ");
 }
 
 /** The status line after a team sync, such as "Acme · 2 added · 1 waits for you". */

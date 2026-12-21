@@ -1152,8 +1152,9 @@ describe("MCP endpoint", () => {
     const { tools } = await agent.listTools();
     // 66 data, session and log tools, Deck's eight for a client the user
     // created (#981, #982, #988), the five the API answers itself (#1023,
-    // #1024, #1163), and the window's app control tool (#1163).
-    expect(tools).toHaveLength(80);
+    // #1024, #1163), and the window's eight app control tools (#1163,
+    // #1171).
+    expect(tools).toHaveLength(87);
     expect(tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         "list_pull_requests",
@@ -1201,6 +1202,13 @@ describe("MCP endpoint", () => {
         "reorder_tasks",
         "run_scheduled_task",
         "edit_scheduled_task",
+        "sync_connection",
+        "list_held_changes",
+        "send_held_change",
+        "resolve_description_conflict",
+        "resolve_estimate_conflict",
+        "import_staged_items",
+        "dismiss_staged_items",
       ]),
     );
     expect(tools.map((tool) => tool.name)).not.toContain("get_submit_lines");
@@ -2708,6 +2716,46 @@ describe("an agent task's declared tools", () => {
       for (const [reply, tool] of [
         [run, "run_scheduled_task"],
         [edit, "edit_scheduled_task"],
+      ] as const) {
+        expect((reply!.reply as McpResult).result.isError).toBe(true);
+        expect(JSON.stringify(reply!.reply)).toContain(
+          `doesn't declare the tool ${tool}`,
+        );
+      }
+    },
+  );
+
+  it(
+    "never lists Sync now or Sync review for a plugin's task, and refuses their calls, the read too (#1171)",
+    { timeout: 20_000 },
+    async () => {
+      const { replies } = await runTask(
+        { apiVersion: 4, tools: ["list_work_items"] },
+        [
+          { method: "tools/list" },
+          {
+            method: "tools/call",
+            params: { name: "list_held_changes", arguments: {} },
+          },
+          {
+            method: "tools/call",
+            params: { name: "sync_connection", arguments: { connection: "x" } },
+          },
+          {
+            method: "tools/call",
+            params: { name: "send_held_change", arguments: { id: "x" } },
+          },
+        ],
+      );
+
+      const [list, ...calls] = replies;
+      expect(toolNames(list!.reply)).toEqual(
+        ["list_work_items", ...SESSION_TOOLS].sort(),
+      );
+      for (const [reply, tool] of [
+        [calls[0], "list_held_changes"],
+        [calls[1], "sync_connection"],
+        [calls[2], "send_held_change"],
       ] as const) {
         expect((reply!.reply as McpResult).result.isError).toBe(true);
         expect(JSON.stringify(reply!.reply)).toContain(

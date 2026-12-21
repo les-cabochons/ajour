@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentTurnEvent } from "../../../packages/shared/agent-runs.ts";
 import {
+  appControlReadToolInputSchemas,
   appControlToolInputSchemas,
   readToolInputSchemas,
   sessionToolInputSchemas,
@@ -2204,6 +2205,7 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
           ...Object.keys(apiReadToolInputSchemas),
           ...Object.keys(apiWriteToolInputSchemas),
           ...Object.keys(appControlToolInputSchemas),
+          ...Object.keys(appControlReadToolInputSchemas),
         ].sort(),
       );
       expect(names).toContain("edit_entries");
@@ -2237,6 +2239,18 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       // Run now and Edit on a scheduled task, app control tools (#1163).
       expect(names).toContain("run_scheduled_task");
       expect(names).toContain("edit_scheduled_task");
+      // Sync now and Sync review, app control tools (#1171).
+      for (const tool of [
+        "sync_connection",
+        "list_held_changes",
+        "send_held_change",
+        "resolve_description_conflict",
+        "resolve_estimate_conflict",
+        "import_staged_items",
+        "dismiss_staged_items",
+      ]) {
+        expect(names).toContain(tool);
+      }
       for (const tool of Object.keys(sessionToolInputSchemas)) {
         expect(names).not.toContain(tool);
       }

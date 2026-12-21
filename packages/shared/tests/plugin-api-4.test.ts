@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { appControlToolInputSchemas } from "../agent-tools";
+import {
+  appControlReadToolInputSchemas,
+  appControlToolInputSchemas,
+} from "../agent-tools";
 import {
   agentTaskMcpToolNames,
   deriveHostAddress,
@@ -736,11 +739,31 @@ describe("the API 4 manifest", () => {
       },
     );
 
+    it.each([
+      "sync_connection",
+      "list_held_changes",
+      "send_held_change",
+      "resolve_description_conflict",
+      "resolve_estimate_conflict",
+      "import_staged_items",
+      "dismiss_staged_items",
+    ])(
+      "refuses %s, an app control tool: a plugin's task never syncs a connection or works through Sync review (#1171)",
+      (tool) => {
+        const manifest = workdayAgentManifest();
+        manifest.capabilities.agentTask.tasks[0]!.tools = [tool];
+
+        expect(issuesOf(manifest)).not.toEqual([]);
+        expect(agentTaskMcpToolNames).not.toContain(tool);
+      },
+    );
+
     it("leaves every app control tool out of what a task may declare (ADR 0042)", () => {
       expect(
-        Object.keys(appControlToolInputSchemas).filter((tool) =>
-          agentTaskMcpToolNames.includes(tool),
-        ),
+        [
+          ...Object.keys(appControlToolInputSchemas),
+          ...Object.keys(appControlReadToolInputSchemas),
+        ].filter((tool) => agentTaskMcpToolNames.includes(tool)),
       ).toEqual([]);
     });
   });

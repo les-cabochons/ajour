@@ -17,60 +17,21 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Value } from "@/components/ui/value";
-import { heldBlockerNames } from "@/domain/backlog/held-edits";
-import { getPriorityLevelName } from "@/domain/backlog/priority";
 import type { LocalWorkItem } from "@/domain/local-state";
 import {
+  HELD_ESTIMATE_LABELS,
   canSendHeldEdit,
   discardHeldEdit,
   heldEditBlocker,
+  heldEditKey,
+  heldEditLabel,
+  heldSettleSummary,
   sendHeldEdit,
 } from "@/features/backlog/held-edit-review";
 import { usePluginsOverview } from "@/lib/use-plugins-overview";
 import { useHeldEdits, type HeldEdit } from "@/lib/held-edits";
 import { useLocalWorkItems } from "@/lib/local-hooks";
 import { cn } from "@/lib/utils";
-
-const ESTIMATE_LABELS = {
-  originalEstimateHours: "Original estimate",
-  remainingEstimateHours: "Remaining estimate",
-  completedEstimateHours: "Completed",
-} as const;
-
-function heldEditKey(edit: HeldEdit) {
-  return "id" in edit
-    ? edit.id
-    : `${edit.kind}:${edit.itemId}:${edit.kind === "estimate" ? edit.field : ""}`;
-}
-
-/** What the change is, in a few words. */
-function heldEditLabel(edit: HeldEdit) {
-  switch (edit.kind) {
-    case "settle":
-      return "Settle or move";
-    case "estimate":
-      return ESTIMATE_LABELS[edit.field];
-    case "description":
-      return "Description";
-    case "comment":
-      return edit.agentClient ? `Comment by ${edit.agentClient}` : "Comment";
-    case "commentEdit":
-      return "Comment edit";
-    case "commentDelete":
-      return "Comment deleted";
-  }
-}
-
-/** The blockers a held write names, each in quotes. */
-function blockerNames(
-  item: LocalWorkItem | undefined,
-  sourceIds: readonly string[],
-  workItems: readonly LocalWorkItem[],
-) {
-  return heldBlockerNames(item, sourceIds, workItems)
-    .map((name) => `"${name}"`)
-    .join(", ");
-}
 
 /** The change itself, as it would be sent. */
 function HeldEditDetail({
@@ -84,36 +45,12 @@ function HeldEditDetail({
 }) {
   const sourceName = item?.sourceConnectionLabel ?? "the source";
   switch (edit.kind) {
-    case "settle": {
-      const write = item?.pendingSourceWrite;
-      const parts = [
-        write?.state ? `State "${write.state}"` : undefined,
-        write?.priority !== undefined
-          ? `Priority ${getPriorityLevelName(write.priority)}`
-          : undefined,
-        write?.assignee !== undefined
-          ? `Assignee → ${write.assignee?.displayName ?? "Unassigned"}`
-          : undefined,
-        write?.title !== undefined ? `Title "${write.title}"` : undefined,
-        write?.addLabels?.length
-          ? `Adds ${write.addLabels.join(", ")}`
-          : undefined,
-        write?.removeLabels?.length
-          ? `Removes ${write.removeLabels.join(", ")}`
-          : undefined,
-        write?.addBlockedBy?.length
-          ? `Blocked by ${blockerNames(item, write.addBlockedBy, workItems)}`
-          : undefined,
-        write?.removeBlockedBy?.length
-          ? `No longer blocked by ${blockerNames(item, write.removeBlockedBy, workItems)}`
-          : undefined,
-      ].filter(Boolean);
+    case "settle":
       return (
         <p className="text-xs text-muted-foreground">
-          {parts.length > 0 ? parts.join(" · ") : "Its state in the source"}
+          {heldSettleSummary(item, workItems)}
         </p>
       );
-    }
     case "estimate": {
       const state = item?.estimateSync?.[edit.field];
       return (
@@ -186,7 +123,7 @@ export function discardTitle(edit: HeldEdit) {
     case "settle":
       return "Discard this held settle?";
     case "estimate":
-      return `Discard this held ${ESTIMATE_LABELS[edit.field].toLowerCase()} change?`;
+      return `Discard this held ${HELD_ESTIMATE_LABELS[edit.field].toLowerCase()} change?`;
     case "description":
       return "Discard this held description change?";
     case "comment":
