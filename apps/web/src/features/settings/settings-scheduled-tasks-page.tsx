@@ -240,6 +240,7 @@ export function SettingsScheduledTasksPage() {
           timeZone: input.timeZone,
           browser: input.browser ?? false,
           ...(input.capture !== undefined ? { capture: input.capture } : {}),
+          ...(input.catchUp !== undefined ? { catchUp: input.catchUp } : {}),
         })
       : await addScheduledTask(input);
     putScheduledTask(saved);

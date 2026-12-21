@@ -309,7 +309,7 @@ export const scheduledTaskCatchUpSchema = z
   .object({
     runs: z
       .number()
-      .int()
+      .int("Use a whole number.")
       .min(1, "Run at least 1 missed time.")
       .max(
         SCHEDULED_CATCH_UP_MAX,
@@ -317,7 +317,7 @@ export const scheduledTaskCatchUpSchema = z
       ),
     days: z
       .number()
-      .int()
+      .int("Use a whole number.")
       .min(1, "Look back at least 1 day.")
       .max(
         SCHEDULED_CATCH_UP_MAX,

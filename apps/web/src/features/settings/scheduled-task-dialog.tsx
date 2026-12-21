@@ -11,12 +11,15 @@ import {
   RiWindowLine as WindowIcon,
 } from "@remixicon/react";
 import {
+  DEFAULT_CATCH_UP,
   formatScheduledKeys,
   parseScheduledKeys,
   SCHEDULED_CAPTURE_MATCH_MAX,
+  SCHEDULED_CATCH_UP_MAX,
   SCHEDULED_TASK_NAME_MAX,
   SCHEDULED_TASK_PROMPT_MAX,
   scheduledTaskCaptureSchema,
+  scheduledTaskCatchUpSchema,
   scheduledTaskDaysSchema,
   scheduledTaskSchema,
   type ScheduledTask,
@@ -88,9 +91,11 @@ function problemOf(
  * weekdays by default. Each day is a toggle button named with its full
  * name. A field the schemas refuse says why beside itself once Save was
  * pressed, and Save answers the task, or the refusal the API gives, shown
- * in the dialog. Editing keeps the task's time zone. Use the browser and
- * Read a desktop app (#1025) say what each run may read; a starter fills
- * a new task's fields (`draft`).
+ * in the dialog. Editing keeps the task's time zone. Run missed times
+ * (#1158) says whether a time Ajour missed while it was closed runs late,
+ * how many and how far back. Use the browser and Read a desktop app
+ * (#1025) say what each run may read; a starter fills a new task's fields
+ * (`draft`).
  */
 export function ScheduledTaskDialog({
   open,
@@ -262,6 +267,13 @@ function ScheduledTaskForm({
   const promptId = useId();
   const timeId = useId();
   const daysId = useId();
+  const catchUpId = useId();
+  const catchUpHelpId = useId();
+  const catchUpLimitsHelpId = useId();
+  const catchUpRunsId = useId();
+  const catchUpDaysId = useId();
+  const catchUpRunsErrorId = useId();
+  const catchUpDaysErrorId = useId();
   const browserId = useId();
   const browserHelpId = useId();
   const readsAppId = useId();
@@ -310,6 +322,16 @@ function ScheduledTaskForm({
   const [days, setDays] = useState<readonly number[]>(
     task?.days ?? draft?.days ?? DEFAULT_SCHEDULED_DAYS,
   );
+  // Run missed times (#1158): off for a new task, 1 run of 7 days once on.
+  const [catchUpOn, setCatchUpOn] = useState(task?.catchUp !== undefined);
+  const [catchUpRuns, setCatchUpRuns] = useState(
+    String(task?.catchUp?.runs ?? DEFAULT_CATCH_UP.runs),
+  );
+  const [catchUpDays, setCatchUpDays] = useState(
+    String(task?.catchUp?.days ?? DEFAULT_CATCH_UP.days),
+  );
+  const catchUpRunsRef = useRef<HTMLInputElement>(null);
+  const catchUpDaysRef = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [tried, setTried] = useState(false);
@@ -336,6 +358,12 @@ function ScheduledTaskForm({
         ? problemOf(scheduledTaskSchema.shape.time, time.trim())
         : "",
     days: problemOf(scheduledTaskDaysSchema, days),
+    catchUpRuns: catchUpOn
+      ? problemOf(scheduledTaskCatchUpSchema.shape.runs, Number(catchUpRuns))
+      : "",
+    catchUpDays: catchUpOn
+      ? problemOf(scheduledTaskCatchUpSchema.shape.days, Number(catchUpDays))
+      : "",
     window: readsApp
       ? problemOf(scheduledTaskCaptureSchema.shape.window, captureWindow)
       : "",
@@ -350,6 +378,8 @@ function ScheduledTaskForm({
   const promptError = shown("prompt");
   const timeError = shown("time");
   const daysError = shown("days");
+  const catchUpRunsError = shown("catchUpRuns");
+  const catchUpDaysError = shown("catchUpDays");
   const windowError = shown("window");
   const keysError = shown("keys");
   const keysAfterError = shown("keysAfter");
@@ -367,6 +397,8 @@ function ScheduledTaskForm({
         ["prompt", promptRef],
         ["time", timeRef],
         ["days", daysRef],
+        ["catchUpRuns", catchUpRunsRef],
+        ["catchUpDays", catchUpDaysRef],
         ["window", windowRef],
         ["keys", keysRef],
         ["keysAfter", keysAfterRef],
@@ -389,6 +421,16 @@ function ScheduledTaskForm({
         days: [...days],
         // An edit keeps the zone the task runs in.
         timeZone: task?.timeZone ?? localTimeZone(),
+        ...(catchUpOn
+          ? {
+              catchUp: {
+                runs: Number(catchUpRuns),
+                days: Number(catchUpDays),
+              },
+            }
+          : task?.catchUp
+            ? { catchUp: null }
+            : {}),
         browser,
         ...(readsApp
           ? {
@@ -449,6 +491,9 @@ function ScheduledTaskForm({
 
   return (
     <form
+      // The dialog says beside each field why it can't be saved, as for the
+      // numbers of Run missed times, so the browser's own checks stay out.
+      noValidate
       className="grid min-w-0 gap-5"
       onSubmit={(event) => void submit(event)}
     >
@@ -537,6 +582,81 @@ function ScheduledTaskForm({
           ))}
         </div>
         {fieldError(daysErrorId, daysError)}
+      </div>
+      <div className="grid min-w-0 gap-3">
+        <div className="flex min-w-0 items-start justify-between gap-3">
+          <div className="grid min-w-0 gap-0.5">
+            <Label htmlFor={catchUpId}>Run missed times</Label>
+            <p id={catchUpHelpId} className="text-sm text-muted-foreground">
+              When Ajour was closed at the task's time, it runs the task once
+              Ajour opens, for the day it was due. Off, a missed time is
+              skipped.
+            </p>
+          </div>
+          <Switch
+            id={catchUpId}
+            aria-describedby={catchUpHelpId}
+            checked={catchUpOn}
+            onCheckedChange={setCatchUpOn}
+          />
+        </div>
+        {catchUpOn ? (
+          <div className="grid min-w-0 gap-1.5">
+            <div className="flex min-w-0 flex-wrap gap-3">
+              <div className="grid min-w-0 gap-1.5">
+                <Label htmlFor={catchUpRunsId}>Missed times to run</Label>
+                <Input
+                  id={catchUpRunsId}
+                  ref={catchUpRunsRef}
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={SCHEDULED_CATCH_UP_MAX}
+                  step={1}
+                  className="w-20"
+                  aria-invalid={catchUpRunsError ? true : undefined}
+                  aria-describedby={
+                    catchUpRunsError
+                      ? `${catchUpRunsErrorId} ${catchUpLimitsHelpId}`
+                      : catchUpLimitsHelpId
+                  }
+                  value={catchUpRuns}
+                  onChange={(event) => setCatchUpRuns(event.target.value)}
+                />
+              </div>
+              <div className="grid min-w-0 gap-1.5">
+                <Label htmlFor={catchUpDaysId}>Days back</Label>
+                <Input
+                  id={catchUpDaysId}
+                  ref={catchUpDaysRef}
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={SCHEDULED_CATCH_UP_MAX}
+                  step={1}
+                  className="w-20"
+                  aria-invalid={catchUpDaysError ? true : undefined}
+                  aria-describedby={
+                    catchUpDaysError
+                      ? `${catchUpDaysErrorId} ${catchUpLimitsHelpId}`
+                      : catchUpLimitsHelpId
+                  }
+                  value={catchUpDays}
+                  onChange={(event) => setCatchUpDays(event.target.value)}
+                />
+              </div>
+            </div>
+            {fieldError(catchUpRunsErrorId, catchUpRunsError)}
+            {fieldError(catchUpDaysErrorId, catchUpDaysError)}
+            <p
+              id={catchUpLimitsHelpId}
+              className="text-sm text-muted-foreground"
+            >
+              Ajour runs the latest missed times, oldest first, one after the
+              other. A missed time older than the days back never runs.
+            </p>
+          </div>
+        ) : null}
       </div>
       <div className="flex min-w-0 items-start justify-between gap-3">
         <div className="grid min-w-0 gap-0.5">
