@@ -563,7 +563,7 @@ A setting that decides what agents and plugins may do or reach: Settings › MCP
 _Avoid_: Permission, security setting, admin setting
 
 **App control tool**:
-An Agent tool that acts on Ajour itself rather than on the user's data, such as running a scheduled task now or changing one. The timesheet chat and the MCP clients the user adds have them. A plugin's agent task never declares one, so a plugin can't plant or run a lasting prompt (ADR 0042).
+An Agent tool that acts on Ajour itself rather than on the user's data, such as running a scheduled task now or changing one, changing the user's preferences, or adding a workflow state. The timesheet chat and the MCP clients the user adds have them. A plugin's agent task never declares one, so a plugin can't plant or run a lasting prompt (ADR 0042).
 _Avoid_: Admin tool, settings tool, system tool
 
 **Agent session**:

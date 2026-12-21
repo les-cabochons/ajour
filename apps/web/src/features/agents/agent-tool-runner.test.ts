@@ -7220,7 +7220,7 @@ describe("preferences and workflow states (#1170)", () => {
         expect(result).toMatchObject({ ok: false });
         expect((result as { error: string }).error).toContain(message);
         expect((result as { error: string }).error).toContain(
-          "The trust settings stay with the user",
+          "These stay with the user in Ajour's Settings: the trust settings",
         );
         expect(localStore.snapshot()).toBe(before);
         expect(bridge.configureWindowSettings).not.toHaveBeenCalled();

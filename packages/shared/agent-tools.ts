@@ -958,7 +958,7 @@ export type WriteToolInput<Name extends WriteToolName> = z.infer<
 
 /** Why update_preferences refuses a field: it isn't one of these. */
 export const NOT_AN_AGENT_PREFERENCE =
-  "update_preferences changes only the preferences get_preferences lists, so Ajour changed nothing. The trust settings stay with the user in Ajour's Settings: who may use the MCP server, what agents may do on a connection, plugins and their approvals, Settings › Agents, Deck's consents and clones, review bots and the review policy, the vault, the update track, Update and restart, the ajour command, the log's sensitive fields and whether description links ask before they open.";
+  "update_preferences changes only the preferences get_preferences lists, so Ajour changed nothing. These stay with the user in Ajour's Settings: the trust settings (who may use the MCP server, what agents may do on a connection, plugins and their approvals, Settings › Agents, Deck's consents and clones, review bots and the review policy, the vault), the update track, Update and restart, the ajour command, the log's sensitive fields and Ask before opening description links.";
 
 /**
  * A strict group: a field it doesn't list is refused, as a trust setting
