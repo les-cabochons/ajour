@@ -241,6 +241,7 @@ import {
 } from "@/domain/time/locked-weeks";
 import {
   captureUndo,
+  emptyUndo,
   getUndoProjectIds,
   completeSourceWriteInUndo,
   holdSourceWriteInUndo,
@@ -1578,6 +1579,12 @@ interface KeptUndo {
   windowOpen: boolean;
   /** It changes a team project, which a team sync sends once the window closes. */
   reachesTeam: boolean;
+  /**
+   * Puts back what the action changed outside the local state, such as
+   * the desktop app's own settings (#1170). Undo runs it once the local
+   * state is restored.
+   */
+  restoreOutside?: () => void;
 }
 
 /**
@@ -1712,7 +1719,11 @@ const TEAM_PUSH_HOLD_MS = 60_000;
  * Keeps the undo for `token`, and holds the shared projects it would restore
  * from team syncs in every window until its Undo window closes.
  */
-function rememberUndo(token: string, undo: LocalStateUndo) {
+function rememberUndo(
+  token: string,
+  undo: LocalStateUndo,
+  restoreOutside?: () => void,
+) {
   // Inside `runWithUndo`, the group's own capture counts the change, once.
   if (undoGroupDepth === 0) {
     countUndoChanges(undo);
@@ -1734,7 +1745,13 @@ function rememberUndo(token: string, undo: LocalStateUndo) {
     .map((change) => change.key);
   undoStack = [
     ...undoStack.slice(-(UNDO_STACK_LIMIT - 1)),
-    { token, undo, windowOpen: true, reachesTeam: held.length > 0 },
+    {
+      token,
+      undo,
+      windowOpen: true,
+      reachesTeam: held.length > 0,
+      ...(restoreOutside ? { restoreOutside } : {}),
+    },
   ];
   if (held.length > 0) {
     writeState({
@@ -4132,7 +4149,10 @@ const store = {
           }),
         };
       });
-      if (result === "restored") countUndoChanges(undo);
+      if (result === "restored") {
+        countUndoChanges(undo);
+        kept.restoreOutside?.();
+      }
       describeStoreCommand("undo.restore", { undo: { result } });
       return result;
     } catch (error) {
@@ -4193,8 +4213,16 @@ const store = {
    * Runs store commands as one undoable action, for callers such as agent
    * tools whose commands keep no undo of their own. The undo covers every
    * record the commands changed, and replaces the commands' own undos.
+   *
+   * `restoreOutside` puts back what the caller changed outside the local
+   * state, such as the desktop app's own settings (#1170): Undo runs it
+   * after the local restore, and the action has a token even when it
+   * changed nothing local.
    */
-  runWithUndo<T>(run: () => T): { result: T; undoToken: string | null } {
+  runWithUndo<T>(
+    run: () => T,
+    { restoreOutside }: { restoreOutside?: () => void } = {},
+  ): { result: T; undoToken: string | null } {
     const before = readState();
     const keptBefore = new Set(undoStack.map((kept) => kept.token));
     undoGroupDepth += 1;
@@ -4208,12 +4236,10 @@ const store = {
       }
     }
     const after = readState();
-    if (after === before) return { result, undoToken: null };
-
-    const undo = captureUndo(before, after);
-    if (!undo) return { result, undoToken: null };
+    const undo = after === before ? null : captureUndo(before, after);
+    if (!undo && !restoreOutside) return { result, undoToken: null };
     const token = createId("undo");
-    rememberUndo(token, undo);
+    rememberUndo(token, undo ?? emptyUndo(), restoreOutside);
     return { result, undoToken: token };
   },
   saveTimer(timerId: string) {

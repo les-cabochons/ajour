@@ -1,8 +1,10 @@
 import { ZodError } from "zod";
 import {
-  appControlToolInputSchemas,
+  appControlReadToolInputSchemas,
+  appControlWriteToolInputSchemas,
   readToolInputSchemas,
-  type AppControlToolName,
+  type AppControlReadToolName,
+  type AppControlWriteToolName,
   type BridgeToolCall,
   type BridgeToolResult,
   type DataToolOutput,
@@ -80,6 +82,11 @@ import {
 } from "@/features/agents/agent-with-tools";
 import { runRefreshTool } from "@/features/agents/agent-refresh-tools";
 import { runScheduledTaskTool } from "@/features/agents/agent-scheduled-task-tools";
+import {
+  getPreferencesTool,
+  prepareUpdatePreferences,
+} from "@/features/agents/agent-preference-tools";
+import { WORKFLOW_STATE_TOOLS } from "@/features/agents/agent-workflow-state-tools";
 import {
   WORK_ITEM_WRITE_TOOLS,
   runWorkItemWriteTool,
@@ -265,19 +272,51 @@ const readTools: {
 };
 
 /**
- * Each app control tool the window runs (ADR 0042), by name: a new one in
- * `appControlToolInputSchemas` fails the typecheck until it has its runner.
+ * Each app control tool that reads (ADR 0042), by name: a new one in
+ * `appControlReadToolInputSchemas` fails the typecheck until it has its
+ * runner. It answers as a read tool does, with no Undo.
  */
-const appControlTools: {
-  [Name in AppControlToolName]: (
+const appControlReadTools: {
+  [Name in AppControlReadToolName]: (
     rawInput: unknown,
-  ) => Promise<AgentWriteOutcome>;
+  ) => Promise<DataToolOutput<Name>>;
 } = {
-  run_scheduled_task: runScheduledTaskTool,
+  get_preferences: getPreferencesTool,
 };
 
-function isAppControlTool(tool: string): tool is AppControlToolName {
-  return Object.hasOwn(appControlToolInputSchemas, tool);
+/**
+ * Each app control tool that writes (ADR 0042), by name: a new one in
+ * `appControlWriteToolInputSchemas` fails the typecheck until it has its
+ * runner. A runner first does what may wait, such as saving the settings
+ * the desktop app keeps (#1170), then returns the write, which runs as the
+ * agent's on the state as it is then.
+ */
+const appControlWriteTools: {
+  [Name in AppControlWriteToolName]: (
+    rawInput: unknown,
+  ) => Promise<() => AgentWriteOutcome>;
+} = {
+  run_scheduled_task: async (rawInput) => {
+    const outcome = await runScheduledTaskTool(rawInput);
+    return () => outcome;
+  },
+  update_preferences: prepareUpdatePreferences,
+  add_workflow_state: async (rawInput) => () =>
+    WORKFLOW_STATE_TOOLS.add_workflow_state(rawInput),
+  rename_workflow_state: async (rawInput) => () =>
+    WORKFLOW_STATE_TOOLS.rename_workflow_state(rawInput),
+  move_workflow_state: async (rawInput) => () =>
+    WORKFLOW_STATE_TOOLS.move_workflow_state(rawInput),
+  delete_workflow_state: async (rawInput) => () =>
+    WORKFLOW_STATE_TOOLS.delete_workflow_state(rawInput),
+};
+
+function isAppControlReadTool(tool: string): tool is AppControlReadToolName {
+  return Object.hasOwn(appControlReadToolInputSchemas, tool);
+}
+
+function isAppControlWriteTool(tool: string): tool is AppControlWriteToolName {
+  return Object.hasOwn(appControlWriteToolInputSchemas, tool);
 }
 
 function isEntryWriteTool(tool: string): tool is EntryWriteTool {
@@ -575,9 +614,16 @@ export async function runAgentToolCall(
       );
       return asAgent(() => finishWrite(call, outcome, unit));
     }
-    if (isAppControlTool(tool)) {
-      const outcome = await asAgent(() => appControlTools[tool](call.input));
-      return asAgent(() => finishWrite(call, outcome, unit));
+    if (isAppControlReadTool(tool)) {
+      return {
+        requestId: call.requestId,
+        ok: true,
+        output: await appControlReadTools[tool](call.input),
+      };
+    }
+    if (isAppControlWriteTool(tool)) {
+      const write = await asAgent(() => appControlWriteTools[tool](call.input));
+      return asAgent(() => finishWrite(call, write(), unit));
     }
     if (tool === "refresh_work_items") {
       // It writes nothing to a tracker and has no Undo: its syncs are the

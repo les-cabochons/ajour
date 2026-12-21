@@ -842,6 +842,82 @@ it("restores custom backlog order and refuses undo after another reorder", () =>
   expect(restoreUndo(before, undo).result).toBe("stale");
 });
 
+describe("preferences and workflow order (#1170)", () => {
+  /** The fixture state with preferences, as Settings keeps them. */
+  function withPreferences(): LocalAppState {
+    return {
+      ...createBacklogState(),
+      userPreferences: {
+        themeMode: "system",
+        hideNonWorkingDays: false,
+        weeklyCapacityTargets: { friday: 8 * HOUR },
+      },
+    } as unknown as LocalAppState;
+  }
+
+  it("puts back the preferences an action changed, and keeps those changed since by another", () => {
+    const before = withPreferences();
+    const { after, undo } = undoAction(before, (state) => ({
+      ...state,
+      userPreferences: {
+        ...state.userPreferences,
+        weeklyCapacityTargets: {
+          ...state.userPreferences.weeklyCapacityTargets,
+          friday: 6 * HOUR,
+        },
+        hideNonWorkingDays: true,
+      },
+    }));
+    // The user picks dark mode after the action.
+    const later = {
+      ...after,
+      userPreferences: { ...after.userPreferences, themeMode: "dark" as const },
+    };
+
+    const restored = restoreUndo(later, undo);
+
+    expect(restored.result).toBe("restored");
+    expect(restored.state.userPreferences).toEqual({
+      ...before.userPreferences,
+      themeMode: "dark",
+    });
+  });
+
+  it("removes a preference the action added, and refuses once that preference changed again", () => {
+    const before = withPreferences();
+    const { after, undo } = undoAction(before, (state) => ({
+      ...state,
+      userPreferences: { ...state.userPreferences, paceTolerancePercent: 30 },
+    }));
+
+    expect(restoreUndo(after, undo).state.userPreferences).toEqual(
+      before.userPreferences,
+    );
+    const changed = {
+      ...after,
+      userPreferences: { ...after.userPreferences, paceTolerancePercent: 40 },
+    };
+    expect(restoreUndo(changed, undo)).toEqual({
+      state: changed,
+      result: "stale",
+      staleReason: "changed_since",
+    });
+  });
+
+  it("puts a moved workflow state back in its place, and refuses once the order changed again", () => {
+    const before = withPreferences();
+    const order = (state: LocalAppState) =>
+      state.workflowStates.map((status) => status._id);
+    const { after, undo } = undoAction(before, (state) => ({
+      ...state,
+      workflowStates: [...state.workflowStates].reverse(),
+    }));
+
+    expect(order(restoreUndo(after, undo).state)).toEqual(order(before));
+    expect(restoreUndo(before, undo).result).toBe("stale");
+  });
+});
+
 describe("undoing a creation that later records depend on", () => {
   const dependentRefusal = (state: LocalAppState) => ({
     state,

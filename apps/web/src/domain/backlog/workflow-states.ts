@@ -72,6 +72,9 @@ export function normalizeWorkflowStateColor(
   return fallbackColor;
 }
 
+/** The color Settings › Workflow's Add state starts with, and an agent's new state takes. */
+export const NEW_WORKFLOW_STATE_COLOR = "#64748b";
+
 /** The workflow a new workspace starts with. */
 const DEFAULT_WORKFLOW_STATES = [
   { _id: "workflow_state_todo", name: "To do", color: "#64748b" },

@@ -9,6 +9,7 @@ import type {
   LocalAppState,
   LocalTimesheetEntry,
   LocalWorkItem,
+  UserPreferences,
 } from "@/domain/local-state";
 import { breaksReferences } from "@/domain/local-state-references";
 import { recordsEqual } from "@/domain/records-equal";
@@ -89,10 +90,21 @@ export type LocalStateUndo = {
   [K in UndoCollection]: UndoRecordChange<UndoRecord<K>>[];
 } & {
   workItemOrder?: { before: string[]; after: string[] };
+  /** The board order of the workflow states, when the action only reordered them (#1170). */
+  workflowStateOrder?: { before: string[]; after: string[] };
   /** Deck's sections, whole, when the action changed them; undefined is the defaults. */
   deckSections?: {
     before: DeckSectionDefinition[] | undefined;
     after: DeckSectionDefinition[] | undefined;
+  };
+  /**
+   * The preferences the action changed, each as it found it and left it
+   * (#1170). A preference it added is missing from `before`. Undo puts back
+   * only these, so a later change to another preference stays.
+   */
+  userPreferences?: {
+    before: Partial<UserPreferences>;
+    after: Partial<UserPreferences>;
   };
 };
 
@@ -250,10 +262,6 @@ function diffCollection<K extends UndoCollection>(
 }
 
 /**
- * Records what an action changed by comparing the local state before and after
- * it. Returns null when the action changed no record.
- */
-/**
  * The projects an undo would restore. A team sync does not push them while
  * their Undo window is open, so Undo never has to reach the team.
  */
@@ -263,6 +271,58 @@ export function getUndoProjectIds(
   return new Set(undo?.projects.map((change) => change.key) ?? []);
 }
 
+/**
+ * An undo that changes nothing in the local state, for an action whose
+ * changes are all outside it, such as the desktop app's own settings
+ * (#1170): its token still lets Undo put those back.
+ */
+export function emptyUndo(): LocalStateUndo {
+  return Object.fromEntries(
+    UNDO_COLLECTIONS.map((collection) => [collection, []]),
+  ) as unknown as LocalStateUndo;
+}
+
+/** The ids of a list in its order, when the action kept the same records. */
+function reordered<T>(
+  before: readonly T[],
+  after: readonly T[],
+  idOf: (record: T) => string,
+) {
+  const beforeOrder = before.map(idOf);
+  const afterOrder = after.map(idOf);
+  return beforeOrder.length === afterOrder.length &&
+    beforeOrder.every((id) => afterOrder.includes(id)) &&
+    !recordsEqual(beforeOrder, afterOrder)
+    ? { before: beforeOrder, after: afterOrder }
+    : undefined;
+}
+
+/** The preferences that differ, each as `before` and `after` hold it. */
+function diffPreferences(
+  before: Partial<UserPreferences> | undefined,
+  after: Partial<UserPreferences> | undefined,
+): LocalStateUndo["userPreferences"] {
+  const keys = new Set([
+    ...Object.keys(before ?? {}),
+    ...Object.keys(after ?? {}),
+  ] as (keyof UserPreferences)[]);
+  const changed = [...keys].filter(
+    (key) => !recordsEqual(before?.[key], after?.[key]),
+  );
+  if (changed.length === 0) return undefined;
+  const pick = (from: Partial<UserPreferences> | undefined) =>
+    Object.fromEntries(
+      changed.flatMap((key) =>
+        from?.[key] === undefined ? [] : [[key, from[key]]],
+      ),
+    ) as Partial<UserPreferences>;
+  return { before: pick(before), after: pick(after) };
+}
+
+/**
+ * Records what an action changed by comparing the local state before and after
+ * it. Returns null when the action changed no record.
+ */
 export function captureUndo(
   before: LocalAppState,
   after: LocalAppState,
@@ -294,24 +354,34 @@ export function captureUndo(
     calendarEventRules: diffCollection("calendarEventRules", before, after),
   };
 
-  const beforeOrder = before.workItems.map((item) => item._id);
-  const afterOrder = after.workItems.map((item) => item._id);
-  if (
-    beforeOrder.length === afterOrder.length &&
-    beforeOrder.every((id) => afterOrder.includes(id)) &&
-    !recordsEqual(beforeOrder, afterOrder)
-  ) {
-    undo.workItemOrder = { before: beforeOrder, after: afterOrder };
-  }
+  const workItemOrder = reordered(
+    before.workItems,
+    after.workItems,
+    (item) => item._id,
+  );
+  if (workItemOrder) undo.workItemOrder = workItemOrder;
+  const workflowStateOrder = reordered(
+    before.workflowStates,
+    after.workflowStates,
+    (status) => status._id,
+  );
+  if (workflowStateOrder) undo.workflowStateOrder = workflowStateOrder;
   if (!recordsEqual(before.deckSections, after.deckSections)) {
     undo.deckSections = {
       before: before.deckSections,
       after: after.deckSections,
     };
   }
+  const userPreferences = diffPreferences(
+    before.userPreferences,
+    after.userPreferences,
+  );
+  if (userPreferences) undo.userPreferences = userPreferences;
 
   return undo.workItemOrder ||
+    undo.workflowStateOrder ||
     undo.deckSections ||
+    undo.userPreferences ||
     UNDO_COLLECTIONS.some((collection) => undo[collection].length > 0)
     ? undo
     : null;
@@ -523,8 +593,15 @@ export function restoreUndo(
         state.workItems.map((item) => item._id),
         undo.workItemOrder.after,
       )) ||
+    (undo.workflowStateOrder &&
+      !recordsEqual(
+        state.workflowStates.map((status) => status._id),
+        undo.workflowStateOrder.after,
+      )) ||
     (undo.deckSections &&
       !recordsEqual(state.deckSections, undo.deckSections.after)) ||
+    (undo.userPreferences &&
+      !preferencesUnchangedSince(state, undo.userPreferences)) ||
     !strictCollections.every((collection) =>
       isUnchangedSinceAction(collection, state, undo[collection]),
     )
@@ -548,6 +625,15 @@ export function restoreUndo(
       (left, right) => indexes.get(left._id)! - indexes.get(right._id)!,
     );
   }
+  let workflowStates = restoreCollection("workflowStates", state, undo);
+  if (undo.workflowStateOrder) {
+    const indexes = new Map(
+      undo.workflowStateOrder.before.map((id, index) => [id, index]),
+    );
+    workflowStates = [...workflowStates].sort(
+      (left, right) => indexes.get(left._id)! - indexes.get(right._id)!,
+    );
+  }
   const restored: LocalAppState = {
     ...state,
     projects: restoreCollection("projects", state, undo),
@@ -561,7 +647,7 @@ export function restoreUndo(
       undo,
     ),
     workItems,
-    workflowStates: restoreCollection("workflowStates", state, undo),
+    workflowStates,
     workflowStateMappings: restoreCollection(
       "workflowStateMappings",
       state,
@@ -575,6 +661,14 @@ export function restoreUndo(
     calendarDecisions: restoreCollection("calendarDecisions", state, undo),
     calendarEventRules: restoreCollection("calendarEventRules", state, undo),
     ...(undo.deckSections ? { deckSections: undo.deckSections.before } : {}),
+    ...(undo.userPreferences
+      ? {
+          userPreferences: restorePreferences(
+            state.userPreferences,
+            undo.userPreferences,
+          ),
+        }
+      : {}),
   };
   if (relocksWeekThatCannotSubmit(state, restored)) {
     return { state, result: "stale", staleReason: "would_lock_week" };
@@ -585,6 +679,32 @@ export function restoreUndo(
     return { state, result: "stale", staleReason: "has_dependents" };
   }
   return { state: restored, result: "restored" };
+}
+
+/** Whether each preference the action changed still holds what it left. */
+function preferencesUnchangedSince(
+  state: LocalAppState,
+  changed: NonNullable<LocalStateUndo["userPreferences"]>,
+) {
+  const keys = new Set([
+    ...Object.keys(changed.before),
+    ...Object.keys(changed.after),
+  ] as (keyof UserPreferences)[]);
+  return [...keys].every((key) =>
+    recordsEqual(state.userPreferences?.[key], changed.after[key]),
+  );
+}
+
+/** The preferences with those the action changed as it found them. */
+function restorePreferences(
+  current: UserPreferences,
+  changed: NonNullable<LocalStateUndo["userPreferences"]>,
+): UserPreferences {
+  const restored: Partial<UserPreferences> = { ...current };
+  for (const key of Object.keys(changed.after) as (keyof UserPreferences)[]) {
+    delete restored[key];
+  }
+  return { ...restored, ...changed.before } as UserPreferences;
 }
 
 /**

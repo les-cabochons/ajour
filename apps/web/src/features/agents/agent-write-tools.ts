@@ -1,7 +1,7 @@
 import {
   writeToolInputSchemas,
-  type AppControlToolName,
   type AppControlToolResult,
+  type AppControlWriteToolName,
   type WriteToolName,
   type WriteToolResult,
 } from "@ajour/shared/agent-tools";
@@ -68,7 +68,8 @@ export interface AgentWriteOutcome {
    * adds `undoToken`.
    */
   output:
-    WriteToolResult<WriteToolName> | AppControlToolResult<AppControlToolName>;
+    | WriteToolResult<WriteToolName>
+    | AppControlToolResult<AppControlWriteToolName>;
   undoToken: string | null;
   /** Past tense, shown in the Undo toast and the activity list. */
   action: string;

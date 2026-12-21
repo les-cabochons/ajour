@@ -24,9 +24,8 @@ import {
 import {
   countWorkItemsInWorkflowState,
   getWorkflowStateMoveTargets,
+  NEW_WORKFLOW_STATE_COLOR as DEFAULT_NEW_STATE_COLOR,
 } from "@/domain/backlog/workflow-states";
-
-const DEFAULT_NEW_STATE_COLOR = "#64748b";
 
 /**
  * Settings > Workflow: the workflow states in board order, with their Done flag,
