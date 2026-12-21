@@ -12,7 +12,7 @@ import {
 } from "@/features/backlog/comment-threads";
 import {
   commentActionStands,
-  sendPendingSourceWrites,
+  sendSourceWritesNow,
 } from "@/features/backlog/backlog-source-writes";
 import {
   deleteItemComment,
@@ -180,9 +180,10 @@ const errorText = (error: unknown) =>
   error instanceof Error && error.message ? error.message : "Unknown error";
 
 /**
- * Sends one held change, as the user approved it. Answers why an estimate's
- * upload failed, which the user sees as a toast, so an agent's Send can say
- * so too (#1171).
+ * Sends one held change, as the user approved it. Answers why it failed
+ * when the tracker refused it or didn't answer, which the user sees as a
+ * toast, so an agent's Send can say so too (#1171). A change held again
+ * answers nothing: it is still in Sync review.
  */
 export async function sendHeldEdit(
   edit: HeldEdit,
@@ -195,8 +196,10 @@ export async function sendHeldEdit(
       const replyId = approved?.afterReply;
       const reply = replyId ? findHeldReply(replyId) : undefined;
       if (reply) {
-        await sendHeldComment(reply);
-        // Still held, or kept as a draft: the hand-back waits, or is gone.
+        // Kept as a draft: the hand-back is gone with it.
+        const failed = await sendHeldComment(reply);
+        if (failed) return failed;
+        // Still held: the hand-back waits.
         if (findHeldCommentEdit(reply.id)) return;
         // A change made while the reply was posted joined the write: the
         // user approved the write without it, so it waits for review again.
@@ -204,8 +207,10 @@ export async function sendHeldEdit(
         if (!hasSameSourceWriteRequest(now, approved)) return;
       }
       localStore.releaseHeldSourceWrite(edit.itemId);
-      await sendPendingSourceWrites([edit.itemId]);
-      return;
+      const sent = (await sendSourceWritesNow([edit.itemId])).get(edit.itemId);
+      return sent?.kind === "failed"
+        ? { failed: `${sent.message} ${sent.recovered}` }
+        : undefined;
     }
     case "estimate": {
       localStore.releaseHeldEstimate(edit.itemId, edit.field);
@@ -233,14 +238,17 @@ export async function sendHeldEdit(
       await saveSyncedDescription(edit.itemId, "save");
       return;
     default:
-      await sendHeldComment(edit);
+      return sendHeldComment(edit);
   }
 }
 
 /** The held comment changes being sent, so a second Send waits for the first. */
 const sendingComments = new Set<string>();
 
-async function sendHeldComment(edit: HeldCommentEdit) {
+/** Sends a held comment change; answers why when the tracker refused it. */
+async function sendHeldComment(
+  edit: HeldCommentEdit,
+): Promise<{ failed: string } | undefined> {
   // It stays held until the source took it, so a quit meanwhile keeps it.
   const entry = findHeldCommentEdit(edit.id);
   if (!entry || sendingComments.has(entry.id)) return;
@@ -305,7 +313,7 @@ async function sendHeldComment(edit: HeldCommentEdit) {
         description: `${errorText(error)} It's still held in Sync review.`,
       });
     }
-    return;
+    return { failed: errorText(error) };
   } finally {
     sendingComments.delete(entry.id);
   }

@@ -288,6 +288,7 @@ beforeEach(() => {
   listPropertyPlugins.mockResolvedValue({ projects: [], tasks: [] });
   offerUndo.mockClear();
   sendPendingSourceWrites.mockClear();
+  postItemComment.mockClear();
   writeBacklogSettle.mockReset();
   writeBacklogSettle.mockResolvedValue({});
   getCachedPluginsOverview.mockReset();
@@ -8456,6 +8457,44 @@ describe("Sync now and Sync review (#1171)", () => {
           kind: "estimate",
           outcome: "failed",
           message: "Azure DevOps didn't answer.",
+        },
+      });
+    });
+
+    it("says a held comment failed when the tracker refuses it, rather than sent", async () => {
+      const { call, localStore } = await setup();
+      const workItemId = importSyncedItem(localStore);
+      const { holdCommentEdit } = await import("@/lib/held-edits");
+      holdCommentEdit({
+        kind: "comment",
+        itemId: workItemId,
+        pluginId: "azure_devops",
+        connectionId: "ado-1",
+        sourceId: "101",
+        body: "Waiting on the client",
+      });
+      fetchPluginsOverview.mockResolvedValue(overviewWith());
+      listBacklogImportCandidates.mockResolvedValue({
+        items: [],
+        totalCount: 0,
+        selectedCount: 0,
+      });
+      postItemComment.mockRejectedValueOnce(
+        new Error("Azure DevOps refused the comment."),
+      );
+      const listed = (await call("list_held_changes")) as {
+        output: { heldChanges: { id: string; kind: string }[] };
+      };
+      const held = listed.output.heldChanges.find(
+        (change) => change.kind === "comment",
+      );
+
+      expect(await call("send_held_change", { id: held!.id })).toMatchObject({
+        ok: true,
+        output: {
+          kind: "comment",
+          outcome: "failed",
+          message: "Azure DevOps refused the comment.",
         },
       });
     });
