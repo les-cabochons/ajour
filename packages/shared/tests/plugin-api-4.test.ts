@@ -684,6 +684,19 @@ describe("the API 4 manifest", () => {
       expect(issuesOf(manifest)).toEqual([]);
     });
 
+    it("may declare the backlog tools that delete, pin, reorder and change a source state (#1168)", () => {
+      const manifest = workdayAgentManifest();
+      manifest.capabilities.agentTask.tasks[0]!.tools = [
+        "delete_work_item",
+        "pin_work_item",
+        "unpin_work_item",
+        "reorder_work_items",
+        "set_source_state",
+      ];
+
+      expect(issuesOf(manifest)).toEqual([]);
+    });
+
     it("may declare the data tools that edit and react to comments (#1169)", () => {
       const manifest = workdayAgentManifest();
       manifest.capabilities.agentTask.tasks[0]!.tools = [
@@ -717,6 +730,38 @@ describe("the API 4 manifest", () => {
 
       expect(issuesOf(manifest)).toEqual([]);
     });
+
+    it("may declare the data tools that create, edit, archive and reorder projects (#1164)", () => {
+      const manifest = workdayAgentManifest();
+      manifest.capabilities.agentTask.tasks[0]!.tools = [
+        "create_project",
+        "edit_project",
+        "archive_project",
+        "restore_project",
+        "reorder_projects",
+      ];
+
+      expect(issuesOf(manifest)).toEqual([]);
+    });
+
+    it.each([
+      "list_pull_requests",
+      "read_pull_request",
+      "add_draft_comment",
+      "edit_draft_comment",
+      "remove_draft_comment",
+      "settle_pull_request",
+      "snooze_pull_request",
+      "propose_verdict",
+    ])(
+      "refuses %s: Deck's tools stay with clients the user created and the agent panel's chat (ADR 0027, #1172)",
+      (tool) => {
+        const manifest = workdayAgentManifest();
+        manifest.capabilities.agentTask.tasks[0]!.tools = [tool];
+
+        expect(issuesOf(manifest)).not.toEqual([]);
+      },
+    );
 
     it.each(["create_scheduled_task", "delete_scheduled_task"])(
       "refuses %s: a plugin's task never plants or deletes the user's scheduled tasks",

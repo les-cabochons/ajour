@@ -254,9 +254,10 @@ async function setWorkItemWith(
  * The person `wanted` names: "me" is the user's own account, else exactly
  * one person by id, email or name among those Ajour knows (the user, the
  * connection's agent accounts and the item's assignees), then among those
- * the tracker can assign the item to.
+ * the tracker can assign the item to. `assign_work_item` and a settle's
+ * `assigneeId` name people this way.
  */
-async function findPerson(
+export async function findPerson(
   item: LocalWorkItem,
   wanted: string,
   overview: PluginsOverview,

@@ -240,11 +240,12 @@ export function settleWithUndo(
   },
 ): SettleResult {
   let commentQueued = false;
-  const plan = handBack
-    ? planHandBack(workItem, change, behavior, settleStates)
-    : undefined;
-  const settleChange =
-    plan?.kind === "handBack" ? { ...change, ...plan.change } : change;
+  const { plan, settleChange } = withSettleHandBack(workItem, {
+    change,
+    behavior,
+    handBack,
+    settleStates,
+  });
   const reply = behavior === "reply" && Boolean(comment?.trim());
   const commentId = crypto.randomUUID();
 
@@ -294,6 +295,39 @@ export function settleWithUndo(
     },
   );
   return token === null ? { settled: false } : { settled: true, commentQueued };
+}
+
+/**
+ * The settle's change with its hand-back (#1082) laid over it, and the
+ * hand-back's plan: the change the settle writes, from the dialog, a rule,
+ * Reply and hand back, or an agent's `settle_work_item`. `handBack: false`,
+ * from the dialog's chip, leaves the hand-back out.
+ */
+export function withSettleHandBack(
+  workItem: LocalWorkItem,
+  {
+    change,
+    behavior,
+    handBack = true,
+    settleStates,
+  }: {
+    change?: BacklogSettleChange;
+    behavior: SettleBehavior;
+    handBack?: boolean;
+    settleStates?: readonly BacklogSettleState[];
+  },
+): {
+  plan: ProcessHandBack | undefined;
+  settleChange: BacklogSettleChange | undefined;
+} {
+  const plan = handBack
+    ? planHandBack(workItem, change, behavior, settleStates)
+    : undefined;
+  return {
+    plan,
+    settleChange:
+      plan?.kind === "handBack" ? { ...change, ...plan.change } : change,
+  };
 }
 
 /**

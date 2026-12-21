@@ -14,7 +14,15 @@ import type {
   ScheduledRunEnd,
   ScheduledTask,
 } from "@ajour/shared/scheduled-tasks";
-import { deckDraftCommentResultSchema } from "@ajour/shared/deck";
+import {
+  deckClientWriteToolOutputSchemas,
+  deckDraftCommentResultSchema,
+  deckPullRequestKey,
+  type DeckClientWriteToolName,
+} from "@ajour/shared/deck";
+import { pullRequestFacts } from "../../../tests/fixtures/pull-requests";
+import { HEX_COLOR_ERROR } from "@/domain/hex-color";
+import { PROJECT_CODE_ERROR } from "@/domain/projects/project-names";
 import gitHubLabelWritesPlugin from "../../../../desktop/fixtures/ajour-plugins-github-label-writes-plugin.json";
 import azureDevOpsCreateItemsPlugin from "../../../../desktop/fixtures/ajour-plugins-azure-devops-create-items-plugin.json";
 import { fixtureSnapshot } from "../../../../../packages/example/index.ts";
@@ -223,7 +231,9 @@ async function setup() {
       // Deck's draft comment answers the local API's own schema (#796).
       (tool === "deck_add_draft_comment"
         ? deckDraftCommentResultSchema
-        : dataToolOutputSchemas[tool as DataToolName]
+        : Object.hasOwn(deckClientWriteToolOutputSchemas, tool)
+          ? deckClientWriteToolOutputSchemas[tool as DeckClientWriteToolName]
+          : dataToolOutputSchemas[tool as DataToolName]
       ).parse(result.output);
     }
     return result;
@@ -524,6 +534,282 @@ describe("a draft comment from Deck's chat (#796)", () => {
     expect(localStore.snapshot().deckDraftReviews?.[0]?.comments).toHaveLength(
       1,
     );
+  });
+});
+
+describe("Deck's draft comments and pull requests from an agent (#1172)", () => {
+  const ref = {
+    pluginId: "github",
+    connectionId: "work",
+    repository: "acme/api",
+    number: 1,
+  };
+  const pullRequest = deckPullRequestKey(ref);
+  const tomorrow = () => new Date(Date.now() + 86_400_000).toISOString();
+
+  /** Deck lists acme/api#1, open and on the user's plate, with one draft comment. */
+  async function deckSetup(state: "open" | "merged" = "open") {
+    const context = await setup();
+    const { localStore, sink } = context;
+    localStore.syncPullRequests(
+      {
+        pluginId: "github",
+        pluginName: "GitHub",
+        connectionId: "work",
+        connectionLabel: "Work",
+      },
+      {
+        viewer: { login: "alex", isBot: false },
+        pullRequests: [{ ...pullRequestFacts, state }],
+      },
+    );
+    const added = localStore.addClientDraftComment(ref, {
+      headSha: pullRequestFacts.headSha,
+      anchor: { path: "src/api.ts", side: "head", line: 2 },
+      body: "Why upper case?",
+      lineText: "TWO",
+      source: { client: "Claude Code" },
+    })!;
+    sink.events.length = 0;
+    const draftComments = () =>
+      localStore.snapshot().deckDraftReviews?.[0]?.comments ?? [];
+    const listed = () => localStore.snapshot().pullRequests![0]!;
+    return { ...context, draftId: added.comment.id, draftComments, listed };
+  }
+
+  it("edits a draft comment as Edit does, and its Undo brings the words back", async () => {
+    const { call, localStore, sink, draftId, draftComments } =
+      await deckSetup();
+
+    expect(
+      await call("edit_draft_comment", {
+        pullRequest,
+        draftId,
+        body: "Why shout?",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: { draftId, undoToken: expect.any(String) },
+      activity: { action: "Edited a draft comment", objectId: draftId },
+    });
+    expect(draftComments()).toEqual([
+      expect.objectContaining({ id: draftId, body: "Why shout?" }),
+    ]);
+    expect(agentCommands(sink)).toEqual([
+      { name: "deck.draft_comment_edit", trigger: "agent", surface: null },
+    ]);
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe("Claude Code: Edited a draft comment");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(draftComments()).toEqual([
+      expect.objectContaining({ id: draftId, body: "Why upper case?" }),
+    ]);
+  });
+
+  it("removes a draft comment as Remove does, and its Undo puts it back", async () => {
+    const { call, localStore, sink, draftId, draftComments } =
+      await deckSetup();
+
+    expect(
+      await call("remove_draft_comment", { pullRequest, draftId }),
+    ).toMatchObject({
+      ok: true,
+      output: { draftId, undoToken: expect.any(String) },
+      activity: { action: "Removed a draft comment" },
+    });
+    // The draft review goes with its last comment.
+    expect(localStore.snapshot().deckDraftReviews).toEqual([]);
+    expect(agentCommands(sink)).toEqual([
+      { name: "deck.draft_comment_remove", trigger: "agent", surface: null },
+    ]);
+    expect(localStore.undo(offerUndo.mock.calls.at(-1)![0])).toBe("restored");
+    expect(draftComments()).toEqual([
+      expect.objectContaining({ id: draftId, body: "Why upper case?" }),
+    ]);
+  });
+
+  it("refuses an edit the review page doesn't offer, and still removes the comment", async () => {
+    const { call, localStore, draftId, draftComments } = await deckSetup();
+
+    expect(
+      await call("edit_draft_comment", {
+        pullRequest,
+        draftId: "draft_comment_nope",
+        body: "Hi.",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "acme/api#1's draft review has no comment draft_comment_nope, so Ajour changed nothing. add_draft_comment gives each comment's draftId.",
+    });
+    // A push changed its line: the page offers Remove only.
+    localStore.refreshDraftReview(ref, {
+      headSha: "two",
+      baseSha: "base",
+      files: [],
+    });
+    expect(
+      await call("edit_draft_comment", { pullRequest, draftId, body: "Hi." }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "That draft comment is outdated: a push changed its lines, so Ajour changed nothing. Remove it, and add a new one on the lines read_hunks shows.",
+    });
+    expect(draftComments()[0]).toMatchObject({ body: "Why upper case?" });
+    expect(
+      await call("remove_draft_comment", { pullRequest, draftId }),
+    ).toMatchObject({ ok: true });
+  });
+
+  it("refuses an edit on a pull request that isn't open", async () => {
+    const { call, draftId } = await deckSetup("merged");
+
+    expect(
+      await call("edit_draft_comment", { pullRequest, draftId, body: "Hi." }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "acme/api#1 is merged, so its draft comments can be removed but not edited.",
+    });
+  });
+
+  it("settles, unsettles, snoozes and ends a snooze as the pull request's row does, each with Undo", async () => {
+    const { call, localStore, sink, listed } = await deckSetup();
+
+    expect(await call("settle_pull_request", { pullRequest })).toMatchObject({
+      ok: true,
+      output: {
+        id: pullRequest,
+        group: "settled",
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Settled a pull request", objectTitle: "acme/api#1" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "pull_request.settle", trigger: "agent", surface: null },
+    ]);
+    expect(offerUndo.mock.calls.at(-1)![1].title).toBe(
+      "Claude Code: Settled a pull request",
+    );
+    expect(localStore.undo(offerUndo.mock.calls.at(-1)![0])).toBe("restored");
+    expect(listed().status).toBe("active");
+
+    await call("settle_pull_request", { pullRequest });
+    expect(await call("unsettle_pull_request", { pullRequest })).toMatchObject({
+      ok: true,
+      output: { group: "active" },
+    });
+
+    const until = tomorrow();
+    expect(
+      await call("snooze_pull_request", { pullRequest, until }),
+    ).toMatchObject({ ok: true, output: { group: "snoozed" } });
+    expect(listed().snoozedUntil).toBe(Date.parse(until));
+    expect(await call("unsnooze_pull_request", { pullRequest })).toMatchObject({
+      ok: true,
+      output: { group: "active" },
+    });
+    expect(listed().snoozedUntil).toBeUndefined();
+  });
+
+  it("refuses what the row doesn't offer, with the reason", async () => {
+    const { call, localStore, listed } = await deckSetup();
+    const before = listed();
+
+    expect(
+      await call("snooze_pull_request", {
+        pullRequest,
+        until: new Date(Date.now() - 60_000).toISOString(),
+      }),
+    ).toMatchObject({ ok: false, error: "Pick a time in the future." });
+    expect(await call("unsettle_pull_request", { pullRequest })).toMatchObject({
+      ok: false,
+      error: "acme/api#1 isn't settled.",
+    });
+    expect(await call("unsnooze_pull_request", { pullRequest })).toMatchObject({
+      ok: false,
+      error: "acme/api#1 isn't snoozed.",
+    });
+    expect(listed()).toEqual(before);
+
+    localStore.changePullRequest(before._id, { type: "settle" });
+    expect(await call("settle_pull_request", { pullRequest })).toMatchObject({
+      ok: false,
+      error: "acme/api#1 is settled already.",
+    });
+    expect(
+      await call("snooze_pull_request", { pullRequest, until: tomorrow() }),
+    ).toMatchObject({
+      ok: false,
+      error: "acme/api#1 is settled: unsettle it first.",
+    });
+
+    const other = deckPullRequestKey({ ...ref, number: 2 });
+    expect(
+      await call("settle_pull_request", { pullRequest: other }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "Deck doesn't list acme/api#2. Call list_pull_requests for the id of a pull request it lists.",
+    });
+  });
+
+  it("refuses to settle or snooze a pull request that isn't open", async () => {
+    const { call } = await deckSetup("merged");
+
+    expect(await call("settle_pull_request", { pullRequest })).toMatchObject({
+      ok: false,
+      error:
+        "acme/api#1 is merged: Deck settles and snoozes open pull requests only.",
+    });
+  });
+
+  it("shows a chat's writes in its chat, and names its draft comments by the agent alone", async () => {
+    const { localStore, listed } = await deckSetup();
+    const { runAgentToolCall } =
+      await import("@/features/agents/agent-tool-runner");
+    const { watchAgentTurn } = await import("@/lib/agent-turns");
+    const turn = { turnId: "turn-1", conversationId: "conv-1" };
+    const chat = { id: "c2", name: "Claude Code, timesheet chat" };
+    const events: { action?: unknown }[] = [];
+    watchAgentTurn("turn-1", (event) => events.push(event as never));
+
+    const settled = await runAgentToolCall({
+      requestId: "req-1",
+      tool: "settle_pull_request",
+      input: { pullRequest },
+      client: chat,
+      turn,
+    });
+    const added = await runAgentToolCall({
+      requestId: "req-2",
+      tool: "deck_client_add_draft_comment",
+      input: {
+        ...ref,
+        headSha: pullRequestFacts.headSha,
+        anchor: { path: "src/api.ts", side: "head", line: 3 },
+        body: "And here.",
+        lineText: "three",
+      },
+      client: chat,
+      turn,
+    });
+
+    expect(listed().status).toBe("settled");
+    expect(added).toMatchObject({ ok: true });
+    expect(events.map((event) => event.action)).toEqual([
+      {
+        id: "req-1",
+        kind: "timesheet",
+        text: "Settled a pull request",
+        undoToken: (settled as { output: { undoToken: string } }).output
+          .undoToken,
+      },
+      { id: "req-2", kind: "timesheet", text: "Added a draft comment" },
+    ]);
+    expect(
+      localStore.snapshot().deckDraftReviews?.[0]?.comments.at(-1)?.source,
+    ).toEqual({ client: "Claude Code" });
   });
 });
 
@@ -3122,6 +3408,575 @@ describe("calendar suggestions (#1167)", () => {
   });
 });
 
+describe("agents create, edit, archive and reorder projects (#1164)", () => {
+  const STORAGE_KEY = "ajour.local-state.v2";
+
+  /**
+   * Saves a state the store loads in `setup`: "Client work", which the
+   * Planner connection c1 manages, with its task Design, and "Closed
+   * client", which Planner archived as complete.
+   */
+  function preloadPlannerProjects() {
+    const source = {
+      pluginId: "planner",
+      connectionId: "c1",
+      remoteId: "P1",
+      syncedAt: 1,
+    };
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        projects: [
+          {
+            _id: "client-work",
+            name: "Client work",
+            code: "CW",
+            color: "#123456",
+            icon: { kind: "preset", name: "dot" },
+            status: "active",
+            source,
+            tasks: [
+              {
+                _id: "design",
+                name: "Design",
+                status: "active",
+                createdAt: 1,
+                source: { remoteId: "T1", assigned: true },
+              },
+            ],
+          },
+          {
+            _id: "closed-client",
+            name: "Closed client",
+            color: "#123456",
+            icon: { kind: "preset", name: "dot" },
+            status: "archived",
+            archivedBySource: true,
+            source: { ...source, remoteId: "P2" },
+            tasks: [],
+          },
+        ],
+        projectSources: {
+          c1: {
+            pluginId: "planner",
+            label: "Planner",
+            asOf: "2026-11-01T00:00:00.000Z",
+            syncedAt: 1,
+            held: [],
+          },
+        },
+      }),
+    );
+  }
+
+  /** Planner's connection c1, with Time entries on. */
+  function plannerTimeSyncOverview() {
+    const plugin = {
+      id: "planner",
+      version: "1.0.0",
+      apiVersion: 4,
+      displayName: "Planner",
+      iconSvg: "<svg />",
+      entrypoint: "plugin.js",
+      capabilities: { timeSync: {} },
+      connectionFields: [],
+    };
+    return {
+      pluginsEnabled: true,
+      plugins: [plugin],
+      connectionGroups: [
+        {
+          plugin,
+          enabled: true,
+          connections: [
+            {
+              id: "c1",
+              pluginId: "planner",
+              label: "Main planner",
+              autoSync: false,
+              autoSyncIntervalMinutes: 15,
+              connectedAt: 1,
+              pendingImportCount: 0,
+              selectedImportCount: 0,
+              configSummary: {},
+              editableValues: {},
+            },
+          ],
+        },
+      ],
+      totalPendingImportCount: 0,
+      totalSelectedImportCount: 0,
+    };
+  }
+
+  /** The stored project, as the store has it now. */
+  const storedProject = (
+    localStore: Awaited<ReturnType<typeof setup>>["localStore"],
+    projectId: string,
+  ) =>
+    localStore.snapshot().projects.find((project) => project._id === projectId);
+
+  it("creates a project as New project does, kept local, with an Undo the app doesn't offer", async () => {
+    const { call, localStore, sink } = await setup();
+
+    const result = await call("create_project", {
+      name: "Acme Support",
+      code: "acme-02",
+      localOnly: true,
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        name: "Acme Support",
+        fullName: "Acme Support",
+        code: "ACME-02",
+        localOnly: true,
+        tasks: [],
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Created a project", objectTitle: "Acme Support" },
+    });
+    // One agent call is one command, named by its first store action.
+    expect(agentCommands(sink)).toEqual([
+      { name: "project.create", trigger: "agent", surface: null },
+    ]);
+    const { projectId } = (result as { output: { projectId: string } }).output;
+    // The project form's defaults for what the agent left out.
+    expect(storedProject(localStore, projectId)).toMatchObject({
+      name: "Acme Support",
+      displayName: "Acme Support",
+      code: "ACME-02",
+      color: "#1f7667",
+      icon: { kind: "preset", name: "dot" },
+      localOnly: true,
+      status: "active",
+    });
+
+    // ADR 0042: an agent's create has an Undo, where the app has none.
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe("Claude Code: Created a project");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(storedProject(localStore, projectId)).toBeUndefined();
+  });
+
+  it("refuses a code, color or icon the project form refuses, creating nothing", async () => {
+    const { call, localStore } = await setup();
+    const before = localStore.snapshot().projects;
+
+    expect(
+      await call("create_project", { name: "Acme Support", code: "ACME 02" }),
+    ).toMatchObject({ ok: false, error: PROJECT_CODE_ERROR });
+    expect(
+      await call("create_project", { name: "Acme Support", color: "teal" }),
+    ).toMatchObject({ ok: false, error: HEX_COLOR_ERROR });
+    expect(
+      await call("create_project", { name: "Acme Support", icon: "unicorn" }),
+    ).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(
+        /^No project icon is named unicorn\. Use one of: dot, plane, .*rocket/,
+      ),
+    });
+    expect(localStore.snapshot().projects).toEqual(before);
+  });
+
+  it("edits names, code, color, icon, Local only and favorite as the Properties card does, in one Undo", async () => {
+    const { call, localStore, project, sink } = await setup();
+
+    const result = await call("edit_project", {
+      projectId: project._id,
+      name: "ACM",
+      fullName: "Acme Corporation",
+      code: "acm",
+      color: "#F80",
+      icon: "rocket",
+      localOnly: true,
+      favorite: true,
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        projectId: project._id,
+        name: "ACM",
+        fullName: "Acme Corporation",
+        code: "ACM",
+        localOnly: true,
+        favorite: true,
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Edited the project", objectTitle: "ACM" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "project.update", trigger: "agent", surface: null },
+    ]);
+    expect(storedProject(localStore, project._id)).toMatchObject({
+      color: "#ff8800",
+      icon: { kind: "preset", name: "rocket" },
+      favoritedAt: expect.any(Number),
+    });
+
+    // One Undo takes back every field.
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe("Claude Code: Edited the project");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(storedProject(localStore, project._id)).toEqual(project);
+  });
+
+  it("refuses an edit with nothing to change, of an archived project, or of what a project's source owns", async () => {
+    preloadPlannerProjects();
+    const { call, localStore, project } = await setup();
+
+    expect(
+      await call("edit_project", { projectId: project._id }),
+    ).toMatchObject({
+      ok: false,
+      error: "Name at least one field of the project to change.",
+    });
+    expect(
+      await call("edit_project", { projectId: "nope", name: "X" }),
+    ).toMatchObject({
+      ok: false,
+      error: "No project has the id nope. Call list_projects.",
+    });
+    expect(
+      await call("edit_project", { projectId: "client-work", code: "NEW" }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "Planner manages Client work's full name and code, so Ajour can't change them.",
+    });
+    // The rest of a managed project is the user's.
+    expect(
+      await call("edit_project", {
+        projectId: "client-work",
+        name: "Client",
+      }),
+    ).toMatchObject({ ok: true, output: { name: "Client", code: "CW" } });
+
+    localStore.archiveProject(project._id);
+    expect(
+      await call("edit_project", { projectId: project._id, favorite: true }),
+    ).toMatchObject({ ok: false, error: "Restore the project first" });
+  });
+
+  describe("rounding", () => {
+    // Thursday, October 15, 2026.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2026, 9, 15, 15));
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("re-rounds the project's entries of the weeks not submitted, and says how many", async () => {
+      const { call, localStore, project, task, sink } = await setup();
+      const save = (localDate: string, minutes: number) =>
+        localStore.saveManualTimeEntry({
+          localDate,
+          projectId: project._id,
+          taskId: task("Build")._id,
+          durationMs: minutes * 60_000,
+        });
+      save("2026-10-13", 7);
+      save("2026-10-14", 22);
+      // Last week is submitted: its entry keeps its time.
+      save("2026-10-06", 7);
+      localStore.markTimesheetEntriesCommitted(
+        localStore
+          .snapshot()
+          .timesheetEntries.filter((entry) => entry.localDate === "2026-10-06")
+          .map((entry) => entry._id),
+      );
+      localStore.submitWeek("2026-10-05");
+      expect(localStore.snapshot().lockedWeeks).toMatchObject([
+        { weekOf: "2026-10-05" },
+      ]);
+      const minutesByDate = () =>
+        Object.fromEntries(
+          localStore
+            .snapshot()
+            .timesheetEntries.map((entry) => [
+              entry.localDate,
+              entry.durationMs / 60_000,
+            ]),
+        );
+      sink.events.length = 0;
+
+      const rounding = { mode: "up", stepMinutes: 15, minimumMinutes: 0 };
+      expect(
+        await call("edit_project", { projectId: project._id, rounding }),
+      ).toMatchObject({
+        ok: true,
+        output: { rounding, reroundedEntries: 2 },
+        activity: { action: "Edited the project. Re-rounded 2 entries" },
+      });
+      expect(agentCommands(sink)).toEqual([
+        { name: "project.update", trigger: "agent", surface: null },
+      ]);
+      expect(minutesByDate()).toEqual({
+        "2026-10-13": 15,
+        "2026-10-14": 30,
+        "2026-10-06": 7,
+      });
+
+      // Null rounds as Settings › Time says again.
+      const result = await call("edit_project", {
+        projectId: project._id,
+        rounding: null,
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        output: { reroundedEntries: 2 },
+      });
+      expect(result.ok && result.output).not.toHaveProperty("rounding");
+      expect(minutesByDate()).toEqual({
+        "2026-10-13": 7,
+        "2026-10-14": 22,
+        "2026-10-06": 7,
+      });
+    });
+  });
+
+  it("sets a plugin property and where the project's time goes, as the Properties card does", async () => {
+    preloadPlannerProjects();
+    listPropertyPlugins.mockResolvedValue({
+      projects: [
+        {
+          pluginId: "workday-agent",
+          capability: {
+            section: "Timesheet",
+            fields: [
+              {
+                id: "project",
+                label: "Timesheet project",
+                defaultFrom: "fullName",
+              },
+            ],
+          },
+        },
+      ],
+      tasks: [],
+    });
+    getPluginsOverview.mockResolvedValue(plannerTimeSyncOverview());
+    const { call, localStore, project, sink } = await setup();
+
+    expect(
+      await call("edit_project", {
+        projectId: project._id,
+        properties: [
+          {
+            pluginId: "workday-agent",
+            fieldId: "project",
+            value: "ACME-100 Support",
+          },
+        ],
+        timeSyncTarget: { projectId: "client-work", taskId: "design" },
+      }),
+    ).toMatchObject({ ok: true, activity: { action: "Edited the project" } });
+    expect(agentCommands(sink)).toEqual([
+      { name: "project.update", trigger: "agent", surface: null },
+    ]);
+    expect(storedProject(localStore, project._id)).toMatchObject({
+      pluginProperties: { "workday-agent": { project: "ACME-100 Support" } },
+      timeSyncTargets: {
+        planner: { c1: { projectRemoteId: "P1", taskRemoteId: "T1" } },
+      },
+    });
+
+    // Don't send, by the connection's name.
+    expect(
+      await call("edit_project", {
+        projectId: project._id,
+        stopTimeSyncTo: "main planner",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(storedProject(localStore, project._id)?.timeSyncTargets).toBe(
+      undefined,
+    );
+
+    // A refusal names what Ajour has.
+    expect(
+      await call("edit_project", {
+        projectId: project._id,
+        properties: [
+          { pluginId: "workday-agent", fieldId: "code", value: "A" },
+        ],
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "No plugin project property is workday-agent's code. Ajour has: workday-agent's project (Timesheet › Timesheet project).",
+    });
+    expect(
+      await call("edit_project", {
+        projectId: project._id,
+        timeSyncTarget: { projectId: project._id, taskId: "design" },
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "Acme's time can't go to that task: pick an active task of a project a time sync connection manages. Time sync connections: Main planner (Planner, c1).",
+    });
+    expect(
+      await call("edit_project", {
+        projectId: project._id,
+        stopTimeSyncTo: "Other",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "No time sync connection is named Other. Time sync connections: Main planner (Planner, c1).",
+    });
+  });
+
+  it("archives a project as Archive does, stopping and saving its running entry, with Undo", async () => {
+    const { call, localStore, project, task, sink } = await setup();
+    await call("start_timer", {
+      projectId: project._id,
+      taskId: task("Build")._id,
+    });
+    sink.events.length = 0;
+
+    expect(
+      await call("archive_project", { projectId: project._id }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        projectId: project._id,
+        archived: true,
+        savedRunningEntry: true,
+        undoToken: expect.any(String),
+      },
+      activity: {
+        action: "Archived the project and saved its running entry",
+        objectTitle: "Acme",
+      },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "project.archive", trigger: "agent", surface: null },
+    ]);
+    expect(localStore.snapshot().timers).toEqual([]);
+    expect(localStore.snapshot().timesheetEntries).toHaveLength(1);
+
+    // The Undo makes it active again, with its entry running.
+    const [token] = offerUndo.mock.calls.at(-1)!;
+    expect(localStore.undo(token)).toBe("restored");
+    expect(storedProject(localStore, project._id)?.status).toBe("active");
+    expect(localStore.snapshot().timers).toHaveLength(1);
+
+    await call("archive_project", { projectId: project._id });
+    expect(
+      await call("archive_project", { projectId: project._id }),
+    ).toMatchObject({ ok: false, error: "Acme is already archived." });
+  });
+
+  it("restores a project with Undo, and refuses one its source archived", async () => {
+    preloadPlannerProjects();
+    const { call, localStore, project, sink } = await setup();
+    localStore.archiveProject(project._id);
+    sink.events.length = 0;
+
+    const result = await call("restore_project", { projectId: project._id });
+    expect(result).toMatchObject({
+      ok: true,
+      output: { projectId: project._id, undoToken: expect.any(String) },
+      activity: { action: "Restored the project", objectTitle: "Acme" },
+    });
+    expect(result.ok && result.output).not.toHaveProperty("archived");
+    expect(agentCommands(sink)).toEqual([
+      { name: "project.restore", trigger: "agent", surface: null },
+    ]);
+    const [token] = offerUndo.mock.calls.at(-1)!;
+    expect(localStore.undo(token)).toBe("restored");
+    expect(storedProject(localStore, project._id)?.status).toBe("archived");
+
+    // The toast's words, as Restore says them.
+    expect(
+      await call("restore_project", { projectId: "closed-client" }),
+    ).toMatchObject({
+      ok: false,
+      error: "Can't restore. Planner marks this project complete.",
+    });
+    expect(
+      await call("restore_project", { projectId: "client-work" }),
+    ).toMatchObject({ ok: false, error: "Client work isn't archived." });
+  });
+
+  it("reorders the active projects as a drag does, with Undo", async () => {
+    const { call, localStore, sink } = await setup();
+    localStore.addProject({
+      name: "Gone",
+      color: "#123456",
+      status: "archived",
+    });
+    const listed = async () =>
+      (
+        (await call("list_projects")) as {
+          output: { projects: { projectId: string }[] };
+        }
+      ).output.projects.map((listedProject) => listedProject.projectId);
+    const order = await listed();
+    const reversed = [...order].reverse();
+    sink.events.length = 0;
+
+    expect(
+      await call("reorder_projects", { projectIds: reversed }),
+    ).toMatchObject({
+      ok: true,
+      output: { projectIds: reversed },
+      activity: { action: "Reordered the projects" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "project.reorder", trigger: "agent", surface: null },
+    ]);
+    expect(await listed()).toEqual(reversed);
+
+    const [token] = offerUndo.mock.calls.at(-1)!;
+    expect(localStore.undo(token)).toBe("restored");
+    expect(await listed()).toEqual(order);
+
+    // Every active project, once: the order of the others would be a guess.
+    expect(
+      await call("reorder_projects", { projectIds: order.slice(1) }),
+    ).toMatchObject({
+      ok: false,
+      error: `Name every active project once, in the new order. Left out: ${order[0]}.`,
+    });
+  });
+
+  it("lists archived projects and tasks, marked as such, only when asked", async () => {
+    const { call, localStore } = await setup();
+    localStore.addProject({
+      name: "Old client",
+      color: "#123456",
+      status: "archived",
+      tasks: [{ name: "Audit" }],
+    });
+
+    /** The listed projects after the two the store starts with. */
+    const listed = async (input: object = {}) =>
+      (
+        (await call("list_projects", input)) as {
+          output: { projects: Record<string, unknown>[] };
+        }
+      ).output.projects.slice(2);
+
+    expect(await listed()).toMatchObject([
+      { name: "Acme", tasks: [{ name: "Build" }] },
+    ]);
+    const all = await listed({ includeArchived: true });
+    expect(all).toMatchObject([
+      {
+        name: "Acme",
+        tasks: [{ name: "Build" }, { name: "Old", archived: true }],
+      },
+      { name: "Old client", archived: true, tasks: [{ name: "Audit" }] },
+    ]);
+    expect(all[0]).not.toHaveProperty("archived");
+  });
+});
+
 describe("agent work item tools", () => {
   it("creates an item and moves it to a done state, which closes it", async () => {
     const { call, localStore } = await setup();
@@ -3412,6 +4267,255 @@ describe("agent work item tools", () => {
     ).toMatchObject({
       ok: false,
       error: expect.stringContaining("done state"),
+    });
+  });
+
+  it("edits the original and completed estimates with Undo, as the editor does (#1168)", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = localStore.addWorkItem({
+      title: "Estimated",
+      remainingEstimateHours: 5,
+    });
+
+    expect(
+      await call("edit_work_item", {
+        item: workItemId,
+        originalEstimateHours: 8,
+        completedEstimateHours: 3,
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        originalEstimateHours: 8,
+        remainingEstimateHours: 5,
+        completedEstimateHours: 3,
+        undoToken: expect.any(String),
+      },
+    });
+    const find = () =>
+      localStore.snapshot().workItems.find((item) => item._id === workItemId)!;
+    // Null clears one, as an empty field in the editor does.
+    expect(
+      await call("edit_work_item", {
+        item: workItemId,
+        completedEstimateHours: null,
+      }),
+    ).toMatchObject({ ok: true });
+    expect(find()).toMatchObject({
+      originalEstimateHours: 8,
+      completedEstimateHours: undefined,
+    });
+
+    const [token] = offerUndo.mock.calls.at(-1)!;
+    expect(localStore.undo(token)).toBe("restored");
+    expect(find()).toMatchObject({
+      originalEstimateHours: 8,
+      completedEstimateHours: 3,
+    });
+  });
+});
+
+describe("deleting, pinning and reordering backlog items (#1168)", () => {
+  it("deletes an item with its subitems, as Delete does, and its one Undo brings them all back", async () => {
+    const { call, localStore, sink } = await setup();
+    const parentId = localStore.addWorkItem({ title: "Parent" });
+    const childId = localStore.addWorkItem({
+      title: "Child",
+      parentWorkItemId: parentId,
+    });
+    localStore.addWorkItem({ title: "Grandchild", parentWorkItemId: childId });
+    localStore.addWorkItem({ title: "Other" });
+    sink.events.length = 0;
+
+    expect(await call("delete_work_item", { item: parentId })).toMatchObject({
+      ok: true,
+      output: {
+        workItemId: parentId,
+        deleted: 3,
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Deleted a backlog item and 2 subitems" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "backlog_item.delete", trigger: "agent", surface: null },
+    ]);
+    const titles = () =>
+      localStore
+        .snapshot()
+        .workItems.map((item) => item.title)
+        .sort();
+    expect(titles()).toEqual(["Other"]);
+
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe(
+      "Claude Code: Deleted a backlog item and 2 subitems",
+    );
+    expect(localStore.undo(token)).toBe("restored");
+    expect(titles()).toEqual(["Child", "Grandchild", "Other", "Parent"]);
+  });
+
+  it("deletes a synced item in Ajour only, writing nothing to its tracker", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+
+    expect(await call("delete_work_item", { item: workItemId })).toMatchObject({
+      ok: true,
+      output: { deleted: 1, undoToken: expect.any(String) },
+      activity: { action: "Deleted a backlog item" },
+    });
+    expect(writeBacklogSettle).not.toHaveBeenCalled();
+    expect(localStore.snapshot().workItems).toEqual([]);
+  });
+
+  it("pins and unpins an item, each with an Undo, as the menu does", async () => {
+    const { call, localStore, sink } = await setup();
+    const workItemId = localStore.addWorkItem({ title: "Keep in view" });
+    const find = () =>
+      localStore.snapshot().workItems.find((item) => item._id === workItemId)!;
+    sink.events.length = 0;
+
+    expect(await call("pin_work_item", { item: workItemId })).toMatchObject({
+      ok: true,
+      output: { pinned: true, undoToken: expect.any(String) },
+      activity: { action: "Pinned a backlog item" },
+    });
+    expect(agentCommands(sink)).toContainEqual({
+      name: "backlog_item.pin",
+      trigger: "agent",
+      surface: null,
+    });
+    expect(find().pinnedAt).toEqual(expect.any(Number));
+    const [pinToken] = offerUndo.mock.calls.at(-1)!;
+    expect(localStore.undo(pinToken)).toBe("restored");
+    expect(find().pinnedAt).toBeUndefined();
+
+    await call("pin_work_item", { item: workItemId });
+    sink.events.length = 0;
+    const unpinned = await call("unpin_work_item", { item: workItemId });
+    expect(unpinned).toMatchObject({
+      ok: true,
+      output: { undoToken: expect.any(String) },
+      activity: { action: "Unpinned a backlog item" },
+    });
+    expect(unpinned.ok && unpinned.output).not.toHaveProperty("pinned");
+    expect(agentCommands(sink)).toContainEqual({
+      name: "backlog_item.unpin",
+      trigger: "agent",
+      surface: null,
+    });
+    const [unpinToken] = offerUndo.mock.calls.at(-1)!;
+    expect(localStore.undo(unpinToken)).toBe("restored");
+    expect(find().pinnedAt).toEqual(expect.any(Number));
+  });
+
+  it("refuses to pin a settled item, and to unpin one that isn't pinned, with the menu's reason", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = localStore.addWorkItem({ title: "Waiting" });
+    localStore.addWorkItem({ title: "Other" });
+
+    expect(await call("unpin_work_item", { item: workItemId })).toMatchObject({
+      ok: false,
+      error: "The item isn't pinned.",
+    });
+    localStore.settleWorkItem(workItemId);
+    // A settled manual item is archived.
+    expect(await call("pin_work_item", { item: workItemId })).toMatchObject({
+      ok: false,
+      error: "Restore the item first",
+    });
+  });
+
+  it("reorders items among the slots they hold, as a drag does, with Undo", async () => {
+    const { call, localStore, sink } = await setup();
+    localStore.setBacklogSortMode("custom");
+    const [a, b, c] = ["A", "B", "C"].map((title) =>
+      localStore.addWorkItem({ title }),
+    );
+    localStore.addWorkItem({ title: "D" });
+    const order = () =>
+      localStore.snapshot().workItems.map((item) => item.title);
+    const before = order();
+    sink.events.length = 0;
+
+    expect(
+      await call("reorder_work_items", { items: [c, a, b] }),
+    ).toMatchObject({
+      ok: true,
+      output: { reordered: 3, undoToken: expect.any(String) },
+      activity: { action: "Reordered 3 backlog items" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "backlog_item.reorder", trigger: "agent", surface: null },
+    ]);
+    // D keeps its slot; A, B and C take theirs in the new order.
+    const after = order();
+    expect(after.filter((title) => title !== "D")).toEqual(["C", "A", "B"]);
+    expect(after.indexOf("D")).toBe(before.indexOf("D"));
+
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe("Claude Code: Reordered 3 backlog items");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(order()).toEqual(before);
+  });
+
+  it("refuses items that no drag could reorder together, reordering nothing", async () => {
+    const { call, localStore } = await setup();
+    localStore.setBacklogSortMode("custom");
+    const parentId = localStore.addWorkItem({ title: "Parent" });
+    const childId = localStore.addWorkItem({
+      title: "Child",
+      parentWorkItemId: parentId,
+    });
+    const urgent = localStore.addWorkItem({ title: "Urgent", priority: 1 });
+    const low = localStore.addWorkItem({ title: "Low", priority: 4 });
+    const before = localStore.snapshot().workItems;
+
+    // The custom order moves top-level items: a subitem sits below its parent.
+    expect(
+      await call("reorder_work_items", { items: [childId, parentId] }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        'The custom order moves top-level items only: "Child" is a subitem, which sits below its parent.',
+    });
+    // Priority order moves an item among the items of its level only.
+    localStore.setBacklogSortMode("priority_asc");
+    expect(
+      await call("reorder_work_items", { items: [low, urgent] }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        'Priority order moves an item among the items of its level only: "Low" and "Urgent" have different priorities. Change a priority with edit_work_item.',
+    });
+    localStore.setBacklogSortMode("created");
+    expect(
+      await call("reorder_work_items", { items: [urgent, low] }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "The backlog is sorted by a field, so no order can be set by hand. The user picks Custom or Priority in the Backlog page's sort to order items.",
+    });
+    expect(
+      await call("reorder_work_items", { items: [urgent, urgent] }),
+    ).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("twice"),
+    });
+    expect(localStore.snapshot().workItems).toEqual(before);
+  });
+
+  it("refuses an order the items already have", async () => {
+    const { call, localStore } = await setup();
+    localStore.setBacklogSortMode("custom");
+    const [a, b] = ["A", "B"].map((title) => localStore.addWorkItem({ title }));
+    const inOrder = localStore
+      .snapshot()
+      .workItems.filter((item) => item._id === a || item._id === b)
+      .map((item) => item._id);
+
+    expect(await call("reorder_work_items", { items: inOrder })).toMatchObject({
+      ok: false,
+      error: "The items are already in this order.",
     });
   });
 });
@@ -3794,6 +4898,135 @@ describe("an agent's tracker writes (ADR 0034)", () => {
   });
 });
 
+describe("an agent's change of source state (#1168)", () => {
+  beforeEach(() => {
+    getCachedPluginsOverview.mockReturnValue(pluginsOverview("readWrite"));
+  });
+
+  /**
+   * A synced item in source state Active, in workflow state Doing, which
+   * stands for Active and, unless `alone`, In QA too.
+   */
+  async function setupDoing({ alone = false } = {}) {
+    const context = await setup();
+    const doing = context.localStore.addWorkflowState("Doing", "#2563eb");
+    for (const sourceStatusLabel of alone ? ["Active"] : ["Active", "In QA"]) {
+      context.localStore.setWorkflowStateMapping({
+        source: "azure_devops",
+        connectionId: "ado-1",
+        sourceStatusKey: sourceStatusLabel.toLowerCase(),
+        sourceStatusLabel,
+        workflowStateId: doing,
+      });
+    }
+    const workItemId = importSyncedItem(context.localStore);
+    const find = () =>
+      context.localStore
+        .snapshot()
+        .workItems.find((item) => item._id === workItemId)!;
+    return { ...context, doing, workItemId, find };
+  }
+
+  it("changes only the source state, as Change source state… does, and writes it at once with no Undo", async () => {
+    const { call, doing, workItemId, find, sink } = await setupDoing();
+    sink.events.length = 0;
+
+    expect(
+      await call("set_source_state", {
+        item: workItemId,
+        sourceState: "in qa",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        workflowStateId: doing,
+        undoToken: null,
+        trackerWrite: {
+          outcome: "written",
+          message: "Written to Azure DevOps.",
+        },
+      },
+      activity: { action: "Set the source state to In QA" },
+    });
+    expect(agentCommands(sink)).toContainEqual({
+      name: "backlog_item.change_source_state",
+      trigger: "agent",
+      surface: null,
+    });
+    expect(writeBacklogSettle).toHaveBeenCalledExactlyOnceWith(
+      "azure_devops",
+      "ado-1",
+      expect.objectContaining({ sourceId: "101", state: "In QA" }),
+    );
+    expect(find()).toMatchObject({
+      workflowStateId: doing,
+      sourceStatusLabel: "In QA",
+      pendingSourceWrite: undefined,
+    });
+    expect(offerUndo).not.toHaveBeenCalled();
+  });
+
+  it("refuses a state its workflow state doesn't stand for, naming the ones it does", async () => {
+    const { call, workItemId, find } = await setupDoing();
+    const before = find();
+
+    expect(
+      await call("set_source_state", {
+        item: workItemId,
+        sourceState: "Closed",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "Closed is not another state that Doing stands for in the item's source. Call again with sourceState, one of: In QA. To change the workflow state too, use move_work_item.",
+    });
+    expect(writeBacklogSettle).not.toHaveBeenCalled();
+    expect(find()).toEqual(before);
+  });
+
+  it("refuses an item whose workflow state stands for no other source state, and a manual item", async () => {
+    const { call, workItemId, localStore } = await setupDoing({ alone: true });
+    const manualId = localStore.addWorkItem({ title: "Manual" });
+
+    expect(
+      await call("set_source_state", {
+        item: workItemId,
+        sourceState: "In QA",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "Doing stands for no other state in the item's source. Use move_work_item to move the item to another workflow state.",
+    });
+    // A manual item has no source to write to.
+    canWriteToSource.mockReturnValue(false);
+    expect(
+      await call("set_source_state", { item: manualId, sourceState: "Done" }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "This item is only in Ajour, or its plugin can't write to its source, so it has no source state to change.",
+    });
+    expect(writeBacklogSettle).not.toHaveBeenCalled();
+  });
+
+  it("refuses with the reason when the item's source states don't load", async () => {
+    const { call, workItemId } = await setupDoing();
+    listBacklogSettleStates.mockRejectedValue(new Error("Offline."));
+
+    expect(
+      await call("set_source_state", {
+        item: workItemId,
+        sourceState: "In QA",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: "Ajour couldn't load the item's source states: Offline.",
+    });
+    expect(writeBacklogSettle).not.toHaveBeenCalled();
+  });
+});
+
 describe("an agent's title edit on a synced item (#1094)", () => {
   beforeEach(() => {
     writeBacklogSettle.mockReset();
@@ -3958,8 +5191,14 @@ describe("Agent access on an agent's tracker writes (spec #1067)", () => {
     );
   });
 
-  type Write = "title" | "priority" | "move" | "settle";
-  const writes: Write[] = ["title", "priority", "move", "settle"];
+  type Write = "title" | "priority" | "move" | "settle" | "sourceState";
+  const writes: Write[] = [
+    "title",
+    "priority",
+    "move",
+    "settle",
+    "sourceState",
+  ];
 
   /**
    * Makes the agent's `write` on a synced item at level High, with `access`
@@ -3971,6 +5210,18 @@ describe("Agent access on an agent's tracker writes (spec #1067)", () => {
     editWorkItems: boolean,
   ) {
     const { call, localStore } = await setup();
+    // The item's workflow state stands for Active and In QA, so its source
+    // state can change without a move (#1168).
+    const doing = localStore.addWorkflowState("Doing", "#2563eb");
+    for (const sourceStatusLabel of ["Active", "In QA"]) {
+      localStore.setWorkflowStateMapping({
+        source: "azure_devops",
+        connectionId: "ado-1",
+        sourceStatusKey: sourceStatusLabel.toLowerCase(),
+        sourceStatusLabel,
+        workflowStateId: doing,
+      });
+    }
     const workItemId = importSyncedItem(localStore, undefined, "high");
     const done = localStore
       .snapshot()
@@ -3999,6 +5250,10 @@ describe("Agent access on an agent's tracker writes (spec #1067)", () => {
       priority: ["edit_work_item", { item: workItemId, priority: 3 }],
       move: ["move_work_item", { item: workItemId, workflowStateId: done._id }],
       settle: ["settle_work_item", { item: workItemId, sourceState: "In QA" }],
+      sourceState: [
+        "set_source_state",
+        { item: workItemId, sourceState: "In QA" },
+      ],
     }[write] as [string, unknown];
     const result = await call(tool, input);
     return { result, before, after: find() };
@@ -9184,6 +10439,164 @@ describe("agents change who has an item (#1085)", () => {
         ),
       });
       expect(find("Export CSV")).toEqual(before);
+    });
+  });
+
+  describe("settle_work_item's priority, assignee and hand-back (#1168)", () => {
+    /** Two PBIs of the Feature with the user by their ready-for-human label. */
+    async function setupWithYou() {
+      const context = await setupItems();
+      context.localStore.importSyncedWorkItems(
+        ["104", "105"].map((sourceId, at) =>
+          adoItem(sourceId, `Ask ${"AB"[at]}`, "Product Backlog Item", {
+            parentSourceId: "100",
+            labels: [{ name: "ready-for-human" }],
+            assignee: ana,
+          }),
+        ),
+      );
+      return context;
+    }
+
+    it("replies and hands back in one call, writing the same change as the Settle dialog", async () => {
+      const { call, idOf, find, localStore } = await setupWithYou();
+      const { states } = await listBacklogSettleStates();
+      // The user settles Ask A in the dialog: Resolved, High, assigned to
+      // themselves, with the hand-back chip on.
+      const { settleBacklogItemWithUndo } =
+        await import("@/features/backlog/settle-dialog");
+      const { sendSourceWritesNow } =
+        await import("@/features/backlog/backlog-source-writes");
+      await settleBacklogItemWithUndo(
+        find("Ask A"),
+        { state: { name: "Resolved", done: false }, priority: 2, assignee: me },
+        undefined,
+        "ask",
+        false,
+        true,
+        states,
+      );
+      const [dialogToken] = offerUndo.mock.calls.at(-1)!;
+      localStore.writeSourceAtOnce(dialogToken, [idOf("Ask A")]);
+      await sendSourceWritesNow([idOf("Ask A")]);
+      const [, , dialogWrite] = writeBacklogSettle.mock.calls.at(-1)!;
+      writeBacklogSettle.mockClear();
+      offerUndo.mockClear();
+
+      const result = await call("settle_work_item", {
+        item: idOf("Ask B"),
+        sourceState: "Resolved",
+        priority: 2,
+        assigneeId: "me",
+        comment: "CSV, please.",
+      });
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: {
+          status: "settled",
+          undoToken: null,
+          handBack: { outcome: "handedBack" },
+          trackerWrite: {
+            outcome: "written",
+            message: "Written to Azure DevOps, with the comment.",
+          },
+        },
+        activity: { action: "Settled and handed back a backlog item" },
+      });
+      const [, , agentWrite] = writeBacklogSettle.mock.calls.at(-1)!;
+      expect(agentWrite).toEqual({ ...dialogWrite, sourceId: "105" });
+      expect(agentWrite).toMatchObject({
+        state: "Resolved",
+        addLabels: ["ready-for-agent"],
+        removeLabels: ["ready-for-human"],
+        assignee: "me",
+      });
+      expect(postItemComment).toHaveBeenCalledExactlyOnceWith(
+        "azure_devops",
+        "ado-1",
+        { sourceId: "105", body: "CSV, please." },
+        { agent: true },
+      );
+      expect(offerUndo).not.toHaveBeenCalled();
+    });
+
+    it("settles without the hand-back when handBack is false, as the dialog's chip does", async () => {
+      const { call, idOf } = await setupWithYou();
+
+      const result = await call("settle_work_item", {
+        item: idOf("Ask B"),
+        sourceState: "Resolved",
+        handBack: false,
+      });
+
+      expect(result).toMatchObject({
+        ok: true,
+        activity: { action: "Settled a backlog item" },
+      });
+      expect(result.ok && result.output).not.toHaveProperty("handBack");
+      expect(writeBacklogSettle).toHaveBeenCalledExactlyOnceWith(
+        "azure_devops",
+        "ado-1",
+        { sourceId: "105", state: "Resolved" },
+      );
+    });
+
+    it("settles in Ajour and says why it didn't hand back when the item's plugin can't write", async () => {
+      const { call, idOf } = await setupWithYou();
+      canWriteToSource.mockReturnValue(false);
+
+      expect(
+        await call("settle_work_item", { item: idOf("Ask B") }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          status: "settled",
+          undoToken: expect.any(String),
+          handBack: {
+            outcome: "refused",
+            reason: "Its plugin can't write to the source now.",
+          },
+        },
+      });
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+    });
+
+    it("refuses a priority or an assignee on an item that settles in Ajour only, changing nothing", async () => {
+      const { call, localStore } = await setupWithYou();
+      const manualId = localStore.addWorkItem({ title: "Manual" });
+      // A manual item has no source to write to.
+      canWriteToSource.mockReturnValue(false);
+
+      for (const extra of [{ priority: 1 }, { assigneeId: "me" }]) {
+        expect(
+          await call("settle_work_item", { item: manualId, ...extra }),
+        ).toMatchObject({
+          ok: false,
+          error:
+            "This item settles in Ajour only, so no priority or assignee goes with it. Change its priority with edit_work_item.",
+        });
+      }
+      expect(
+        localStore.snapshot().workItems.find((item) => item._id === manualId),
+      ).toMatchObject({ status: "active" });
+    });
+
+    it("refuses an assignee when the item's plugin can't write assignees", async () => {
+      const { call, idOf } = await setupWithYou();
+      useOverview(overview("readWrite", { assign: false }));
+
+      expect(
+        await call("settle_work_item", {
+          item: idOf("Ask B"),
+          sourceState: "Resolved",
+          assigneeId: "me",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: "Azure DevOps can't write assignees.",
+      });
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
     });
   });
 

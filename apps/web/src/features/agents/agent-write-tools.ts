@@ -5,6 +5,10 @@ import {
   type WriteToolName,
   type WriteToolResult,
 } from "@ajour/shared/agent-tools";
+import type {
+  DeckClientWriteToolName,
+  DeckClientWriteToolResult,
+} from "@ajour/shared/deck";
 import {
   formatEntryCount,
   getBacklogItemActions,
@@ -65,10 +69,12 @@ const STOP_RUNNING_FIRST = "Stop the running entry first";
 export interface AgentWriteOutcome {
   /**
    * The API checks it against the tool's output schema, once the runner
-   * adds `undoToken`.
+   * adds `undoToken`. Deck's writes (#1172) answer with their own.
    */
   output:
-    WriteToolResult<WriteToolName> | AppControlToolResult<AppControlToolName>;
+    | WriteToolResult<WriteToolName>
+    | AppControlToolResult<AppControlToolName>
+    | DeckClientWriteToolResult<DeckClientWriteToolName>;
   undoToken: string | null;
   /** Past tense, shown in the Undo toast and the activity list. */
   action: string;
