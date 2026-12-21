@@ -1150,10 +1150,10 @@ describe("MCP endpoint", () => {
     const agent = await connectAgent(baseUrl, token);
 
     const { tools } = await agent.listTools();
-    // 51 data, session and log tools, Deck's eight for a client the user
+    // 56 data, session and log tools, Deck's eight for a client the user
     // created (#981, #982, #988), and the four the API answers itself
     // (#1023, #1024).
-    expect(tools).toHaveLength(63);
+    expect(tools).toHaveLength(68);
     expect(tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         "list_pull_requests",
@@ -1184,6 +1184,11 @@ describe("MCP endpoint", () => {
         "set_blockers",
         "create_spec",
         "refresh_work_items",
+        "delete_work_item",
+        "pin_work_item",
+        "unpin_work_item",
+        "reorder_work_items",
+        "set_source_state",
       ]),
     );
     expect(tools.map((tool) => tool.name)).not.toContain("get_submit_lines");
@@ -2684,6 +2689,34 @@ describe("an agent task's declared tools", () => {
       expect(toolNames(undeclared.replies[0]!.reply)).not.toContain(
         "mark_entries_not_committed",
       );
+    },
+  );
+
+  it(
+    "lists the backlog tools of #1168 only when an API 4 task declares them",
+    { timeout: 20_000 },
+    async () => {
+      const added = [
+        "delete_work_item",
+        "pin_work_item",
+        "reorder_work_items",
+        "set_source_state",
+        "unpin_work_item",
+      ];
+      const declared = await runTask({ apiVersion: 4, tools: added }, [
+        { method: "tools/list" },
+      ]);
+      const undeclared = await runTask(
+        { apiVersion: 4, tools: ["settle_work_item"] },
+        [{ method: "tools/list" }],
+      );
+
+      expect(toolNames(declared.replies[0]!.reply)).toEqual(
+        [...added, ...SESSION_TOOLS].sort(),
+      );
+      for (const tool of added) {
+        expect(toolNames(undeclared.replies[0]!.reply)).not.toContain(tool);
+      }
     },
   );
 

@@ -3,6 +3,7 @@ import {
   writeToolInputSchemas,
   type AgentClientRef,
   type TrackerWrite,
+  type WriteToolInput,
   type WriteToolName,
 } from "@ajour/shared/agent-tools";
 import { chatAgentName } from "@/domain/agents/chat-client";
@@ -20,9 +21,17 @@ import {
   getPriorityRefusal,
   type BacklogSettleChange,
 } from "@/domain/backlog/backlog-item-lifecycle";
+import { assigneeSourceOf } from "@/domain/backlog/assignees";
+import { isBacklogReorderPeer } from "@/domain/backlog/backlog-view";
+import {
+  getDescendantWorkItems,
+  isSubitem,
+} from "@/domain/backlog/work-item-hierarchy";
 import type { WorkItemPatch } from "@/domain/backlog/work-item-transitions";
 import type { LocalAppState, LocalWorkItem } from "@/domain/local-state";
 import {
+  getOtherSourceStates,
+  loadChangeableSourceStates,
   moveBacklogItem,
   resolveIncludeSubitems,
   SourceStatesLoadError,
@@ -30,12 +39,18 @@ import {
 } from "@/features/backlog/backlog-item-moves";
 import type { CloseSubitemsVerb } from "@/features/backlog/close-subitems-dialog";
 import { canWriteToSource } from "@/features/backlog/backlog-source-writes";
-import { getSettleBehavior } from "@/features/backlog/settle-dialog";
+import {
+  getSettleBehavior,
+  withSettleHandBack,
+  type SettleBehavior,
+} from "@/features/backlog/settle-dialog";
 import { findSettleState } from "@/features/backlog/settle-draft";
 import {
   assertCommentFits,
   requireAgentCommentAccess,
 } from "@/features/agents/agent-comment-tools";
+import { resolveAgentItem } from "@/features/agents/agent-item-references";
+import { findPerson } from "@/features/agents/agent-with-tools";
 import {
   assertAllowed,
   backlogActionOptions,
@@ -62,6 +77,8 @@ import {
   agentAccessAllows,
   connectionAgentAccess,
   connectionAllowsLossyConversion,
+  normalizeSourceStatusKey,
+  type BacklogSettleState,
 } from "@ajour/shared";
 import {
   titleFollowsSource,
@@ -97,6 +114,11 @@ export const WORK_ITEM_WRITE_TOOLS = [
   "unsnooze_work_item",
   "archive_work_item",
   "restore_work_item",
+  "delete_work_item",
+  "pin_work_item",
+  "unpin_work_item",
+  "reorder_work_items",
+  "set_source_state",
 ] as const satisfies readonly WriteToolName[];
 export type WorkItemWriteTool = (typeof WORK_ITEM_WRITE_TOOLS)[number];
 
@@ -156,6 +178,14 @@ const chooseMoveSourceState =
     );
   };
 
+/** A settle's change, what chose it, and the source states read for it. */
+interface AgentSettle {
+  change: BacklogSettleChange | undefined;
+  behavior: Exclude<SettleBehavior, "reply">;
+  /** Loaded when the agent's sourceState chose the state. */
+  states?: readonly BacklogSettleState[];
+}
+
 /**
  * The settle's change to the source, as Settle in the UI decides it: none
  * for an item that settles locally, the source project's settle rule, or the
@@ -165,11 +195,13 @@ const chooseMoveSourceState =
 async function resolveSettleChange(
   item: LocalWorkItem,
   requested: string | undefined,
-): Promise<BacklogSettleChange | undefined> {
+): Promise<AgentSettle> {
   const behavior = getSettleBehavior(item);
-  if (behavior.kind === "local") return undefined;
+  if (behavior.kind === "local") {
+    return { change: undefined, behavior: "local" };
+  }
   if (behavior.kind === "apply" && requested === undefined) {
-    return behavior.change;
+    return { change: behavior.change, behavior: "rule" };
   }
   let states;
   try {
@@ -193,9 +225,62 @@ async function resolveSettleChange(
     );
   }
   return {
-    ...(behavior.kind === "apply" ? behavior.change : {}),
-    state: { name: found.name, done: found.done },
+    change: {
+      ...(behavior.kind === "apply" ? behavior.change : {}),
+      state: { name: found.name, done: found.done },
+    },
+    behavior: "ask",
+    states,
   };
+}
+
+/** Why a settle that stays in Ajour takes no priority or assignee. */
+const LOCAL_SETTLE_CHOICES =
+  "This item settles in Ajour only, so no priority or assignee goes with it. Change its priority with edit_work_item.";
+
+/**
+ * The settle's change with the agent's priority and assignee, as the Settle
+ * dialog's chips add them (`buildSettleChange`): a level the source already
+ * has, or the person the item already has, writes nothing. A settle that
+ * stays in Ajour writes neither, so it refuses them.
+ */
+async function withSettleChoices(
+  item: LocalWorkItem,
+  change: BacklogSettleChange | undefined,
+  {
+    priority,
+    assigneeId,
+  }: Pick<WriteToolInput<"settle_work_item">, "priority" | "assigneeId">,
+): Promise<BacklogSettleChange | undefined> {
+  if (priority === undefined && assigneeId === undefined) return change;
+  if (!change) throw new AgentToolRefusal(LOCAL_SETTLE_CHOICES);
+  const chosen: BacklogSettleChange = { ...change };
+  if (priority !== undefined) {
+    if (priority !== item.importedPriority) chosen.priority = priority;
+    else delete chosen.priority;
+  }
+  if (assigneeId !== undefined) {
+    let overview;
+    try {
+      overview = await fetchPluginsOverview();
+    } catch (error) {
+      throw new AgentToolRefusal(
+        `Ajour couldn't read its plugin settings: ${error instanceof Error ? error.message : "unknown error"}`,
+      );
+    }
+    if (!assigneeSourceOf(item, overview)) {
+      throw new AgentToolRefusal(
+        `${trackerNameOf(item)} can't write assignees.`,
+      );
+    }
+    const person =
+      assigneeId === null ? null : await findPerson(item, assigneeId, overview);
+    const reassigned =
+      item.assignee === undefined ||
+      (item.assignee?.id ?? null) !== (person?.id ?? null);
+    if (reassigned) chosen.assignee = person;
+  }
+  return chosen;
 }
 
 /**
@@ -368,6 +453,39 @@ async function saveAgentDescription(
 }
 
 /**
+ * Refuses items a drag couldn't order together, in the backlog's sort, with
+ * the reason (`isBacklogReorderPeer`): the custom order moves top-level
+ * items, priority order moves an item among the items of its level, and the
+ * other sorts follow a field.
+ */
+function refuseReorder(
+  ordering: LocalAppState["backlogSortMode"],
+  items: readonly LocalWorkItem[],
+) {
+  const [first] = items;
+  for (const item of items) {
+    if (first && isBacklogReorderPeer(ordering, first, item)) continue;
+    switch (ordering) {
+      case "custom": {
+        const subitem = isSubitem(item) ? item : first;
+        throw new AgentToolRefusal(
+          `The custom order moves top-level items only: "${subitem?.title}" is a subitem, which sits below its parent.`,
+        );
+      }
+      case "priority_asc":
+      case "priority_desc":
+        throw new AgentToolRefusal(
+          `Priority order moves an item among the items of its level only: "${first?.title}" and "${item.title}" have different priorities. Change a priority with edit_work_item.`,
+        );
+      default:
+        throw new AgentToolRefusal(
+          "The backlog is sorted by a field, so no order can be set by hand. The user picks Custom or Priority in the Backlog page's sort to order items.",
+        );
+    }
+  }
+}
+
+/**
  * Reads the item back after the write, so the agent sees its new state, and
  * where its tracker write went when it made one.
  */
@@ -503,9 +621,14 @@ export async function runWorkItemWriteTool(
         }
         patch.priority = input.priority ?? undefined;
       }
-      if (input.remainingEstimateHours !== undefined) {
-        patch.remainingEstimateHours =
-          input.remainingEstimateHours ?? undefined;
+      // The estimates the editor shows: null clears one, as an empty field.
+      for (const field of [
+        "remainingEstimateHours",
+        "originalEstimateHours",
+        "completedEstimateHours",
+      ] as const) {
+        if (input[field] !== undefined)
+          patch[field] = input[field] ?? undefined;
       }
       if (input.projectId !== undefined || input.taskId !== undefined) {
         const projectId =
@@ -685,14 +808,34 @@ export async function runWorkItemWriteTool(
       if (commentSource && input.comment) {
         assertCommentFits(commentSource, input.comment);
       }
-      const change = await asAgent(() =>
+      const settle = await asAgent(() =>
         resolveSettleChange(item, input.sourceState),
       );
-      if (change) await requireAgentTrackerWriteAccess(item);
+      if (settle.change) await requireAgentTrackerWriteAccess(item);
+      const chosen = await asAgent(() =>
+        withSettleChoices(item, settle.change, input),
+      );
       const includeSubitems = await asAgent(() =>
         resolveAgentIncludeSubitems(item, "settle", input.includeSubitems),
       );
       refuseWhileUserWriteWaits(item._id);
+      // The item's process hands it back with the settle, as the Settle
+      // dialog does, read on the item as it is now (#1082).
+      const { plan, settleChange: change } = withSettleHandBack(
+        findWorkItemOrRefuse(localStore.snapshot(), item._id),
+        {
+          change: chosen,
+          behavior: settle.behavior,
+          handBack: input.handBack,
+          settleStates: settle.states,
+        },
+      );
+      const handBack =
+        plan?.kind === "handBack"
+          ? { outcome: "handedBack" as const }
+          : plan?.kind === "refused"
+            ? { outcome: "refused" as const, reason: plan.reason }
+            : undefined;
       const undoToken = asAgent(() =>
         localStore.settleWorkItem(item._id, change, { includeSubitems }),
       );
@@ -702,10 +845,11 @@ export async function runWorkItemWriteTool(
         );
       }
       const settled = findWorkItemOrRefuse(localStore.snapshot(), item._id);
-      const action =
-        settled.status === "archived"
-          ? "Archived a backlog item"
-          : "Settled a backlog item";
+      const action = `${settled.status === "archived" ? "Archived" : "Settled"}${handBack?.outcome === "handedBack" ? " and handed back" : ""} a backlog item`;
+      const withHandBack = (result: AgentWriteOutcome): AgentWriteOutcome =>
+        handBack
+          ? { ...result, output: { ...result.output, handBack } }
+          : result;
       // A settle that writes to the tracker goes at once (ADR 0034). One
       // that stays in Ajour keeps its Undo; its comment still goes at once.
       const settleWrite = settled.pendingSourceWrite
@@ -715,7 +859,7 @@ export async function runWorkItemWriteTool(
         : undefined;
       const kept = settled.pendingSourceWrite ? null : undoToken;
       if (!commentSource || !input.comment) {
-        return outcome(item._id, kept, action, settleWrite);
+        return withHandBack(outcome(item._id, kept, action, settleWrite));
       }
       const { comment } = input;
       const trackerWrite = await asAgent(() =>
@@ -727,7 +871,7 @@ export async function runWorkItemWriteTool(
           settleWrite,
         ),
       );
-      return outcome(item._id, kept, action, trackerWrite);
+      return withHandBack(outcome(item._id, kept, action, trackerWrite));
     }
 
     case "snooze_work_item": {
@@ -752,12 +896,142 @@ export async function runWorkItemWriteTool(
       return outcome(item._id, undoToken, "Archived a backlog item");
     }
 
+    case "delete_work_item": {
+      const input = writeToolInputSchemas.delete_work_item.parse(rawInput);
+      const item = findWorkItemOrRefuse(state, input.item);
+      assertAllowed(actionsFor(item), "delete");
+      // Delete takes the subitems at every depth, as its label says, and
+      // leaves the tracker as it is.
+      const subitemCount = getDescendantWorkItems(item, state.workItems).length;
+      const undoToken = asAgent(() => localStore.deleteWorkItem(item._id));
+      const subitems =
+        subitemCount === 0
+          ? ""
+          : ` and ${subitemCount} ${subitemCount === 1 ? "subitem" : "subitems"}`;
+      return {
+        output: { workItemId: item._id, deleted: subitemCount + 1 },
+        undoToken,
+        action: `Deleted a backlog item${subitems}`,
+        objectId: item._id,
+        objectTitle: item.title,
+        undoSubject: "backlog item",
+      };
+    }
+
+    case "reorder_work_items": {
+      const input = writeToolInputSchemas.reorder_work_items.parse(rawInput);
+      const ids: string[] = [];
+      for (const reference of input.items) {
+        const { _id, title } = await resolveAgentItem({
+          item: reference,
+          connection: input.connection,
+        });
+        if (ids.includes(_id)) {
+          throw new AgentToolRefusal(
+            `"${title}" is listed twice. Name each item once.`,
+          );
+        }
+        ids.push(_id);
+      }
+      // Naming an item may have refreshed it: check the items as they are.
+      const current = localStore.snapshot();
+      const items = ids.map((id) => findWorkItemOrRefuse(current, id));
+      refuseReorder(current.backlogSortMode, items);
+      const undoToken = asAgent(() => localStore.reorderWorkItemsWithUndo(ids));
+      if (!undoToken) {
+        throw new AgentToolRefusal("The items are already in this order.");
+      }
+      return {
+        output: { reordered: ids.length },
+        undoToken,
+        action: `Reordered ${ids.length} backlog items`,
+        objectId: ids[0]!,
+        objectTitle: `${ids.length} backlog items`,
+        undoSubject: "backlog item",
+      };
+    }
+
+    case "set_source_state": {
+      const input = writeToolInputSchemas.set_source_state.parse(rawInput);
+      const item = findWorkItemOrRefuse(state, input.item);
+      if (!canWriteToSource(item)) {
+        throw new AgentToolRefusal(
+          "This item is only in Ajour, or its plugin can't write to its source, so it has no source state to change.",
+        );
+      }
+      const workflowStateName =
+        state.workflowStates.find(
+          (candidate) => candidate._id === item.workflowStateId,
+        )?.name ?? "Its workflow state";
+      const others = getOtherSourceStates(item);
+      if (others.length === 0) {
+        throw new AgentToolRefusal(
+          `${workflowStateName} stands for no other state in the item's source. Use move_work_item to move the item to another workflow state.`,
+        );
+      }
+      assertAllowed(
+        getBacklogItemActions(item, {
+          ...backlogActionOptions(state, item, now),
+          otherSourceStateCount: others.length,
+        }),
+        "change-source-state",
+      );
+      await requireAgentTrackerWriteAccess(item);
+      let options: string[];
+      try {
+        options = await loadChangeableSourceStates(item);
+      } catch (error) {
+        if (!(error instanceof SourceStatesLoadError)) throw error;
+        throw new AgentToolRefusal(
+          `Ajour couldn't load the item's source states: ${error.message}`,
+        );
+      }
+      if (options.length === 0) {
+        throw new AgentToolRefusal(
+          "The item changed while Ajour read its source states, or its source lists none of them now. Read it again with get_work_item.",
+        );
+      }
+      const key = normalizeSourceStatusKey(input.sourceState);
+      const label = options.find(
+        (candidate) => normalizeSourceStatusKey(candidate) === key,
+      );
+      if (!label) {
+        throw new AgentToolRefusal(
+          `${input.sourceState} is not another state that ${workflowStateName} stands for in the item's source. Call again with sourceState, one of: ${options.join(", ")}. To change the workflow state too, use move_work_item.`,
+        );
+      }
+      refuseWhileUserWriteWaits(item._id);
+      const undoToken = asAgent(() =>
+        localStore.changeWorkItemSourceState(item._id, label),
+      );
+      // The new state goes to the tracker at once (ADR 0034).
+      const trackerWrite = await asAgent(() =>
+        writeToTrackerAtOnce(undoToken, [item._id], clientName),
+      );
+      return outcome(
+        item._id,
+        null,
+        `Set the source state to ${label}`,
+        trackerWrite,
+      );
+    }
+
     case "unsettle_work_item":
     case "unsnooze_work_item":
-    case "restore_work_item": {
+    case "restore_work_item":
+    case "pin_work_item":
+    case "unpin_work_item": {
       const input = writeToolInputSchemas[tool].parse(rawInput);
       const item = findWorkItemOrRefuse(state, input.item);
-      // These store commands keep no undo of their own.
+      // A menu lists Pin or Unpin, whichever the item takes.
+      if (tool === "pin_work_item" && item.pinnedAt !== undefined) {
+        throw new AgentToolRefusal("The item is already pinned.");
+      }
+      if (tool === "unpin_work_item" && item.pinnedAt === undefined) {
+        throw new AgentToolRefusal("The item isn't pinned.");
+      }
+      // These store commands keep no undo of their own: Ajour gives the
+      // agent one (ADR 0042).
       const reverse = {
         unsettle_work_item: {
           actionId: "unsettle",
@@ -773,6 +1047,16 @@ export async function runWorkItemWriteTool(
           actionId: "restore",
           label: "Restored a backlog item",
           run: () => localStore.restoreWorkItem(item._id),
+        },
+        pin_work_item: {
+          actionId: "pin",
+          label: "Pinned a backlog item",
+          run: () => localStore.pinWorkItem(item._id),
+        },
+        unpin_work_item: {
+          actionId: "unpin",
+          label: "Unpinned a backlog item",
+          run: () => localStore.unpinWorkItem(item._id),
         },
       } satisfies Record<
         typeof tool,

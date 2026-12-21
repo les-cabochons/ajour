@@ -2209,6 +2209,16 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       // Recommit and reopen, as the Commit page does (#1162).
       expect(names).toContain("mark_entries_not_committed");
       expect(names).toContain("reopen_week");
+      // Delete, pin, reorder and change the source state of items (#1168).
+      for (const tool of [
+        "delete_work_item",
+        "pin_work_item",
+        "unpin_work_item",
+        "reorder_work_items",
+        "set_source_state",
+      ]) {
+        expect(names).toContain(tool);
+      }
       for (const tool of Object.keys(sessionToolInputSchemas)) {
         expect(names).not.toContain(tool);
       }

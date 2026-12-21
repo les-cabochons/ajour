@@ -316,6 +316,8 @@ export const MAX_SPECS_PER_PAGE = 200;
 export const MAX_SPEC_ROWS_PER_PAGE = 200;
 /** The most items one refresh_work_items call names (#1087). */
 export const MAX_REFRESHED_ITEMS = 50;
+/** The most items one reorder_work_items call orders (#1168). */
+export const MAX_REORDERED_ITEMS = 200;
 /** The most blockers a read lists for one item; `blockerCount` has them all. */
 export const MAX_LISTED_BLOCKERS = 20;
 /** The most specs inside a spec's tree that get_spec names. */
@@ -387,6 +389,8 @@ const noteSchema = z.string().max(2000);
 const priorityInputSchema = z
   .union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)])
   .nullable();
+/** Hours, as the item editor takes them. Null clears the estimate. */
+const estimateInputSchema = z.number().min(0).max(1000).nullable();
 const workItemReferenceInput = z.object(workItemReferenceShape);
 /**
  * Markdown. A mention is `[@Name](mention:<id>)`, with an author id. It reaches
@@ -649,7 +653,11 @@ export const writeToolInputSchemas = {
     title: z.string().trim().min(1).max(500).optional(),
     description: z.string().max(10_000).optional(),
     priority: priorityInputSchema.optional(),
-    remainingEstimateHours: z.number().min(0).max(1000).nullable().optional(),
+    remainingEstimateHours: estimateInputSchema.optional(),
+    /** The estimate before work started, as the editor's "estimated". */
+    originalEstimateHours: estimateInputSchema.optional(),
+    /** The hours already worked on it, as the editor's "completed". */
+    completedEstimateHours: estimateInputSchema.optional(),
     projectId: z.string().nullable().optional(),
     taskId: z.string().nullable().optional(),
   }),
@@ -665,6 +673,25 @@ export const writeToolInputSchemas = {
     includeSubitems: z.boolean().optional(),
     /** For a synced item: the source state it settles in. */
     sourceState: sourceStateInputSchema.optional(),
+    /**
+     * For a synced item, as the Settle dialog's Priority: 1 Urgent to 4
+     * Low, written with the settle.
+     */
+    priority: z
+      .union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)])
+      .optional(),
+    /**
+     * For a synced item, as the Settle dialog's Assignee: who has it after
+     * the settle, as `assign_work_item`'s `person` names them, "me" for the
+     * user, or null for no one.
+     */
+    assigneeId: z.string().trim().min(1).max(400).nullable().optional(),
+    /**
+     * Whether the settle hands the item back to an agent when it is with the
+     * user under a process profile (#1082), as the Settle dialog's chip.
+     * On unless false.
+     */
+    handBack: z.boolean().optional(),
     /** Posted after the settle. Needs Read and write on the item's connection. */
     comment: commentBodySchema.optional(),
   }),
@@ -737,6 +764,33 @@ export const writeToolInputSchemas = {
   unsnooze_work_item: workItemReferenceInput,
   archive_work_item: workItemReferenceInput,
   restore_work_item: workItemReferenceInput,
+  /** Deletes the item and its subitems from Ajour, with one Undo (#1168). */
+  delete_work_item: workItemReferenceInput,
+  pin_work_item: workItemReferenceInput,
+  unpin_work_item: workItemReferenceInput,
+  /**
+   * Puts the items in this order among the places they hold in the
+   * backlog, as a drag does (#1168). Items a drag couldn't order together
+   * are refused.
+   */
+  reorder_work_items: z.object({
+    items: z
+      .array(workItemReferenceShape.item)
+      .min(2)
+      .max(MAX_REORDERED_ITEMS)
+      .describe(
+        "The backlog items in their new order: Ajour's workItemIds, or their trackers' references, such as AB#4123, owner/repo#12 or a URL.",
+      ),
+    connection: workItemReferenceShape.connection,
+  }),
+  /**
+   * Changes only a synced item's state in its source, to another state its
+   * workflow state stands for, as Change source state… does (#1168).
+   */
+  set_source_state: z.object({
+    ...workItemReferenceShape,
+    sourceState: sourceStateInputSchema,
+  }),
 } as const;
 export type WriteToolName = keyof typeof writeToolInputSchemas;
 export type WriteToolInput<Name extends WriteToolName> = z.infer<
@@ -808,6 +862,8 @@ export const agentWorkItemSchema = z.object({
   /** 1 Urgent to 4 Low. Null is No priority. */
   priority: z.number().nullable(),
   remainingEstimateHours: z.number().optional(),
+  originalEstimateHours: z.number().optional(),
+  completedEstimateHours: z.number().optional(),
   parentWorkItemId: z.string().optional(),
   source: z.string(),
   sourceProjectName: z.string().optional(),
@@ -820,6 +876,8 @@ export const agentWorkItemSchema = z.object({
   /** The item's page in its tracker, when its plugin gives one. */
   sourceUrl: z.string().optional(),
   snoozedUntil: z.string().optional(),
+  /** True when the user pinned it to the top of the sidebar. */
+  pinned: z.literal(true).optional(),
 });
 export type AgentWorkItem = z.infer<typeof agentWorkItemSchema>;
 
@@ -1377,6 +1435,17 @@ export const writeToolResultSchemas = {
   }),
   settle_work_item: agentWorkItemSchema.extend({
     trackerWrite: trackerWriteSchema.optional(),
+    /**
+     * Present when the item was with the user under a process profile:
+     * handed back to an agent with the settle (#1082), or refused, with the
+     * reason, while the settle stands.
+     */
+    handBack: z
+      .object({
+        outcome: z.enum(["handedBack", "refused"]),
+        reason: z.string().optional(),
+      })
+      .optional(),
   }),
   /** The comment goes to the item's tracker at once. */
   post_work_item_comment: z.object({
@@ -1398,6 +1467,15 @@ export const writeToolResultSchemas = {
   unsnooze_work_item: agentWorkItemSchema,
   archive_work_item: agentWorkItemSchema,
   restore_work_item: agentWorkItemSchema,
+  /** How many items Ajour deleted: the item and its subitems. */
+  delete_work_item: z.object({ workItemId: z.string(), deleted: z.number() }),
+  pin_work_item: agentWorkItemSchema,
+  unpin_work_item: agentWorkItemSchema,
+  /** How many items are now in the order given. */
+  reorder_work_items: z.object({ reordered: z.number() }),
+  set_source_state: agentWorkItemSchema.extend({
+    trackerWrite: trackerWriteSchema.optional(),
+  }),
 } as const satisfies Record<WriteToolName, z.AnyZodObject>;
 export type WriteToolResult<Name extends WriteToolName> = z.infer<
   (typeof writeToolResultSchemas)[Name]
