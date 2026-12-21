@@ -8426,6 +8426,39 @@ describe("Sync now and Sync review (#1171)", () => {
       expect(offerUndo).not.toHaveBeenCalled();
     });
 
+    it("says a held estimate failed when its upload fails, rather than sent", async () => {
+      const { call, localStore } = await setup();
+      const workItemId = importSyncedItem(localStore);
+      localStore.markHeldEstimates(
+        { pluginId: "azure_devops", connectionId: "ado-1" },
+        [{ localWorkItemId: workItemId, fields: ["remainingEstimateHours"] }],
+      );
+      fetchPluginsOverview.mockResolvedValue(overviewWith());
+      listBacklogImportCandidates.mockResolvedValue({
+        items: [],
+        totalCount: 0,
+        selectedCount: 0,
+      });
+      syncBacklogConnection.mockRejectedValueOnce(
+        new Error("Azure DevOps didn't answer."),
+      );
+      const listed = (await call("list_held_changes")) as {
+        output: { heldChanges: { id: string; kind: string }[] };
+      };
+      const held = listed.output.heldChanges.find(
+        (change) => change.kind === "estimate",
+      );
+
+      expect(await call("send_held_change", { id: held!.id })).toMatchObject({
+        ok: true,
+        output: {
+          kind: "estimate",
+          outcome: "failed",
+          message: "Azure DevOps didn't answer.",
+        },
+      });
+    });
+
     it("is refused with Sync review's reason while editing work items is off, which only the user turns on", async () => {
       const { call } = await heldDescription();
       const overview = overviewWith({ access: [] });

@@ -615,8 +615,10 @@ export async function sendHeldChangeTool(
   // The change is the one the user (or an agent) made and Ajour held: the
   // record of MCP writes, which marks an agent's own changes in Activity,
   // leaves it out.
-  await asAgent(() => sendHeldEdit(edit));
-  const outcome = sentOutcome(edit, before);
+  const sent = await asAgent(() => sendHeldEdit(edit));
+  const outcome = sent
+    ? { outcome: "failed" as const, message: sent.failed }
+    : sentOutcome(edit, before);
   const subject = before?.title ?? "an item no longer in the backlog";
   return {
     output: {

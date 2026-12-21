@@ -335,7 +335,7 @@ describe("a deleted comment", () => {
     });
     expect(result.current(asked)).toBeUndefined();
 
-    let sent!: Promise<void>;
+    let sent!: Promise<unknown>;
     act(() => {
       sent = review.sendHeldEdit(held);
     });

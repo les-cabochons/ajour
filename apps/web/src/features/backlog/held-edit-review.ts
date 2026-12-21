@@ -179,8 +179,14 @@ function itemOf(itemId: string) {
 const errorText = (error: unknown) =>
   error instanceof Error && error.message ? error.message : "Unknown error";
 
-/** Sends one held change, as the user approved it. */
-export async function sendHeldEdit(edit: HeldEdit): Promise<void> {
+/**
+ * Sends one held change, as the user approved it. Answers why an estimate's
+ * upload failed, which the user sees as a toast, so an agent's Send can say
+ * so too (#1171).
+ */
+export async function sendHeldEdit(
+  edit: HeldEdit,
+): Promise<{ failed: string } | undefined> {
   switch (edit.kind) {
     case "settle": {
       // A hand-back waits for its reply (#1083): sending it sends the held
@@ -218,6 +224,7 @@ export async function sendHeldEdit(edit: HeldEdit): Promise<void> {
           title: `The estimate of "${itemOf(edit.itemId)?.title ?? "an item"}" wasn't sent`,
           description: errorText(error),
         });
+        return { failed: errorText(error) };
       }
       return;
     }
