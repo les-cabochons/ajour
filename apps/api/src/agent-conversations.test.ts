@@ -2209,6 +2209,9 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
       // Recommit and reopen, as the Commit page does (#1162).
       expect(names).toContain("mark_entries_not_committed");
       expect(names).toContain("reopen_week");
+      // Edit and react to comments, as the item's thread does (#1169).
+      expect(names).toContain("edit_work_item_comment");
+      expect(names).toContain("react_to_work_item_comment");
       // A project's tasks, as the Projects page's task actions (#1165).
       for (const tool of [
         "create_task",

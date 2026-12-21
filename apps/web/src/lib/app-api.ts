@@ -2169,8 +2169,9 @@ function commentOperationPath(
   pluginId: string,
   connectionId: string,
   operation: string,
+  caller?: CommentCaller,
 ) {
-  return `/api/backlog-comments/${encodeURIComponent(pluginId)}/connections/${encodeURIComponent(connectionId)}/${operation}`;
+  return `/api/backlog-comments/${encodeURIComponent(pluginId)}/connections/${encodeURIComponent(connectionId)}/${operation}${agentQuery(caller)}`;
 }
 
 /** Edits one of the user's comments at once (ADR 0008). */
@@ -2178,11 +2179,11 @@ export function editItemComment(
   pluginId: string,
   connectionId: string,
   request: BacklogEditItemCommentRequest,
-  caller?: CommentItem,
+  caller?: CommentCaller,
 ): Promise<BacklogEditItemCommentResult> {
   return appApiRequest(
     "editItemComment",
-    commentOperationPath(pluginId, connectionId, "editItemComment"),
+    commentOperationPath(pluginId, connectionId, "editItemComment", caller),
     { method: "POST", body: JSON.stringify(request) },
     backlogEditItemCommentResultSchema,
     describeItem(caller),
@@ -2224,11 +2225,16 @@ export function setItemCommentReaction(
   pluginId: string,
   connectionId: string,
   request: BacklogSetItemCommentReactionRequest,
-  caller?: CommentItem,
+  caller?: CommentCaller,
 ): Promise<BacklogSetItemCommentReactionResult> {
   return appApiRequest(
     "setItemCommentReaction",
-    commentOperationPath(pluginId, connectionId, "setItemCommentReaction"),
+    commentOperationPath(
+      pluginId,
+      connectionId,
+      "setItemCommentReaction",
+      caller,
+    ),
     { method: "POST", body: JSON.stringify(request) },
     backlogSetItemCommentReactionResultSchema,
     describeItem(caller),

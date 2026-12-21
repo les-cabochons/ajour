@@ -26,6 +26,8 @@ const {
   fetchPluginsOverview,
   listItemComments,
   postItemComment,
+  editItemComment,
+  setItemCommentReaction,
   showUndoToast,
   showErrorToast,
   readBacklogDescription,
@@ -45,6 +47,8 @@ const {
   fetchPluginsOverview: vi.fn(),
   listItemComments: vi.fn(),
   postItemComment: vi.fn(),
+  editItemComment: vi.fn(),
+  setItemCommentReaction: vi.fn(),
   showUndoToast: vi.fn(),
   showErrorToast: vi.fn(),
   readBacklogDescription: vi.fn(),
@@ -80,6 +84,8 @@ vi.mock("@/lib/app-api", async (importOriginal) => ({
   fetchPluginsOverview,
   listItemComments,
   postItemComment,
+  editItemComment,
+  setItemCommentReaction,
   readBacklogDescription,
   writeBacklogDescription,
   writeBacklogSettle,
@@ -4056,6 +4062,386 @@ describe("agent comment tools", () => {
 
     expect(postItemComment).not.toHaveBeenCalled();
   });
+});
+
+describe("comment edits, reactions, and comment and snooze (#1169)", () => {
+  /** The synced item's plugin editing comments and taking two reactions. */
+  const commentsOverview = (agentAccess?: "none" | "read" | "readWrite") =>
+    pluginsOverview(agentAccess, {
+      comments: { maxLength: 40, edit: true, reactions: ["like", "heart"] },
+    });
+  const tomorrow = () => new Date(Date.now() + 86_400_000).toISOString();
+
+  beforeEach(() => {
+    getCachedPluginsOverview.mockReturnValue(commentsOverview("readWrite"));
+    fetchPluginsOverview.mockReset();
+    fetchPluginsOverview.mockResolvedValue(commentsOverview("readWrite"));
+    listItemComments.mockReset();
+    listItemComments.mockResolvedValue({
+      viewer: me,
+      comments: [
+        {
+          id: "c1",
+          author: ana,
+          body: "Can you look?",
+          createdAt: "2026-10-17T09:00:00Z",
+        },
+        {
+          id: "c2",
+          author: me,
+          body: "On it",
+          createdAt: "2026-10-17T10:00:00Z",
+        },
+      ],
+    });
+    postItemComment.mockReset();
+    editItemComment.mockReset();
+    setItemCommentReaction.mockReset();
+    showUndoToast.mockClear();
+  });
+
+  it("edits the user's own comment in its tracker at once, with no Undo", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    editItemComment.mockResolvedValue({
+      comment: {
+        id: "c2",
+        author: me,
+        body: "Fixed in 1.3",
+        createdAt: "2026-10-17T10:00:00Z",
+        updatedAt: "2026-10-18T10:00:00Z",
+      },
+    });
+
+    expect(
+      await call("edit_work_item_comment", {
+        item: workItemId,
+        commentId: "c2",
+        body: "Fixed in 1.3",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        workItemId,
+        commentId: "c2",
+        undoToken: null,
+        trackerWrite: {
+          outcome: "written",
+          message: "Written to Azure DevOps.",
+        },
+      },
+      activity: {
+        action: "Edited a comment on a backlog item",
+        objectId: workItemId,
+      },
+    });
+    // The edit the comment's Edit saves, marked as an agent's so the API
+    // checks Read and write again.
+    expect(editItemComment).toHaveBeenCalledExactlyOnceWith(
+      "azure_devops",
+      "ado-1",
+      { sourceId: "101", commentId: "c2", body: "Fixed in 1.3" },
+      { agent: true, itemId: workItemId },
+    );
+    expect(offerUndo).not.toHaveBeenCalled();
+    const { mcpWritesOf } = await import("@/lib/mcp-writes");
+    expect(mcpWritesOf(workItemId)).toEqual([
+      expect.objectContaining({ changes: ["comment"], client: "Claude Code" }),
+    ]);
+  });
+
+  it("holds an edit for Sync review when editing work items is off", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    const { AppApiError } = await import("@/lib/app-api");
+    editItemComment.mockRejectedValue(
+      new AppApiError("Editing work items is off.", 403, "editWorkItems"),
+    );
+
+    expect(
+      await call("edit_work_item_comment", {
+        item: workItemId,
+        commentId: "c2",
+        body: "Fixed in 1.3",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        undoToken: null,
+        trackerWrite: {
+          outcome: "held",
+          message:
+            'Held for Sync review: editing work items is off on the "Main connection" connection, so Azure DevOps is unchanged.',
+        },
+      },
+    });
+    const { heldCommentEdits } = await import("@/lib/held-edits");
+    expect(heldCommentEdits()).toEqual([
+      expect.objectContaining({
+        kind: "commentEdit",
+        itemId: workItemId,
+        commentId: "c2",
+        body: "Fixed in 1.3",
+      }),
+    ]);
+  });
+
+  it("refuses to edit a comment the UI offers no Edit on, changing nothing", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    const edit = (commentId: string, body = "Fixed in 1.3") =>
+      call("edit_work_item_comment", { item: workItemId, commentId, body });
+
+    expect(await edit("c1")).toMatchObject({
+      ok: false,
+      error:
+        "Ajour edits only the user's own comments, and Ana Silva wrote this one.",
+    });
+    expect(await edit("c9")).toMatchObject({
+      ok: false,
+      error:
+        "The item has no comment c9 among its newest comments. Read them again with list_work_item_comments.",
+    });
+    expect(await edit("c2", "x".repeat(41))).toMatchObject({
+      ok: false,
+      error:
+        "The item's source takes comments of at most 40 characters. This one has 41.",
+    });
+    fetchPluginsOverview.mockResolvedValue(pluginsOverview("readWrite"));
+    expect(await edit("c2")).toMatchObject({
+      ok: false,
+      error: "Azure DevOps doesn't let Ajour edit comments.",
+    });
+    expect(editItemComment).not.toHaveBeenCalled();
+  });
+
+  it("looks for the comment in earlier pages", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    listItemComments
+      .mockResolvedValueOnce({
+        viewer: me,
+        earlierCursor: "page-2",
+        comments: [{ id: "c5", author: ana, body: "New", createdAt: "" }],
+      })
+      .mockResolvedValueOnce({
+        viewer: me,
+        comments: [{ id: "c2", author: me, body: "Old", createdAt: "" }],
+      });
+    editItemComment.mockResolvedValue({
+      comment: { id: "c2", author: me, body: "Older", createdAt: "" },
+    });
+
+    expect(
+      await call("edit_work_item_comment", {
+        item: workItemId,
+        commentId: "c2",
+        body: "Older",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(listItemComments).toHaveBeenLastCalledWith(
+      "azure_devops",
+      "ado-1",
+      { sourceId: "101", limit: 50, cursor: "page-2" },
+      { agent: true },
+    );
+  });
+
+  it("sets a reaction and takes it back", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    setItemCommentReaction.mockResolvedValueOnce({
+      reactions: [{ reaction: "like", count: 2, viewerReacted: true }],
+    });
+
+    expect(
+      await call("react_to_work_item_comment", {
+        item: workItemId,
+        commentId: "c1",
+        reaction: "like",
+        on: true,
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        workItemId,
+        commentId: "c1",
+        reactions: [{ reaction: "like", count: 2, byUser: true }],
+        undoToken: null,
+        trackerWrite: {
+          outcome: "written",
+          message: "Written to Azure DevOps.",
+        },
+      },
+      activity: { action: "Reacted to a comment on a backlog item" },
+    });
+    expect(setItemCommentReaction).toHaveBeenLastCalledWith(
+      "azure_devops",
+      "ado-1",
+      { sourceId: "101", commentId: "c1", reaction: "like", reacted: true },
+      { agent: true, itemId: workItemId },
+    );
+
+    setItemCommentReaction.mockResolvedValueOnce({
+      reactions: [{ reaction: "like", count: 1, viewerReacted: false }],
+    });
+    expect(
+      await call("react_to_work_item_comment", {
+        item: workItemId,
+        commentId: "c1",
+        reaction: "like",
+        on: false,
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: { reactions: [{ reaction: "like", count: 1, byUser: false }] },
+      activity: {
+        action: "Removed a reaction from a comment on a backlog item",
+      },
+    });
+    expect(setItemCommentReaction).toHaveBeenLastCalledWith(
+      "azure_devops",
+      "ado-1",
+      { sourceId: "101", commentId: "c1", reaction: "like", reacted: false },
+      { agent: true, itemId: workItemId },
+    );
+    expect(offerUndo).not.toHaveBeenCalled();
+  });
+
+  it("refuses a reaction the tracker doesn't take, or one it refused", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    const react = (reaction: string) =>
+      call("react_to_work_item_comment", {
+        item: workItemId,
+        commentId: "c1",
+        reaction,
+        on: true,
+      });
+
+    expect(await react("rocket")).toMatchObject({
+      ok: false,
+      error: "Azure DevOps takes these reactions from Ajour: like, heart.",
+    });
+    expect(setItemCommentReaction).not.toHaveBeenCalled();
+
+    // The UI holds no reaction: it says why it wasn't saved.
+    const { AppApiError } = await import("@/lib/app-api");
+    setItemCommentReaction.mockRejectedValue(
+      new AppApiError(
+        'The "Main connection" connection\'s access doesn\'t include "Edit work items". Turn it on in the connection\'s settings.',
+        403,
+        "editWorkItems",
+      ),
+    );
+    expect(await react("like")).toMatchObject({
+      ok: false,
+      error:
+        "Ajour couldn't set the reaction in Azure DevOps: The \"Main connection\" connection's access doesn't include \"Edit work items\". Turn it on in the connection's settings.",
+    });
+    const { heldCommentEdits } = await import("@/lib/held-edits");
+    expect(heldCommentEdits()).toEqual([]);
+  });
+
+  it("comments and snoozes in one call: the snooze keeps its Undo, the comment goes at once", async () => {
+    const { call, localStore, sink } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    postItemComment.mockResolvedValue({
+      comment: { id: "c9", author: me, body: "Back Monday", createdAt: "" },
+    });
+    const until = tomorrow();
+    sink.events.length = 0;
+
+    const result = await call("snooze_work_item", {
+      item: workItemId,
+      until,
+      comment: "Back Monday",
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        snoozedUntil: until,
+        undoToken: expect.any(String),
+        trackerWrite: {
+          outcome: "written",
+          message: "Posted to Azure DevOps.",
+        },
+      },
+      activity: { action: "Snoozed a backlog item" },
+    });
+    // The store action Snooze runs, then the comment, as the agent's own.
+    expect(agentCommands(sink)).toEqual([
+      { name: "backlog_item.snooze", trigger: "agent", surface: null },
+    ]);
+    expect(postItemComment).toHaveBeenCalledExactlyOnceWith(
+      "azure_devops",
+      "ado-1",
+      { sourceId: "101", body: "Back Monday" },
+      { agent: true },
+    );
+    // The Undo takes back the snooze; the comment stays posted.
+    const { undoToken } = (result as { output: { undoToken: string } }).output;
+    expect(await call("undo", { undoToken })).toMatchObject({ ok: true });
+    expect(
+      localStore.snapshot().workItems.find((item) => item._id === workItemId)
+        ?.snoozedUntil,
+    ).toBeUndefined();
+  });
+
+  it.each([["none" as const], ["read" as const]])(
+    "refuses an edit, a reaction, and a comment and snooze on a connection with %s",
+    async (access) => {
+      const { call, localStore } = await setup();
+      const workItemId = importSyncedItem(localStore);
+      fetchPluginsOverview.mockResolvedValue(commentsOverview(access));
+
+      expect(
+        await call("edit_work_item_comment", {
+          item: workItemId,
+          commentId: "c2",
+          body: "Fixed",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(
+          'The user hasn\'t allowed agents to edit comments on the "Main connection" connection.',
+        ),
+      });
+      expect(
+        await call("react_to_work_item_comment", {
+          item: workItemId,
+          commentId: "c1",
+          reaction: "like",
+          on: true,
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(
+          'The user hasn\'t allowed agents to react to comments on the "Main connection" connection.',
+        ),
+      });
+      expect(
+        await call("snooze_work_item", {
+          item: workItemId,
+          until: tomorrow(),
+          comment: "Back Monday",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(
+          'The user hasn\'t allowed agents to post comments on the "Main connection" connection.',
+        ),
+      });
+      expect(
+        localStore.snapshot().workItems.find((item) => item._id === workItemId)
+          ?.snoozedUntil,
+      ).toBeUndefined();
+      expect(editItemComment).not.toHaveBeenCalled();
+      expect(setItemCommentReaction).not.toHaveBeenCalled();
+      expect(postItemComment).not.toHaveBeenCalled();
+    },
+  );
 });
 
 /** The synced item's plugin writing descriptions, with the connection's settings. */
