@@ -343,7 +343,7 @@ A weekday whose Time capacity is zero, Saturday and Sunday by default. Its time 
 _Avoid_: Weekend (for the rule), day off, holiday
 
 **Submitted week**:
-A week the user locked after committing every change: its entries are read-only, for agents too, until the user reopens it. The code calls it a locked week.
+A week the user locked after committing every change: its entries are read-only, for agents too, until the user, or an agent they ask, reopens it. The code calls it a locked week.
 _Avoid_: Closed week, finalized week, frozen week
 
 **Change**:
@@ -555,8 +555,12 @@ The one address on the user's machine through which agents reach Ajour. It answe
 _Avoid_: MCP server (in user-facing text), API
 
 **Agent tool**:
-One operation an agent can call through the MCP endpoint, such as listing time entries or starting a time entry. An agent tool does exactly what the same action does in Ajour, with Undo.
+One operation an agent can call through the MCP endpoint, such as listing time entries or starting a time entry. An agent tool does exactly what the same action does in Ajour, with Undo. Every action the user takes in Ajour has one, or a written reason it has none, and no agent tool changes a trust setting (ADR 0042).
 _Avoid_: Command, function, action (for the MCP operation)
+
+**Trust setting**:
+A setting that decides what agents and plugins may do or reach: Settings › MCP, a connection's agent access and secrets, plugins and their approvals, Settings › Agents, Deck's consents and clones, review bots and the review policy, and the vault. Only the user changes one, in Ajour's window. No agent tool does, so text an agent reads, such as someone else's comment, can't widen what agents may do (ADR 0042).
+_Avoid_: Permission, security setting, admin setting
 
 **Agent session**:
 A stretch of work an agent announces, with a title, a deadline it extends, progress updates and an outcome. A runner-started session belongs to one Agent run.
@@ -588,7 +592,7 @@ The one place across Ajour where an agent works at a time. An agent run holds it
 _Avoid_: Lock, queue, turn slot (in user-facing text)
 
 **Timesheet chat**:
-One chat in the agent panel where the user talks to their agent about their timesheet. Each is its own agent conversation, and each message an agent turn, which may carry images, such as a calendar to fill a week from; Ajour keeps them for that turn only. Its agent has the tools a client the user creates has, without agent sessions, and works with MCP off. A change it makes applies at once, as one action with one Undo. See ADR 0025.
+One chat in the agent panel where the user talks to their agent about their timesheet, and asks it for what they would do in Ajour. Each is its own agent conversation, and each message an agent turn, which may carry images, such as a calendar to fill a week from; Ajour keeps them for that turn only. Its agent has the tools a client the user creates has, without agent sessions, and works with MCP off. A change it makes applies at once, as one action with one Undo. See ADR 0025.
 _Avoid_: Assistant, copilot, Deck chat (that is a pull request's)
 
 **Scheduled task**:

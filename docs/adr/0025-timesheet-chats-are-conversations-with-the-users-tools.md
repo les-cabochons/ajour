@@ -2,6 +2,8 @@
 
 This amends [ADR 0004](0004-mcp-sends-local-data-to-the-clients-model.md) and [ADR 0021](0021-decks-agent-tasks-dont-require-mcp-to-be-on.md) for the agent panel's timesheet chat only. Everything else there stands.
 
+Amended by [ADR 0042](0042-agents-may-do-what-the-app-does-except-change-trust-settings.md): the chat has a tool for every action the app's UI offers, except trust settings, and not only the timesheet's.
+
 The agent panel becomes a chat about the user's timesheet: the user writes to the coding agent they picked in Settings › Agents, and the agent answers from Ajour's tools and makes the changes the user asks for, such as renaming many entries' notes or moving entries to another task. We decided:
 
 - **Each chat is its own agent conversation**, keyed by the chat's id, which the window makes up (`timesheet:<chat>`). A message is a `timesheet.chat` core task, a turn of that conversation, and it shares Deck's conversations: Ajour still holds one conversation at a time, so a chat's turn closes an open pull request conversation and a Deck turn closes an open chat, each as `replaced`. The provider's conversation ID is remembered for both, so going back resumes either. Ajour remembers it in memory only, for the last 20 conversations: after a restart, or once others took its place, a chat that shows earlier answers (the window says so with `continues`) starts over, and its turn says so (`historyLost`), as a failed resume does. Only a pull request's conversation has a head to rebind, and only it closes when a repository's consent is revoked.
