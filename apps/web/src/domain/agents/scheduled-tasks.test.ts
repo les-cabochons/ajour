@@ -234,6 +234,64 @@ describe("scheduledTaskDecision", () => {
   });
 });
 
+describe("scheduledTaskDecision with Run missed times (#1158)", () => {
+  const DAY = 24 * 60 * MINUTE;
+  // Saturday December 5, 10:00 in Montreal.
+  const SATURDAY_TEN = FRIDAY_SIX + 16 * 60 * MINUTE;
+  /** Last ran on Friday November 27 at 18:00: Monday to Friday went by. */
+  const lastRun = {
+    occurrence: new Date(FRIDAY_SIX - 7 * DAY).toISOString(),
+    at: FRIDAY_SIX - 7 * DAY + 5 * MINUTE,
+    outcome: "done" as const,
+  };
+
+  it("fires the oldest missed time of its days back, and leaves the older ones", () => {
+    const threeDays = task({ lastRun, catchUp: { runs: 5, days: 3 } });
+    // Wednesday 10:00 is 3 days back: Wednesday 18:00 is the oldest it runs.
+    expect(scheduledTaskDecision(threeDays, SATURDAY_TEN)).toEqual({
+      kind: "fire",
+      occurrence: FRIDAY_SIX - 2 * DAY,
+    });
+  });
+
+  it("skips the latest missed time, as without it, when every one is older than its days back", () => {
+    const mondays = task({ days: [1], catchUp: { runs: 1, days: 3 } });
+    // Monday November 30 at 18:00 is 4 days before Friday.
+    expect(scheduledTaskDecision(mondays, FRIDAY_SIX)).toEqual({
+      kind: "skip",
+      occurrence: FRIDAY_SIX - 4 * DAY,
+    });
+  });
+
+  it("runs the missed times before a time that came on time, when it runs more than one", () => {
+    const twoRuns = task({ lastRun, catchUp: { runs: 2, days: 7 } });
+    expect(scheduledTaskDecision(twoRuns, FRIDAY_SIX + MINUTE)).toEqual({
+      kind: "fire",
+      occurrence: FRIDAY_SIX - DAY,
+    });
+    const oneRun = task({ lastRun, catchUp: { runs: 1, days: 7 } });
+    expect(scheduledTaskDecision(oneRun, FRIDAY_SIX + MINUTE)).toEqual({
+      kind: "fire",
+      occurrence: FRIDAY_SIX,
+    });
+  });
+
+  it("runs nothing a Run now stands for: every time before it", () => {
+    const ranNow = task({
+      catchUp: { runs: 5, days: 7 },
+      lastRun: {
+        occurrence: new Date(SATURDAY_TEN - 30 * MINUTE).toISOString(),
+        at: SATURDAY_TEN - 25 * MINUTE,
+        claimedAt: SATURDAY_TEN - 30 * MINUTE,
+        outcome: "done",
+      },
+    });
+    expect(scheduledTaskDecision(ranNow, SATURDAY_TEN)).toEqual({
+      kind: "none",
+    });
+  });
+});
+
 describe("describeSchedule", () => {
   it("names the days and the time as a row says them", () => {
     expect(describeSchedule({ time: "18:00", days: [1, 2, 3, 4, 5] })).toBe(
