@@ -94,11 +94,12 @@ beforeEach(() => {
   );
   vi.mocked(api.addScheduledTask).mockImplementation(
     async (input: ScheduledTaskInput) => {
-      const { capture, ...rest } = input;
+      const { capture, catchUp, ...rest } = input;
       const added = task({
         id: `task-${kept.length + 1}`,
         ...rest,
         ...(capture ? { capture } : {}),
+        ...(catchUp ? { catchUp } : {}),
         days: [...input.days].sort(),
         enabled: true,
       });
@@ -497,6 +498,103 @@ it("keeps a task's time zone when an edit only changes its name", async () => {
       browser: false,
     }),
   );
+});
+
+describe("Run missed times (#1158)", () => {
+  async function openAdd() {
+    await renderPage();
+    await screen.findByText(/No scheduled task yet/);
+    fireEvent.click(screen.getByRole("button", { name: "Add scheduled task" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Add scheduled task",
+    });
+    await dialogFocused(dialog);
+    fireEvent.change(within(dialog).getByLabelText("Name"), {
+      target: { value: "Calendar scan" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Prompt"), {
+      target: { value: "Add today's meetings." },
+    });
+    return dialog;
+  }
+
+  it("is off for a new task, and on runs the latest missed time of the last 7 days unless changed", async () => {
+    const dialog = await openAdd();
+    const missed = within(dialog).getByRole("switch", {
+      name: "Run missed times",
+    });
+    expect(missed.getAttribute("aria-checked")).toBe("false");
+    expect(within(dialog).queryByLabelText("Missed times to run")).toBeNull();
+
+    fireEvent.click(missed);
+    const runs = within(dialog).getByLabelText("Missed times to run");
+    const days = within(dialog).getByLabelText("Days back");
+    expect((runs as HTMLInputElement).value).toBe("1");
+    expect((days as HTMLInputElement).value).toBe("7");
+    fireEvent.change(runs, { target: { value: "3" } });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Add scheduled task" }),
+    );
+
+    await waitFor(() =>
+      expect(api.addScheduledTask).toHaveBeenCalledWith(
+        expect.objectContaining({ catchUp: { runs: 3, days: 7 } }),
+      ),
+    );
+  });
+
+  it("says beside its field why a number can't be saved, and sends nothing", async () => {
+    const dialog = await openAdd();
+    fireEvent.click(
+      within(dialog).getByRole("switch", { name: "Run missed times" }),
+    );
+    const days = within(dialog).getByLabelText("Days back");
+    fireEvent.change(days, { target: { value: "45" } });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Add scheduled task" }),
+    );
+
+    await waitFor(() => expect(days.getAttribute("aria-invalid")).toBe("true"));
+    // The error comes first, then the help under both numbers.
+    const [errorId] = days.getAttribute("aria-describedby")!.split(" ");
+    expect(textOf(document.getElementById(errorId!))).toBe(
+      "Look back at most 30 days.",
+    );
+    expect(document.activeElement).toBe(days);
+    expect(api.addScheduledTask).not.toHaveBeenCalled();
+  });
+
+  it("shows a task's missed times on Edit, and turning them off takes them away", async () => {
+    kept = [task({ catchUp: { runs: 2, days: 5 } })];
+    await renderPage();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Edit Daily commits" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Edit scheduled task",
+    });
+    const missed = within(dialog).getByRole("switch", {
+      name: "Run missed times",
+    });
+    expect(missed.getAttribute("aria-checked")).toBe("true");
+    expect(
+      (within(dialog).getByLabelText("Missed times to run") as HTMLInputElement)
+        .value,
+    ).toBe("2");
+    expect(
+      (within(dialog).getByLabelText("Days back") as HTMLInputElement).value,
+    ).toBe("5");
+
+    fireEvent.click(missed);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(api.updateScheduledTask).toHaveBeenCalledWith(
+        "daily",
+        expect.objectContaining({ catchUp: null }),
+      ),
+    );
+  });
 });
 
 describe("what a run reads (#1025)", () => {

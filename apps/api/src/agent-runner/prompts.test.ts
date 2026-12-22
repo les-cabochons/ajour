@@ -212,6 +212,26 @@ describe("a timesheet chat's prompts (ADR 0025)", () => {
     expect([...lines].sort((a, b) => a - b)).toEqual(lines);
   });
 
+  it("tells the agent the day a scheduled run Ajour missed was due, right after today (#1158)", () => {
+    const prompt = buildTurnPrompt(
+      "timesheet.chat",
+      "Turn today's commits into entries.",
+      {
+        chat: {
+          today: "2026-12-21",
+          lateRun: { date: "2026-12-18", time: "18:00" },
+        },
+      },
+    );
+
+    const today = prompt.indexOf("Today is 2026-12-21.");
+    const late = prompt.indexOf(
+      'This scheduled run was due at 18:00 on Friday 2026-12-18, while Ajour was closed, so it runs late. Do the task for that day: "today" in the task means 2026-12-18.',
+    );
+    expect(today).toBeGreaterThanOrEqual(0);
+    expect(late).toBeGreaterThan(today);
+  });
+
   it("says how many images the message carries, and how to fill time from a calendar's", () => {
     const one = buildTurnPrompt("timesheet.chat", "Fill my week.", {
       chat: { weekOf: "2026-11-23" },
@@ -259,6 +279,7 @@ describe("a timesheet chat's prompts (ADR 0025)", () => {
 
     expect(prompt).not.toContain("selected");
     expect(prompt).not.toContain("Today is");
+    expect(prompt).not.toContain("runs late");
     expect(prompt.startsWith(CORE_TASK_PROMPTS["timesheet.chat"])).toBe(true);
   });
 });

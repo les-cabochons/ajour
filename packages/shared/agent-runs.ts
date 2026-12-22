@@ -155,6 +155,20 @@ export const timesheetChatContextSchema = z.object({
   weekOf: isoDateSchema.optional(),
   /** The user's today, as the window reads it. */
   today: isoDateSchema.optional(),
+  /**
+   * A scheduled run of a time Ajour missed while it was closed (#1158):
+   * the day and time it was due, in the task's time zone. The agent does
+   * the task for that day.
+   */
+  lateRun: z
+    .object({
+      date: isoDateSchema,
+      // "HH:mm", as a scheduled task's time: scheduled-tasks.ts imports
+      // this file, so it can't lend its schema.
+      time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+    })
+    .strict()
+    .optional(),
 });
 export type TimesheetChatContext = z.infer<typeof timesheetChatContextSchema>;
 

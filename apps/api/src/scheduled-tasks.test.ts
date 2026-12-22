@@ -166,6 +166,48 @@ describe("scheduled task records", () => {
     expect(moved.body.activeFrom).toBeGreaterThan(added.activeFrom);
   });
 
+  it("keeps the missed times a task runs, and a change of them or null starts its times from now (#1158)", async () => {
+    const api = await start();
+    const added = (
+      await apiRequest(api.baseUrl, "/api/scheduled-tasks", {
+        ...INPUT,
+        catchUp: { runs: 1, days: 7 },
+      })
+    ).body as ScheduledTask;
+    expect(added.catchUp).toEqual({ runs: 1, days: 7 });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    const more = await apiRequest(
+      api.baseUrl,
+      `/api/scheduled-tasks/${added.id}`,
+      { catchUp: { runs: 3, days: 7 } },
+    );
+    expect(more.body.catchUp).toEqual({ runs: 3, days: 7 });
+    expect(more.body.activeFrom).toBeGreaterThan(added.activeFrom);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    const skips = await apiRequest(
+      api.baseUrl,
+      `/api/scheduled-tasks/${added.id}`,
+      { catchUp: null },
+    );
+    expect(skips.body.catchUp).toBeUndefined();
+    expect(skips.body.activeFrom).toBeGreaterThan(more.body.activeFrom);
+
+    for (const catchUp of [
+      { runs: 0, days: 7 },
+      { runs: 1, days: 31 },
+    ]) {
+      expect(
+        (
+          await apiRequest(api.baseUrl, `/api/scheduled-tasks/${added.id}`, {
+            catchUp,
+          })
+        ).status,
+      ).toBe(400);
+    }
+  });
+
   it("keeps Use the browser and the desktop app a task reads, and a change of null takes the app away (#1025)", async () => {
     const api = await start();
     const capture = {
@@ -354,6 +396,7 @@ describe("a scheduled task's runs", () => {
     expect(ended.body.lastRun).toEqual({
       occurrence,
       at: expect.any(Number),
+      claimedAt: claimed.body.lastRun.at,
       outcome: "done",
       chat: "chat-1",
       summary: "6 entries",
@@ -386,6 +429,26 @@ describe("a scheduled task's runs", () => {
     });
     expect(events[4]).toMatchObject({ outcome_reason: "not_running" });
     expect(JSON.stringify(events)).not.toContain("6 entries");
+  });
+
+  it("keeps when a run was claimed, so a run of a missed time stands for none after it (#1158)", async () => {
+    const { claim, end } = await withTask();
+    const yesterday = minutesAgo(24 * 60);
+
+    const claimed = await claim({ occurrence: yesterday, outcome: "running" });
+    expect(claimed.body.lastRun).toMatchObject({
+      occurrence: yesterday,
+      claimedAt: claimed.body.lastRun.at,
+    });
+    expect(claimed.body.lastRun.claimedAt).toBeGreaterThan(
+      Date.parse(yesterday),
+    );
+
+    const ended = await end({ occurrence: yesterday, outcome: "done" });
+    expect(ended.body.lastRun.claimedAt).toBe(claimed.body.lastRun.claimedAt);
+    expect(ended.body.lastRun.at).toBeGreaterThanOrEqual(
+      claimed.body.lastRun.claimedAt,
+    );
   });
 
   it("records a missed time as skipped with its reason, and a later time can still run", async () => {
