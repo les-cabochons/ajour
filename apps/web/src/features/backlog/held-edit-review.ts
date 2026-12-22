@@ -2,6 +2,9 @@ import { connectionAccessAllows } from "@ajour/shared/connection-access";
 import type { PluginsOverview } from "@ajour/shared";
 import { showErrorToast } from "@/components/ui/toast";
 import { hasSameSourceWriteRequest } from "@/domain/backlog/backlog-item-lifecycle";
+import { heldBlockerNames } from "@/domain/backlog/held-edits";
+import { getPriorityLevelName } from "@/domain/backlog/priority";
+import type { LocalWorkItem } from "@/domain/local-state";
 import {
   announcePostedComment,
   commentThreadKey,
@@ -9,7 +12,7 @@ import {
 } from "@/features/backlog/comment-threads";
 import {
   commentActionStands,
-  sendPendingSourceWrites,
+  sendSourceWritesNow,
 } from "@/features/backlog/backlog-source-writes";
 import {
   deleteItemComment,
@@ -59,6 +62,85 @@ export function heldEditOperation(edit: HeldEdit) {
   }
 }
 
+/** What Sync review calls each estimate field's held change. */
+export const HELD_ESTIMATE_LABELS = {
+  originalEstimateHours: "Original estimate",
+  remainingEstimateHours: "Remaining estimate",
+  completedEstimateHours: "Completed",
+} as const;
+
+/**
+ * The held change's own key: a comment change's id, or its kind, item and
+ * field for a change the item keeps. An agent's send_held_change names it
+ * by this key (#1171).
+ */
+export function heldEditKey(edit: HeldEdit) {
+  return "id" in edit
+    ? edit.id
+    : `${edit.kind}:${edit.itemId}:${edit.kind === "estimate" ? edit.field : ""}`;
+}
+
+/** What the change is, in a few words. */
+export function heldEditLabel(edit: HeldEdit) {
+  switch (edit.kind) {
+    case "settle":
+      return "Settle or move";
+    case "estimate":
+      return HELD_ESTIMATE_LABELS[edit.field];
+    case "description":
+      return "Description";
+    case "comment":
+      return edit.agentClient ? `Comment by ${edit.agentClient}` : "Comment";
+    case "commentEdit":
+      return "Comment edit";
+    case "commentDelete":
+      return "Comment deleted";
+  }
+}
+
+/** The blockers a held write names, each in quotes. */
+function blockerNames(
+  item: LocalWorkItem | undefined,
+  sourceIds: readonly string[],
+  workItems: readonly LocalWorkItem[],
+) {
+  return heldBlockerNames(item, sourceIds, workItems)
+    .map((name) => `"${name}"`)
+    .join(", ");
+}
+
+/**
+ * What a held settle or move would send, such as `State "Closed" ·
+ * Priority High`.
+ */
+export function heldSettleSummary(
+  item: LocalWorkItem | undefined,
+  workItems: readonly LocalWorkItem[],
+) {
+  const write = item?.pendingSourceWrite;
+  const parts = [
+    write?.state ? `State "${write.state}"` : undefined,
+    write?.priority !== undefined
+      ? `Priority ${getPriorityLevelName(write.priority)}`
+      : undefined,
+    write?.assignee !== undefined
+      ? `Assignee → ${write.assignee?.displayName ?? "Unassigned"}`
+      : undefined,
+    write?.title !== undefined ? `Title "${write.title}"` : undefined,
+    write?.addLabels?.length ? `Adds ${write.addLabels.join(", ")}` : undefined,
+    write?.removeLabels?.length
+      ? `Removes ${write.removeLabels.join(", ")}`
+      : undefined,
+    write?.addBlockedBy?.length
+      ? `Blocked by ${blockerNames(item, write.addBlockedBy, workItems)}`
+      : undefined,
+    write?.removeBlockedBy?.length
+      ? `No longer blocked by ${blockerNames(item, write.removeBlockedBy, workItems)}`
+      : undefined,
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(" · ") : "Its state in the source";
+}
+
 /**
  * Why the held change can't go now, or undefined when it can: its
  * connection is gone (removed, or its plugin is), paused, or its access
@@ -97,8 +179,15 @@ function itemOf(itemId: string) {
 const errorText = (error: unknown) =>
   error instanceof Error && error.message ? error.message : "Unknown error";
 
-/** Sends one held change, as the user approved it. */
-export async function sendHeldEdit(edit: HeldEdit): Promise<void> {
+/**
+ * Sends one held change, as the user approved it. Answers why it failed
+ * when the tracker refused it or didn't answer, which the user sees as a
+ * toast, so an agent's Send can say so too (#1171). A change held again
+ * answers nothing: it is still in Sync review.
+ */
+export async function sendHeldEdit(
+  edit: HeldEdit,
+): Promise<{ failed: string } | undefined> {
   switch (edit.kind) {
     case "settle": {
       // A hand-back waits for its reply (#1083): sending it sends the held
@@ -107,8 +196,10 @@ export async function sendHeldEdit(edit: HeldEdit): Promise<void> {
       const replyId = approved?.afterReply;
       const reply = replyId ? findHeldReply(replyId) : undefined;
       if (reply) {
-        await sendHeldComment(reply);
-        // Still held, or kept as a draft: the hand-back waits, or is gone.
+        // Kept as a draft: the hand-back is gone with it.
+        const failed = await sendHeldComment(reply);
+        if (failed) return failed;
+        // Still held: the hand-back waits.
         if (findHeldCommentEdit(reply.id)) return;
         // A change made while the reply was posted joined the write: the
         // user approved the write without it, so it waits for review again.
@@ -116,8 +207,10 @@ export async function sendHeldEdit(edit: HeldEdit): Promise<void> {
         if (!hasSameSourceWriteRequest(now, approved)) return;
       }
       localStore.releaseHeldSourceWrite(edit.itemId);
-      await sendPendingSourceWrites([edit.itemId]);
-      return;
+      const sent = (await sendSourceWritesNow([edit.itemId])).get(edit.itemId);
+      return sent?.kind === "failed"
+        ? { failed: `${sent.message} ${sent.recovered}` }
+        : undefined;
     }
     case "estimate": {
       localStore.releaseHeldEstimate(edit.itemId, edit.field);
@@ -136,6 +229,7 @@ export async function sendHeldEdit(edit: HeldEdit): Promise<void> {
           title: `The estimate of "${itemOf(edit.itemId)?.title ?? "an item"}" wasn't sent`,
           description: errorText(error),
         });
+        return { failed: errorText(error) };
       }
       return;
     }
@@ -144,14 +238,17 @@ export async function sendHeldEdit(edit: HeldEdit): Promise<void> {
       await saveSyncedDescription(edit.itemId, "save");
       return;
     default:
-      await sendHeldComment(edit);
+      return sendHeldComment(edit);
   }
 }
 
 /** The held comment changes being sent, so a second Send waits for the first. */
 const sendingComments = new Set<string>();
 
-async function sendHeldComment(edit: HeldCommentEdit) {
+/** Sends a held comment change; answers why when the tracker refused it. */
+async function sendHeldComment(
+  edit: HeldCommentEdit,
+): Promise<{ failed: string } | undefined> {
   // It stays held until the source took it, so a quit meanwhile keeps it.
   const entry = findHeldCommentEdit(edit.id);
   if (!entry || sendingComments.has(entry.id)) return;
@@ -216,7 +313,7 @@ async function sendHeldComment(edit: HeldCommentEdit) {
         description: `${errorText(error)} It's still held in Sync review.`,
       });
     }
-    return;
+    return { failed: errorText(error) };
   } finally {
     sendingComments.delete(entry.id);
   }

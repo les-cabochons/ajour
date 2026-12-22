@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentTurnEvent } from "../../../packages/shared/agent-runs.ts";
 import {
+  appControlToolInputSchemas,
   readToolInputSchemas,
   sessionToolInputSchemas,
   writeToolInputSchemas,
@@ -15,7 +16,11 @@ import {
   apiReadToolInputSchemas,
   apiWriteToolInputSchemas,
 } from "../../../packages/shared/api-agent-tools.ts";
-import { deckPullRequestKey } from "../../../packages/shared/deck.ts";
+import {
+  deckClientToolInputSchemas,
+  deckClientWriteToolInputSchemas,
+  deckPullRequestKey,
+} from "../../../packages/shared/deck.ts";
 import type { AjourEvent } from "../../../packages/wide-events/catalog.ts";
 import type { AgentCliAdapter } from "./agent-runner/adapter.ts";
 import { OPENCODE_NO_IMAGES } from "./agent-runner/adapters/opencode.ts";
@@ -2202,10 +2207,87 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
           ...Object.keys(writeToolInputSchemas),
           ...Object.keys(apiReadToolInputSchemas),
           ...Object.keys(apiWriteToolInputSchemas),
+          ...Object.keys(appControlToolInputSchemas),
+          // Deck's tools, as a client the user created has them (#1172).
+          "list_pull_requests",
+          ...Object.keys(deckClientToolInputSchemas),
+          "add_draft_comment",
+          ...Object.keys(deckClientWriteToolInputSchemas),
         ].sort(),
       );
+      // A review bot's verdict is only for the review bot's own runs.
+      expect(names).not.toContain("propose_verdict");
       expect(names).toContain("edit_entries");
       expect(names).toContain("submit_week");
+      // Recommit and reopen, as the Commit page does (#1162).
+      expect(names).toContain("mark_entries_not_committed");
+      expect(names).toContain("reopen_week");
+      // The Day and Week pages' calendar suggestions (#1167).
+      expect(names).toContain("list_calendar_suggestions");
+      expect(names).toContain("accept_calendar_suggestions");
+      expect(names).toContain("dismiss_calendar_suggestions");
+      expect(names).toContain("hide_calendar_meeting");
+      expect(names).toContain("forget_calendar_meeting");
+      // Delete, pin, reorder and change the source state of items (#1168).
+      for (const tool of [
+        "delete_work_item",
+        "pin_work_item",
+        "unpin_work_item",
+        "reorder_work_items",
+        "set_source_state",
+      ]) {
+        expect(names).toContain(tool);
+      }
+      // Edit and react to comments, as the item's thread does (#1169).
+      expect(names).toContain("edit_work_item_comment");
+      expect(names).toContain("react_to_work_item_comment");
+      // Several entries in one write, and a day's order (#1166).
+      expect(names).toContain("relocate_entries");
+      expect(names).toContain("reorder_entries");
+      // Projects, as the Projects page and its Properties card (#1164).
+      expect(names).toContain("create_project");
+      expect(names).toContain("edit_project");
+      expect(names).toContain("archive_project");
+      expect(names).toContain("restore_project");
+      expect(names).toContain("reorder_projects");
+      // A project's tasks, as the Projects page's task actions (#1165).
+      for (const tool of [
+        "create_task",
+        "edit_task",
+        "archive_tasks",
+        "restore_tasks",
+        "merge_task",
+        "reorder_tasks",
+      ]) {
+        expect(names).toContain(tool);
+      }
+      // Run now and Edit on a scheduled task, app control tools (#1163).
+      expect(names).toContain("run_scheduled_task");
+      expect(names).toContain("edit_scheduled_task");
+      // Sync now and Sync review, app control tools (#1171).
+      for (const tool of [
+        "sync_connection",
+        "list_held_changes",
+        "send_held_change",
+        "resolve_description_conflict",
+        "resolve_estimate_conflict",
+        "import_staged_items",
+        "dismiss_staged_items",
+      ]) {
+        expect(names).toContain(tool);
+      }
+
+      // Settings' preferences and Settings › Workflow (#1170).
+      for (const tool of [
+        "get_preferences",
+        "update_preferences",
+        "add_workflow_state",
+        "rename_workflow_state",
+        "move_workflow_state",
+        "delete_workflow_state",
+      ]) {
+        expect(names).toContain(tool);
+      }
       for (const tool of Object.keys(sessionToolInputSchemas)) {
         expect(names).not.toContain(tool);
       }
@@ -2234,6 +2316,77 @@ describe("a timesheet chat's conversation (ADR 0025)", () => {
         ["begin_session", "refused", "outside_chat"],
         ["get_running_timer", "refused", "chat_turn_ended"],
       ]);
+    },
+  );
+
+  it(
+    "lets its client make Deck's writes in a turn, with the turn, and refuses Deck's tools once it ended (#1172)",
+    { timeout: 20_000 },
+    async () => {
+      const pullRequest = deckPullRequestKey({
+        pluginId: "github",
+        connectionId: "work",
+        repository: "acme/api",
+        number: 7,
+      });
+      const api = await startConversationApi(() => [
+        { readTurn: true },
+        {
+          mcp: {
+            method: "tools/call",
+            params: { name: "settle_pull_request", arguments: { pullRequest } },
+          },
+        },
+        { result: true },
+        // A read after its turn ended, which nothing the user asked for runs.
+        { wait: 300 },
+        {
+          mcp: {
+            method: "tools/call",
+            params: { name: "list_pull_requests", arguments: {} },
+          },
+        },
+        { readTurn: true },
+      ]);
+      api.answerToolCalls(() => ({
+        id: pullRequest,
+        repository: "acme/api",
+        number: 7,
+        title: "Retry",
+        url: "https://github.com/acme/api/pull/7",
+        author: "bob",
+        authoredByYou: false,
+        state: "open",
+        isDraft: false,
+        head: "a41c9e2f0d",
+        group: "settled",
+        undoToken: "undo_1",
+      }));
+
+      const turn = (await api.chat("chat-1")).body;
+      await api.waitForTurnEvent("ended", (event) => event.turnId === turn.id);
+      await vi.waitFor(async () =>
+        expect(await api.mcpReplies()).toHaveLength(2),
+      );
+
+      const [settled, late] = await api.mcpReplies();
+      expect(settled!.reply.result.structuredContent).toMatchObject({
+        group: "settled",
+        undoToken: "undo_1",
+      });
+      // The window claims it before it acts, and shows it in the chat.
+      expect(api.toolCalls()).toEqual([
+        expect.objectContaining({
+          tool: "settle_pull_request",
+          input: { pullRequest },
+          claim: { turnId: turn.id },
+          turn: { turnId: turn.id, conversationId: turn.conversationId },
+        }),
+      ]);
+      expect(late!.reply.result.isError).toBe(true);
+      expect(late!.reply.result.content[0].text).toBe(
+        "This chat's turn has ended, so Ajour refuses list_pull_requests. Wait for the user's next message.",
+      );
     },
   );
 
@@ -3172,6 +3325,184 @@ describe("a timesheet chat's scheduled tasks (#1023)", () => {
         ["ok", undefined],
         ["refused", "undo_expired"],
       ]);
+    },
+  );
+
+  it(
+    "edits a task from the chat with a receipt whose Undo puts back what it changed, unless the user changed it since (#1163)",
+    { timeout: 20_000 },
+    async () => {
+      let taskId = "";
+      const edit = (args: Record<string, unknown>) => ({
+        mcp: {
+          method: "tools/call",
+          params: {
+            name: "edit_scheduled_task",
+            arguments: { id: taskId, ...args },
+          },
+        },
+      });
+      const api = await startConversationApi(() => [
+        { readTurn: true },
+        edit({ enabled: false }),
+        edit({ name: "Evening commits", time: "19:00" }),
+        { stream: ["Evening commits is off, at 19:00."] },
+        { result: true },
+        { readTurn: true },
+      ]);
+      const added = await apiRequest(api.baseUrl, "/api/scheduled-tasks", {
+        name: "Daily commits",
+        prompt: "Turn today's commits into entries.",
+        time: "18:00",
+        days: [1, 2, 3, 4, 5],
+        timeZone: "America/Montreal",
+      });
+      taskId = added.body.id;
+
+      const turn = (
+        await api.chat("chat-1", {
+          message: "Turn off my daily commits and move them to 19:00",
+        })
+      ).body;
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === turn.id && event.outcome === "done",
+      );
+
+      const receipts = api
+        .eventsOf(turn.id)
+        .flatMap((event) => (event.type === "action" ? [event.action] : []));
+      expect(receipts).toEqual([
+        {
+          id: expect.any(String),
+          kind: "scheduled_task",
+          text: "Turned off Daily commits",
+          undoToken: expect.any(String),
+        },
+        {
+          id: expect.any(String),
+          kind: "scheduled_task",
+          text: "Edited Evening commits · Weekdays at 19:00 · Off",
+          undoToken: expect.any(String),
+        },
+      ]);
+      const [turnedOff, renamed] = receipts;
+      const undo = (token: string | undefined) =>
+        apiRequest(api.baseUrl, "/api/scheduled-tasks/undo", { token });
+
+      // The rename's Undo puts back the name and time, and leaves it off.
+      expect((await undo(renamed!.undoToken)).body).toEqual([
+        expect.objectContaining({
+          name: "Daily commits",
+          time: "18:00",
+          enabled: false,
+        }),
+      ]);
+      // The user turns it on in Settings: the switch's Undo leaves it.
+      await apiRequest(api.baseUrl, `/api/scheduled-tasks/${taskId}`, {
+        enabled: true,
+      });
+      expect(await undo(turnedOff!.undoToken)).toEqual({
+        status: 409,
+        body: {
+          error: "That scheduled task changed since, so Undo leaves it.",
+        },
+      });
+      expect(
+        (await apiRequest(api.baseUrl, "/api/scheduled-tasks")).body,
+      ).toEqual([expect.objectContaining({ enabled: true })]);
+    },
+  );
+
+  it(
+    "starts a run the chat asked for once the chat's reply ended, as its own chat (#1163)",
+    { timeout: 30_000 },
+    async () => {
+      const TASK = {
+        name: "Daily commits",
+        prompt: "Turn today's commits into entries.",
+        time: "18:00",
+        days: [1, 2, 3, 4, 5],
+        timeZone: "America/Montreal",
+      };
+      let taskId = "";
+      const api = await startConversationApi(({ index }) =>
+        index === 0
+          ? [
+              { readTurn: true },
+              {
+                mcp: {
+                  method: "tools/call",
+                  params: {
+                    name: "run_scheduled_task",
+                    arguments: { id: taskId },
+                  },
+                },
+              },
+              { stream: ["Daily commits starts once this reply ends."] },
+              { result: true },
+              { readTurn: true },
+            ]
+          : [...answer("Added 3 entries."), { readTurn: true }],
+      );
+      taskId = (await apiRequest(api.baseUrl, "/api/scheduled-tasks", TASK))
+        .body.id;
+
+      const asking = (
+        await api.chat("chat-1", { message: "Run my daily commits now" })
+      ).body;
+      await vi.waitFor(() => expect(api.toolCalls()).toHaveLength(1));
+      const [call] = api.toolCalls();
+      // The window runs it as Run now, in the asking chat's turn.
+      expect(call).toMatchObject({
+        tool: "run_scheduled_task",
+        input: { id: taskId },
+        claim: { turnId: asking.id },
+        turn: { turnId: asking.id },
+      });
+      // Run now's claim, then its start: refused while the asking reply
+      // goes, so the run waits and that reply is left whole.
+      const occurrence = new Date().toISOString();
+      expect(
+        (
+          await apiRequest(
+            api.baseUrl,
+            `/api/scheduled-tasks/${taskId}/occurrences`,
+            { kind: "now", occurrence, outcome: "running", chat: "run-1" },
+          )
+        ).status,
+      ).toBe(200);
+      const start = () =>
+        api.chat("run-1", {
+          whenIdle: true,
+          message: TASK.prompt,
+          scheduled: { taskId, occurrence, kind: "now" },
+        });
+      expect((await start()).status).toBe(409);
+      await apiRequest(api.baseUrl, "/api/mcp/bridge/results", {
+        requestId: call!.requestId,
+        ok: true,
+        output: {
+          id: taskId,
+          name: TASK.name,
+          chatId: "run-1",
+          run: "waiting",
+          undoToken: null,
+        },
+      });
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === asking.id && event.outcome === "done",
+      );
+
+      // Once the reply ended, the run starts as its own chat.
+      const run = await start();
+      expect(run.status).toBe(201);
+      await api.waitForTurnEvent(
+        "ended",
+        (event) => event.turnId === run.body.id && event.outcome === "done",
+      );
+      expect(await api.launches()).toHaveLength(2);
     },
   );
 });

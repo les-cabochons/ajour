@@ -176,7 +176,7 @@ describe("an item page opened while a comment's delete is on its way", () => {
     render(<BacklogItemComments itemId="item" source={source} />);
     await screen.findByText("Letter.");
 
-    let sent!: Promise<void>;
+    let sent!: Promise<unknown>;
     act(() => {
       sent = sendHeldEdit(held);
     });

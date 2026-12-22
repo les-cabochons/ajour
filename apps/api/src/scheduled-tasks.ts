@@ -120,15 +120,25 @@ export function addScheduledTask(
  * Changes what `update` names. Turning the task on, or changing when it
  * runs or which missed times it runs (#1158), starts its times again from
  * now: a time it passed meanwhile is neither run nor skipped, and a window
- * that read the task before can't claim one.
+ * that read the task before can't claim one. With `unchangedSince`, as a
+ * receipt's Undo of an agent's edit (#1163), a task the user changed since
+ * is left as it is.
  */
 export function updateScheduledTask(
   tasks: readonly ScheduledTask[],
   id: string,
   update: ScheduledTaskChange,
   now: number,
+  unchangedSince?: ScheduledTask,
 ): { tasks: ScheduledTask[]; task: ScheduledTask } {
   return replace(tasks, id, (task) => {
+    if (unchangedSince && scheduledTaskEdited(unchangedSince, task)) {
+      throw new ScheduledTaskRefused(
+        "That scheduled task changed since, so Undo leaves it.",
+        409,
+        "undo_expired",
+      );
+    }
     const { capture, catchUp, ...rest } = update;
     const next: ScheduledTask = { ...task, ...rest };
     // Null takes the desktop app or the missed times away; absent leaves it.

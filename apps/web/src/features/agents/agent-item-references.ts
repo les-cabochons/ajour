@@ -1,4 +1,5 @@
 import {
+  appControlToolInputSchemas,
   readToolInputSchemas,
   workItemReferenceShape,
   writeToolInputSchemas,
@@ -15,9 +16,16 @@ import type { LocalWorkItem } from "@/domain/local-state";
 import { getCachedPluginsOverview, syncBacklogConnection } from "@/lib/app-api";
 import { localStore } from "@/lib/local-store";
 
-/** The tools whose input names one backlog item with `item`. */
+/**
+ * The tools whose input names one backlog item with `item`, app control
+ * tools such as resolve_description_conflict (#1171) included.
+ */
 export const ITEM_REFERENCE_TOOLS: ReadonlySet<string> = new Set(
-  Object.entries({ ...readToolInputSchemas, ...writeToolInputSchemas })
+  Object.entries({
+    ...readToolInputSchemas,
+    ...writeToolInputSchemas,
+    ...appControlToolInputSchemas,
+  })
     .filter(([, schema]) => Object.hasOwn(schema.shape, "item"))
     .map(([tool]) => tool),
 );

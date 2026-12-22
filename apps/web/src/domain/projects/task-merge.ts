@@ -4,6 +4,7 @@ import type {
   LocalProjectTask,
   LocalTimesheetEntry,
 } from "@/domain/local-state";
+import { formatEntryCount } from "@/domain/actions/object-actions";
 import { updateWorkItem } from "@/domain/backlog/work-item-transitions";
 import { getCommitTarget } from "@/domain/projects/commit-target";
 import { setProjectTaskStatus } from "@/domain/projects/project-transitions";
@@ -37,6 +38,17 @@ export type TaskMergeRefusal =
 export type TaskMergeResult =
   { kind: "refused"; reason: TaskMergeRefusal } | TaskMerged;
 
+/** Why a merge can't happen, as Merge into… and an agent's merge_task say it. */
+export const TASK_MERGE_REFUSALS: Record<TaskMergeRefusal, string> = {
+  not_managed: "Only the tasks of a managed project merge.",
+  missing: "One of the tasks is gone.",
+  other_project: "That task belongs to another project.",
+  same_task: "Pick another task.",
+  archived_target: "That task is archived.",
+  local_only_target:
+    "That task is Local only, so these entries would leave your timesheet.",
+};
+
 export type TaskMerged = {
   kind: "merged";
   movedEntryCount: number;
@@ -52,6 +64,21 @@ export type TaskMerged = {
   /** The target had no star, and took the merged task's. */
   movedFavorite: boolean;
 };
+
+/**
+ * What a merge did, as its Undo toast says it: what moved, and what a
+ * submitted week kept.
+ */
+export function describeTaskMerge(result: TaskMerged, intoName: string) {
+  const moved =
+    result.movedEntryCount === 0
+      ? `Merged into ${intoName}`
+      : `${formatEntryCount(result.movedEntryCount)} moved to ${intoName}`;
+  if (result.keptEntryCount === 0) return moved;
+  return `${moved}. ${formatEntryCount(result.keptEntryCount)} in submitted weeks ${
+    result.keptEntryCount === 1 ? "stays" : "stay"
+  }.`;
+}
 
 /** Why `fromTaskId` can't merge into `intoTaskId`, or undefined when it can. */
 export function getTaskMergeRefusal(

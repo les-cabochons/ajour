@@ -164,8 +164,21 @@ interface HeldRun {
    * by its notice once it ends.
    */
   warning?: string;
+  /** How it ended, once it did. */
+  ended?: ScheduledRunEnding;
   /** Stops following its chat. */
   unfollow?: () => void;
+}
+
+/**
+ * A run `runScheduledTask` started: its chat, and whether that chat runs
+ * now, waits for a busy agent, or the run already ended, such as when its
+ * app's window couldn't be read, with why.
+ */
+export interface ScheduledRunStart {
+  chatId: string;
+  run: "started" | "waiting" | "ended";
+  reason?: string;
 }
 
 /** The runs of this window, by task id. One per task at a time. */
@@ -180,6 +193,7 @@ export function holdsScheduledRun(taskId: string): boolean {
 
 async function finish(run: HeldRun, ending: ScheduledRunEnding) {
   run.unfollow?.();
+  run.ended = ending;
   held.delete(run.task.id);
   // A run stopped before its chat started, as one turned off while it
   // waited, has nothing to tell; a failure always says why.
@@ -332,15 +346,18 @@ async function attemptStart(run: HeldRun, now: number) {
 
 /**
  * Claims the task's time `occurrence` and runs it: the scheduler's fire, or
- * Run now with the moment it was pressed. Answers false when the local API
- * refused the claim, as when another window already ran that time.
+ * Run now with the moment it was pressed, from Settings or an agent's
+ * run_scheduled_task (#1163). Answers the run once its chat started, or
+ * once it waits for a busy agent, or undefined when the local API refused
+ * the claim, as when another window already ran that time or the task
+ * already runs.
  */
 export async function runScheduledTask(
   task: ScheduledTask,
   occurrence: number,
   options: { runNow?: boolean } = {},
-): Promise<boolean> {
-  if (holdsScheduledRun(task.id)) return false;
+): Promise<ScheduledRunStart | undefined> {
+  if (holdsScheduledRun(task.id)) return undefined;
   claiming.add(task.id);
   const chatId = crypto.randomUUID();
   const iso = new Date(occurrence).toISOString();
@@ -354,7 +371,7 @@ export async function runScheduledTask(
       chat: chatId,
     });
   } catch (error) {
-    if (appApiErrorStatus(error) === 409) return false;
+    if (appApiErrorStatus(error) === 409) return undefined;
     throw error;
   } finally {
     claiming.delete(task.id);
@@ -375,7 +392,7 @@ export async function runScheduledTask(
       },
       { outcome: "stopped", chat: chatId },
     );
-    return false;
+    return undefined;
   }
   const run: HeldRun = {
     task: claimed,
@@ -388,7 +405,12 @@ export async function runScheduledTask(
   };
   held.set(task.id, run);
   await attemptStart(run, run.claimedAt);
-  return true;
+  return {
+    chatId,
+    run:
+      held.get(task.id) !== run ? "ended" : run.going ? "started" : "waiting",
+    ...(run.ended?.reason ? { reason: run.ended.reason } : {}),
+  };
 }
 
 /** Records the task's missed time as skipped, as Ajour was closed then. */

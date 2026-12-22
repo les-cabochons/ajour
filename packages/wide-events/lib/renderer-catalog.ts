@@ -44,10 +44,17 @@ export const rendererCounters = {
   changed_write_rule_count: operational<number>(),
   changed_calendar_decision_count: operational<number>(),
   changed_event_rule_count: operational<number>(),
+  /** An agent's Deck writes (#1172): a pull request's place in Deck's list, and draft reviews. */
+  changed_pull_request_count: operational<number>(),
+  changed_draft_review_count: operational<number>(),
   /** 1 when the action reordered the backlog. */
   changed_backlog_order_count: operational<number>(),
   /** 1 when the action changed Deck's sections (#1033). */
   changed_deck_sections_count: operational<number>(),
+  /** 1 when the action reordered the workflow states (#1170). */
+  changed_workflow_order_count: operational<number>(),
+  /** The preferences the action changed, by key (#1170). */
+  changed_preference_count: operational<number>(),
   /**
    * The local API calls a unit made (#310), each counted once whatever its
    * retries: a job's own calls, and those of the commands folded into it.

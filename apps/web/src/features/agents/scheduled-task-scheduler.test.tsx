@@ -388,16 +388,16 @@ it("starts nothing when the claim comes back for a task that is off, unless it i
     lastRun: { ...claim, at: Date.now() },
   }));
 
-  expect(await runScheduledTask(task(), FRIDAY_SIX)).toBe(false);
+  expect(await runScheduledTask(task(), FRIDAY_SIX)).toBeUndefined();
   expect(api.startTimesheetChat).not.toHaveBeenCalled();
   expect(api.endScheduledRun).toHaveBeenCalledWith(
     "daily",
     expect.objectContaining({ outcome: "stopped" }),
   );
 
-  expect(await runScheduledTask(task(), FRIDAY_SIX, { runNow: true })).toBe(
-    true,
-  );
+  expect(
+    await runScheduledTask(task(), FRIDAY_SIX, { runNow: true }),
+  ).toMatchObject({ run: "started" });
   expect(api.startTimesheetChat).toHaveBeenCalledTimes(1);
 });
 

@@ -13,36 +13,13 @@ import {
   saveDeckCacheCap,
   saveDeckReviewClonesCap,
 } from "@/lib/app-api";
+import {
+  CAP_CHOICES,
+  CLONE_CAP_CHOICES,
+  capLabel,
+  cloneCapLabel,
+} from "./storage-size-limits";
 import { formatBytes } from "./diagnostics-settings-model";
-
-const MB = 1024 ** 2;
-const GB = 1024 ** 3;
-
-/** The size limits Settings › Storage offers. 1 GB is the default. */
-const CAP_CHOICES = [
-  { value: 250 * MB, label: "250 MB" },
-  { value: 500 * MB, label: "500 MB" },
-  { value: GB, label: "1 GB" },
-  { value: 2 * GB, label: "2 GB" },
-  { value: 5 * GB, label: "5 GB" },
-  { value: 10 * GB, label: "10 GB" },
-] as const;
-
-const capLabel = (capBytes: number) =>
-  CAP_CHOICES.find((choice) => choice.value === capBytes)?.label ??
-  formatBytes(capBytes);
-
-/** The review clones' size limits (#1005). 10 GB is the default. */
-const CLONE_CAP_CHOICES = [
-  { value: 5 * GB, label: "5 GB" },
-  { value: 10 * GB, label: "10 GB" },
-  { value: 20 * GB, label: "20 GB" },
-  { value: 50 * GB, label: "50 GB" },
-] as const;
-
-const cloneCapLabel = (capBytes: number) =>
-  CLONE_CAP_CHOICES.find((choice) => choice.value === capBytes)?.label ??
-  formatBytes(capBytes);
 
 const describeClones = (count: number) =>
   count === 0

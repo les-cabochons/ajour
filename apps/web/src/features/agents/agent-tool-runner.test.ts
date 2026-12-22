@@ -9,9 +9,23 @@ import {
 } from "vitest";
 import { processProfileSchema } from "@ajour/shared";
 import { dataToolOutputSchemas } from "@ajour/shared/agent-tools";
-import { deckDraftCommentResultSchema } from "@ajour/shared/deck";
+import type {
+  ScheduledRunClaim,
+  ScheduledRunEnd,
+  ScheduledTask,
+} from "@ajour/shared/scheduled-tasks";
+import {
+  deckClientWriteToolOutputSchemas,
+  deckDraftCommentResultSchema,
+  deckPullRequestKey,
+  type DeckClientWriteToolName,
+} from "@ajour/shared/deck";
+import { pullRequestFacts } from "../../../tests/fixtures/pull-requests";
+import { HEX_COLOR_ERROR } from "@/domain/hex-color";
+import { PROJECT_CODE_ERROR } from "@/domain/projects/project-names";
 import gitHubLabelWritesPlugin from "../../../../desktop/fixtures/ajour-plugins-github-label-writes-plugin.json";
 import azureDevOpsCreateItemsPlugin from "../../../../desktop/fixtures/ajour-plugins-azure-devops-create-items-plugin.json";
+import { fixtureSnapshot } from "../../../../../packages/example/index.ts";
 import type { AjourEvent } from "@ajour/wide-events/catalog.ts";
 import { createRecordingSink } from "@ajour/wide-events/sinks.ts";
 
@@ -25,6 +39,8 @@ const {
   fetchPluginsOverview,
   listItemComments,
   postItemComment,
+  editItemComment,
+  setItemCommentReaction,
   showUndoToast,
   showErrorToast,
   readBacklogDescription,
@@ -36,6 +52,22 @@ const {
   syncBacklogConnection,
   searchBacklogAssignees,
   createBacklogItemInSource,
+  listScheduledTasks,
+  claimScheduledRun,
+  endScheduledRun,
+  startTimesheetChat,
+  listCalendarEvents,
+  listBacklogImportCandidates,
+  updateBacklogImportSelection,
+  commitSelectedBacklogImports,
+  dismissBacklogImportCandidates,
+  restoreDismissedBacklogImports,
+  syncTeamConnection,
+  getDeckCacheStorage,
+  saveDeckCacheCap,
+  saveDeckReviewClonesCap,
+  getWorktreeSettings,
+  saveWorktreeSettings,
 } = vi.hoisted(() => ({
   offerUndo: vi.fn(),
   canWriteToSource: vi.fn((_item: { title: string }) => false),
@@ -44,6 +76,8 @@ const {
   fetchPluginsOverview: vi.fn(),
   listItemComments: vi.fn(),
   postItemComment: vi.fn(),
+  editItemComment: vi.fn(),
+  setItemCommentReaction: vi.fn(),
   showUndoToast: vi.fn(),
   showErrorToast: vi.fn(),
   readBacklogDescription: vi.fn(),
@@ -55,6 +89,22 @@ const {
   syncBacklogConnection: vi.fn(),
   searchBacklogAssignees: vi.fn(),
   createBacklogItemInSource: vi.fn(),
+  listScheduledTasks: vi.fn(),
+  claimScheduledRun: vi.fn(),
+  endScheduledRun: vi.fn(),
+  startTimesheetChat: vi.fn(),
+  listCalendarEvents: vi.fn(),
+  listBacklogImportCandidates: vi.fn(),
+  updateBacklogImportSelection: vi.fn(),
+  commitSelectedBacklogImports: vi.fn(),
+  dismissBacklogImportCandidates: vi.fn(),
+  restoreDismissedBacklogImports: vi.fn(),
+  syncTeamConnection: vi.fn(),
+  getDeckCacheStorage: vi.fn(),
+  saveDeckCacheCap: vi.fn(),
+  saveDeckReviewClonesCap: vi.fn(),
+  getWorktreeSettings: vi.fn(),
+  saveWorktreeSettings: vi.fn(),
 }));
 vi.mock("@/features/feedback/undo-toast", () => ({ offerUndo }));
 /**
@@ -73,20 +123,50 @@ function mockSourceWrites() {
   );
 }
 mockSourceWrites();
-vi.mock("@/lib/app-api", async (importOriginal) => ({
+/**
+ * The local API's requests, mocked. Mocked again after each
+ * `vi.resetModules`, as `mockSourceWrites` is: its real functions, such as
+ * the import that follows Sync selected to backlog, then use the test's own
+ * local store.
+ */
+function mockAppApi() {
+  vi.doMock("@/lib/app-api", async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    listBacklogSettleStates,
+    fetchPluginsOverview,
+    listItemComments,
+    postItemComment,
+    editItemComment,
+    setItemCommentReaction,
+    readBacklogDescription,
+    writeBacklogDescription,
+    writeBacklogSettle,
+    getCachedPluginsOverview,
+    getPluginsOverview,
+    syncBacklogConnection,
+    searchBacklogAssignees,
+    createBacklogItemInSource,
+    listScheduledTasks,
+    claimScheduledRun,
+    endScheduledRun,
+    startTimesheetChat,
+    listCalendarEvents,
+    listBacklogImportCandidates,
+    updateBacklogImportSelection,
+    commitSelectedBacklogImports,
+    dismissBacklogImportCandidates,
+    restoreDismissedBacklogImports,
+    getDeckCacheStorage,
+    saveDeckCacheCap,
+    saveDeckReviewClonesCap,
+    getWorktreeSettings,
+    saveWorktreeSettings,
+  }));
+}
+mockAppApi();
+vi.mock("@/lib/team-sync", async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  listBacklogSettleStates,
-  fetchPluginsOverview,
-  listItemComments,
-  postItemComment,
-  readBacklogDescription,
-  writeBacklogDescription,
-  writeBacklogSettle,
-  getCachedPluginsOverview,
-  getPluginsOverview,
-  syncBacklogConnection,
-  searchBacklogAssignees,
-  createBacklogItemInSource,
+  syncTeamConnection,
 }));
 vi.mock("@/components/ui/toast", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -166,7 +246,9 @@ async function setup() {
       // Deck's draft comment answers the local API's own schema (#796).
       (tool === "deck_add_draft_comment"
         ? deckDraftCommentResultSchema
-        : dataToolOutputSchemas[tool as DataToolName]
+        : Object.hasOwn(deckClientWriteToolOutputSchemas, tool)
+          ? deckClientWriteToolOutputSchemas[tool as DeckClientWriteToolName]
+          : dataToolOutputSchemas[tool as DataToolName]
       ).parse(result.output);
     }
     return result;
@@ -201,10 +283,12 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.resetModules();
   mockSourceWrites();
+  mockAppApi();
   installMockWindow();
   listPropertyPlugins.mockResolvedValue({ projects: [], tasks: [] });
   offerUndo.mockClear();
   sendPendingSourceWrites.mockClear();
+  postItemComment.mockClear();
   writeBacklogSettle.mockReset();
   writeBacklogSettle.mockResolvedValue({});
   getCachedPluginsOverview.mockReset();
@@ -466,6 +550,294 @@ describe("a draft comment from Deck's chat (#796)", () => {
     expect(localStore.snapshot().deckDraftReviews?.[0]?.comments).toHaveLength(
       1,
     );
+  });
+});
+
+describe("Deck's draft comments and pull requests from an agent (#1172)", () => {
+  const ref = {
+    pluginId: "github",
+    connectionId: "work",
+    repository: "acme/api",
+    number: 1,
+  };
+  const pullRequest = deckPullRequestKey(ref);
+  const tomorrow = () => new Date(Date.now() + 86_400_000).toISOString();
+
+  /** Deck lists acme/api#1, open and on the user's plate, with one draft comment. */
+  async function deckSetup(state: "open" | "merged" = "open") {
+    const context = await setup();
+    const { localStore, sink } = context;
+    localStore.syncPullRequests(
+      {
+        pluginId: "github",
+        pluginName: "GitHub",
+        connectionId: "work",
+        connectionLabel: "Work",
+      },
+      {
+        viewer: { login: "alex", isBot: false },
+        pullRequests: [{ ...pullRequestFacts, state }],
+      },
+    );
+    const added = localStore.addClientDraftComment(ref, {
+      headSha: pullRequestFacts.headSha,
+      anchor: { path: "src/api.ts", side: "head", line: 2 },
+      body: "Why upper case?",
+      lineText: "TWO",
+      source: { client: "Claude Code" },
+    })!;
+    sink.events.length = 0;
+    const draftComments = () =>
+      localStore.snapshot().deckDraftReviews?.[0]?.comments ?? [];
+    const listed = () => localStore.snapshot().pullRequests![0]!;
+    return { ...context, draftId: added.comment.id, draftComments, listed };
+  }
+
+  it("edits a draft comment as Edit does, and its Undo brings the words back", async () => {
+    const { call, localStore, sink, draftId, draftComments } =
+      await deckSetup();
+
+    expect(
+      await call("edit_draft_comment", {
+        pullRequest,
+        draftId,
+        body: "Why shout?",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: { draftId, undoToken: expect.any(String) },
+      activity: { action: "Edited a draft comment", objectId: draftId },
+    });
+    expect(draftComments()).toEqual([
+      expect.objectContaining({ id: draftId, body: "Why shout?" }),
+    ]);
+    expect(agentCommands(sink)).toEqual([
+      { name: "deck.draft_comment_edit", trigger: "agent", surface: null },
+    ]);
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe("Claude Code: Edited a draft comment");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(draftComments()).toEqual([
+      expect.objectContaining({ id: draftId, body: "Why upper case?" }),
+    ]);
+  });
+
+  it("removes a draft comment as Remove does, and its Undo puts it back", async () => {
+    const { call, localStore, sink, draftId, draftComments } =
+      await deckSetup();
+
+    expect(
+      await call("remove_draft_comment", { pullRequest, draftId }),
+    ).toMatchObject({
+      ok: true,
+      output: { draftId, undoToken: expect.any(String) },
+      activity: { action: "Removed a draft comment" },
+    });
+    // The draft review goes with its last comment.
+    expect(localStore.snapshot().deckDraftReviews).toEqual([]);
+    expect(agentCommands(sink)).toEqual([
+      { name: "deck.draft_comment_remove", trigger: "agent", surface: null },
+    ]);
+    expect(localStore.undo(offerUndo.mock.calls.at(-1)![0])).toBe("restored");
+    expect(draftComments()).toEqual([
+      expect.objectContaining({ id: draftId, body: "Why upper case?" }),
+    ]);
+  });
+
+  it("refuses an edit the review page doesn't offer, and still removes the comment", async () => {
+    const { call, localStore, draftId, draftComments } = await deckSetup();
+
+    expect(
+      await call("edit_draft_comment", {
+        pullRequest,
+        draftId: "draft_comment_nope",
+        body: "Hi.",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "acme/api#1's draft review has no comment draft_comment_nope, so Ajour changed nothing. add_draft_comment gives each comment's draftId.",
+    });
+    // A push changed its line: the page offers Remove only.
+    localStore.refreshDraftReview(ref, {
+      headSha: "two",
+      baseSha: "base",
+      files: [],
+    });
+    expect(
+      await call("edit_draft_comment", { pullRequest, draftId, body: "Hi." }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "That draft comment is outdated: a push changed its lines, so Ajour changed nothing. Remove it, and add a new one on the lines read_hunks shows.",
+    });
+    expect(draftComments()[0]).toMatchObject({ body: "Why upper case?" });
+    expect(
+      await call("remove_draft_comment", { pullRequest, draftId }),
+    ).toMatchObject({ ok: true });
+  });
+
+  it("refuses an edit on a pull request that isn't open", async () => {
+    const { call, draftId } = await deckSetup("merged");
+
+    expect(
+      await call("edit_draft_comment", { pullRequest, draftId, body: "Hi." }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "acme/api#1 is merged, so its draft comments can be removed but not edited.",
+    });
+  });
+
+  it("settles, unsettles, snoozes and ends a snooze as the pull request's row does, each with Undo", async () => {
+    const { call, localStore, sink, listed } = await deckSetup();
+
+    expect(await call("settle_pull_request", { pullRequest })).toMatchObject({
+      ok: true,
+      output: {
+        id: pullRequest,
+        group: "settled",
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Settled a pull request", objectTitle: "acme/api#1" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "pull_request.settle", trigger: "agent", surface: null },
+    ]);
+    expect(offerUndo.mock.calls.at(-1)![1].title).toBe(
+      "Claude Code: Settled a pull request",
+    );
+    expect(localStore.undo(offerUndo.mock.calls.at(-1)![0])).toBe("restored");
+    expect(listed().status).toBe("active");
+
+    await call("settle_pull_request", { pullRequest });
+    expect(await call("unsettle_pull_request", { pullRequest })).toMatchObject({
+      ok: true,
+      output: { group: "active" },
+    });
+
+    const until = tomorrow();
+    expect(
+      await call("snooze_pull_request", { pullRequest, until }),
+    ).toMatchObject({ ok: true, output: { group: "snoozed" } });
+    expect(listed().snoozedUntil).toBe(Date.parse(until));
+    expect(await call("unsnooze_pull_request", { pullRequest })).toMatchObject({
+      ok: true,
+      output: { group: "active" },
+    });
+    expect(listed().snoozedUntil).toBeUndefined();
+  });
+
+  it("refuses what the row doesn't offer, with the reason", async () => {
+    const { call, localStore, listed } = await deckSetup();
+    const before = listed();
+
+    expect(
+      await call("snooze_pull_request", {
+        pullRequest,
+        until: new Date(Date.now() - 60_000).toISOString(),
+      }),
+    ).toMatchObject({ ok: false, error: "Pick a time in the future." });
+    expect(await call("unsettle_pull_request", { pullRequest })).toMatchObject({
+      ok: false,
+      error: "acme/api#1 isn't settled.",
+    });
+    expect(await call("unsnooze_pull_request", { pullRequest })).toMatchObject({
+      ok: false,
+      error: "acme/api#1 isn't snoozed.",
+    });
+    expect(listed()).toEqual(before);
+
+    localStore.changePullRequest(before._id, { type: "settle" });
+    expect(await call("settle_pull_request", { pullRequest })).toMatchObject({
+      ok: false,
+      error: "acme/api#1 is settled already.",
+    });
+    expect(
+      await call("snooze_pull_request", { pullRequest, until: tomorrow() }),
+    ).toMatchObject({
+      ok: false,
+      error: "acme/api#1 is settled: unsettle it first.",
+    });
+
+    const other = deckPullRequestKey({ ...ref, number: 2 });
+    expect(
+      await call("settle_pull_request", { pullRequest: other }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "Deck doesn't list acme/api#2. Call list_pull_requests for the id of a pull request it lists.",
+    });
+  });
+
+  it("refuses to settle or snooze a pull request that isn't open", async () => {
+    const { call } = await deckSetup("merged");
+
+    expect(await call("settle_pull_request", { pullRequest })).toMatchObject({
+      ok: false,
+      error:
+        "acme/api#1 is merged: Deck settles and snoozes open pull requests only.",
+    });
+  });
+
+  it("shows a chat's writes in its chat, and names its draft comments by the agent alone", async () => {
+    const { localStore, listed } = await deckSetup();
+    const { runAgentToolCall } =
+      await import("@/features/agents/agent-tool-runner");
+    const { watchAgentTurn } = await import("@/lib/agent-turns");
+    const turn = { turnId: "turn-1", conversationId: "conv-1" };
+    const chat = { id: "c2", name: "Claude Code, timesheet chat" };
+    const events: { action?: unknown }[] = [];
+    watchAgentTurn("turn-1", (event) => events.push(event as never));
+
+    const settled = await runAgentToolCall({
+      requestId: "req-1",
+      tool: "settle_pull_request",
+      input: { pullRequest },
+      client: chat,
+      turn,
+    });
+    const added = await runAgentToolCall({
+      requestId: "req-2",
+      tool: "deck_client_add_draft_comment",
+      input: {
+        ...ref,
+        headSha: pullRequestFacts.headSha,
+        anchor: { path: "src/api.ts", side: "head", line: 3 },
+        body: "And here.",
+        lineText: "three",
+      },
+      client: chat,
+      turn,
+    });
+
+    expect(listed().status).toBe("settled");
+    expect(added).toMatchObject({ ok: true });
+    expect(events.map((event) => event.action)).toEqual([
+      {
+        id: "req-1",
+        kind: "timesheet",
+        text: "Settled a pull request",
+        undoToken: (settled as { output: { undoToken: string } }).output
+          .undoToken,
+      },
+      {
+        id: "req-2",
+        kind: "timesheet",
+        text: "Added a draft comment",
+        undoToken: expect.any(String),
+      },
+    ]);
+    const comments = () =>
+      localStore.snapshot().deckDraftReviews?.[0]?.comments ?? [];
+    expect(comments().at(-1)?.source).toEqual({ client: "Claude Code" });
+
+    // The comment stays in Ajour until the user sends the review, so the
+    // chat's line undoes it (ADR 0042).
+    const count = comments().length;
+    const { undoToken } = events[1]!.action as { undoToken: string };
+    expect(localStore.undo(undoToken)).toBe("restored");
+    expect(comments()).toHaveLength(count - 1);
   });
 });
 
@@ -1696,6 +2068,1952 @@ describe("agent tools on submitted weeks", () => {
   });
 });
 
+describe("recommitting entries and reopening a week (#1162)", () => {
+  // Thursday, October 15, 2026: today is in the week of the 12th.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 9, 15, 15));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  /** Two committed entries on Tuesday the 13th, and one never committed. */
+  async function committedEntries() {
+    const context = await setup();
+    const add = async (minutes: number, note: string) =>
+      (
+        (await context.call("create_entry", {
+          date: "2026-10-13",
+          projectId: context.project._id,
+          taskId: context.task("Build")._id,
+          minutes,
+          note,
+        })) as { output: { entryId: string } }
+      ).output.entryId;
+    const first = await add(90, "Workshop");
+    const second = await add(30, "Review");
+    context.localStore.markTimesheetEntriesCommitted([first, second]);
+    const fresh = await add(15, "Not sent yet");
+    return { ...context, first, second, fresh };
+  }
+
+  it("marks entries as not committed, as the menu does, so the Commit page lists them as updated", async () => {
+    const { call, localStore, first, second, sink } = await committedEntries();
+    sink.events.length = 0;
+
+    expect(
+      await call("mark_entries_not_committed", { entryIds: [first, second] }),
+    ).toMatchObject({
+      ok: true,
+      output: { marked: 2, undoToken: expect.any(String) },
+      activity: { action: "Marked 2 entries as not committed" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "time_entry.uncommit", trigger: "agent", surface: null },
+    ]);
+    // Updated with nothing changed: the next commit writes them again.
+    const changes = (
+      (await call("get_week_changes", {
+        weekOf: "2026-10-13",
+        onlyChecked: false,
+      })) as {
+        output: {
+          changes: {
+            change: string;
+            entryId: string;
+            current?: unknown;
+            committed?: unknown;
+          }[];
+        };
+      }
+    ).output.changes;
+    for (const entryId of [first, second]) {
+      const change = changes.find((item) => item.entryId === entryId);
+      expect(change).toMatchObject({ change: "updated" });
+      expect(change!.current).toEqual(change!.committed);
+    }
+
+    // The one Undo brings both committed copies back.
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe(
+      "Claude Code: Marked 2 entries as not committed",
+    );
+    expect(localStore.undo(token)).toBe("restored");
+    expect(
+      await call("list_time_entries", { from: "2026-10-12", to: "2026-10-18" }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        entries: expect.arrayContaining([
+          expect.objectContaining({ entryId: first, state: "committed" }),
+          expect.objectContaining({ entryId: second, state: "committed" }),
+        ]),
+      },
+    });
+  });
+
+  it("refuses the whole call for an entry that isn't committed, marking none", async () => {
+    const { call, localStore, first, fresh } = await committedEntries();
+    const before = localStore.snapshot().timesheetEntries;
+
+    expect(
+      await call("mark_entries_not_committed", { entryIds: [first, fresh] }),
+    ).toMatchObject({
+      ok: false,
+      error: `The entry ${fresh} isn't committed, so there is nothing to mark. Only an entry the external timesheet holds as it is can be marked as not committed.`,
+    });
+    expect(localStore.snapshot().timesheetEntries).toEqual(before);
+    expect(
+      await call("mark_entries_not_committed", { entryIds: ["nope"] }),
+    ).toMatchObject({
+      ok: false,
+      error: "No entry has the id nope. Call list_time_entries.",
+    });
+  });
+
+  it("refuses to mark entries in a submitted week, and reopens the week with Undo", async () => {
+    const { call, localStore, first, second, fresh, sink } =
+      await committedEntries();
+    localStore.markTimesheetEntriesCommitted([fresh]);
+    localStore.submitWeek("2026-10-12");
+    const before = localStore.snapshot().timesheetEntries;
+
+    expect(
+      await call("mark_entries_not_committed", { entryIds: [first] }),
+    ).toMatchObject({
+      ok: false,
+      error: "The week of Oct 12 is submitted. Reopen it to change it.",
+    });
+    expect(localStore.snapshot().timesheetEntries).toEqual(before);
+
+    sink.events.length = 0;
+    // Any day of the week names it, as on the Commit page.
+    expect(await call("reopen_week", { weekOf: "2026-10-16" })).toMatchObject({
+      ok: true,
+      output: {
+        weekOf: "2026-10-12",
+        locked: false,
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Reopened the week" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "week.reopen", trigger: "agent", surface: null },
+    ]);
+    expect(localStore.snapshot().lockedWeeks).toEqual([]);
+
+    // Its Undo submits the week again.
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe("Claude Code: Reopened the week");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(localStore.snapshot().lockedWeeks).toMatchObject([
+      { weekOf: "2026-10-12" },
+    ]);
+
+    await call("reopen_week", { weekOf: "2026-10-12" });
+    expect(
+      await call("mark_entries_not_committed", { entryIds: [second] }),
+    ).toMatchObject({ ok: true, output: { marked: 1 } });
+  });
+
+  it("refuses to reopen a week that isn't submitted", async () => {
+    const { call } = await committedEntries();
+
+    expect(await call("reopen_week", { weekOf: "2026-10-12" })).toMatchObject({
+      ok: false,
+      error:
+        "The week of 2026-10-12 isn't submitted, so there is nothing to reopen.",
+    });
+  });
+});
+
+describe("agent task tools (#1165)", () => {
+  // Thursday, October 15, 2026: today is in the week of the 12th.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 9, 15, 15));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const planner = {
+    pluginId: "example-project-source",
+    connectionId: "planner",
+  };
+
+  /**
+   * The example planner's projects: Acme - Support is managed, with a task
+   * the planner closed, and a task "Knowledge transfer" of the user's own.
+   */
+  async function withManagedProject() {
+    const context = await setup();
+    const { localStore } = context;
+    localStore.applyProjectSourceSync(planner, fixtureSnapshot, Date.now());
+    const support = () =>
+      localStore
+        .snapshot()
+        .projects.find((project) => project.code === "ACME-SUP")!;
+    localStore.addProjectTask(support()._id, { name: "Knowledge transfer" });
+    const sourceTask = (name: string) =>
+      support().tasks.find((task) => task.name === name)!;
+    context.sink.events.length = 0;
+    return { ...context, support, sourceTask };
+  }
+
+  /** The task as the store holds it now, by its id. */
+  function taskOf(
+    localStore: Awaited<ReturnType<typeof setup>>["localStore"],
+    taskId: string,
+  ) {
+    return localStore
+      .snapshot()
+      .projects.flatMap((project) => project.tasks)
+      .find((task) => task._id === taskId)!;
+  }
+
+  describe("create_task", () => {
+    it("creates a task as a picker does, with Undo", async () => {
+      const { call, localStore, project, sink } = await setup();
+
+      const result = await call("create_task", {
+        projectId: project._id,
+        name: "  Run   support ",
+      });
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: {
+          name: "Run support",
+          projectId: project._id,
+          outcome: "created",
+          undoToken: expect.any(String),
+        },
+        activity: {
+          action: "Created the task",
+          objectTitle: "Acme · Run support",
+        },
+      });
+      expect(agentCommands(sink)).toEqual([
+        { name: "task.create", trigger: "agent", surface: null },
+      ]);
+      const { taskId } = (result as { output: { taskId: string } }).output;
+      expect(taskOf(localStore, taskId)).toMatchObject({
+        name: "Run support",
+        status: "active",
+      });
+
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(taskOf(localStore, taskId)).toBeUndefined();
+    });
+
+    it("restores an archived task of the name, and finds an active one without a write", async () => {
+      const { call, localStore, project, task } = await setup();
+
+      expect(
+        await call("create_task", { projectId: project._id, name: "old" }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          taskId: task("Old")._id,
+          name: "Old",
+          outcome: "restored",
+          undoToken: expect.any(String),
+        },
+        activity: { action: "Restored the task" },
+      });
+      expect(taskOf(localStore, task("Old")._id).status).toBe("active");
+
+      offerUndo.mockClear();
+      expect(
+        await call("create_task", { projectId: project._id, name: "BUILD" }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          taskId: task("Build")._id,
+          name: "Build",
+          outcome: "existing",
+          undoToken: null,
+        },
+      });
+      expect(offerUndo).not.toHaveBeenCalled();
+    });
+
+    it("refuses to restore a task of that name its source closed", async () => {
+      const { call, localStore, support } = await withManagedProject();
+      const before = localStore.snapshot().projects;
+
+      expect(
+        await call("create_task", {
+          projectId: support()._id,
+          name: "ticket #099 - time zone",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "Can't restore Ticket #099 - Time zone. Example planner closed this task.",
+      });
+      expect(localStore.snapshot().projects).toBe(before);
+    });
+  });
+
+  describe("edit_task", () => {
+    it("changes the task editor's fields and its star in one action, with one Undo", async () => {
+      const { call, localStore, task, sink } = await setup();
+      const build = task("Build")._id;
+
+      expect(
+        await call("edit_task", {
+          taskId: build,
+          name: "Build and ship",
+          billable: false,
+          budgetHours: 12.5,
+          adjustmentHours: -1.5,
+          favorite: true,
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          taskId: build,
+          name: "Build and ship",
+          favorite: true,
+          undoToken: expect.any(String),
+        },
+        activity: {
+          action: "Edited the task",
+          objectTitle: "Acme · Build and ship",
+        },
+      });
+      // One write, named by the task editor's Save.
+      expect(agentCommands(sink)).toEqual([
+        { name: "task.update", trigger: "agent", surface: null },
+      ]);
+      expect(taskOf(localStore, build)).toMatchObject({
+        name: "Build and ship",
+        billable: false,
+        budgetMs: 12.5 * 3_600_000,
+        adjustmentMs: -1.5 * 3_600_000,
+        favoritedAt: expect.any(Number),
+      });
+
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(taskOf(localStore, build)).toMatchObject({
+        name: "Build",
+        billable: true,
+      });
+      expect(taskOf(localStore, build).budgetMs).toBeUndefined();
+      expect(taskOf(localStore, build).favoritedAt).toBeUndefined();
+    });
+
+    it("moves a shortcut another task holds, as Assign shortcut… does, and names that task", async () => {
+      const { call, localStore, project, task, sink } = await setup();
+      localStore.addProjectTask(project._id, { name: "Run", pinnedSlot: "3" });
+      const run = localStore
+        .snapshot()
+        .projects.find((candidate) => candidate.name === "Acme")!
+        .tasks.find((candidate) => candidate.name === "Run")!;
+      const build = task("Build")._id;
+      sink.events.length = 0;
+
+      expect(
+        await call("edit_task", { taskId: build, pinnedSlot: 3 }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          taskId: build,
+          pinnedSlot: 3,
+          slotTakenFrom: {
+            taskId: run._id,
+            name: "Run",
+            projectId: project._id,
+            projectName: "Acme",
+          },
+        },
+        activity: { action: "Edited the task. Shortcut 3 moved from Run" },
+      });
+      expect(agentCommands(sink)).toEqual([
+        { name: "task.pin", trigger: "agent", surface: null },
+      ]);
+      expect(taskOf(localStore, build).pinnedSlot).toBe("3");
+      expect(taskOf(localStore, run._id).pinnedSlot).toBeUndefined();
+
+      // Its Undo gives the slot back to Run.
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(taskOf(localStore, run._id).pinnedSlot).toBe("3");
+
+      // Slot 10 is the key 0, and null clears it.
+      await call("edit_task", { taskId: build, pinnedSlot: 10 });
+      expect(taskOf(localStore, build).pinnedSlot).toBe("0");
+      await call("edit_task", { taskId: build, pinnedSlot: null });
+      expect(taskOf(localStore, build).pinnedSlot).toBeUndefined();
+    });
+
+    it("sets what a task commits as, and a plugin's task fields", async () => {
+      listPropertyPlugins.mockResolvedValue({
+        projects: [],
+        tasks: [
+          {
+            pluginId: "timesheet",
+            capability: {
+              section: "Timesheet",
+              fields: [
+                { id: "task", label: "Task", defaultFrom: "name" },
+                { id: "worktag", label: "Worktag" },
+              ],
+            },
+          },
+        ],
+      });
+      const { call, localStore, project, task } = await setup();
+      localStore.addProjectTask(project._id, { name: "Run" });
+      const build = task("Build")._id;
+
+      expect(
+        await call("edit_task", {
+          taskId: build,
+          commitsAs: { kind: "task", name: "run" },
+          properties: [
+            { section: "timesheet", field: "Worktag", value: "W-1" },
+          ],
+        }),
+      ).toMatchObject({ ok: true });
+      expect(taskOf(localStore, build)).toMatchObject({
+        pluginProperties: { timesheet: { task: "Run", worktag: "W-1" } },
+      });
+      expect(taskOf(localStore, build).commitAs).toBeUndefined();
+
+      // Not known yet drops the mapping, as the editor's Commits as does.
+      await call("edit_task", {
+        taskId: build,
+        commitsAs: { kind: "not-known-yet" },
+      });
+      expect(taskOf(localStore, build)).toMatchObject({
+        commitAs: "waiting",
+        pluginProperties: { timesheet: { worktag: "W-1" } },
+      });
+
+      expect(
+        await call("edit_task", {
+          taskId: build,
+          properties: [{ section: "Timesheet", field: "Client", value: "X" }],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "Timesheet has no task field Client. Its fields: Task (task), Worktag (worktag).",
+      });
+      expect(
+        await call("edit_task", {
+          taskId: build,
+          commitsAs: { kind: "task", name: "Deploy" },
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "Acme has no active task named Deploy. Create it with create_task first.",
+      });
+    });
+
+    it("sends a task's time to a task of a project a time sync connection manages", async () => {
+      const { call, localStore, task, sourceTask } = await withManagedProject();
+      getPluginsOverview.mockResolvedValue({
+        ...pluginsOverview(),
+        connectionGroups: [
+          {
+            plugin: {
+              ...pluginsOverview().plugins[0]!,
+              id: planner.pluginId,
+              displayName: "Example planner",
+              capabilities: { timeSync: {} },
+            },
+            enabled: true,
+            connections: [
+              {
+                ...pluginsOverview().connectionGroups[0]!.connections[0]!,
+                id: planner.connectionId,
+                pluginId: planner.pluginId,
+                label: "Planner",
+              },
+            ],
+          },
+        ],
+      });
+      const build = task("Build")._id;
+
+      expect(
+        await call("edit_task", {
+          taskId: build,
+          timeSync: [
+            {
+              connection: "planner",
+              sendTo: { taskId: sourceTask("Ticket #101 - Login")._id },
+            },
+          ],
+        }),
+      ).toMatchObject({ ok: true });
+      expect(taskOf(localStore, build).timeSyncTargets).toEqual({
+        [planner.pluginId]: {
+          [planner.connectionId]: {
+            projectRemoteId: "ACME-SUP",
+            taskRemoteId: "1001",
+          },
+        },
+      });
+
+      await call("edit_task", {
+        taskId: build,
+        timeSync: [{ connection: "Planner", sendTo: "dont-send" }],
+      });
+      expect(taskOf(localStore, build).timeSyncTargets).toEqual({
+        [planner.pluginId]: { [planner.connectionId]: "dontSend" },
+      });
+      await call("edit_task", {
+        taskId: build,
+        timeSync: [{ connection: "Planner", sendTo: "same-as-project" }],
+      });
+      expect(taskOf(localStore, build).timeSyncTargets).toBeUndefined();
+
+      expect(
+        await call("edit_task", {
+          taskId: sourceTask("Ticket #101 - Login")._id,
+          timeSync: [{ connection: "Planner", sendTo: "dont-send" }],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "Planner manages Acme - Support, so its tasks' time goes there as themselves.",
+      });
+      expect(
+        await call("edit_task", {
+          taskId: build,
+          timeSync: [{ connection: "Elsewhere", sendTo: "dont-send" }],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "No active time sync connection is named Elsewhere. Ajour's are: Planner.",
+      });
+    });
+
+    it("refuses what the task editor locks or doesn't offer", async () => {
+      const { call, localStore, task, sourceTask } = await withManagedProject();
+      const before = localStore.snapshot().projects;
+
+      expect(
+        await call("edit_task", {
+          taskId: sourceTask("Ticket #101 - Login")._id,
+          name: "Login",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: "Example planner sets this task's name and billable.",
+      });
+      expect(
+        await call("edit_task", { taskId: task("Old")._id, pinnedSlot: 2 }),
+      ).toMatchObject({ ok: false, error: "Restore the task first" });
+      expect(
+        await call("edit_task", { taskId: task("Build")._id }),
+      ).toMatchObject({
+        ok: false,
+        error: "Give at least one field to change.",
+      });
+      expect(
+        await call("edit_task", { taskId: "nope", name: "X" }),
+      ).toMatchObject({
+        ok: false,
+        error: "No task has the id nope. Call list_projects.",
+      });
+      expect(localStore.snapshot().projects).toBe(before);
+    });
+  });
+
+  describe("archive_tasks and restore_tasks", () => {
+    it("archives tasks in one action, saving the running entry on one, and restores them with Undo", async () => {
+      const { call, localStore, project, task, sink } = await setup();
+      localStore.addProjectTask(project._id, { name: "Run" });
+      const run = localStore
+        .snapshot()
+        .projects.find((candidate) => candidate.name === "Acme")!
+        .tasks.find((candidate) => candidate.name === "Run")!;
+      const build = task("Build")._id;
+      await call("start_timer", { projectId: project._id, taskId: build });
+      sink.events.length = 0;
+
+      expect(
+        await call("archive_tasks", { taskIds: [build, run._id] }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          archived: 2,
+          savedRunningEntry: true,
+          undoToken: expect.any(String),
+        },
+        activity: {
+          action: "Archived 2 tasks. Its running entry stopped and was saved",
+        },
+      });
+      expect(agentCommands(sink)).toEqual([
+        { name: "task.archive", trigger: "agent", surface: null },
+      ]);
+      expect(localStore.snapshot().timers).toEqual([]);
+      expect(taskOf(localStore, build).status).toBe("archived");
+      expect(taskOf(localStore, run._id).status).toBe("archived");
+
+      // Restore has no Undo in the menus; an agent's has one.
+      sink.events.length = 0;
+      expect(await call("restore_tasks", { taskIds: [build] })).toMatchObject({
+        ok: true,
+        output: { restored: 1, undoToken: expect.any(String) },
+        activity: { action: "Restored the task" },
+      });
+      expect(agentCommands(sink)).toEqual([
+        { name: "task.restore", trigger: "agent", surface: null },
+      ]);
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(taskOf(localStore, build).status).toBe("archived");
+    });
+
+    it("refuses the whole call for a task that can't change, changing none", async () => {
+      const { call, localStore, task } = await setup();
+      const before = localStore.snapshot().projects;
+
+      expect(
+        await call("archive_tasks", {
+          taskIds: [task("Build")._id, task("Old")._id],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: "The task Old is already archived.",
+      });
+      expect(
+        await call("restore_tasks", { taskIds: [task("Build")._id] }),
+      ).toMatchObject({ ok: false, error: "The task Build isn't archived." });
+      expect(localStore.snapshot().projects).toBe(before);
+    });
+
+    it("refuses to restore a task its source closed", async () => {
+      const { call, localStore, sourceTask } = await withManagedProject();
+      const closed = sourceTask("Ticket #099 - Time zone");
+      expect(closed.status).toBe("archived");
+      const before = localStore.snapshot().projects;
+
+      expect(
+        await call("restore_tasks", { taskIds: [closed._id] }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "Can't restore Ticket #099 - Time zone. Example planner closed this task.",
+      });
+      expect(localStore.snapshot().projects).toBe(before);
+    });
+  });
+
+  describe("merge_task", () => {
+    it("moves the entries and the running entry, keeps a submitted week's, and archives the task", async () => {
+      const { call, localStore, support, sourceTask, sink } =
+        await withManagedProject();
+      const from = sourceTask("Knowledge transfer")._id;
+      const into = sourceTask("Ticket #101 - Login")._id;
+      const add = async (date: string, minutes: number) =>
+        (
+          (await call("create_entry", {
+            date,
+            projectId: support()._id,
+            taskId: from,
+            minutes,
+          })) as { output: { entryId: string } }
+        ).output.entryId;
+      const submitted = await add("2026-10-06", 60);
+      const first = await add("2026-10-13", 30);
+      const second = await add("2026-10-14", 45);
+      localStore.markTimesheetEntriesCommitted([submitted]);
+      localStore.submitWeek("2026-10-05");
+      await call("start_timer", { projectId: support()._id, taskId: from });
+      sink.events.length = 0;
+
+      expect(
+        await call("merge_task", { taskId: from, intoTaskId: into }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          intoTaskId: into,
+          movedEntries: 2,
+          keptEntries: 1,
+          movedRunningEntry: true,
+          undoToken: expect.any(String),
+        },
+        activity: {
+          action:
+            "2 entries moved to Ticket #101 - Login. 1 entry in submitted weeks stays.",
+          objectTitle: "Acme - Support · Knowledge transfer",
+        },
+      });
+      expect(agentCommands(sink)).toEqual([
+        { name: "task.merge", trigger: "agent", surface: null },
+      ]);
+      const taskIdOf = (entryId: string) =>
+        localStore
+          .snapshot()
+          .timesheetEntries.find((entry) => entry._id === entryId)!.taskId;
+      expect([first, second].map(taskIdOf)).toEqual([into, into]);
+      expect(taskIdOf(submitted)).toBe(from);
+      expect(localStore.snapshot().timers[0]!.taskId).toBe(into);
+      expect(taskOf(localStore, from).status).toBe("archived");
+
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+      expect([first, second].map(taskIdOf)).toEqual([from, from]);
+      expect(taskOf(localStore, from).status).toBe("active");
+    });
+
+    it("refuses what Merge into… refuses, with its reason", async () => {
+      const { call, localStore, project, task } = await setup();
+      localStore.addProjectTask(project._id, { name: "Run" });
+      const run = localStore
+        .snapshot()
+        .projects.find((candidate) => candidate.name === "Acme")!
+        .tasks.find((candidate) => candidate.name === "Run")!;
+
+      expect(
+        await call("merge_task", {
+          taskId: task("Build")._id,
+          intoTaskId: run._id,
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: "Can't merge. Only the tasks of a managed project merge.",
+      });
+    });
+  });
+
+  describe("reorder_tasks", () => {
+    it("puts a project's active tasks in the order given, with Undo", async () => {
+      const { call, localStore, project, task, sink } = await setup();
+      localStore.addProjectTask(project._id, { name: "Run" });
+      const run = localStore
+        .snapshot()
+        .projects.find((candidate) => candidate.name === "Acme")!
+        .tasks.find((candidate) => candidate.name === "Run")!;
+      const build = task("Build")._id;
+      sink.events.length = 0;
+
+      expect(
+        await call("reorder_tasks", {
+          projectId: project._id,
+          taskIds: [run._id, build],
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          projectId: project._id,
+          taskIds: [run._id, build],
+          undoToken: expect.any(String),
+        },
+        activity: { action: "Reordered the tasks", objectTitle: "Acme" },
+      });
+      expect(agentCommands(sink)).toEqual([
+        { name: "task.reorder", trigger: "agent", surface: null },
+      ]);
+      const activeIds = () =>
+        localStore
+          .snapshot()
+          .projects.find((candidate) => candidate.name === "Acme")!
+          .tasks.filter((candidate) => candidate.status === "active")
+          .map((candidate) => candidate._id);
+      expect(activeIds()).toEqual([run._id, build]);
+
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(activeIds()).toEqual([build, run._id]);
+    });
+
+    it("refuses a list that leaves out an active task, repeats one, or names another project's", async () => {
+      const { call, localStore, project, task } = await setup();
+      localStore.addProjectTask(project._id, { name: "Run" });
+      const before = localStore.snapshot().projects;
+
+      expect(
+        await call("reorder_tasks", {
+          projectId: project._id,
+          taskIds: [task("Build")._id],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "List every active task of Acme once, in the new order: it has 2.",
+      });
+      expect(
+        await call("reorder_tasks", {
+          projectId: project._id,
+          taskIds: [task("Build")._id, task("Old")._id],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: `Acme has no active task with the id ${task("Old")._id}. Call list_projects.`,
+      });
+      expect(
+        await call("reorder_tasks", {
+          projectId: project._id,
+          taskIds: [task("Build")._id, task("Build")._id],
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: "Ajour changed nothing: list each task once.",
+      });
+      expect(localStore.snapshot().projects).toBe(before);
+    });
+  });
+});
+
+describe("calendar suggestions (#1167)", () => {
+  // Thursday, October 15, 2026: today is in the week of the 12th.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 9, 15, 15));
+    listCalendarEvents.mockReset();
+    getCachedPluginsOverview.mockReturnValue(calendarOverview());
+  });
+  afterEach(() => vi.useRealTimers());
+
+  /** A local time on October 2026, so the day holds in any time zone. */
+  const at = (day: number, hour: number, minute = 0) =>
+    new Date(2026, 9, day, hour, minute).getTime();
+
+  /** An accepted, busy event of the "Work calendar" connection. */
+  const event = (
+    eventId: string,
+    title: string,
+    startsAt: number,
+    minutes: number,
+    extra: Record<string, unknown> = {},
+  ) => ({
+    eventId,
+    startsAt,
+    endsAt: startsAt + minutes * 60_000,
+    allDay: false,
+    title,
+    status: "confirmed",
+    response: "accepted",
+    busy: true,
+    ...extra,
+  });
+
+  /**
+   * The week of Oct 12: the standup on Monday and Wednesday, a one-off
+   * design review on Tuesday, a declined town hall and an all-day
+   * conference the Settings filters hide, and a cancelled sync. The week of
+   * Oct 19 has Monday's standup.
+   */
+  const EVENTS = [
+    event("standup", "Daily standup", at(13, 9, 30), 15, {
+      seriesId: "standup",
+    }),
+    event("review", "Design review", at(14, 13), 60),
+    event("standup", "Daily standup", at(15, 9, 30), 15, {
+      seriesId: "standup",
+    }),
+    event("townhall", "Town hall", at(15, 16), 60, { response: "declined" }),
+    event("conference", "Conference", at(16, 0), 24 * 60, { allDay: true }),
+    event("sync", "Old sync", at(16, 11), 30, { status: "cancelled" }),
+    event("standup", "Daily standup", at(19, 9, 30), 15, {
+      seriesId: "standup",
+    }),
+  ];
+
+  /** A calendar plugin with one connection, "Work calendar". */
+  function calendarOverview() {
+    const plugin = {
+      id: "ics",
+      version: "1.0.0",
+      apiVersion: 3,
+      displayName: "ICS calendar",
+      iconSvg: "<svg />",
+      entrypoint: "plugin.js",
+      capabilities: { calendar: {} },
+      connectionFields: [],
+    };
+    return {
+      pluginsEnabled: true,
+      plugins: [plugin],
+      connectionGroups: [
+        {
+          plugin,
+          enabled: true,
+          connections: [
+            {
+              id: "work",
+              pluginId: "ics",
+              label: "Work calendar",
+              autoSync: false,
+              autoSyncIntervalMinutes: 15,
+              connectedAt: 1,
+              pendingImportCount: 0,
+              selectedImportCount: 0,
+              configSummary: {},
+              editableValues: {},
+            },
+          ],
+        },
+      ],
+      totalPendingImportCount: 0,
+      totalSelectedImportCount: 0,
+    };
+  }
+
+  type Suggestion = {
+    suggestionId: string;
+    date: string;
+    title: string;
+    projectId?: string;
+    taskId?: string;
+    remembered: boolean;
+  };
+
+  /** The calendar answers each range with its events, as a plugin does. */
+  async function withCalendar() {
+    listCalendarEvents.mockImplementation(
+      async (_pluginId: string, _connectionId: string, request) => ({
+        events: EVENTS.filter((item) => {
+          const date = new Date(item.startsAt);
+          const local = `2026-10-${String(date.getDate()).padStart(2, "0")}`;
+          return local >= request.from && local <= request.to;
+        }),
+      }),
+    );
+    const context = await setup();
+    const list = async (from = "2026-10-12", to = "2026-10-18") => {
+      const result = (await context.call("list_calendar_suggestions", {
+        from,
+        to,
+      })) as { ok: boolean; output: { suggestions: Suggestion[] } };
+      expect(result.ok).toBe(true);
+      return result.output.suggestions;
+    };
+    /** The listed suggestion with this title on this day. */
+    const find = async (title: string, date: string) => {
+      const found = (await list()).find(
+        (item) => item.title === title && item.date === date,
+      );
+      if (!found) throw new Error(`No ${title} on ${date}.`);
+      return found;
+    };
+    return { ...context, list, find };
+  }
+
+  it("lists the suggestions the Week page's Calendar panel shows, from the same fetch of the week", async () => {
+    const { call } = await withCalendar();
+
+    expect(
+      await call("list_calendar_suggestions", {
+        from: "2026-10-12",
+        to: "2026-10-18",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        suggestions: [
+          {
+            suggestionId: expect.stringMatching(/^2026-10-13\./),
+            date: "2026-10-13",
+            start: "09:30",
+            end: "09:45",
+            minutes: 15,
+            title: "Daily standup",
+            allDay: false,
+            recurring: true,
+            remembered: false,
+            calendar: "Work calendar",
+          },
+          {
+            date: "2026-10-14",
+            start: "13:00",
+            end: "14:00",
+            minutes: 60,
+            title: "Design review",
+            recurring: false,
+          },
+          { date: "2026-10-15", title: "Daily standup", recurring: true },
+        ],
+        // The town hall and the conference, as "2 events hidden by your
+        // calendar settings" says on the Day page.
+        hidden: 2,
+        errors: [],
+      },
+    });
+    // The Week page's own range: one fetch of the whole week.
+    expect(listCalendarEvents).toHaveBeenCalledTimes(1);
+    expect(listCalendarEvents).toHaveBeenCalledWith("ics", "work", {
+      from: "2026-10-12",
+      to: "2026-10-18",
+      timeZone: expect.any(String),
+    });
+
+    // Show hidden: the filtered ones too, with why. A day of the same week
+    // reads the week already fetched.
+    expect(
+      await call("list_calendar_suggestions", {
+        from: "2026-10-15",
+        to: "2026-10-16",
+        includeHidden: true,
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        suggestions: [
+          { title: "Daily standup" },
+          { title: "Town hall", hiddenBy: "declined" },
+          { title: "Conference", hiddenBy: "allDay", allDay: true },
+        ],
+        hidden: 0,
+      },
+    });
+    expect(listCalendarEvents).toHaveBeenCalledTimes(1);
+
+    // A range across two weeks reads each week, as each Week page does.
+    const across = (await call("list_calendar_suggestions", {
+      from: "2026-10-15",
+      to: "2026-10-19",
+    })) as { output: { suggestions: Suggestion[] } };
+    expect(across.output.suggestions.map((item) => item.date)).toEqual([
+      "2026-10-15",
+      "2026-10-19",
+    ]);
+    expect(listCalendarEvents).toHaveBeenCalledTimes(2);
+    expect(listCalendarEvents).toHaveBeenLastCalledWith("ics", "work", {
+      from: "2026-10-19",
+      to: "2026-10-25",
+      timeZone: expect.any(String),
+    });
+  });
+
+  it("adds suggestions as Choose project… does: the entries, each marked added, and the meeting's project remembered, with one Undo", async () => {
+    const { call, localStore, project, task, list, find, sink } =
+      await withCalendar();
+    const standup = await find("Daily standup", "2026-10-13");
+    const review = await find("Design review", "2026-10-14");
+    sink.events.length = 0;
+
+    expect(
+      await call("accept_calendar_suggestions", {
+        suggestions: [
+          {
+            suggestionId: standup.suggestionId,
+            projectId: project._id,
+            taskId: task("Build")._id,
+            remember: true,
+          },
+          // A one-off event has no meeting to remember.
+          {
+            suggestionId: review.suggestionId,
+            projectId: project._id,
+            remember: true,
+          },
+        ],
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        entries: [
+          {
+            date: "2026-10-13",
+            minutes: 15,
+            note: "Daily standup",
+            projectId: project._id,
+            projectName: "Acme",
+            taskId: task("Build")._id,
+            taskName: "Build",
+          },
+          {
+            date: "2026-10-14",
+            minutes: 60,
+            note: "Design review",
+            projectId: project._id,
+          },
+        ],
+        remembered: 1,
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Added 2 entries" },
+    });
+    // The same store action as Add, Choose project… and Add checked.
+    expect(agentCommands(sink)).toEqual([
+      { name: "suggestion.add", trigger: "agent", surface: null },
+    ]);
+
+    // Both are added, and Wednesday's standup now comes with Acme · Build.
+    expect(await list()).toEqual([
+      expect.objectContaining({
+        date: "2026-10-15",
+        title: "Daily standup",
+        projectId: project._id,
+        projectName: "Acme",
+        taskId: task("Build")._id,
+        taskName: "Build",
+        remembered: true,
+      }),
+    ]);
+
+    // The one Undo takes back the entries, the decisions and the meeting.
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe("Claude Code: Added 2 entries");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(localStore.snapshot().timesheetEntries).toEqual([]);
+    expect(await list()).toEqual([
+      expect.objectContaining({ title: "Daily standup", remembered: false }),
+      expect.objectContaining({ title: "Design review" }),
+      expect.not.objectContaining({ projectId: expect.anything() }),
+    ]);
+  });
+
+  it("adds a suggestion on its remembered project as Add does, and refuses the whole call when one can't be added", async () => {
+    const { call, localStore, project, task, find } = await withCalendar();
+    const monday = await find("Daily standup", "2026-10-13");
+    await call("accept_calendar_suggestions", {
+      suggestions: [
+        {
+          suggestionId: monday.suggestionId,
+          projectId: project._id,
+          taskId: task("Build")._id,
+          remember: true,
+        },
+      ],
+    });
+    const wednesday = await find("Daily standup", "2026-10-15");
+    const review = await find("Design review", "2026-10-14");
+    const before = localStore.snapshot().timesheetEntries;
+
+    // A suggestion without a project, as Add is disabled on it.
+    expect(
+      await call("accept_calendar_suggestions", {
+        suggestions: [
+          { suggestionId: wednesday.suggestionId },
+          { suggestionId: review.suggestionId },
+        ],
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: `Ajour added nothing: Design review on 2026-10-14 has no project. Pass a projectId from list_projects.`,
+    });
+    // An archived task, as the project picker leaves it out.
+    expect(
+      await call("accept_calendar_suggestions", {
+        suggestions: [
+          {
+            suggestionId: review.suggestionId,
+            projectId: project._id,
+            taskId: task("Old")._id,
+          },
+        ],
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(
+        /^Ajour added nothing: Design review on 2026-10-14 can't be added\. /,
+      ),
+    });
+    // One already added is gone from the suggestions.
+    expect(
+      await call("accept_calendar_suggestions", {
+        suggestions: [{ suggestionId: monday.suggestionId }],
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: `No calendar suggestion has the id ${monday.suggestionId}. Call list_calendar_suggestions.`,
+    });
+    expect(
+      await call("accept_calendar_suggestions", {
+        suggestions: [
+          { suggestionId: wednesday.suggestionId },
+          { suggestionId: wednesday.suggestionId },
+        ],
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: `Ajour added nothing: ${wednesday.suggestionId} is listed twice.`,
+    });
+    expect(localStore.snapshot().timesheetEntries).toEqual(before);
+
+    // Add: the remembered project and task.
+    expect(
+      await call("accept_calendar_suggestions", {
+        suggestions: [{ suggestionId: wednesday.suggestionId }],
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        entries: [
+          {
+            date: "2026-10-15",
+            projectId: project._id,
+            taskId: task("Build")._id,
+          },
+        ],
+        remembered: 0,
+      },
+      activity: { action: "Added Daily standup" },
+    });
+  });
+
+  it("dismisses an occurrence as Dismiss does, with Undo", async () => {
+    const { call, localStore, list, find, sink } = await withCalendar();
+    const review = await find("Design review", "2026-10-14");
+    const standup = await find("Daily standup", "2026-10-13");
+    sink.events.length = 0;
+
+    expect(
+      await call("dismiss_calendar_suggestions", {
+        suggestionIds: [review.suggestionId, standup.suggestionId],
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: { dismissed: 2, undoToken: expect.any(String) },
+      activity: { action: "Dismissed 2 meetings" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "suggestion.dismiss", trigger: "agent", surface: null },
+    ]);
+    // Wednesday's standup stays: Dismiss is for one occurrence.
+    expect((await list()).map((item) => item.date)).toEqual(["2026-10-15"]);
+
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe("Claude Code: Dismissed 2 meetings");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(await list()).toHaveLength(3);
+  });
+
+  it("hides a recurring meeting as Hide this meeting does, with Undo, and refuses a one-off event", async () => {
+    const { call, localStore, list, find, sink } = await withCalendar();
+    const standup = await find("Daily standup", "2026-10-13");
+    const review = await find("Design review", "2026-10-14");
+
+    expect(
+      await call("hide_calendar_meeting", {
+        suggestionId: review.suggestionId,
+      }),
+    ).toMatchObject({ ok: false, error: "Only for recurring meetings" });
+
+    sink.events.length = 0;
+    expect(
+      await call("hide_calendar_meeting", {
+        suggestionId: standup.suggestionId,
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        meeting: "Daily standup",
+        hidden: true,
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Hid the meeting Daily standup" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "event_rule.hide", trigger: "agent", surface: null },
+    ]);
+    // Every occurrence goes.
+    expect((await list()).map((item) => item.title)).toEqual(["Design review"]);
+
+    const [token] = offerUndo.mock.calls.at(-1)!;
+    expect(localStore.undo(token)).toBe("restored");
+    expect(await list()).toHaveLength(3);
+  });
+
+  it("forgets a remembered meeting as Forget this meeting does, with Undo, and refuses one with nothing remembered", async () => {
+    const { call, localStore, project, task, find, sink } =
+      await withCalendar();
+    const monday = await find("Daily standup", "2026-10-13");
+
+    expect(
+      await call("forget_calendar_meeting", {
+        suggestionId: monday.suggestionId,
+      }),
+    ).toMatchObject({ ok: false, error: "Nothing remembered yet" });
+
+    await call("accept_calendar_suggestions", {
+      suggestions: [
+        {
+          suggestionId: monday.suggestionId,
+          projectId: project._id,
+          taskId: task("Build")._id,
+          remember: true,
+        },
+      ],
+    });
+    const wednesday = await find("Daily standup", "2026-10-15");
+    expect(wednesday).toMatchObject({
+      projectId: project._id,
+      remembered: true,
+    });
+
+    sink.events.length = 0;
+    expect(
+      await call("forget_calendar_meeting", {
+        suggestionId: wednesday.suggestionId,
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        meeting: "Daily standup",
+        remembered: false,
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Forgot the project of Daily standup" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "event_rule.forget", trigger: "agent", surface: null },
+    ]);
+    const forgotten = await find("Daily standup", "2026-10-15");
+    expect(forgotten).toMatchObject({ remembered: false });
+    expect(forgotten.projectId).toBeUndefined();
+
+    const [token] = offerUndo.mock.calls.at(-1)!;
+    expect(localStore.undo(token)).toBe("restored");
+    expect(await find("Daily standup", "2026-10-15")).toMatchObject({
+      projectId: project._id,
+      remembered: true,
+    });
+  });
+
+  it("lists nothing in a submitted week and refuses its suggestions with the lock's reason", async () => {
+    const { call, localStore, find, list } = await withCalendar();
+    const review = await find("Design review", "2026-10-14");
+    localStore.submitWeek("2026-10-12");
+
+    expect(await list()).toEqual([]);
+    expect(
+      await call("dismiss_calendar_suggestions", {
+        suggestionIds: [review.suggestionId],
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: "The week of Oct 12 is submitted. Reopen it to change it.",
+    });
+  });
+
+  it("says when no calendar is connected, or when one couldn't be read", async () => {
+    const { call } = await withCalendar();
+
+    // A failed fetch is read again on the next call, and fails again.
+    listCalendarEvents.mockRejectedValue(
+      new Error("The calendar address no longer exists (HTTP 404)."),
+    );
+    expect(
+      await call("list_calendar_suggestions", {
+        from: "2026-10-12",
+        to: "2026-10-18",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        suggestions: [],
+        errors: [
+          {
+            calendar: "Work calendar",
+            message: "The calendar address no longer exists (HTTP 404).",
+          },
+        ],
+      },
+    });
+    expect(
+      await call("dismiss_calendar_suggestions", {
+        suggestionIds: ["2026-10-14.00000000"],
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "No calendar suggestion has the id 2026-10-14.00000000. Call list_calendar_suggestions. Ajour couldn't read Work calendar: The calendar address no longer exists (HTTP 404).",
+    });
+    expect(
+      await call("hide_calendar_meeting", { suggestionId: "standup" }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "No calendar suggestion has the id standup. Call list_calendar_suggestions.",
+    });
+
+    getCachedPluginsOverview.mockReturnValue(pluginsOverview("readWrite"));
+    expect(
+      await call("list_calendar_suggestions", {
+        from: "2026-10-12",
+        to: "2026-10-18",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "No calendar is connected to Ajour, so it has no calendar suggestions. The user adds a calendar plugin and its connection in Settings › Plugins.",
+    });
+  });
+});
+
+describe("agents create, edit, archive and reorder projects (#1164)", () => {
+  const STORAGE_KEY = "ajour.local-state.v2";
+
+  /**
+   * Saves a state the store loads in `setup`: "Client work", which the
+   * Planner connection c1 manages, with its task Design, and "Closed
+   * client", which Planner archived as complete.
+   */
+  function preloadPlannerProjects() {
+    const source = {
+      pluginId: "planner",
+      connectionId: "c1",
+      remoteId: "P1",
+      syncedAt: 1,
+    };
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        projects: [
+          {
+            _id: "client-work",
+            name: "Client work",
+            code: "CW",
+            color: "#123456",
+            icon: { kind: "preset", name: "dot" },
+            status: "active",
+            source,
+            tasks: [
+              {
+                _id: "design",
+                name: "Design",
+                status: "active",
+                createdAt: 1,
+                source: { remoteId: "T1", assigned: true },
+              },
+            ],
+          },
+          {
+            _id: "closed-client",
+            name: "Closed client",
+            color: "#123456",
+            icon: { kind: "preset", name: "dot" },
+            status: "archived",
+            archivedBySource: true,
+            source: { ...source, remoteId: "P2" },
+            tasks: [],
+          },
+        ],
+        projectSources: {
+          c1: {
+            pluginId: "planner",
+            label: "Planner",
+            asOf: "2026-11-01T00:00:00.000Z",
+            syncedAt: 1,
+            held: [],
+          },
+        },
+      }),
+    );
+  }
+
+  /** Planner's connection c1, with Time entries on. */
+  function plannerTimeSyncOverview() {
+    const plugin = {
+      id: "planner",
+      version: "1.0.0",
+      apiVersion: 4,
+      displayName: "Planner",
+      iconSvg: "<svg />",
+      entrypoint: "plugin.js",
+      capabilities: { timeSync: {} },
+      connectionFields: [],
+    };
+    return {
+      pluginsEnabled: true,
+      plugins: [plugin],
+      connectionGroups: [
+        {
+          plugin,
+          enabled: true,
+          connections: [
+            {
+              id: "c1",
+              pluginId: "planner",
+              label: "Main planner",
+              autoSync: false,
+              autoSyncIntervalMinutes: 15,
+              connectedAt: 1,
+              pendingImportCount: 0,
+              selectedImportCount: 0,
+              configSummary: {},
+              editableValues: {},
+            },
+          ],
+        },
+      ],
+      totalPendingImportCount: 0,
+      totalSelectedImportCount: 0,
+    };
+  }
+
+  /** The stored project, as the store has it now. */
+  const storedProject = (
+    localStore: Awaited<ReturnType<typeof setup>>["localStore"],
+    projectId: string,
+  ) =>
+    localStore.snapshot().projects.find((project) => project._id === projectId);
+
+  it("creates a project as New project does, kept local, with an Undo the app doesn't offer", async () => {
+    const { call, localStore, sink } = await setup();
+
+    const result = await call("create_project", {
+      name: "Acme Support",
+      code: "acme-02",
+      localOnly: true,
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        name: "Acme Support",
+        fullName: "Acme Support",
+        code: "ACME-02",
+        localOnly: true,
+        tasks: [],
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Created a project", objectTitle: "Acme Support" },
+    });
+    // One agent call is one command, named by its first store action.
+    expect(agentCommands(sink)).toEqual([
+      { name: "project.create", trigger: "agent", surface: null },
+    ]);
+    const { projectId } = (result as { output: { projectId: string } }).output;
+    // The project form's defaults for what the agent left out.
+    expect(storedProject(localStore, projectId)).toMatchObject({
+      name: "Acme Support",
+      displayName: "Acme Support",
+      code: "ACME-02",
+      color: "#1f7667",
+      icon: { kind: "preset", name: "dot" },
+      localOnly: true,
+      status: "active",
+    });
+
+    // ADR 0042: an agent's create has an Undo, where the app has none.
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe("Claude Code: Created a project");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(storedProject(localStore, projectId)).toBeUndefined();
+  });
+
+  it("refuses a code, color or icon the project form refuses, creating nothing", async () => {
+    const { call, localStore } = await setup();
+    const before = localStore.snapshot().projects;
+
+    expect(
+      await call("create_project", { name: "Acme Support", code: "ACME 02" }),
+    ).toMatchObject({ ok: false, error: PROJECT_CODE_ERROR });
+    expect(
+      await call("create_project", { name: "Acme Support", color: "teal" }),
+    ).toMatchObject({ ok: false, error: HEX_COLOR_ERROR });
+    expect(
+      await call("create_project", { name: "Acme Support", icon: "unicorn" }),
+    ).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(
+        /^No project icon is named unicorn\. Use one of: dot, plane, .*rocket/,
+      ),
+    });
+    expect(localStore.snapshot().projects).toEqual(before);
+  });
+
+  it("edits names, code, color, icon, Local only and favorite as the Properties card does, in one Undo", async () => {
+    const { call, localStore, project, sink } = await setup();
+
+    const result = await call("edit_project", {
+      projectId: project._id,
+      name: "ACM",
+      fullName: "Acme Corporation",
+      code: "acm",
+      color: "#F80",
+      icon: "rocket",
+      localOnly: true,
+      favorite: true,
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        projectId: project._id,
+        name: "ACM",
+        fullName: "Acme Corporation",
+        code: "ACM",
+        localOnly: true,
+        favorite: true,
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Edited the project", objectTitle: "ACM" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "project.update", trigger: "agent", surface: null },
+    ]);
+    expect(storedProject(localStore, project._id)).toMatchObject({
+      color: "#ff8800",
+      icon: { kind: "preset", name: "rocket" },
+      favoritedAt: expect.any(Number),
+    });
+
+    // One Undo takes back every field.
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe("Claude Code: Edited the project");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(storedProject(localStore, project._id)).toEqual(project);
+  });
+
+  it("refuses an edit with nothing to change, of an archived project, or of what a project's source owns", async () => {
+    preloadPlannerProjects();
+    const { call, localStore, project } = await setup();
+
+    expect(
+      await call("edit_project", { projectId: project._id }),
+    ).toMatchObject({
+      ok: false,
+      error: "Name at least one field of the project to change.",
+    });
+    expect(
+      await call("edit_project", { projectId: "nope", name: "X" }),
+    ).toMatchObject({
+      ok: false,
+      error: "No project has the id nope. Call list_projects.",
+    });
+    expect(
+      await call("edit_project", { projectId: "client-work", code: "NEW" }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "Planner manages Client work's full name and code, so Ajour can't change them.",
+    });
+    // The rest of a managed project is the user's.
+    expect(
+      await call("edit_project", {
+        projectId: "client-work",
+        name: "Client",
+      }),
+    ).toMatchObject({ ok: true, output: { name: "Client", code: "CW" } });
+
+    localStore.archiveProject(project._id);
+    expect(
+      await call("edit_project", { projectId: project._id, favorite: true }),
+    ).toMatchObject({ ok: false, error: "Restore the project first" });
+  });
+
+  describe("rounding", () => {
+    // Thursday, October 15, 2026.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2026, 9, 15, 15));
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("re-rounds the project's entries of the weeks not submitted, and says how many", async () => {
+      const { call, localStore, project, task, sink } = await setup();
+      const save = (localDate: string, minutes: number) =>
+        localStore.saveManualTimeEntry({
+          localDate,
+          projectId: project._id,
+          taskId: task("Build")._id,
+          durationMs: minutes * 60_000,
+        });
+      save("2026-10-13", 7);
+      save("2026-10-14", 22);
+      // Last week is submitted: its entry keeps its time.
+      save("2026-10-06", 7);
+      localStore.markTimesheetEntriesCommitted(
+        localStore
+          .snapshot()
+          .timesheetEntries.filter((entry) => entry.localDate === "2026-10-06")
+          .map((entry) => entry._id),
+      );
+      localStore.submitWeek("2026-10-05");
+      expect(localStore.snapshot().lockedWeeks).toMatchObject([
+        { weekOf: "2026-10-05" },
+      ]);
+      const minutesByDate = () =>
+        Object.fromEntries(
+          localStore
+            .snapshot()
+            .timesheetEntries.map((entry) => [
+              entry.localDate,
+              entry.durationMs / 60_000,
+            ]),
+        );
+      sink.events.length = 0;
+
+      const rounding = { mode: "up", stepMinutes: 15, minimumMinutes: 0 };
+      expect(
+        await call("edit_project", { projectId: project._id, rounding }),
+      ).toMatchObject({
+        ok: true,
+        output: { rounding, reroundedEntries: 2 },
+        activity: { action: "Edited the project. Re-rounded 2 entries" },
+      });
+      expect(agentCommands(sink)).toEqual([
+        { name: "project.update", trigger: "agent", surface: null },
+      ]);
+      expect(minutesByDate()).toEqual({
+        "2026-10-13": 15,
+        "2026-10-14": 30,
+        "2026-10-06": 7,
+      });
+
+      // Null rounds as Settings › Time says again.
+      const result = await call("edit_project", {
+        projectId: project._id,
+        rounding: null,
+      });
+      expect(result).toMatchObject({
+        ok: true,
+        output: { reroundedEntries: 2 },
+      });
+      expect(result.ok && result.output).not.toHaveProperty("rounding");
+      expect(minutesByDate()).toEqual({
+        "2026-10-13": 7,
+        "2026-10-14": 22,
+        "2026-10-06": 7,
+      });
+    });
+  });
+
+  it("sets a plugin property and where the project's time goes, as the Properties card does", async () => {
+    preloadPlannerProjects();
+    listPropertyPlugins.mockResolvedValue({
+      projects: [
+        {
+          pluginId: "workday-agent",
+          capability: {
+            section: "Timesheet",
+            fields: [
+              {
+                id: "project",
+                label: "Timesheet project",
+                defaultFrom: "fullName",
+              },
+            ],
+          },
+        },
+      ],
+      tasks: [],
+    });
+    getPluginsOverview.mockResolvedValue(plannerTimeSyncOverview());
+    const { call, localStore, project, sink } = await setup();
+
+    expect(
+      await call("edit_project", {
+        projectId: project._id,
+        properties: [
+          {
+            pluginId: "workday-agent",
+            fieldId: "project",
+            value: "ACME-100 Support",
+          },
+        ],
+        timeSyncTarget: { projectId: "client-work", taskId: "design" },
+      }),
+    ).toMatchObject({ ok: true, activity: { action: "Edited the project" } });
+    expect(agentCommands(sink)).toEqual([
+      { name: "project.update", trigger: "agent", surface: null },
+    ]);
+    expect(storedProject(localStore, project._id)).toMatchObject({
+      pluginProperties: { "workday-agent": { project: "ACME-100 Support" } },
+      timeSyncTargets: {
+        planner: { c1: { projectRemoteId: "P1", taskRemoteId: "T1" } },
+      },
+    });
+
+    // Don't send, by the connection's name.
+    expect(
+      await call("edit_project", {
+        projectId: project._id,
+        stopTimeSyncTo: "main planner",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(storedProject(localStore, project._id)?.timeSyncTargets).toBe(
+      undefined,
+    );
+
+    // A refusal names what Ajour has.
+    expect(
+      await call("edit_project", {
+        projectId: project._id,
+        properties: [
+          { pluginId: "workday-agent", fieldId: "code", value: "A" },
+        ],
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "No plugin project property is workday-agent's code. Ajour has: workday-agent's project (Timesheet › Timesheet project).",
+    });
+    expect(
+      await call("edit_project", {
+        projectId: project._id,
+        timeSyncTarget: { projectId: project._id, taskId: "design" },
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "Acme's time can't go to that task: pick an active task of a project a time sync connection manages. Time sync connections: Main planner (Planner, c1).",
+    });
+    expect(
+      await call("edit_project", {
+        projectId: project._id,
+        stopTimeSyncTo: "Other",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "No time sync connection is named Other. Time sync connections: Main planner (Planner, c1).",
+    });
+  });
+
+  it("archives a project as Archive does, stopping and saving its running entry, with Undo", async () => {
+    const { call, localStore, project, task, sink } = await setup();
+    await call("start_timer", {
+      projectId: project._id,
+      taskId: task("Build")._id,
+    });
+    sink.events.length = 0;
+
+    expect(
+      await call("archive_project", { projectId: project._id }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        projectId: project._id,
+        archived: true,
+        savedRunningEntry: true,
+        undoToken: expect.any(String),
+      },
+      activity: {
+        action: "Archived the project and saved its running entry",
+        objectTitle: "Acme",
+      },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "project.archive", trigger: "agent", surface: null },
+    ]);
+    expect(localStore.snapshot().timers).toEqual([]);
+    expect(localStore.snapshot().timesheetEntries).toHaveLength(1);
+
+    // The Undo makes it active again, with its entry running.
+    const [token] = offerUndo.mock.calls.at(-1)!;
+    expect(localStore.undo(token)).toBe("restored");
+    expect(storedProject(localStore, project._id)?.status).toBe("active");
+    expect(localStore.snapshot().timers).toHaveLength(1);
+
+    await call("archive_project", { projectId: project._id });
+    expect(
+      await call("archive_project", { projectId: project._id }),
+    ).toMatchObject({ ok: false, error: "Acme is already archived." });
+  });
+
+  it("restores a project with Undo, and refuses one its source archived", async () => {
+    preloadPlannerProjects();
+    const { call, localStore, project, sink } = await setup();
+    localStore.archiveProject(project._id);
+    sink.events.length = 0;
+
+    const result = await call("restore_project", { projectId: project._id });
+    expect(result).toMatchObject({
+      ok: true,
+      output: { projectId: project._id, undoToken: expect.any(String) },
+      activity: { action: "Restored the project", objectTitle: "Acme" },
+    });
+    expect(result.ok && result.output).not.toHaveProperty("archived");
+    expect(agentCommands(sink)).toEqual([
+      { name: "project.restore", trigger: "agent", surface: null },
+    ]);
+    const [token] = offerUndo.mock.calls.at(-1)!;
+    expect(localStore.undo(token)).toBe("restored");
+    expect(storedProject(localStore, project._id)?.status).toBe("archived");
+
+    // The toast's words, as Restore says them.
+    expect(
+      await call("restore_project", { projectId: "closed-client" }),
+    ).toMatchObject({
+      ok: false,
+      error: "Can't restore. Planner marks this project complete.",
+    });
+    expect(
+      await call("restore_project", { projectId: "client-work" }),
+    ).toMatchObject({ ok: false, error: "Client work isn't archived." });
+  });
+
+  it("reorders the active projects as a drag does, with Undo", async () => {
+    const { call, localStore, sink } = await setup();
+    localStore.addProject({
+      name: "Gone",
+      color: "#123456",
+      status: "archived",
+    });
+    const listed = async () =>
+      (
+        (await call("list_projects")) as {
+          output: { projects: { projectId: string }[] };
+        }
+      ).output.projects.map((listedProject) => listedProject.projectId);
+    const order = await listed();
+    const reversed = [...order].reverse();
+    sink.events.length = 0;
+
+    expect(
+      await call("reorder_projects", { projectIds: reversed }),
+    ).toMatchObject({
+      ok: true,
+      output: { projectIds: reversed },
+      activity: { action: "Reordered the projects" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "project.reorder", trigger: "agent", surface: null },
+    ]);
+    expect(await listed()).toEqual(reversed);
+
+    const [token] = offerUndo.mock.calls.at(-1)!;
+    expect(localStore.undo(token)).toBe("restored");
+    expect(await listed()).toEqual(order);
+
+    // Every active project, once: the order of the others would be a guess.
+    expect(
+      await call("reorder_projects", { projectIds: order.slice(1) }),
+    ).toMatchObject({
+      ok: false,
+      error: `Name every active project once, in the new order. Left out: ${order[0]}.`,
+    });
+  });
+
+  it("lists archived projects and tasks, marked as such, only when asked", async () => {
+    const { call, localStore } = await setup();
+    localStore.addProject({
+      name: "Old client",
+      color: "#123456",
+      status: "archived",
+      tasks: [{ name: "Audit" }],
+    });
+
+    /** The listed projects after the two the store starts with. */
+    const listed = async (input: object = {}) =>
+      (
+        (await call("list_projects", input)) as {
+          output: { projects: Record<string, unknown>[] };
+        }
+      ).output.projects.slice(2);
+
+    expect(await listed()).toMatchObject([
+      { name: "Acme", tasks: [{ name: "Build" }] },
+    ]);
+    const all = await listed({ includeArchived: true });
+    expect(all).toMatchObject([
+      {
+        name: "Acme",
+        tasks: [{ name: "Build" }, { name: "Old", archived: true }],
+      },
+      { name: "Old client", archived: true, tasks: [{ name: "Audit" }] },
+    ]);
+    expect(all[0]).not.toHaveProperty("archived");
+  });
+});
+
 describe("agent work item tools", () => {
   it("creates an item and moves it to a done state, which closes it", async () => {
     const { call, localStore } = await setup();
@@ -1986,6 +4304,255 @@ describe("agent work item tools", () => {
     ).toMatchObject({
       ok: false,
       error: expect.stringContaining("done state"),
+    });
+  });
+
+  it("edits the original and completed estimates with Undo, as the editor does (#1168)", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = localStore.addWorkItem({
+      title: "Estimated",
+      remainingEstimateHours: 5,
+    });
+
+    expect(
+      await call("edit_work_item", {
+        item: workItemId,
+        originalEstimateHours: 8,
+        completedEstimateHours: 3,
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        originalEstimateHours: 8,
+        remainingEstimateHours: 5,
+        completedEstimateHours: 3,
+        undoToken: expect.any(String),
+      },
+    });
+    const find = () =>
+      localStore.snapshot().workItems.find((item) => item._id === workItemId)!;
+    // Null clears one, as an empty field in the editor does.
+    expect(
+      await call("edit_work_item", {
+        item: workItemId,
+        completedEstimateHours: null,
+      }),
+    ).toMatchObject({ ok: true });
+    expect(find()).toMatchObject({
+      originalEstimateHours: 8,
+      completedEstimateHours: undefined,
+    });
+
+    const [token] = offerUndo.mock.calls.at(-1)!;
+    expect(localStore.undo(token)).toBe("restored");
+    expect(find()).toMatchObject({
+      originalEstimateHours: 8,
+      completedEstimateHours: 3,
+    });
+  });
+});
+
+describe("deleting, pinning and reordering backlog items (#1168)", () => {
+  it("deletes an item with its subitems, as Delete does, and its one Undo brings them all back", async () => {
+    const { call, localStore, sink } = await setup();
+    const parentId = localStore.addWorkItem({ title: "Parent" });
+    const childId = localStore.addWorkItem({
+      title: "Child",
+      parentWorkItemId: parentId,
+    });
+    localStore.addWorkItem({ title: "Grandchild", parentWorkItemId: childId });
+    localStore.addWorkItem({ title: "Other" });
+    sink.events.length = 0;
+
+    expect(await call("delete_work_item", { item: parentId })).toMatchObject({
+      ok: true,
+      output: {
+        workItemId: parentId,
+        deleted: 3,
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Deleted a backlog item and 2 subitems" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "backlog_item.delete", trigger: "agent", surface: null },
+    ]);
+    const titles = () =>
+      localStore
+        .snapshot()
+        .workItems.map((item) => item.title)
+        .sort();
+    expect(titles()).toEqual(["Other"]);
+
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe(
+      "Claude Code: Deleted a backlog item and 2 subitems",
+    );
+    expect(localStore.undo(token)).toBe("restored");
+    expect(titles()).toEqual(["Child", "Grandchild", "Other", "Parent"]);
+  });
+
+  it("deletes a synced item in Ajour only, writing nothing to its tracker", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+
+    expect(await call("delete_work_item", { item: workItemId })).toMatchObject({
+      ok: true,
+      output: { deleted: 1, undoToken: expect.any(String) },
+      activity: { action: "Deleted a backlog item" },
+    });
+    expect(writeBacklogSettle).not.toHaveBeenCalled();
+    expect(localStore.snapshot().workItems).toEqual([]);
+  });
+
+  it("pins and unpins an item, each with an Undo, as the menu does", async () => {
+    const { call, localStore, sink } = await setup();
+    const workItemId = localStore.addWorkItem({ title: "Keep in view" });
+    const find = () =>
+      localStore.snapshot().workItems.find((item) => item._id === workItemId)!;
+    sink.events.length = 0;
+
+    expect(await call("pin_work_item", { item: workItemId })).toMatchObject({
+      ok: true,
+      output: { pinned: true, undoToken: expect.any(String) },
+      activity: { action: "Pinned a backlog item" },
+    });
+    expect(agentCommands(sink)).toContainEqual({
+      name: "backlog_item.pin",
+      trigger: "agent",
+      surface: null,
+    });
+    expect(find().pinnedAt).toEqual(expect.any(Number));
+    const [pinToken] = offerUndo.mock.calls.at(-1)!;
+    expect(localStore.undo(pinToken)).toBe("restored");
+    expect(find().pinnedAt).toBeUndefined();
+
+    await call("pin_work_item", { item: workItemId });
+    sink.events.length = 0;
+    const unpinned = await call("unpin_work_item", { item: workItemId });
+    expect(unpinned).toMatchObject({
+      ok: true,
+      output: { undoToken: expect.any(String) },
+      activity: { action: "Unpinned a backlog item" },
+    });
+    expect(unpinned.ok && unpinned.output).not.toHaveProperty("pinned");
+    expect(agentCommands(sink)).toContainEqual({
+      name: "backlog_item.unpin",
+      trigger: "agent",
+      surface: null,
+    });
+    const [unpinToken] = offerUndo.mock.calls.at(-1)!;
+    expect(localStore.undo(unpinToken)).toBe("restored");
+    expect(find().pinnedAt).toEqual(expect.any(Number));
+  });
+
+  it("refuses to pin a settled item, and to unpin one that isn't pinned, with the menu's reason", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = localStore.addWorkItem({ title: "Waiting" });
+    localStore.addWorkItem({ title: "Other" });
+
+    expect(await call("unpin_work_item", { item: workItemId })).toMatchObject({
+      ok: false,
+      error: "The item isn't pinned.",
+    });
+    localStore.settleWorkItem(workItemId);
+    // A settled manual item is archived.
+    expect(await call("pin_work_item", { item: workItemId })).toMatchObject({
+      ok: false,
+      error: "Restore the item first",
+    });
+  });
+
+  it("reorders items among the slots they hold, as a drag does, with Undo", async () => {
+    const { call, localStore, sink } = await setup();
+    localStore.setBacklogSortMode("custom");
+    const [a, b, c] = ["A", "B", "C"].map((title) =>
+      localStore.addWorkItem({ title }),
+    );
+    localStore.addWorkItem({ title: "D" });
+    const order = () =>
+      localStore.snapshot().workItems.map((item) => item.title);
+    const before = order();
+    sink.events.length = 0;
+
+    expect(
+      await call("reorder_work_items", { items: [c, a, b] }),
+    ).toMatchObject({
+      ok: true,
+      output: { reordered: 3, undoToken: expect.any(String) },
+      activity: { action: "Reordered 3 backlog items" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "backlog_item.reorder", trigger: "agent", surface: null },
+    ]);
+    // D keeps its slot; A, B and C take theirs in the new order.
+    const after = order();
+    expect(after.filter((title) => title !== "D")).toEqual(["C", "A", "B"]);
+    expect(after.indexOf("D")).toBe(before.indexOf("D"));
+
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe("Claude Code: Reordered 3 backlog items");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(order()).toEqual(before);
+  });
+
+  it("refuses items that no drag could reorder together, reordering nothing", async () => {
+    const { call, localStore } = await setup();
+    localStore.setBacklogSortMode("custom");
+    const parentId = localStore.addWorkItem({ title: "Parent" });
+    const childId = localStore.addWorkItem({
+      title: "Child",
+      parentWorkItemId: parentId,
+    });
+    const urgent = localStore.addWorkItem({ title: "Urgent", priority: 1 });
+    const low = localStore.addWorkItem({ title: "Low", priority: 4 });
+    const before = localStore.snapshot().workItems;
+
+    // The custom order moves top-level items: a subitem sits below its parent.
+    expect(
+      await call("reorder_work_items", { items: [childId, parentId] }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        'The custom order moves top-level items only: "Child" is a subitem, which sits below its parent.',
+    });
+    // Priority order moves an item among the items of its level only.
+    localStore.setBacklogSortMode("priority_asc");
+    expect(
+      await call("reorder_work_items", { items: [low, urgent] }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        'Priority order moves an item among the items of its level only: "Low" and "Urgent" have different priorities. Change a priority with edit_work_item.',
+    });
+    localStore.setBacklogSortMode("created");
+    expect(
+      await call("reorder_work_items", { items: [urgent, low] }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "The backlog is sorted by a field, so no order can be set by hand. The user picks Custom or Priority in the Backlog page's sort to order items.",
+    });
+    expect(
+      await call("reorder_work_items", { items: [urgent, urgent] }),
+    ).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("twice"),
+    });
+    expect(localStore.snapshot().workItems).toEqual(before);
+  });
+
+  it("refuses an order the items already have", async () => {
+    const { call, localStore } = await setup();
+    localStore.setBacklogSortMode("custom");
+    const [a, b] = ["A", "B"].map((title) => localStore.addWorkItem({ title }));
+    const inOrder = localStore
+      .snapshot()
+      .workItems.filter((item) => item._id === a || item._id === b)
+      .map((item) => item._id);
+
+    expect(await call("reorder_work_items", { items: inOrder })).toMatchObject({
+      ok: false,
+      error: "The items are already in this order.",
     });
   });
 });
@@ -2368,6 +4935,135 @@ describe("an agent's tracker writes (ADR 0034)", () => {
   });
 });
 
+describe("an agent's change of source state (#1168)", () => {
+  beforeEach(() => {
+    getCachedPluginsOverview.mockReturnValue(pluginsOverview("readWrite"));
+  });
+
+  /**
+   * A synced item in source state Active, in workflow state Doing, which
+   * stands for Active and, unless `alone`, In QA too.
+   */
+  async function setupDoing({ alone = false } = {}) {
+    const context = await setup();
+    const doing = context.localStore.addWorkflowState("Doing", "#2563eb");
+    for (const sourceStatusLabel of alone ? ["Active"] : ["Active", "In QA"]) {
+      context.localStore.setWorkflowStateMapping({
+        source: "azure_devops",
+        connectionId: "ado-1",
+        sourceStatusKey: sourceStatusLabel.toLowerCase(),
+        sourceStatusLabel,
+        workflowStateId: doing,
+      });
+    }
+    const workItemId = importSyncedItem(context.localStore);
+    const find = () =>
+      context.localStore
+        .snapshot()
+        .workItems.find((item) => item._id === workItemId)!;
+    return { ...context, doing, workItemId, find };
+  }
+
+  it("changes only the source state, as Change source state… does, and writes it at once with no Undo", async () => {
+    const { call, doing, workItemId, find, sink } = await setupDoing();
+    sink.events.length = 0;
+
+    expect(
+      await call("set_source_state", {
+        item: workItemId,
+        sourceState: "in qa",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        workflowStateId: doing,
+        undoToken: null,
+        trackerWrite: {
+          outcome: "written",
+          message: "Written to Azure DevOps.",
+        },
+      },
+      activity: { action: "Set the source state to In QA" },
+    });
+    expect(agentCommands(sink)).toContainEqual({
+      name: "backlog_item.change_source_state",
+      trigger: "agent",
+      surface: null,
+    });
+    expect(writeBacklogSettle).toHaveBeenCalledExactlyOnceWith(
+      "azure_devops",
+      "ado-1",
+      expect.objectContaining({ sourceId: "101", state: "In QA" }),
+    );
+    expect(find()).toMatchObject({
+      workflowStateId: doing,
+      sourceStatusLabel: "In QA",
+      pendingSourceWrite: undefined,
+    });
+    expect(offerUndo).not.toHaveBeenCalled();
+  });
+
+  it("refuses a state its workflow state doesn't stand for, naming the ones it does", async () => {
+    const { call, workItemId, find } = await setupDoing();
+    const before = find();
+
+    expect(
+      await call("set_source_state", {
+        item: workItemId,
+        sourceState: "Closed",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "Closed is not another state that Doing stands for in the item's source. Call again with sourceState, one of: In QA. To change the workflow state too, use move_work_item.",
+    });
+    expect(writeBacklogSettle).not.toHaveBeenCalled();
+    expect(find()).toEqual(before);
+  });
+
+  it("refuses an item whose workflow state stands for no other source state, and a manual item", async () => {
+    const { call, workItemId, localStore } = await setupDoing({ alone: true });
+    const manualId = localStore.addWorkItem({ title: "Manual" });
+
+    expect(
+      await call("set_source_state", {
+        item: workItemId,
+        sourceState: "In QA",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "Doing stands for no other state in the item's source. Use move_work_item to move the item to another workflow state.",
+    });
+    // A manual item has no source to write to.
+    canWriteToSource.mockReturnValue(false);
+    expect(
+      await call("set_source_state", { item: manualId, sourceState: "Done" }),
+    ).toMatchObject({
+      ok: false,
+      error:
+        "This item is only in Ajour, or its plugin can't write to its source, so it has no source state to change.",
+    });
+    expect(writeBacklogSettle).not.toHaveBeenCalled();
+  });
+
+  it("refuses with the reason when the item's source states don't load", async () => {
+    const { call, workItemId } = await setupDoing();
+    listBacklogSettleStates.mockRejectedValue(new Error("Offline."));
+
+    expect(
+      await call("set_source_state", {
+        item: workItemId,
+        sourceState: "In QA",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: "Ajour couldn't load the item's source states: Offline.",
+    });
+    expect(writeBacklogSettle).not.toHaveBeenCalled();
+  });
+});
+
 describe("an agent's title edit on a synced item (#1094)", () => {
   beforeEach(() => {
     writeBacklogSettle.mockReset();
@@ -2532,8 +5228,14 @@ describe("Agent access on an agent's tracker writes (spec #1067)", () => {
     );
   });
 
-  type Write = "title" | "priority" | "move" | "settle";
-  const writes: Write[] = ["title", "priority", "move", "settle"];
+  type Write = "title" | "priority" | "move" | "settle" | "sourceState";
+  const writes: Write[] = [
+    "title",
+    "priority",
+    "move",
+    "settle",
+    "sourceState",
+  ];
 
   /**
    * Makes the agent's `write` on a synced item at level High, with `access`
@@ -2545,6 +5247,18 @@ describe("Agent access on an agent's tracker writes (spec #1067)", () => {
     editWorkItems: boolean,
   ) {
     const { call, localStore } = await setup();
+    // The item's workflow state stands for Active and In QA, so its source
+    // state can change without a move (#1168).
+    const doing = localStore.addWorkflowState("Doing", "#2563eb");
+    for (const sourceStatusLabel of ["Active", "In QA"]) {
+      localStore.setWorkflowStateMapping({
+        source: "azure_devops",
+        connectionId: "ado-1",
+        sourceStatusKey: sourceStatusLabel.toLowerCase(),
+        sourceStatusLabel,
+        workflowStateId: doing,
+      });
+    }
     const workItemId = importSyncedItem(localStore, undefined, "high");
     const done = localStore
       .snapshot()
@@ -2573,6 +5287,10 @@ describe("Agent access on an agent's tracker writes (spec #1067)", () => {
       priority: ["edit_work_item", { item: workItemId, priority: 3 }],
       move: ["move_work_item", { item: workItemId, workflowStateId: done._id }],
       settle: ["settle_work_item", { item: workItemId, sourceState: "In QA" }],
+      sourceState: [
+        "set_source_state",
+        { item: workItemId, sourceState: "In QA" },
+      ],
     }[write] as [string, unknown];
     const result = await call(tool, input);
     return { result, before, after: find() };
@@ -3266,6 +5984,386 @@ describe("agent comment tools", () => {
 
     expect(postItemComment).not.toHaveBeenCalled();
   });
+});
+
+describe("comment edits, reactions, and comment and snooze (#1169)", () => {
+  /** The synced item's plugin editing comments and taking two reactions. */
+  const commentsOverview = (agentAccess?: "none" | "read" | "readWrite") =>
+    pluginsOverview(agentAccess, {
+      comments: { maxLength: 40, edit: true, reactions: ["like", "heart"] },
+    });
+  const tomorrow = () => new Date(Date.now() + 86_400_000).toISOString();
+
+  beforeEach(() => {
+    getCachedPluginsOverview.mockReturnValue(commentsOverview("readWrite"));
+    fetchPluginsOverview.mockReset();
+    fetchPluginsOverview.mockResolvedValue(commentsOverview("readWrite"));
+    listItemComments.mockReset();
+    listItemComments.mockResolvedValue({
+      viewer: me,
+      comments: [
+        {
+          id: "c1",
+          author: ana,
+          body: "Can you look?",
+          createdAt: "2026-10-17T09:00:00Z",
+        },
+        {
+          id: "c2",
+          author: me,
+          body: "On it",
+          createdAt: "2026-10-17T10:00:00Z",
+        },
+      ],
+    });
+    postItemComment.mockReset();
+    editItemComment.mockReset();
+    setItemCommentReaction.mockReset();
+    showUndoToast.mockClear();
+  });
+
+  it("edits the user's own comment in its tracker at once, with no Undo", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    editItemComment.mockResolvedValue({
+      comment: {
+        id: "c2",
+        author: me,
+        body: "Fixed in 1.3",
+        createdAt: "2026-10-17T10:00:00Z",
+        updatedAt: "2026-10-18T10:00:00Z",
+      },
+    });
+
+    expect(
+      await call("edit_work_item_comment", {
+        item: workItemId,
+        commentId: "c2",
+        body: "Fixed in 1.3",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        workItemId,
+        commentId: "c2",
+        undoToken: null,
+        trackerWrite: {
+          outcome: "written",
+          message: "Written to Azure DevOps.",
+        },
+      },
+      activity: {
+        action: "Edited a comment on a backlog item",
+        objectId: workItemId,
+      },
+    });
+    // The edit the comment's Edit saves, marked as an agent's so the API
+    // checks Read and write again.
+    expect(editItemComment).toHaveBeenCalledExactlyOnceWith(
+      "azure_devops",
+      "ado-1",
+      { sourceId: "101", commentId: "c2", body: "Fixed in 1.3" },
+      { agent: true, itemId: workItemId },
+    );
+    expect(offerUndo).not.toHaveBeenCalled();
+    const { mcpWritesOf } = await import("@/lib/mcp-writes");
+    expect(mcpWritesOf(workItemId)).toEqual([
+      expect.objectContaining({ changes: ["comment"], client: "Claude Code" }),
+    ]);
+  });
+
+  it("holds an edit for Sync review when editing work items is off", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    const { AppApiError } = await import("@/lib/app-api");
+    editItemComment.mockRejectedValue(
+      new AppApiError("Editing work items is off.", 403, "editWorkItems"),
+    );
+
+    expect(
+      await call("edit_work_item_comment", {
+        item: workItemId,
+        commentId: "c2",
+        body: "Fixed in 1.3",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        undoToken: null,
+        trackerWrite: {
+          outcome: "held",
+          message:
+            'Held for Sync review: editing work items is off on the "Main connection" connection, so Azure DevOps is unchanged.',
+        },
+      },
+    });
+    const { heldCommentEdits } = await import("@/lib/held-edits");
+    expect(heldCommentEdits()).toEqual([
+      expect.objectContaining({
+        kind: "commentEdit",
+        itemId: workItemId,
+        commentId: "c2",
+        body: "Fixed in 1.3",
+      }),
+    ]);
+  });
+
+  it("refuses to edit a comment the UI offers no Edit on, changing nothing", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    const edit = (commentId: string, body = "Fixed in 1.3") =>
+      call("edit_work_item_comment", { item: workItemId, commentId, body });
+
+    expect(await edit("c1")).toMatchObject({
+      ok: false,
+      error:
+        "Ajour edits only the user's own comments, and Ana Silva wrote this one.",
+    });
+    expect(await edit("c9")).toMatchObject({
+      ok: false,
+      error:
+        "The item has no comment c9 among its newest comments. Read them again with list_work_item_comments.",
+    });
+    expect(await edit("c2", "x".repeat(41))).toMatchObject({
+      ok: false,
+      error:
+        "The item's source takes comments of at most 40 characters. This one has 41.",
+    });
+    fetchPluginsOverview.mockResolvedValue(pluginsOverview("readWrite"));
+    expect(await edit("c2")).toMatchObject({
+      ok: false,
+      error: "Azure DevOps doesn't let Ajour edit comments.",
+    });
+    expect(editItemComment).not.toHaveBeenCalled();
+  });
+
+  it("looks for the comment in earlier pages", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    listItemComments
+      .mockResolvedValueOnce({
+        viewer: me,
+        earlierCursor: "page-2",
+        comments: [{ id: "c5", author: ana, body: "New", createdAt: "" }],
+      })
+      .mockResolvedValueOnce({
+        viewer: me,
+        comments: [{ id: "c2", author: me, body: "Old", createdAt: "" }],
+      });
+    editItemComment.mockResolvedValue({
+      comment: { id: "c2", author: me, body: "Older", createdAt: "" },
+    });
+
+    expect(
+      await call("edit_work_item_comment", {
+        item: workItemId,
+        commentId: "c2",
+        body: "Older",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(listItemComments).toHaveBeenLastCalledWith(
+      "azure_devops",
+      "ado-1",
+      { sourceId: "101", limit: 50, cursor: "page-2" },
+      { agent: true },
+    );
+  });
+
+  it("sets a reaction and takes it back", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    setItemCommentReaction.mockResolvedValueOnce({
+      reactions: [{ reaction: "like", count: 2, viewerReacted: true }],
+    });
+
+    expect(
+      await call("react_to_work_item_comment", {
+        item: workItemId,
+        commentId: "c1",
+        reaction: "like",
+        on: true,
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        workItemId,
+        commentId: "c1",
+        reactions: [{ reaction: "like", count: 2, byUser: true }],
+        undoToken: null,
+        trackerWrite: {
+          outcome: "written",
+          message: "Written to Azure DevOps.",
+        },
+      },
+      activity: { action: "Reacted to a comment on a backlog item" },
+    });
+    expect(setItemCommentReaction).toHaveBeenLastCalledWith(
+      "azure_devops",
+      "ado-1",
+      { sourceId: "101", commentId: "c1", reaction: "like", reacted: true },
+      { agent: true, itemId: workItemId },
+    );
+
+    setItemCommentReaction.mockResolvedValueOnce({
+      reactions: [{ reaction: "like", count: 1, viewerReacted: false }],
+    });
+    expect(
+      await call("react_to_work_item_comment", {
+        item: workItemId,
+        commentId: "c1",
+        reaction: "like",
+        on: false,
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: { reactions: [{ reaction: "like", count: 1, byUser: false }] },
+      activity: {
+        action: "Removed a reaction from a comment on a backlog item",
+      },
+    });
+    expect(setItemCommentReaction).toHaveBeenLastCalledWith(
+      "azure_devops",
+      "ado-1",
+      { sourceId: "101", commentId: "c1", reaction: "like", reacted: false },
+      { agent: true, itemId: workItemId },
+    );
+    expect(offerUndo).not.toHaveBeenCalled();
+  });
+
+  it("refuses a reaction the tracker doesn't take, or one it refused", async () => {
+    const { call, localStore } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    const react = (reaction: string) =>
+      call("react_to_work_item_comment", {
+        item: workItemId,
+        commentId: "c1",
+        reaction,
+        on: true,
+      });
+
+    expect(await react("rocket")).toMatchObject({
+      ok: false,
+      error: "Azure DevOps takes these reactions from Ajour: like, heart.",
+    });
+    expect(setItemCommentReaction).not.toHaveBeenCalled();
+
+    // The UI holds no reaction: it says why it wasn't saved.
+    const { AppApiError } = await import("@/lib/app-api");
+    setItemCommentReaction.mockRejectedValue(
+      new AppApiError(
+        'The "Main connection" connection\'s access doesn\'t include "Edit work items". Turn it on in the connection\'s settings.',
+        403,
+        "editWorkItems",
+      ),
+    );
+    expect(await react("like")).toMatchObject({
+      ok: false,
+      error:
+        "Ajour couldn't set the reaction in Azure DevOps: The \"Main connection\" connection's access doesn't include \"Edit work items\". Turn it on in the connection's settings.",
+    });
+    const { heldCommentEdits } = await import("@/lib/held-edits");
+    expect(heldCommentEdits()).toEqual([]);
+  });
+
+  it("comments and snoozes in one call: the snooze keeps its Undo, the comment goes at once", async () => {
+    const { call, localStore, sink } = await setup();
+    const workItemId = importSyncedItem(localStore);
+    postItemComment.mockResolvedValue({
+      comment: { id: "c9", author: me, body: "Back Monday", createdAt: "" },
+    });
+    const until = tomorrow();
+    sink.events.length = 0;
+
+    const result = await call("snooze_work_item", {
+      item: workItemId,
+      until,
+      comment: "Back Monday",
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        snoozedUntil: until,
+        undoToken: expect.any(String),
+        trackerWrite: {
+          outcome: "written",
+          message: "Posted to Azure DevOps.",
+        },
+      },
+      activity: { action: "Snoozed a backlog item" },
+    });
+    // The store action Snooze runs, then the comment, as the agent's own.
+    expect(agentCommands(sink)).toEqual([
+      { name: "backlog_item.snooze", trigger: "agent", surface: null },
+    ]);
+    expect(postItemComment).toHaveBeenCalledExactlyOnceWith(
+      "azure_devops",
+      "ado-1",
+      { sourceId: "101", body: "Back Monday" },
+      { agent: true },
+    );
+    // The Undo takes back the snooze; the comment stays posted.
+    const { undoToken } = (result as { output: { undoToken: string } }).output;
+    expect(await call("undo", { undoToken })).toMatchObject({ ok: true });
+    expect(
+      localStore.snapshot().workItems.find((item) => item._id === workItemId)
+        ?.snoozedUntil,
+    ).toBeUndefined();
+  });
+
+  it.each([["none" as const], ["read" as const]])(
+    "refuses an edit, a reaction, and a comment and snooze on a connection with %s",
+    async (access) => {
+      const { call, localStore } = await setup();
+      const workItemId = importSyncedItem(localStore);
+      fetchPluginsOverview.mockResolvedValue(commentsOverview(access));
+
+      expect(
+        await call("edit_work_item_comment", {
+          item: workItemId,
+          commentId: "c2",
+          body: "Fixed",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(
+          'The user hasn\'t allowed agents to edit comments on the "Main connection" connection.',
+        ),
+      });
+      expect(
+        await call("react_to_work_item_comment", {
+          item: workItemId,
+          commentId: "c1",
+          reaction: "like",
+          on: true,
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(
+          'The user hasn\'t allowed agents to react to comments on the "Main connection" connection.',
+        ),
+      });
+      expect(
+        await call("snooze_work_item", {
+          item: workItemId,
+          until: tomorrow(),
+          comment: "Back Monday",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(
+          'The user hasn\'t allowed agents to post comments on the "Main connection" connection.',
+        ),
+      });
+      expect(
+        localStore.snapshot().workItems.find((item) => item._id === workItemId)
+          ?.snoozedUntil,
+      ).toBeUndefined();
+      expect(editItemComment).not.toHaveBeenCalled();
+      expect(setItemCommentReaction).not.toHaveBeenCalled();
+      expect(postItemComment).not.toHaveBeenCalled();
+    },
+  );
 });
 
 /** The synced item's plugin writing descriptions, with the connection's settings. */
@@ -4358,6 +7456,413 @@ describe("edit_entries", () => {
   });
 });
 
+describe("moving, copying and ordering several entries (#1166)", () => {
+  // Thursday, October 15, 2026: today is in the week of the 12th.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 9, 15, 9));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  /**
+   * Two entries on Monday the 12th, "standup" and "review", and two on
+   * Friday the 16th, "planning" and "demo", saved a minute apart, so each
+   * day reads in the order they were added.
+   */
+  async function twoDays() {
+    const context = await setup();
+    const add = (localDate: string, note: string) => {
+      vi.setSystemTime(Date.now() + 60_000);
+      context.localStore.saveManualTimeEntry({
+        localDate,
+        projectId: context.project._id,
+        taskId: context.task("Build")._id,
+        note,
+        durationMs: 30 * 60_000,
+      });
+      return context.localStore.snapshot().timesheetEntries.at(-1)!._id;
+    };
+    const standup = add("2026-10-12", "standup");
+    const review = add("2026-10-12", "review");
+    const planning = add("2026-10-16", "planning");
+    const demo = add("2026-10-16", "demo");
+    vi.setSystemTime(Date.now() + 60_000);
+    /** The notes of a day's entries, in the order list_time_entries gives. */
+    const dayNotes = async (date: string) =>
+      (
+        (await context.call("list_time_entries", { from: date, to: date })) as {
+          output: { entries: { note: string }[] };
+        }
+      ).output.entries.map((entry) => entry.note);
+    context.sink.events.length = 0;
+    offerUndo.mockClear();
+    return { ...context, standup, review, planning, demo, dayNotes };
+  }
+
+  it("moves several entries to a day in one write, and one Undo takes them all back", async () => {
+    const { call, localStore, standup, review, dayNotes, sink } =
+      await twoDays();
+
+    expect(
+      await call("relocate_entries", {
+        entryIds: [review, standup],
+        date: "2026-10-16",
+        mode: "move",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        entries: [
+          { entryId: review, date: "2026-10-16", note: "review" },
+          { entryId: standup, date: "2026-10-16", note: "standup" },
+        ],
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Moved 2 entries to Oct 16" },
+    });
+    // The store action of Move 2 entries to…, cut and paste.
+    expect(agentCommands(sink)).toEqual([
+      { name: "time_entry.move", trigger: "agent", surface: null },
+    ]);
+    // They land at the end of the day, in the order asked.
+    expect(await dayNotes("2026-10-16")).toEqual([
+      "planning",
+      "demo",
+      "review",
+      "standup",
+    ]);
+    expect(await dayNotes("2026-10-12")).toEqual([]);
+
+    expect(offerUndo).toHaveBeenCalledTimes(1);
+    const [token, options] = offerUndo.mock.calls[0]!;
+    expect(options.title).toBe("Claude Code: Moved 2 entries to Oct 16");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(await dayNotes("2026-10-12")).toEqual(["standup", "review"]);
+    expect(await dayNotes("2026-10-16")).toEqual(["planning", "demo"]);
+  });
+
+  it("copies entries in front of beforeEntryId, with one Undo", async () => {
+    const { call, localStore, standup, review, demo, dayNotes, sink } =
+      await twoDays();
+
+    const result = await call("relocate_entries", {
+      entryIds: [standup, review],
+      date: "2026-10-16",
+      mode: "duplicate",
+      beforeEntryId: demo,
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: {
+        entries: [
+          { date: "2026-10-16", note: "standup" },
+          { date: "2026-10-16", note: "review" },
+        ],
+      },
+      activity: { action: "Duplicated 2 entries to Oct 16" },
+    });
+    // The copies are new entries; the originals stay on Monday.
+    const copies = (
+      result as { output: { entries: { entryId: string }[] } }
+    ).output.entries.map((entry) => entry.entryId);
+    expect(copies).not.toContain(standup);
+    expect(copies).not.toContain(review);
+    expect(await dayNotes("2026-10-12")).toEqual(["standup", "review"]);
+    expect(await dayNotes("2026-10-16")).toEqual([
+      "planning",
+      "standup",
+      "review",
+      "demo",
+    ]);
+    // The store action of Duplicate 2 entries to… and a paste of a copy.
+    expect(agentCommands(sink)).toEqual([
+      { name: "time_entry.duplicate", trigger: "agent", surface: null },
+    ]);
+
+    expect(offerUndo).toHaveBeenCalledTimes(1);
+    expect(localStore.undo(offerUndo.mock.calls[0]![0])).toBe("restored");
+    expect(await dayNotes("2026-10-16")).toEqual(["planning", "demo"]);
+  });
+
+  it("moves an entry in front of beforeEntryId, as a drag does", async () => {
+    const { call, review, planning, dayNotes } = await twoDays();
+
+    expect(
+      await call("relocate_entries", {
+        entryIds: [review],
+        date: "2026-10-16",
+        mode: "move",
+        beforeEntryId: planning,
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: { entries: [{ entryId: review, date: "2026-10-16" }] },
+      activity: { action: "Moved 1 entry to Oct 16" },
+    });
+    expect(await dayNotes("2026-10-16")).toEqual([
+      "review",
+      "planning",
+      "demo",
+    ]);
+  });
+
+  it("refuses the whole call, changing nothing, when one entry can't go", async () => {
+    const { call, localStore, standup, review, planning } = await twoDays();
+    // Continue on today's entry makes it the running entry.
+    localStore.saveManualTimeEntry({
+      localDate: "2026-10-15",
+      durationMs: 60_000,
+      note: "today",
+    });
+    const today = localStore.snapshot().timesheetEntries.at(-1)!._id;
+    localStore.continueTimesheetEntry(today);
+    const timerId = localStore.snapshot().timers[0]!._id;
+    const before = localStore.snapshot().timesheetEntries;
+
+    for (const [input, error] of [
+      [{ entryIds: [standup, today] }, "Stop the running entry first"],
+      [{ entryIds: [timerId] }, "Stop the running entry first"],
+      [
+        { entryIds: [standup, "nope"] },
+        "No entry has the id nope. Call list_time_entries.",
+      ],
+      [
+        { entryIds: [standup, standup] },
+        "Ajour changed nothing: list each entry once.",
+      ],
+      [
+        { entryIds: [standup], beforeEntryId: review },
+        `The entry ${review} is on 2026-10-12, not on 2026-10-16. Pass an entry of 2026-10-16 as beforeEntryId.`,
+      ],
+      [
+        { entryIds: [standup, planning], beforeEntryId: planning },
+        "beforeEntryId can't be one of the entries you move.",
+      ],
+    ] as const) {
+      expect(
+        await call("relocate_entries", {
+          date: "2026-10-16",
+          mode: "move",
+          ...input,
+        }),
+        JSON.stringify(input),
+      ).toMatchObject({ ok: false, error });
+    }
+    expect(localStore.snapshot().timesheetEntries).toEqual(before);
+  });
+
+  it("refuses to change a submitted week, and copies out of one, as Duplicate to… does", async () => {
+    const { call, localStore, standup, review, planning, demo, dayNotes } =
+      await twoDays();
+    localStore.submitWeek("2026-10-19");
+    const before = localStore.snapshot().timesheetEntries;
+
+    // A paste into a submitted week is disabled in the menus.
+    expect(
+      await call("relocate_entries", {
+        entryIds: [standup],
+        date: "2026-10-20",
+        mode: "duplicate",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: "The week of Oct 19 is submitted. Reopen it to change it.",
+    });
+    expect(localStore.snapshot().timesheetEntries).toEqual(before);
+
+    localStore.markTimesheetEntriesCommitted([standup, review, planning, demo]);
+    localStore.submitWeek("2026-10-12");
+    const locked = localStore.snapshot().timesheetEntries;
+    expect(
+      await call("relocate_entries", {
+        entryIds: [standup],
+        date: "2026-10-27",
+        mode: "move",
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: "The week of Oct 12 is submitted. Reopen it to change it.",
+    });
+    expect(localStore.snapshot().timesheetEntries).toEqual(locked);
+
+    expect(
+      await call("relocate_entries", {
+        entryIds: [standup, review],
+        date: "2026-10-27",
+        mode: "duplicate",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(await dayNotes("2026-10-27")).toEqual(["standup", "review"]);
+  });
+
+  it("sets a day's order, as a drag does, with Undo", async () => {
+    const { call, localStore, planning, demo, dayNotes, sink } =
+      await twoDays();
+
+    expect(
+      await call("reorder_entries", {
+        date: "2026-10-16",
+        entryIds: [demo, planning],
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        date: "2026-10-16",
+        entryIds: [demo, planning],
+        undoToken: expect.any(String),
+      },
+      activity: { action: "Reordered the entries of Oct 16" },
+    });
+    expect(agentCommands(sink)).toEqual([
+      { name: "time_entry.reorder", trigger: "agent", surface: null },
+    ]);
+    expect(await dayNotes("2026-10-16")).toEqual(["demo", "planning"]);
+
+    // The window has no Undo for a reorder; an agent's gets one (ADR 0042).
+    const [token, options] = offerUndo.mock.calls.at(-1)!;
+    expect(options.title).toBe("Claude Code: Reordered the entries of Oct 16");
+    expect(localStore.undo(token)).toBe("restored");
+    expect(await dayNotes("2026-10-16")).toEqual(["planning", "demo"]);
+  });
+
+  it("refuses an order that leaves out, repeats or borrows an entry, or a submitted day", async () => {
+    const { call, localStore, standup, review, planning, demo } =
+      await twoDays();
+    const before = localStore.snapshot().timesheetEntries;
+    const reorder = (entryIds: string[]) =>
+      call("reorder_entries", { date: "2026-10-16", entryIds });
+
+    expect(await reorder([demo])).toMatchObject({
+      ok: false,
+      error: `Ajour changed nothing: list every entry of 2026-10-16 once, in the new order. Missing: ${planning}.`,
+    });
+    expect(await reorder([demo, planning, demo])).toMatchObject({
+      ok: false,
+      error: "Ajour changed nothing: list each entry once.",
+    });
+    expect(await reorder([demo, planning, standup])).toMatchObject({
+      ok: false,
+      error: `The entry ${standup} is on 2026-10-12, not on 2026-10-16.`,
+    });
+    expect(await reorder([demo, "nope"])).toMatchObject({
+      ok: false,
+      error: "No entry has the id nope. Call list_time_entries.",
+    });
+    expect(localStore.snapshot().timesheetEntries).toEqual(before);
+
+    localStore.markTimesheetEntriesCommitted([standup, review, planning, demo]);
+    localStore.submitWeek("2026-10-12");
+    expect(await reorder([demo, planning])).toMatchObject({
+      ok: false,
+      error: "The week of Oct 12 is submitted. Reopen it to change it.",
+    });
+  });
+
+  it("changes an entry's date and note in one write, as the side panel saves them", async () => {
+    const { call, localStore, standup, dayNotes, sink } = await twoDays();
+
+    expect(
+      await call("edit_entry", {
+        entryId: standup,
+        date: "2026-10-16",
+        note: "standup, moved",
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        entryId: standup,
+        date: "2026-10-16",
+        note: "standup, moved",
+        undoToken: expect.any(String),
+      },
+    });
+    // The side panel's save of a new day.
+    expect(agentCommands(sink)).toEqual([
+      { name: "time_entry.move", trigger: "agent", surface: null },
+    ]);
+    expect(offerUndo).toHaveBeenCalledTimes(1);
+    expect(localStore.undo(offerUndo.mock.calls[0]![0])).toBe("restored");
+    expect(await dayNotes("2026-10-12")).toEqual(["standup", "review"]);
+  });
+
+  it("changes several entries' dates in one edit_entries write, with one Undo", async () => {
+    const { call, localStore, standup, review, dayNotes } = await twoDays();
+
+    expect(
+      await call("edit_entries", {
+        changes: [
+          { entryId: standup, date: "2026-10-16" },
+          { entryId: review, note: "code review" },
+        ],
+      }),
+    ).toMatchObject({
+      ok: true,
+      output: {
+        entries: [
+          { entryId: standup, date: "2026-10-16", note: "standup" },
+          { entryId: review, date: "2026-10-12", note: "code review" },
+        ],
+      },
+    });
+    expect(await dayNotes("2026-10-16")).toEqual([
+      "planning",
+      "demo",
+      "standup",
+    ]);
+    expect(offerUndo).toHaveBeenCalledTimes(1);
+    expect(localStore.undo(offerUndo.mock.calls[0]![0])).toBe("restored");
+    expect(await dayNotes("2026-10-12")).toEqual(["standup", "review"]);
+  });
+
+  it("refuses an edit that changes a submitted week, changing nothing", async () => {
+    const { call, localStore, standup, review, planning, demo } =
+      await twoDays();
+    localStore.submitWeek("2026-10-19");
+    const before = localStore.snapshot().timesheetEntries;
+    const reason = "The week of Oct 19 is submitted. Reopen it to change it.";
+
+    expect(
+      await call("edit_entry", { entryId: standup, date: "2026-10-20" }),
+    ).toMatchObject({ ok: false, error: reason });
+    const result = await call("edit_entries", {
+      changes: [
+        { entryId: review, note: "first" },
+        { entryId: standup, date: "2026-10-20" },
+      ],
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      error: `Ajour changed nothing: entry ${standup} can't change. ${reason}`,
+    });
+    expect(localStore.snapshot().timesheetEntries).toEqual(before);
+
+    // An entry already in a submitted week refuses the whole call too.
+    localStore.reopenWeek("2026-10-19");
+    localStore.markTimesheetEntriesCommitted([standup, review, planning, demo]);
+    localStore.submitWeek("2026-10-12");
+    localStore.saveManualTimeEntry({
+      localDate: "2026-10-20",
+      note: "open",
+      durationMs: 60_000,
+    });
+    const open = localStore.snapshot().timesheetEntries.at(-1)!._id;
+    const lockedBefore = localStore.snapshot().timesheetEntries;
+    expect(
+      await call("edit_entries", {
+        changes: [
+          { entryId: open, note: "changed" },
+          { entryId: review, note: "changed" },
+        ],
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: `Ajour changed nothing: entry ${review} can't change. The week of Oct 12 is submitted. Reopen it to change it.`,
+    });
+    expect(localStore.snapshot().timesheetEntries).toEqual(lockedBefore);
+  });
+});
+
 describe("a timesheet chat's writes", () => {
   const turn = { turnId: "turn-1", conversationId: "conv-1" };
 
@@ -4446,6 +7951,1649 @@ describe("a timesheet chat's writes", () => {
       id: "req-8",
       kind: "timesheet",
       text: "Discarded the running entry",
+    });
+  });
+});
+
+describe("running a scheduled task now (#1163)", () => {
+  const turn = { turnId: "turn-1", conversationId: "conv-1" };
+  /** A task that is off: Run now runs it all the same. */
+  const DAILY: ScheduledTask = {
+    id: "daily",
+    name: "Daily commits",
+    prompt: "Turn today's commits into entries.",
+    time: "18:00",
+    days: [1, 2, 3, 4, 5],
+    timeZone: "America/Montreal",
+    enabled: false,
+    browser: false,
+    createdBy: "settings",
+    createdAt: 1,
+    activeFrom: 1,
+  };
+
+  /**
+   * The desktop app's local API, which keeps the task, claims and ends its
+   * runs as the real one does, and refuses a run's start as busy until
+   * `free()`, as while a chat's reply goes.
+   */
+  async function desktopApi() {
+    Object.assign(window, { ajourDesktop: {} });
+    const { AppApiError } = await import("@/lib/app-api");
+    let kept = structuredClone(DAILY);
+    listScheduledTasks.mockReset();
+    listScheduledTasks.mockImplementation(async () => [structuredClone(kept)]);
+    claimScheduledRun.mockReset();
+    claimScheduledRun.mockImplementation(
+      async (_id: string, claim: ScheduledRunClaim) => {
+        if (kept.lastRun?.outcome === "running") {
+          throw new AppApiError("That task already runs.", 409);
+        }
+        const { kind: _kind, activeFrom: _from, ...run } = claim;
+        kept = { ...kept, lastRun: { ...run, at: Date.now() } };
+        return structuredClone(kept);
+      },
+    );
+    endScheduledRun.mockReset();
+    endScheduledRun.mockImplementation(
+      async (_id: string, end: ScheduledRunEnd) => {
+        kept = {
+          ...kept,
+          lastRun: { ...kept.lastRun!, ...end, at: Date.now() },
+        };
+        return structuredClone(kept);
+      },
+    );
+    let busy = true;
+    startTimesheetChat.mockReset();
+    startTimesheetChat.mockImplementation(async () => {
+      if (busy) {
+        throw new AppApiError("Another agent turn or run is going.", 409);
+      }
+      return { id: "run-turn", conversationId: "conv-run" };
+    });
+    return {
+      free: () => {
+        busy = false;
+      },
+    };
+  }
+
+  it("runs it as Run now from a chat, whose own reply holds the agent, so its chat starts once that reply ended", async () => {
+    await setup();
+    const api = await desktopApi();
+    const { runAgentToolCall } =
+      await import("@/features/agents/agent-tool-runner");
+    const { watchAgentTurn } = await import("@/lib/agent-turns");
+    const { tickScheduledTasks } = await import("@/lib/scheduled-tasks");
+    const { getTimesheetChats } = await import("@/lib/timesheet-chats");
+    const events: { action?: unknown }[] = [];
+    watchAgentTurn("turn-1", (event) => events.push(event as never));
+    offerUndo.mockClear();
+
+    const result = await runAgentToolCall({
+      requestId: "req-run",
+      tool: "run_scheduled_task",
+      input: { id: "daily" },
+      client,
+      turn,
+    });
+
+    expect(result).toEqual({
+      requestId: "req-run",
+      ok: true,
+      output: {
+        id: "daily",
+        name: "Daily commits",
+        chatId: expect.any(String),
+        run: "waiting",
+        undoToken: null,
+      },
+      activity: {
+        action: "Started Daily commits",
+        objectId: "daily",
+        objectTitle: "Daily commits",
+      },
+    });
+    dataToolOutputSchemas.run_scheduled_task.parse(
+      (result as { output: unknown }).output,
+    );
+    const { chatId } = (result as { output: { chatId: string } }).output;
+    // Settings' Run now: a claim of the moment, then a start that waits.
+    expect(claimScheduledRun).toHaveBeenCalledWith(
+      "daily",
+      expect.objectContaining({
+        kind: "now",
+        outcome: "running",
+        chat: chatId,
+      }),
+    );
+    expect(startTimesheetChat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chat: chatId,
+        message: "Turn today's commits into entries.",
+        whenIdle: true,
+        scheduled: expect.objectContaining({ taskId: "daily", kind: "now" }),
+      }),
+    );
+    // The asking chat's line, with Open on the run's chat; no Undo.
+    expect(events.map((event) => event.action)).toEqual([
+      {
+        id: "req-run",
+        kind: "timesheet",
+        text: "Started Daily commits",
+        chat: chatId,
+      },
+    ]);
+    expect(offerUndo).not.toHaveBeenCalled();
+    expect(getTimesheetChats().chats.map((chat) => chat.id)).not.toContain(
+      chatId,
+    );
+
+    // As Run now is off while a run of the task goes.
+    expect(
+      await runAgentToolCall({
+        requestId: "req-again",
+        tool: "run_scheduled_task",
+        input: { id: "daily" },
+        client,
+      }),
+    ).toEqual({
+      requestId: "req-again",
+      ok: false,
+      error: "Daily commits is already running.",
+    });
+
+    // The asking reply ends: the scheduler's next tick starts the run.
+    api.free();
+    await tickScheduledTasks();
+    expect(getTimesheetChats().chats.map((chat) => chat.id)).toContain(chatId);
+  });
+
+  it("starts the run's chat at once for a client the user created, with no turn running", async () => {
+    const { call } = await setup();
+    const api = await desktopApi();
+    api.free();
+    const { getTimesheetChats } = await import("@/lib/timesheet-chats");
+
+    const result = await call("run_scheduled_task", { id: "daily" });
+
+    expect(result).toMatchObject({
+      ok: true,
+      output: { id: "daily", run: "started", undoToken: null },
+    });
+    const { chatId } = (result as { output: { chatId: string } }).output;
+    expect(
+      getTimesheetChats().chats.find((chat) => chat.id === chatId),
+    ).toMatchObject({
+      origin: { kind: "scheduled", taskId: "daily", taskName: "Daily commits" },
+    });
+  });
+
+  it("refuses a task Ajour doesn't have, and runs nothing", async () => {
+    const { call } = await setup();
+    await desktopApi();
+
+    expect(await call("run_scheduled_task", { id: "nope" })).toMatchObject({
+      ok: false,
+      error:
+        "Ajour has no scheduled task with that id. Call list_scheduled_tasks for the ids.",
+    });
+    expect(claimScheduledRun).not.toHaveBeenCalled();
+  });
+});
+
+describe("Sync now and Sync review (#1171)", () => {
+  const BASE = "Goal\n\nSteps\n\nDone when";
+
+  beforeEach(() => {
+    readBacklogDescription.mockReset();
+    writeBacklogDescription.mockReset();
+    listBacklogImportCandidates.mockReset();
+    updateBacklogImportSelection.mockReset();
+    updateBacklogImportSelection.mockResolvedValue({ updatedCount: 1 });
+    commitSelectedBacklogImports.mockReset();
+    dismissBacklogImportCandidates.mockReset();
+    restoreDismissedBacklogImports.mockReset();
+    syncTeamConnection.mockReset();
+    showUndoToast.mockClear();
+  });
+
+  /** A Settings › Plugins overview whose one connection has `connection`'s fields. */
+  function overviewWith(
+    connection: Record<string, unknown> = {},
+    capabilities: Record<string, unknown> = {},
+  ) {
+    const overview = descriptionOverview("readWrite");
+    const group = overview.connectionGroups[0]!;
+    Object.assign(group.plugin.capabilities, capabilities);
+    Object.assign(group.connections[0]!, connection);
+    return overview;
+  }
+
+  /** What a review-mode backlog sync answers, as the local API does. */
+  const backlogSyncResult = {
+    connection: { label: "Main connection" },
+    mode: "review",
+    stagedCount: 2,
+    updatedCount: 1,
+    skippedCount: 0,
+    workItemUpdates: [],
+  };
+
+  /** A staged item of the Main connection, as the local API lists it. */
+  function stagedItem(id: string, sourceId: string, selected = false) {
+    return {
+      id,
+      source: "azure_devops",
+      connectionId: "ado-1",
+      connectionLabel: "Main connection",
+      tenantLabel: "Contoso",
+      sourceId,
+      externalId: sourceId,
+      title: `Staged ${sourceId}`,
+      projectName: "Mercury",
+      workItemType: "Task",
+      state: "Active",
+      selected,
+      pushedAt: 1,
+    };
+  }
+
+  describe("sync_connection", () => {
+    it("runs Sync now's syncs on the connection named by its name: its backlog as the agent's, then its team's projects, in Settings' words", async () => {
+      const { call } = await setup();
+      fetchPluginsOverview.mockResolvedValue(overviewWith({}, { team: {} }));
+      syncBacklogConnection.mockResolvedValue(backlogSyncResult);
+      syncTeamConnection.mockResolvedValue({
+        rounds: 1,
+        sentProjectCount: 0,
+        createdProjectIds: ["p1"],
+        updatedProjectIds: [],
+        heldArrivals: [],
+        unsendable: [],
+        incomplete: false,
+      });
+
+      const result = await call("sync_connection", {
+        connection: "main connection",
+      });
+
+      expect(result).toEqual({
+        requestId: expect.any(String),
+        ok: true,
+        output: {
+          connectionId: "ado-1",
+          connection: "Main connection",
+          syncs: [
+            {
+              kind: "backlog",
+              outcome: "synced",
+              message: "Main connection · 2 staged · 1 refreshed · 0 skipped",
+            },
+            {
+              kind: "team",
+              outcome: "synced",
+              message: "Main connection · 1 added",
+            },
+          ],
+          undoToken: null,
+        },
+        activity: expect.objectContaining({ action: "Synced Main connection" }),
+      });
+      // The local API decides from Agent access whether it uploads.
+      expect(syncBacklogConnection).toHaveBeenCalledWith(
+        "azure_devops",
+        "ado-1",
+        { agent: true },
+        { byAgent: true },
+      );
+      expect(syncTeamConnection).toHaveBeenCalledWith("azure_devops", "ado-1");
+      expect(offerUndo).not.toHaveBeenCalled();
+    });
+
+    it("says which sync failed, and still runs the others", async () => {
+      const { call } = await setup();
+      fetchPluginsOverview.mockResolvedValue(overviewWith({}, { team: {} }));
+      syncBacklogConnection.mockRejectedValue(new Error("The token expired."));
+      syncTeamConnection.mockResolvedValue({
+        rounds: 1,
+        sentProjectCount: 0,
+        createdProjectIds: [],
+        updatedProjectIds: [],
+        heldArrivals: [],
+        unsendable: [],
+        incomplete: false,
+      });
+
+      expect(
+        await call("sync_connection", { connection: "ado-1" }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          syncs: [
+            {
+              kind: "backlog",
+              outcome: "failed",
+              message: "The token expired.",
+            },
+            { kind: "team", outcome: "synced" },
+          ],
+        },
+        activity: { action: "Synced Main connection, 1 sync failed" },
+      });
+    });
+
+    it("is refused on a paused connection with the reason its row shows, as Sync now is off then", async () => {
+      const { call } = await setup();
+      fetchPluginsOverview.mockResolvedValue(
+        overviewWith({
+          paused: { reason: "secret_rejected", message: "401" },
+        }),
+      );
+
+      expect(
+        await call("sync_connection", { connection: "Main connection" }),
+      ).toEqual({
+        requestId: expect.any(String),
+        ok: false,
+        error:
+          "Main connection is paused, so it can't sync. Azure DevOps refused the token. Sync is paused. Edit the connection to replace it.",
+      });
+      expect(syncBacklogConnection).not.toHaveBeenCalled();
+    });
+
+    it("is refused while a rate limit holds the connection, as the scheduler holds it, and runs once its interval passed", async () => {
+      const { call } = await setup();
+      const now = Date.now();
+      fetchPluginsOverview.mockResolvedValue(
+        overviewWith({ backlogRetryAfterAt: now + 10 * 60_000 }),
+      );
+      const held = await call("sync_connection", { connection: "ado-1" });
+      expect(held).toMatchObject({ ok: false });
+      expect(!held.ok && held.error).toMatch(
+        /^Main connection is held by a rate limit: Azure DevOps takes requests again at .+\. Sync it after that\.$/,
+      );
+
+      fetchPluginsOverview.mockResolvedValue(
+        overviewWith({ backlogRateLimitedAt: now - 5 * 60_000 }),
+      );
+      expect(
+        await call("sync_connection", { connection: "ado-1" }),
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("met a rate limit at Azure DevOps"),
+      });
+      expect(syncBacklogConnection).not.toHaveBeenCalled();
+
+      // Its 15-minute interval passed since the rate limit.
+      fetchPluginsOverview.mockResolvedValue(
+        overviewWith({ backlogRateLimitedAt: now - 16 * 60_000 }),
+      );
+      syncBacklogConnection.mockResolvedValue(backlogSyncResult);
+      expect(
+        await call("sync_connection", { connection: "ado-1" }),
+      ).toMatchObject({ ok: true });
+    });
+
+    it("names the connections when none has that name", async () => {
+      const { call } = await setup();
+      fetchPluginsOverview.mockResolvedValue(overviewWith());
+
+      expect(
+        await call("sync_connection", { connection: "Personal" }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          'Ajour has no connection named "Personal". Its connections: "Main connection".',
+      });
+    });
+  });
+
+  describe("held changes", () => {
+    /** An item whose description change Ajour held, as with editing off. */
+    async function heldDescription() {
+      const context = await setup();
+      const { localStore } = context;
+      const workItemId = importDescribedItem(localStore, BASE);
+      localStore.updateSyncedDescription(workItemId, (item) => ({
+        description: "Mine",
+        descriptionSync: item.descriptionSync!,
+      }));
+      localStore.holdDescription(workItemId);
+      return { ...context, workItemId };
+    }
+
+    it("lists a held change with the id send_held_change takes, and sends it through Sync review's Send, at once with no Undo", async () => {
+      const { call, localStore, workItemId } = await heldDescription();
+      fetchPluginsOverview.mockResolvedValue(overviewWith());
+      listBacklogImportCandidates.mockResolvedValue({
+        items: [],
+        totalCount: 0,
+        selectedCount: 0,
+      });
+      readBacklogDescription.mockResolvedValue({ description: { text: BASE } });
+      writeBacklogDescription.mockImplementation(
+        async (
+          _plugin: string,
+          _connection: string,
+          request: { text: string },
+        ) => ({
+          outcome: "written",
+          description: { text: request.text },
+        }),
+      );
+
+      const listed = await call("list_held_changes");
+      expect(listed).toMatchObject({
+        ok: true,
+        output: {
+          heldChanges: [
+            {
+              kind: "description",
+              label: "Description",
+              workItemId,
+              title: "Synced",
+              connection: "Main connection",
+              detail: "Mine",
+            },
+          ],
+        },
+      });
+      const { id } = (listed as { output: { heldChanges: { id: string }[] } })
+        .output.heldChanges[0]!;
+
+      const sent = await call("send_held_change", { id });
+
+      expect(sent).toMatchObject({
+        ok: true,
+        output: {
+          id,
+          kind: "description",
+          workItemId,
+          outcome: "sent",
+          undoToken: null,
+        },
+      });
+      expect(writeBacklogDescription).toHaveBeenCalledWith(
+        "azure_devops",
+        "ado-1",
+        { sourceId: "101", text: "Mine", expected: BASE },
+        false,
+      );
+      expect(
+        localStore.snapshot().workItems.find((item) => item._id === workItemId)
+          ?.descriptionSync?.held,
+      ).toBeUndefined();
+      expect(offerUndo).not.toHaveBeenCalled();
+    });
+
+    it("says a held estimate failed when its upload fails, rather than sent", async () => {
+      const { call, localStore } = await setup();
+      const workItemId = importSyncedItem(localStore);
+      localStore.markHeldEstimates(
+        { pluginId: "azure_devops", connectionId: "ado-1" },
+        [{ localWorkItemId: workItemId, fields: ["remainingEstimateHours"] }],
+      );
+      fetchPluginsOverview.mockResolvedValue(overviewWith());
+      listBacklogImportCandidates.mockResolvedValue({
+        items: [],
+        totalCount: 0,
+        selectedCount: 0,
+      });
+      syncBacklogConnection.mockRejectedValueOnce(
+        new Error("Azure DevOps didn't answer."),
+      );
+      const listed = (await call("list_held_changes")) as {
+        output: { heldChanges: { id: string; kind: string }[] };
+      };
+      const held = listed.output.heldChanges.find(
+        (change) => change.kind === "estimate",
+      );
+
+      expect(await call("send_held_change", { id: held!.id })).toMatchObject({
+        ok: true,
+        output: {
+          kind: "estimate",
+          outcome: "failed",
+          message: "Azure DevOps didn't answer.",
+        },
+      });
+    });
+
+    it("says a held comment failed when the tracker refuses it, rather than sent", async () => {
+      const { call, localStore } = await setup();
+      const workItemId = importSyncedItem(localStore);
+      const { holdCommentEdit } = await import("@/lib/held-edits");
+      holdCommentEdit({
+        kind: "comment",
+        itemId: workItemId,
+        pluginId: "azure_devops",
+        connectionId: "ado-1",
+        sourceId: "101",
+        body: "Waiting on the client",
+      });
+      fetchPluginsOverview.mockResolvedValue(overviewWith());
+      listBacklogImportCandidates.mockResolvedValue({
+        items: [],
+        totalCount: 0,
+        selectedCount: 0,
+      });
+      postItemComment.mockRejectedValueOnce(
+        new Error("Azure DevOps refused the comment."),
+      );
+      const listed = (await call("list_held_changes")) as {
+        output: { heldChanges: { id: string; kind: string }[] };
+      };
+      const held = listed.output.heldChanges.find(
+        (change) => change.kind === "comment",
+      );
+
+      expect(await call("send_held_change", { id: held!.id })).toMatchObject({
+        ok: true,
+        output: {
+          kind: "comment",
+          outcome: "failed",
+          message: "Azure DevOps refused the comment.",
+        },
+      });
+    });
+
+    it("is refused with Sync review's reason while editing work items is off, which only the user turns on", async () => {
+      const { call } = await heldDescription();
+      const overview = overviewWith({ access: [] });
+      Object.assign(overview.connectionGroups[0]!, {
+        connectionAccess: [
+          {
+            id: "editWorkItems",
+            label: "Edit work items",
+            always: false,
+            operations: ["writeDescription"],
+          },
+        ],
+      });
+      fetchPluginsOverview.mockResolvedValue(overview);
+      listBacklogImportCandidates.mockRejectedValue(new Error("No API."));
+
+      const listed = (await call("list_held_changes")) as {
+        output: {
+          heldChanges: { id: string; blocked?: string }[];
+          stagedItemsUnavailable?: string;
+        };
+      };
+      const [held] = listed.output.heldChanges;
+      expect(held!.blocked).toBe(
+        "Editing work items is off for its connection. The user turns it on in Ajour's Settings › Plugins.",
+      );
+      expect(listed.output.stagedItemsUnavailable).toContain("No API.");
+
+      expect(await call("send_held_change", { id: held!.id })).toMatchObject({
+        ok: false,
+        error: held!.blocked,
+      });
+      expect(readBacklogDescription).not.toHaveBeenCalled();
+    });
+
+    it("is refused without Read and write on the connection, as the agent's other tracker writes are", async () => {
+      const { call } = await heldDescription();
+      fetchPluginsOverview.mockResolvedValue(descriptionOverview("read"));
+      listBacklogImportCandidates.mockResolvedValue({
+        items: [],
+        totalCount: 0,
+        selectedCount: 0,
+      });
+      const listed = (await call("list_held_changes")) as {
+        output: { heldChanges: { id: string }[] };
+      };
+
+      expect(
+        await call("send_held_change", {
+          id: listed.output.heldChanges[0]!.id,
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('"Agent access" to "Read and write"'),
+      });
+      expect(readBacklogDescription).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("conflicts", () => {
+    /** A synced item whose description conflicts: Mine here, Theirs there. */
+    async function describedConflict() {
+      const context = await setup();
+      const { localStore } = context;
+      const workItemId = importDescribedItem(localStore, BASE);
+      localStore.updateSyncedDescription(workItemId, (item) => ({
+        description: "Mine",
+        descriptionSync: {
+          ...item.descriptionSync!,
+          remote: "Theirs",
+          conflict: { detectedAt: 1, localText: "Mine", remoteText: "Theirs" },
+        },
+      }));
+      fetchPluginsOverview.mockResolvedValue(overviewWith());
+      // The overview the app keeps once it read it, which names the tracker.
+      getCachedPluginsOverview.mockReturnValue(overviewWith());
+      return { ...context, workItemId };
+    }
+    const find = (
+      localStore: Awaited<ReturnType<typeof setup>>["localStore"],
+      workItemId: string,
+    ) =>
+      localStore.snapshot().workItems.find((item) => item._id === workItemId)!;
+
+    it("keeps mine through Keep mine's save, written to the tracker at once with no Undo (ADR 0034)", async () => {
+      const { call, localStore, workItemId, sink } = await describedConflict();
+      readBacklogDescription.mockResolvedValue({
+        description: { text: "Theirs" },
+      });
+      writeBacklogDescription.mockImplementation(
+        async (
+          _plugin: string,
+          _connection: string,
+          request: { text: string },
+        ) => ({
+          outcome: "written",
+          description: { text: request.text },
+        }),
+      );
+      sink.events.length = 0;
+
+      expect(
+        await call("resolve_description_conflict", {
+          item: workItemId,
+          keep: "mine",
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          workItemId,
+          description: "Mine",
+          trackerWrite: {
+            outcome: "written",
+            message: "Written to Azure DevOps.",
+          },
+          undoToken: null,
+        },
+      });
+      expect(writeBacklogDescription).toHaveBeenCalledWith(
+        "azure_devops",
+        "ado-1",
+        { sourceId: "101", text: "Mine", expected: "Theirs" },
+        true,
+      );
+      expect(
+        find(localStore, workItemId).descriptionSync?.conflict,
+      ).toBeUndefined();
+      expect(offerUndo).not.toHaveBeenCalled();
+      expect(agentCommands(sink)).toEqual([
+        {
+          name: "backlog_item.save_description",
+          trigger: "agent",
+          surface: null,
+        },
+      ]);
+    });
+
+    it("takes the source's text through Take source, whose Undo brings the conflict back", async () => {
+      const { call, localStore, workItemId } = await describedConflict();
+
+      const result = await call("resolve_description_conflict", {
+        item: workItemId,
+        keep: "source",
+      });
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: { description: "Theirs", undoToken: expect.any(String) },
+      });
+      expect(writeBacklogDescription).not.toHaveBeenCalled();
+      const token = (result as { output: { undoToken: string } }).output
+        .undoToken;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(find(localStore, workItemId)).toMatchObject({
+        description: "Mine",
+        descriptionSync: { conflict: { remoteText: "Theirs" } },
+      });
+    });
+
+    it("is refused on a description with no conflict", async () => {
+      const { call, localStore } = await setup();
+      const workItemId = importDescribedItem(localStore, BASE);
+
+      expect(
+        await call("resolve_description_conflict", {
+          item: workItemId,
+          keep: "source",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "This item's description has no conflict. Call list_held_changes for those that do.",
+      });
+    });
+
+    /** A synced item whose remaining estimate conflicts: 2 here, 7 there. */
+    async function estimateConflict() {
+      const context = await setup();
+      const { localStore } = context;
+      const workItemId = importSyncedItem(localStore);
+      localStore.applyBacklogSyncWorkItemUpdates([
+        {
+          localWorkItemId: workItemId,
+          sourceId: "101",
+          fields: {
+            remainingEstimateHours: {
+              status: "conflict",
+              localValue: 2,
+              remoteValue: 7,
+              baselineValue: 3,
+            },
+          },
+        },
+      ]);
+      return { ...context, workItemId };
+    }
+
+    it("lists an estimate conflict, and accepts the remote value through Accept remote's store action, with Undo", async () => {
+      const { call, localStore, workItemId, sink } = await estimateConflict();
+      listBacklogImportCandidates.mockResolvedValue({
+        items: [],
+        totalCount: 0,
+        selectedCount: 0,
+      });
+
+      expect(await call("list_held_changes")).toMatchObject({
+        ok: true,
+        output: {
+          estimateIssues: [
+            {
+              workItemId,
+              field: "remainingEstimateHours",
+              conflict: { local: 2, remote: 7, lastSynced: 3 },
+            },
+          ],
+        },
+      });
+      sink.events.length = 0;
+      const result = await call("resolve_estimate_conflict", {
+        item: workItemId,
+        field: "remainingEstimateHours",
+        choice: "acceptRemote",
+      });
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: {
+          field: "remainingEstimateHours",
+          value: 7,
+          undoToken: expect.any(String),
+        },
+      });
+      expect(agentCommands(sink)).toContainEqual({
+        name: "backlog_item.resolve_estimate",
+        trigger: "agent",
+        surface: null,
+      });
+      const token = (result as { output: { undoToken: string } }).output
+        .undoToken;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(
+        find(localStore, workItemId).estimateSync?.remainingEstimateHours
+          ?.conflict,
+      ).toMatchObject({ localValue: 2, remoteValue: 7 });
+    });
+
+    it("refuses Keep local without Read and write Agent access, since its value goes to the tracker, and changes nothing", async () => {
+      const { call, localStore, workItemId } = await estimateConflict();
+      fetchPluginsOverview.mockResolvedValue(descriptionOverview("read"));
+
+      expect(
+        await call("resolve_estimate_conflict", {
+          item: workItemId,
+          field: "remainingEstimateHours",
+          choice: "keepLocal",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          'The user hasn\'t allowed agents to write to Main connection on the "Main connection" connection. They can set "Agent access" to "Read and write" on it in Ajour\'s Settings, under Plugins.',
+      });
+      expect(
+        find(localStore, workItemId).estimateSync?.remainingEstimateHours
+          ?.conflict,
+      ).toMatchObject({ localValue: 2, remoteValue: 7 });
+    });
+
+    it("refuses Keep local on an estimate with no conflict", async () => {
+      const { call, localStore } = await setup();
+      const workItemId = importSyncedItem(localStore);
+
+      expect(
+        await call("resolve_estimate_conflict", {
+          item: workItemId,
+          field: "remainingEstimateHours",
+          choice: "keepLocal",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "This estimate has no conflict. Call list_held_changes for those that do.",
+      });
+    });
+  });
+
+  describe("staged items", () => {
+    it("imports only the named staged items in one commit, leaves the user's selection alone, and its Undo takes them out of the backlog", async () => {
+      const { call, localStore } = await setup();
+      listBacklogImportCandidates.mockResolvedValue({
+        items: [stagedItem("s1", "201"), stagedItem("s2", "202", true)],
+        totalCount: 2,
+        selectedCount: 1,
+      });
+      commitSelectedBacklogImports.mockResolvedValue({
+        items: [stagedItem("s1", "201", true)],
+        committedCount: 1,
+      });
+
+      const result = await call("import_staged_items", { ids: ["s1"] });
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: {
+          importedCount: 1,
+          updatedCount: 0,
+          workItems: [{ title: "Staged 201", externalId: "201" }],
+          undoToken: expect.any(String),
+        },
+      });
+      // Sync selected to backlog, for s1 alone: the user's s2 waits, selected.
+      expect(updateBacklogImportSelection).not.toHaveBeenCalled();
+      expect(commitSelectedBacklogImports.mock.calls).toEqual([[["s1"]]]);
+      const titles = () =>
+        localStore.snapshot().workItems.map((item) => item.title);
+      expect(titles()).toContain("Staged 201");
+
+      const token = (result as { output: { undoToken: string } }).output
+        .undoToken;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(titles()).not.toContain("Staged 201");
+    });
+
+    it("refuses an id Sync review doesn't stage, importing nothing", async () => {
+      const { call } = await setup();
+      listBacklogImportCandidates.mockResolvedValue({
+        items: [stagedItem("s1", "201")],
+        totalCount: 1,
+        selectedCount: 0,
+      });
+
+      expect(await call("import_staged_items", { ids: ["s9"] })).toMatchObject({
+        ok: false,
+        error:
+          "Sync review has no staged item s9. Call list_held_changes for the ids.",
+      });
+      expect(updateBacklogImportSelection).not.toHaveBeenCalled();
+      expect(commitSelectedBacklogImports).not.toHaveBeenCalled();
+    });
+
+    it("dismisses staged items as Dismiss does, with the user's Undo toast, which restores them", async () => {
+      const { call } = await setup();
+      listBacklogImportCandidates.mockResolvedValue({
+        items: [stagedItem("s1", "201"), stagedItem("s2", "202")],
+        totalCount: 2,
+        selectedCount: 0,
+      });
+      dismissBacklogImportCandidates.mockResolvedValue({
+        dismissedCount: 2,
+        undoToken: "restore-1",
+      });
+      restoreDismissedBacklogImports.mockResolvedValue("restored");
+
+      expect(
+        await call("dismiss_staged_items", { ids: ["s1", "s2"] }),
+      ).toMatchObject({
+        ok: true,
+        output: { dismissedCount: 2, undoToken: null },
+        activity: { action: "Dismissed 2 staged items" },
+      });
+      expect(dismissBacklogImportCandidates).toHaveBeenCalledWith(["s1", "s2"]);
+      expect(showUndoToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Claude Code: Dismissed 2 staged items",
+        }),
+      );
+
+      showUndoToast.mock.calls.at(-1)![0].onUndo();
+      expect(restoreDismissedBacklogImports).toHaveBeenCalledWith("restore-1");
+    });
+
+    it("lists a staged item with the backlog item an import would update", async () => {
+      const { call, localStore } = await setup();
+      const workItemId = importSyncedItem(localStore);
+      listBacklogImportCandidates.mockResolvedValue({
+        items: [stagedItem("s1", "101"), stagedItem("s2", "202")],
+        totalCount: 2,
+        selectedCount: 0,
+      });
+
+      expect(await call("list_held_changes")).toMatchObject({
+        ok: true,
+        output: {
+          stagedItems: [
+            {
+              id: "s1",
+              title: "Staged 101",
+              connection: "Main connection",
+              updatesWorkItemId: workItemId,
+            },
+            { id: "s2", title: "Staged 202" },
+          ],
+        },
+      });
+    });
+  });
+});
+
+describe("preferences and workflow states (#1170)", () => {
+  const HOUR = 3_600_000;
+  const GB = 1024 ** 3;
+
+  /**
+   * The desktop app's bridge and the local API, keeping their settings as
+   * the real ones do: each save answers what it now holds.
+   */
+  function outsideSettings() {
+    const kept = {
+      keepRunning: false,
+      terminal: "com.apple.Terminal",
+      log: {
+        enabled: false,
+        retention_days: 7,
+        size_limit_mb: 250,
+        include_sensitive: false,
+      },
+      storage: { capBytes: GB, reviewClones: { capBytes: 10 * GB } },
+      worktrees: {
+        startIn: "worktree",
+        cleanUp: {
+          finished: { enabled: true, days: 3 },
+          unused: { enabled: false, days: 30 },
+        },
+      },
+    };
+    const bridge = {
+      runtime: { platform: "darwin" },
+      getWindowSettings: vi.fn(async () => ({ keepRunning: kept.keepRunning })),
+      configureWindowSettings: vi.fn(
+        async ({ keepRunning }: { keepRunning: boolean }) => {
+          kept.keepRunning = keepRunning;
+          return { keepRunning };
+        },
+      ),
+      getTerminalApp: vi.fn(async () => ({
+        value: kept.terminal,
+        choices: [
+          { value: "com.apple.Terminal", label: "Terminal" },
+          { value: "com.googlecode.iterm2", label: "iTerm2" },
+        ],
+      })),
+      setTerminalApp: vi.fn(async (value: string) => {
+        kept.terminal = value;
+        return value;
+      }),
+      getLogsStatus: vi.fn(async () => ({ settings: { ...kept.log } })),
+      configureLogs: vi.fn(async (changes: Partial<typeof kept.log>) => {
+        Object.assign(kept.log, changes);
+        return { settings: { ...kept.log } };
+      }),
+    };
+    Object.assign(window, { ajourDesktop: bridge });
+    getDeckCacheStorage.mockReset();
+    getDeckCacheStorage.mockImplementation(async () =>
+      structuredClone(kept.storage),
+    );
+    saveDeckCacheCap.mockReset();
+    saveDeckCacheCap.mockImplementation(async (capBytes: number) => {
+      kept.storage.capBytes = capBytes;
+      return structuredClone(kept.storage);
+    });
+    saveDeckReviewClonesCap.mockReset();
+    saveDeckReviewClonesCap.mockImplementation(async (capBytes: number) => {
+      kept.storage.reviewClones.capBytes = capBytes;
+      return structuredClone(kept.storage);
+    });
+    getWorktreeSettings.mockReset();
+    getWorktreeSettings.mockImplementation(async () =>
+      structuredClone(kept.worktrees),
+    );
+    saveWorktreeSettings.mockReset();
+    saveWorktreeSettings.mockImplementation(
+      async (update: {
+        startIn?: string;
+        cleanUp?: Partial<typeof kept.worktrees.cleanUp>;
+      }) => {
+        kept.worktrees = {
+          startIn: update.startIn ?? kept.worktrees.startIn,
+          cleanUp: { ...kept.worktrees.cleanUp, ...update.cleanUp },
+        };
+        return structuredClone(kept.worktrees);
+      },
+    );
+    return { kept, bridge };
+  }
+
+  /** A hidden recurring meeting, as Hide this meeting leaves it. */
+  function hideStandup(
+    localStore: Awaited<ReturnType<typeof setup>>["localStore"],
+  ) {
+    localStore.hideCalendarMeeting({
+      pluginId: "calendar",
+      connectionId: "work",
+      seriesId: "standup-series",
+      title: "Daily standup",
+      untitled: false,
+    } as never);
+    return localStore.snapshot().calendarEventRules![0]!;
+  }
+
+  describe("get_preferences", () => {
+    it("reads every preference as Settings shows it, with the workflow and the remembered meetings", async () => {
+      const { call, localStore } = await setup();
+      outsideSettings();
+      const meeting = hideStandup(localStore);
+
+      const result = await call("get_preferences");
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: {
+          time: {
+            weekdayHours: { monday: 8, friday: 8, saturday: 0 },
+            hideNonWorkingDays: false,
+            overCapacityWarning: true,
+            paceTolerancePercent: 20,
+            rounding: { mode: "nearest", stepMinutes: 1, minimumMinutes: 0 },
+          },
+          calendar: {
+            hideAllDay: true,
+            rememberedMeetings: [
+              { id: meeting._id, title: "Daily standup", hidden: true },
+            ],
+          },
+          backlog: { closeParentSubitems: "ask" },
+          general: {
+            changesEndSnoozeEarly: false,
+            keepRunning: false,
+            terminalApp: "com.apple.Terminal",
+            terminalApps: [
+              { value: "com.apple.Terminal", label: "Terminal" },
+              { value: "com.googlecode.iterm2", label: "iTerm2" },
+            ],
+          },
+          appearance: {
+            colorMode: "system",
+            sidebarDensity: "comfortable",
+            sidebarGrouping: "list",
+          },
+          storage: { cacheSizeLimit: "1 GB", reviewClonesSizeLimit: "10 GB" },
+          worktrees: {
+            startIn: "worktree",
+            removeFinished: { enabled: true, days: 3 },
+            removeUnused: { enabled: false, days: 30 },
+          },
+          diagnostics: { writeEventsToLocalFile: false, keepLogsForDays: 7 },
+          workflow: {
+            states: [
+              { name: "To do", position: 1, done: false, itemCount: 0 },
+              { name: "In progress", position: 2 },
+              { name: "In review", position: 3 },
+              { name: "Done", position: 4, done: true },
+            ],
+          },
+        },
+      });
+      expect(result).not.toHaveProperty("output.unread");
+      // A read: no Undo and no line in a chat.
+      expect(result).not.toHaveProperty("activity");
+      expect(offerUndo).not.toHaveBeenCalled();
+    });
+
+    it("says what it couldn't read in the browser, where the desktop app's settings aren't", async () => {
+      const { call } = await setup();
+      getDeckCacheStorage.mockRejectedValue(new Error("Ajour isn't running."));
+      getWorktreeSettings.mockRejectedValue(new Error("Ajour isn't running."));
+
+      const result = await call("get_preferences");
+
+      expect(result).toMatchObject({ ok: true });
+      const output = (result as { output: Record<string, unknown> }).output;
+      expect(output).not.toHaveProperty("storage");
+      expect(output).not.toHaveProperty("diagnostics");
+      expect(output).not.toHaveProperty("general.keepRunning");
+      expect(output.unread).toEqual([
+        "diagnostics: only in Ajour's desktop app.",
+        "general.keepRunning: only in Ajour's desktop app.",
+        "general.terminalApp: only in Ajour's desktop app, on macOS and Windows.",
+        "storage: Ajour's local API didn't answer.",
+        "worktrees: Ajour's local API didn't answer.",
+      ]);
+    });
+  });
+
+  describe("update_preferences", () => {
+    it("changes the window's preferences as their Settings controls do, in one action whose Undo puts them back", async () => {
+      const { call, localStore, sink } = await setup();
+      const before = localStore.snapshot().userPreferences;
+
+      const result = await call("update_preferences", {
+        time: {
+          weekdayHours: { friday: 6, saturday: 0 },
+          hideNonWorkingDays: true,
+          overCapacityWarning: false,
+          underTargetSubmitWarning: false,
+          paceTolerancePercent: 30,
+          rounding: { mode: "up", stepMinutes: 15, minimumMinutes: 15 },
+        },
+        calendar: { hideFree: false, hideShorterThanMinutes: 10 },
+        backlog: { closeParentSubitems: "include" },
+        general: { changesEndSnoozeEarly: true },
+        appearance: { colorMode: "dark" },
+      });
+
+      // Saturday is already 0: a value already set isn't a change.
+      expect(result).toMatchObject({
+        ok: true,
+        output: {
+          changed: {
+            time: {
+              weekdayHours: { friday: 6 },
+              hideNonWorkingDays: true,
+              paceTolerancePercent: 30,
+              rounding: { mode: "up", stepMinutes: 15, minimumMinutes: 15 },
+            },
+            calendar: { hideFree: false, hideShorterThanMinutes: 10 },
+            backlog: { closeParentSubitems: "include" },
+            general: { changesEndSnoozeEarly: true },
+            appearance: { colorMode: "dark" },
+          },
+          undoToken: expect.any(String),
+        },
+        activity: {
+          action: "Changed 13 preferences",
+          objectTitle: "Settings",
+        },
+      });
+      expect(result).not.toHaveProperty(
+        "output.changed.time.weekdayHours.saturday",
+      );
+      // What each Settings control saves.
+      expect(localStore.snapshot().userPreferences).toMatchObject({
+        weeklyCapacityTargets: {
+          ...before.weeklyCapacityTargets,
+          friday: 6 * HOUR,
+        },
+        hideNonWorkingDays: true,
+        warnWhenOverCapacity: false,
+        warnWhenSubmittingUnderCapacity: false,
+        paceTolerancePercent: 30,
+        timeRounding: {
+          mode: "up",
+          stepMinutes: 15,
+          minimumMinutes: 15,
+          roundTypedHours: true,
+        },
+        calendarSuggestions: {
+          hideAllDay: true,
+          hideFree: false,
+          minimumMinutes: 10,
+          refreshMinutes: 10,
+        },
+        closeParentSubitems: "include",
+        changesEndSnoozeEarly: true,
+        themeMode: "dark",
+      });
+      expect(agentCommands(sink)).toEqual([
+        { name: "preferences.update", trigger: "agent", surface: null },
+      ]);
+
+      const [token, options] = offerUndo.mock.calls.at(-1)!;
+      expect(options.title).toBe("Claude Code: Changed 13 preferences");
+      expect(localStore.undo(token)).toBe("restored");
+      expect(localStore.snapshot().userPreferences).toEqual(before);
+    });
+
+    it("saves the desktop app's and the local API's settings through their own saves, and Undo puts back those not changed since", async () => {
+      const { call, localStore } = await setup();
+      const { kept, bridge } = outsideSettings();
+      const { getSidebarLayout } = await import("@/lib/sidebar-layout");
+
+      const result = await call("update_preferences", {
+        general: { keepRunning: true, terminalApp: "com.googlecode.iterm2" },
+        appearance: { sidebarDensity: "compact", sidebarGrouping: "project" },
+        storage: { cacheSizeLimit: "5 GB", reviewClonesSizeLimit: "20 GB" },
+        worktrees: {
+          startIn: "ask",
+          removeUnused: { enabled: true },
+        },
+        diagnostics: { writeEventsToLocalFile: true, keepLogsForDays: 30 },
+      });
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: {
+          changed: {
+            general: {
+              keepRunning: true,
+              terminalApp: "com.googlecode.iterm2",
+            },
+            appearance: {
+              sidebarDensity: "compact",
+              sidebarGrouping: "project",
+            },
+            storage: { cacheSizeLimit: "5 GB", reviewClonesSizeLimit: "20 GB" },
+            worktrees: { startIn: "ask", removeUnused: { enabled: true } },
+            diagnostics: { writeEventsToLocalFile: true, keepLogsForDays: 30 },
+          },
+          undoToken: expect.any(String),
+        },
+      });
+      expect(bridge.configureWindowSettings).toHaveBeenCalledWith({
+        keepRunning: true,
+      });
+      expect(bridge.setTerminalApp).toHaveBeenCalledWith(
+        "com.googlecode.iterm2",
+      );
+      expect(bridge.configureLogs).toHaveBeenCalledWith(
+        { enabled: true },
+        undefined,
+      );
+      expect(bridge.configureLogs).toHaveBeenCalledWith(
+        { retention_days: 30 },
+        undefined,
+      );
+      expect(saveDeckCacheCap).toHaveBeenCalledWith(5 * GB);
+      expect(saveDeckReviewClonesCap).toHaveBeenCalledWith(20 * GB);
+      expect(saveWorktreeSettings).toHaveBeenCalledWith({ startIn: "ask" });
+      // The rule's other value stays: the page saves the whole rule.
+      expect(saveWorktreeSettings).toHaveBeenCalledWith({
+        cleanUp: { unused: { enabled: true, days: 30 } },
+      });
+      expect(getSidebarLayout()).toMatchObject({
+        density: "compact",
+        grouping: "project",
+      });
+      // The user turns Keep running off again before Undo.
+      kept.keepRunning = false;
+      bridge.configureWindowSettings.mockClear();
+
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+
+      await vi.waitFor(() =>
+        expect(kept.worktrees).toEqual({
+          startIn: "worktree",
+          cleanUp: {
+            finished: { enabled: true, days: 3 },
+            unused: { enabled: false, days: 30 },
+          },
+        }),
+      );
+      expect(kept.terminal).toBe("com.apple.Terminal");
+      expect(kept.log).toMatchObject({ enabled: false, retention_days: 7 });
+      expect(kept.storage).toEqual({
+        capBytes: GB,
+        reviewClones: { capBytes: 10 * GB },
+      });
+      expect(getSidebarLayout()).toMatchObject({
+        density: "comfortable",
+        grouping: "list",
+      });
+      // Changed since: Undo leaves it as the user set it.
+      expect(bridge.configureWindowSettings).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [{ updateTrack: "nightly" }, "updateTrack isn't a preference"],
+      [
+        { diagnostics: { includeSensitiveFields: true } },
+        "includeSensitiveFields isn't a preference",
+      ],
+      [
+        { backlog: { askBeforeOpeningDescriptionLinks: false } },
+        "askBeforeOpeningDescriptionLinks isn't a preference",
+      ],
+      [{ time: { weekdayHours: { funday: 4 } } }, "funday isn't a preference"],
+    ])(
+      "refuses %j, a trust setting or a field it doesn't know, and changes nothing",
+      async (refused, message) => {
+        const { call, localStore } = await setup();
+        const { bridge } = outsideSettings();
+        const before = localStore.snapshot();
+
+        const result = await call("update_preferences", {
+          ...refused,
+          general: { keepRunning: true },
+          appearance: { colorMode: "dark" },
+        });
+
+        expect(result).toMatchObject({ ok: false });
+        expect((result as { error: string }).error).toContain(message);
+        expect((result as { error: string }).error).toContain(
+          "These stay with the user in Ajour's Settings: the trust settings",
+        );
+        expect(localStore.snapshot()).toBe(before);
+        expect(bridge.configureWindowSettings).not.toHaveBeenCalled();
+        expect(offerUndo).not.toHaveBeenCalled();
+      },
+    );
+
+    it("puts back what it saved and changes nothing when a save fails", async () => {
+      const { call, localStore } = await setup();
+      const { kept } = outsideSettings();
+      saveDeckCacheCap.mockRejectedValue(new Error("Ajour isn't running."));
+      const before = localStore.snapshot();
+
+      const result = await call("update_preferences", {
+        general: { keepRunning: true },
+        storage: { cacheSizeLimit: "5 GB" },
+        appearance: { colorMode: "dark" },
+      });
+
+      expect(result).toMatchObject({
+        ok: false,
+        error:
+          "Ajour couldn't save the cache's size limit, so it changed nothing.",
+      });
+      expect(kept.keepRunning).toBe(false);
+      expect(localStore.snapshot()).toBe(before);
+    });
+
+    it("refuses a desktop app setting in the browser", async () => {
+      const { call } = await setup();
+
+      expect(
+        await call("update_preferences", { general: { keepRunning: true } }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "Keep running is a setting of Ajour's desktop app, so Ajour changed nothing.",
+      });
+    });
+
+    it("refuses a terminal app that isn't installed, naming those that are", async () => {
+      const { call } = await setup();
+      const { bridge } = outsideSettings();
+
+      expect(
+        await call("update_preferences", { general: { terminalApp: "Warp" } }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "No installed terminal app is Warp, so Ajour changed nothing. Name one of: com.apple.Terminal, com.googlecode.iterm2.",
+      });
+      expect(bridge.setTerminalApp).not.toHaveBeenCalled();
+    });
+
+    it("removes a remembered meeting as Remove does, so a hidden one shows again, with Undo", async () => {
+      const { call, localStore, sink } = await setup();
+      const meeting = hideStandup(localStore);
+      sink.events.length = 0;
+
+      expect(
+        await call("update_preferences", {
+          calendar: { removeRememberedMeetings: [meeting._id] },
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          changed: { calendar: { removeRememberedMeetings: [meeting._id] } },
+        },
+        activity: { action: "Changed a preference" },
+      });
+      expect(localStore.snapshot().calendarEventRules).toEqual([]);
+      expect(agentCommands(sink)).toEqual([
+        { name: "event_rule.forget", trigger: "agent", surface: null },
+      ]);
+
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(localStore.snapshot().calendarEventRules).toEqual([meeting]);
+
+      expect(
+        await call("update_preferences", {
+          calendar: { removeRememberedMeetings: ["nope"] },
+          appearance: { colorMode: "dark" },
+        }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "Ajour remembers no meeting with the id nope, so it changed nothing. get_preferences lists them under calendar.rememberedMeetings.",
+      });
+      expect(localStore.snapshot().userPreferences.themeMode).toBe("system");
+    });
+
+    it("answers a value already set with no change and no Undo, and refuses an empty call", async () => {
+      const { call } = await setup();
+
+      expect(
+        await call("update_preferences", {
+          appearance: { colorMode: "system" },
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: { changed: {}, undoToken: null },
+        activity: { action: "Preferences already set" },
+      });
+      expect(offerUndo).not.toHaveBeenCalled();
+      expect(await call("update_preferences", { time: {} })).toMatchObject({
+        ok: false,
+        error:
+          "Name at least one preference to change. get_preferences lists them.",
+      });
+    });
+  });
+
+  describe("workflow state tools", () => {
+    const states = (
+      localStore: Awaited<ReturnType<typeof setup>>["localStore"],
+    ) => localStore.snapshot().workflowStates.map((status) => status.name);
+
+    it("adds a state at the end as Add state does, with Undo", async () => {
+      const { call, localStore, sink } = await setup();
+
+      const result = await call("add_workflow_state", { name: "  Blocked " });
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: {
+          name: "Blocked",
+          color: "#64748b",
+          done: false,
+          position: 5,
+          itemCount: 0,
+          undoToken: expect.any(String),
+        },
+        activity: {
+          action: "Added the workflow state",
+          objectTitle: "Blocked",
+        },
+      });
+      expect(agentCommands(sink)).toEqual([
+        { name: "workflow_state.create", trigger: "agent", surface: null },
+      ]);
+      expect(
+        await call("add_workflow_state", { name: "blocked" }),
+      ).toMatchObject({ ok: false, error: "Workflow state already exists." });
+
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(states(localStore)).toEqual([
+        "To do",
+        "In progress",
+        "In review",
+        "Done",
+      ]);
+    });
+
+    it("renames a state and changes its color and Done switch as its row does, by id or name, with Undo", async () => {
+      const { call, localStore, sink } = await setup();
+      const review = localStore
+        .snapshot()
+        .workflowStates.find((status) => status.name === "In review")!;
+
+      expect(
+        await call("rename_workflow_state", {
+          state: "in review",
+          name: "Code review",
+          color: "#2563EB",
+          done: true,
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          id: review._id,
+          name: "Code review",
+          color: "#2563eb",
+          done: true,
+          position: 3,
+        },
+        activity: { action: "Renamed In review to Code review" },
+      });
+      expect(agentCommands(sink)).toEqual([
+        { name: "workflow_state.update", trigger: "agent", surface: null },
+      ]);
+
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(
+        localStore
+          .snapshot()
+          .workflowStates.find((status) => status._id === review._id),
+      ).toEqual(review);
+
+      // The page's refusals.
+      expect(
+        await call("rename_workflow_state", { state: "Done", done: false }),
+      ).toMatchObject({
+        ok: false,
+        error: "The workflow needs at least one done state.",
+      });
+      expect(
+        await call("rename_workflow_state", { state: "To do", name: "done" }),
+      ).toMatchObject({ ok: false, error: "Workflow state already exists." });
+      expect(
+        await call("rename_workflow_state", { state: "Shipped", name: "Out" }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "Ajour has no workflow state Shipped. get_preferences lists them under workflow.states.",
+      });
+    });
+
+    it("moves a state to a position as Move up and Move down do, in one action with one Undo", async () => {
+      const { call, localStore, sink } = await setup();
+
+      expect(
+        await call("move_workflow_state", { state: "In review", position: 1 }),
+      ).toMatchObject({
+        ok: true,
+        output: { name: "In review", position: 1 },
+        activity: { action: "Moved the workflow state to position 1" },
+      });
+      expect(states(localStore)).toEqual([
+        "In review",
+        "To do",
+        "In progress",
+        "Done",
+      ]);
+      // Two places, as two presses of Move up: one event, one Undo.
+      expect(agentCommands(sink)).toEqual([
+        { name: "workflow_state.move", trigger: "agent", surface: null },
+      ]);
+      expect(offerUndo).toHaveBeenCalledTimes(1);
+
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(states(localStore)).toEqual([
+        "To do",
+        "In progress",
+        "In review",
+        "Done",
+      ]);
+      expect(
+        await call("move_workflow_state", { state: "Done", position: 5 }),
+      ).toMatchObject({
+        ok: false,
+        error: "The workflow has 4 states: give a position from 1 to 4.",
+      });
+    });
+
+    it("removes a state as Remove does: its items go where the dialog sends them, with Undo", async () => {
+      const { call, localStore, sink } = await setup();
+      const workflow = localStore.snapshot().workflowStates;
+      const [todo, doing, review] = workflow;
+      localStore.addWorkItem({
+        title: "Ship it",
+        workflowStateId: review!._id,
+      } as never);
+      const itemId = localStore
+        .snapshot()
+        .workItems.find((item) => item.title === "Ship it")!._id;
+      sink.events.length = 0;
+
+      // The dialog asks where the items go: an agent says so.
+      expect(
+        await call("delete_workflow_state", { state: "In review" }),
+      ).toMatchObject({
+        ok: false,
+        error:
+          "1 item is in In review. Call again with moveItemsTo, one of: To do, In progress.",
+      });
+
+      expect(
+        await call("delete_workflow_state", {
+          state: review!._id,
+          moveItemsTo: "In progress",
+        }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          id: review!._id,
+          name: "In review",
+          itemCount: 1,
+          movedTo: { id: doing!._id, name: "In progress" },
+          undoToken: expect.any(String),
+        },
+        activity: { action: "Removed the workflow state In review" },
+      });
+      expect(agentCommands(sink)).toEqual([
+        { name: "workflow_state.delete", trigger: "agent", surface: null },
+      ]);
+      expect(
+        localStore.snapshot().workItems.find((item) => item._id === itemId),
+      ).toMatchObject({ workflowStateId: doing!._id });
+
+      const [token] = offerUndo.mock.calls.at(-1)!;
+      expect(localStore.undo(token)).toBe("restored");
+      expect(localStore.snapshot().workflowStates).toEqual(workflow);
+
+      expect(
+        await call("delete_workflow_state", { state: "Done" }),
+      ).toMatchObject({
+        ok: false,
+        error: "The workflow needs at least one done state.",
+      });
+      expect(
+        await call("delete_workflow_state", {
+          state: todo!._id,
+          moveItemsTo: "Done",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: "Pick another state of the same kind for its items.",
+      });
     });
   });
 });
@@ -6119,6 +11267,164 @@ describe("agents change who has an item (#1085)", () => {
         ),
       });
       expect(find("Export CSV")).toEqual(before);
+    });
+  });
+
+  describe("settle_work_item's priority, assignee and hand-back (#1168)", () => {
+    /** Two PBIs of the Feature with the user by their ready-for-human label. */
+    async function setupWithYou() {
+      const context = await setupItems();
+      context.localStore.importSyncedWorkItems(
+        ["104", "105"].map((sourceId, at) =>
+          adoItem(sourceId, `Ask ${"AB"[at]}`, "Product Backlog Item", {
+            parentSourceId: "100",
+            labels: [{ name: "ready-for-human" }],
+            assignee: ana,
+          }),
+        ),
+      );
+      return context;
+    }
+
+    it("replies and hands back in one call, writing the same change as the Settle dialog", async () => {
+      const { call, idOf, find, localStore } = await setupWithYou();
+      const { states } = await listBacklogSettleStates();
+      // The user settles Ask A in the dialog: Resolved, High, assigned to
+      // themselves, with the hand-back chip on.
+      const { settleBacklogItemWithUndo } =
+        await import("@/features/backlog/settle-dialog");
+      const { sendSourceWritesNow } =
+        await import("@/features/backlog/backlog-source-writes");
+      await settleBacklogItemWithUndo(
+        find("Ask A"),
+        { state: { name: "Resolved", done: false }, priority: 2, assignee: me },
+        undefined,
+        "ask",
+        false,
+        true,
+        states,
+      );
+      const [dialogToken] = offerUndo.mock.calls.at(-1)!;
+      localStore.writeSourceAtOnce(dialogToken, [idOf("Ask A")]);
+      await sendSourceWritesNow([idOf("Ask A")]);
+      const [, , dialogWrite] = writeBacklogSettle.mock.calls.at(-1)!;
+      writeBacklogSettle.mockClear();
+      offerUndo.mockClear();
+
+      const result = await call("settle_work_item", {
+        item: idOf("Ask B"),
+        sourceState: "Resolved",
+        priority: 2,
+        assigneeId: "me",
+        comment: "CSV, please.",
+      });
+
+      expect(result).toMatchObject({
+        ok: true,
+        output: {
+          status: "settled",
+          undoToken: null,
+          handBack: { outcome: "handedBack" },
+          trackerWrite: {
+            outcome: "written",
+            message: "Written to Azure DevOps, with the comment.",
+          },
+        },
+        activity: { action: "Settled and handed back a backlog item" },
+      });
+      const [, , agentWrite] = writeBacklogSettle.mock.calls.at(-1)!;
+      expect(agentWrite).toEqual({ ...dialogWrite, sourceId: "105" });
+      expect(agentWrite).toMatchObject({
+        state: "Resolved",
+        addLabels: ["ready-for-agent"],
+        removeLabels: ["ready-for-human"],
+        assignee: "me",
+      });
+      expect(postItemComment).toHaveBeenCalledExactlyOnceWith(
+        "azure_devops",
+        "ado-1",
+        { sourceId: "105", body: "CSV, please." },
+        { agent: true },
+      );
+      expect(offerUndo).not.toHaveBeenCalled();
+    });
+
+    it("settles without the hand-back when handBack is false, as the dialog's chip does", async () => {
+      const { call, idOf } = await setupWithYou();
+
+      const result = await call("settle_work_item", {
+        item: idOf("Ask B"),
+        sourceState: "Resolved",
+        handBack: false,
+      });
+
+      expect(result).toMatchObject({
+        ok: true,
+        activity: { action: "Settled a backlog item" },
+      });
+      expect(result.ok && result.output).not.toHaveProperty("handBack");
+      expect(writeBacklogSettle).toHaveBeenCalledExactlyOnceWith(
+        "azure_devops",
+        "ado-1",
+        { sourceId: "105", state: "Resolved" },
+      );
+    });
+
+    it("settles in Ajour and says why it didn't hand back when the item's plugin can't write", async () => {
+      const { call, idOf } = await setupWithYou();
+      canWriteToSource.mockReturnValue(false);
+
+      expect(
+        await call("settle_work_item", { item: idOf("Ask B") }),
+      ).toMatchObject({
+        ok: true,
+        output: {
+          status: "settled",
+          undoToken: expect.any(String),
+          handBack: {
+            outcome: "refused",
+            reason: "Its plugin can't write to the source now.",
+          },
+        },
+      });
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
+    });
+
+    it("refuses a priority or an assignee on an item that settles in Ajour only, changing nothing", async () => {
+      const { call, localStore } = await setupWithYou();
+      const manualId = localStore.addWorkItem({ title: "Manual" });
+      // A manual item has no source to write to.
+      canWriteToSource.mockReturnValue(false);
+
+      for (const extra of [{ priority: 1 }, { assigneeId: "me" }]) {
+        expect(
+          await call("settle_work_item", { item: manualId, ...extra }),
+        ).toMatchObject({
+          ok: false,
+          error:
+            "This item settles in Ajour only, so no priority or assignee goes with it. Change its priority with edit_work_item.",
+        });
+      }
+      expect(
+        localStore.snapshot().workItems.find((item) => item._id === manualId),
+      ).toMatchObject({ status: "active" });
+    });
+
+    it("refuses an assignee when the item's plugin can't write assignees", async () => {
+      const { call, idOf } = await setupWithYou();
+      useOverview(overview("readWrite", { assign: false }));
+
+      expect(
+        await call("settle_work_item", {
+          item: idOf("Ask B"),
+          sourceState: "Resolved",
+          assigneeId: "me",
+        }),
+      ).toMatchObject({
+        ok: false,
+        error: "Azure DevOps can't write assignees.",
+      });
+      expect(writeBacklogSettle).not.toHaveBeenCalled();
     });
   });
 

@@ -2169,8 +2169,9 @@ function commentOperationPath(
   pluginId: string,
   connectionId: string,
   operation: string,
+  caller?: CommentCaller,
 ) {
-  return `/api/backlog-comments/${encodeURIComponent(pluginId)}/connections/${encodeURIComponent(connectionId)}/${operation}`;
+  return `/api/backlog-comments/${encodeURIComponent(pluginId)}/connections/${encodeURIComponent(connectionId)}/${operation}${agentQuery(caller)}`;
 }
 
 /** Edits one of the user's comments at once (ADR 0008). */
@@ -2178,11 +2179,11 @@ export function editItemComment(
   pluginId: string,
   connectionId: string,
   request: BacklogEditItemCommentRequest,
-  caller?: CommentItem,
+  caller?: CommentCaller,
 ): Promise<BacklogEditItemCommentResult> {
   return appApiRequest(
     "editItemComment",
-    commentOperationPath(pluginId, connectionId, "editItemComment"),
+    commentOperationPath(pluginId, connectionId, "editItemComment", caller),
     { method: "POST", body: JSON.stringify(request) },
     backlogEditItemCommentResultSchema,
     describeItem(caller),
@@ -2224,11 +2225,16 @@ export function setItemCommentReaction(
   pluginId: string,
   connectionId: string,
   request: BacklogSetItemCommentReactionRequest,
-  caller?: CommentItem,
+  caller?: CommentCaller,
 ): Promise<BacklogSetItemCommentReactionResult> {
   return appApiRequest(
     "setItemCommentReaction",
-    commentOperationPath(pluginId, connectionId, "setItemCommentReaction"),
+    commentOperationPath(
+      pluginId,
+      connectionId,
+      "setItemCommentReaction",
+      caller,
+    ),
     { method: "POST", body: JSON.stringify(request) },
     backlogSetItemCommentReactionResultSchema,
     describeItem(caller),
@@ -2365,6 +2371,7 @@ export function syncBacklogConnection(
       | "sourceId"
       | "externalId"
       | "sourceIds"
+      | "agent"
       | "changedSince"
     >
   >,
@@ -2454,7 +2461,12 @@ async function runBacklogSync(
   trigger: BacklogSyncRequest["trigger"],
   input?: Pick<
     BacklogSyncRequest,
-    "refresh" | "sourceId" | "externalId" | "sourceIds" | "changedSince"
+    | "refresh"
+    | "sourceId"
+    | "externalId"
+    | "sourceIds"
+    | "agent"
+    | "changedSince"
   >,
 ): Promise<SyncBacklogConnectionResult> {
   const generation = connectionGeneration(pluginId, connectionId);
@@ -2925,27 +2937,45 @@ export async function restoreDismissedBacklogImports(undoToken: string) {
   return result;
 }
 
-export async function commitSelectedBacklogImportsToLocalStore() {
-  const committed = await appApiRequest(
+/**
+ * Takes the selected staged items out of Sync review, for
+ * `importCommittedBacklogItems` to put in the backlog. With `ids`, those
+ * staged items instead, and the selection stays as it is.
+ */
+export function commitSelectedBacklogImports(ids?: readonly string[]) {
+  return appApiRequest(
     "commitSelectedBacklogImportsToLocalStore",
     "/api/backlog/imports/commit-selected",
     {
       method: "POST",
-      body: JSON.stringify({}),
+      body: JSON.stringify(ids ? { ids } : {}),
     },
     backlogImportCommitResponseSchema,
   );
+}
 
+/**
+ * Puts staged items the local API let go of in the backlog: new ones are
+ * added, those a backlog item matches update it. Its store commands keep
+ * no Undo; an agent's import_staged_items runs it in one (#1171).
+ */
+export function importCommittedBacklogItems(items: BacklogImportCandidate[]) {
   const beforeImport = localStore.snapshot().workItems;
-  const importResult = localStore.importSyncedWorkItems(committed.items, {
+  const importResult = localStore.importSyncedWorkItems(items, {
     stateBucketOf: readStateBucketLookup(),
   });
   // Updating an item from review can put its description in conflict too.
   announceDescriptionConflicts(
     newDescriptionConflicts(beforeImport, localStore.snapshot().workItems),
   );
+  return importResult;
+}
+
+/** Sync selected to backlog in Sync review: the selected staged items. */
+export async function commitSelectedBacklogImportsToLocalStore() {
+  const committed = await commitSelectedBacklogImports();
   return {
-    ...importResult,
+    ...importCommittedBacklogItems(committed.items),
     committedCount: committed.committedCount,
   };
 }

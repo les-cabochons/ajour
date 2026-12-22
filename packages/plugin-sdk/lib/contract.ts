@@ -232,6 +232,11 @@ export type PluginManifest = {
             id: string;
             tools: (
               | "refresh_work_items"
+              | "list_calendar_suggestions"
+              | "accept_calendar_suggestions"
+              | "dismiss_calendar_suggestions"
+              | "hide_calendar_meeting"
+              | "forget_calendar_meeting"
               | "create_spec"
               | "create_work_item"
               | "find_entries"
@@ -247,6 +252,17 @@ export type PluginManifest = {
               | "get_week_changes"
               | "get_week_status"
               | "get_week_lines"
+              | "delete_work_item"
+              | "pin_work_item"
+              | "unpin_work_item"
+              | "reorder_work_items"
+              | "set_source_state"
+              | "create_task"
+              | "edit_task"
+              | "archive_tasks"
+              | "restore_tasks"
+              | "merge_task"
+              | "reorder_tasks"
               | "start_timer"
               | "stop_timer"
               | "edit_running_entry"
@@ -256,8 +272,12 @@ export type PluginManifest = {
               | "edit_entries"
               | "move_entry"
               | "duplicate_entry"
+              | "relocate_entries"
+              | "reorder_entries"
               | "mark_entries_committed"
+              | "mark_entries_not_committed"
               | "submit_week"
+              | "reopen_week"
               | "delete_entries"
               | "discard_timer"
               | "continue_entry"
@@ -266,6 +286,8 @@ export type PluginManifest = {
               | "move_work_item"
               | "settle_work_item"
               | "post_work_item_comment"
+              | "edit_work_item_comment"
+              | "react_to_work_item_comment"
               | "set_work_item_with"
               | "assign_work_item"
               | "set_work_item_labels"
@@ -275,6 +297,11 @@ export type PluginManifest = {
               | "unsnooze_work_item"
               | "archive_work_item"
               | "restore_work_item"
+              | "create_project"
+              | "edit_project"
+              | "archive_project"
+              | "restore_project"
+              | "reorder_projects"
               | "list_scheduled_tasks"
               | "list_commits"
             )[];
@@ -1417,12 +1444,12 @@ export type CalendarOperations = {
       events: {
         title: string;
         status: "cancelled" | "confirmed" | "tentative";
+        allDay: boolean;
         eventId: string;
         startsAt: number;
         endsAt: number;
-        allDay: boolean;
         response:
-          "unknown" | "accepted" | "tentative" | "declined" | "needsAction";
+          "unknown" | "accepted" | "declined" | "tentative" | "needsAction";
         busy: boolean;
         seriesId?: string | undefined;
         isOrganizer?: boolean | undefined;

@@ -1,6 +1,11 @@
 import { ZodError } from "zod";
 import {
+  appControlReadToolInputSchemas,
+  appControlWriteToolInputSchemas,
   readToolInputSchemas,
+  type AgentClientRef,
+  type AppControlReadToolName,
+  type AppControlWriteToolName,
   type BridgeToolCall,
   type BridgeToolResult,
   type DataToolOutput,
@@ -42,8 +47,11 @@ import { selectVisiblePullRequests } from "@/domain/pull-requests/pull-request-l
 import { getWeekDates } from "@/domain/time/local-date";
 import { LockedWeekError } from "@/domain/time/locked-weeks";
 import {
+  COMMENT_WRITE_TOOLS,
   listCommentsForAgent,
   postCommentForAgent,
+  runCommentWriteTool,
+  type CommentWriteTool,
 } from "@/features/agents/agent-comment-tools";
 import {
   ENTRY_WRITE_TOOLS,
@@ -52,6 +60,17 @@ import {
   type EntryWriteTool,
 } from "@/features/agents/agent-write-tools";
 import { readAgentProcess } from "@/features/agents/agent-process";
+import {
+  isProjectWriteTool,
+  loadProjectToolContext,
+  runProjectWriteTool,
+} from "@/features/agents/agent-project-tools";
+import {
+  CALENDAR_WRITE_TOOLS,
+  listCalendarSuggestions,
+  prepareCalendarWrite,
+  type CalendarWriteTool,
+} from "@/features/agents/agent-calendar-tools";
 import { rememberAgentWrite, runAgentUndo } from "@/features/agents/agent-undo";
 import {
   createsInTracker,
@@ -68,11 +87,35 @@ import {
   type WithWriteTool,
 } from "@/features/agents/agent-with-tools";
 import { runRefreshTool } from "@/features/agents/agent-refresh-tools";
+import { runScheduledTaskTool } from "@/features/agents/agent-scheduled-task-tools";
+import {
+  dismissStagedItemsTool,
+  importStagedItemsTool,
+  listHeldChanges,
+  resolveDescriptionConflictTool,
+  resolveEstimateConflictTool,
+  sendHeldChangeTool,
+  syncConnectionTool,
+} from "@/features/agents/agent-sync-review-tools";
+import {
+  getPreferencesTool,
+  prepareUpdatePreferences,
+} from "@/features/agents/agent-preference-tools";
+import { WORKFLOW_STATE_TOOLS } from "@/features/agents/agent-workflow-state-tools";
+import {
+  isDeckWriteTool,
+  runDeckWriteTool,
+} from "@/features/agents/agent-deck-tools";
 import {
   WORK_ITEM_WRITE_TOOLS,
   runWorkItemWriteTool,
   type WorkItemWriteTool,
 } from "@/features/agents/agent-work-item-tools";
+import {
+  isTaskWriteTool,
+  loadTaskToolContext,
+  runTaskWriteTool,
+} from "@/features/agents/agent-task-tools";
 import {
   NO_PROPERTY_PLUGINS,
   type PropertyPlugins,
@@ -93,11 +136,13 @@ import type { Unit } from "@ajour/wide-events";
 import { reentry } from "@/lib/wide-events";
 
 /**
- * Runs the data tools an agent calls through the local API's bridge. Inputs
- * are validated again here: the renderer does not trust the API's parsing.
- * A refusal returns a sentence the agent can act on. A write the local store
- * refuses because it would change a submitted week, or because another
- * window changed the submitted weeks, returns its reason the same way. Anything else throws, and the bridge reports it as a failure.
+ * Runs the data tools and app control tools an agent calls through the
+ * local API's bridge. Inputs are validated again here: the renderer does
+ * not trust the API's parsing. A refusal returns a sentence the agent can
+ * act on. A write the local store refuses because it would change a
+ * submitted week, or because another window changed the submitted weeks,
+ * returns its reason the same way. Anything else throws, and the bridge
+ * reports it as a failure.
  */
 
 function isReadTool(tool: string): tool is ReadToolName {
@@ -166,8 +211,14 @@ const readTools: {
       readToolInputSchemas.list_time_entries.parse(rawInput),
       Date.now(),
     ),
-  list_projects: async () =>
-    listProjectsForAgent(localStore.snapshot(), await loadNamingPlugins()),
+  list_projects: async (rawInput) => {
+    const input = readToolInputSchemas.list_projects.parse(rawInput);
+    return listProjectsForAgent(
+      localStore.snapshot(),
+      await loadNamingPlugins(),
+      input,
+    );
+  },
   list_work_items: (rawInput) =>
     listWorkItemsForAgent(
       localStore.snapshot(),
@@ -241,7 +292,82 @@ const readTools: {
     readToolInputSchemas.get_last_saved_entry.parse(rawInput);
     return getLastSavedEntryForAgent(localStore.snapshot());
   },
+  // The Day and Week pages' calendar suggestions (#1167).
+  list_calendar_suggestions: listCalendarSuggestions,
 };
+
+/**
+ * Each app control tool that reads (ADR 0042), by name: a new one in
+ * `appControlReadToolInputSchemas` fails the typecheck until it has its
+ * runner. It answers as a read tool does, with no Undo.
+ */
+const appControlReadTools: {
+  [Name in AppControlReadToolName]: (
+    rawInput: unknown,
+  ) => Promise<DataToolOutput<Name>>;
+} = {
+  get_preferences: getPreferencesTool,
+  list_held_changes: (rawInput) => {
+    appControlReadToolInputSchemas.list_held_changes.parse(rawInput);
+    return listHeldChanges();
+  },
+};
+
+/**
+ * An app control write that does all its work as it runs, such as Run now
+ * or a Sync review button: its outcome is ready once it ends.
+ */
+function writtenFirst(
+  run: (
+    rawInput: unknown,
+    client: AgentClientRef,
+  ) => Promise<AgentWriteOutcome>,
+) {
+  return async (rawInput: unknown, client: AgentClientRef) => {
+    const outcome = await run(rawInput, client);
+    return () => outcome;
+  };
+}
+
+/**
+ * Each app control tool that writes (ADR 0042), by name: a new one in
+ * `appControlWriteToolInputSchemas` fails the typecheck until it has its
+ * runner. A runner first does what may wait, such as saving the settings
+ * the desktop app keeps (#1170), then returns the write, which runs as the
+ * agent's on the state as it is then.
+ */
+const appControlWriteTools: {
+  [Name in AppControlWriteToolName]: (
+    rawInput: unknown,
+    client: AgentClientRef,
+  ) => Promise<() => AgentWriteOutcome>;
+} = {
+  run_scheduled_task: writtenFirst(runScheduledTaskTool),
+  // Sync now and Sync review (#1171).
+  sync_connection: writtenFirst(syncConnectionTool),
+  send_held_change: writtenFirst(sendHeldChangeTool),
+  resolve_description_conflict: writtenFirst(resolveDescriptionConflictTool),
+  resolve_estimate_conflict: writtenFirst(resolveEstimateConflictTool),
+  import_staged_items: writtenFirst(importStagedItemsTool),
+  dismiss_staged_items: writtenFirst(dismissStagedItemsTool),
+  update_preferences: prepareUpdatePreferences,
+  add_workflow_state: async (rawInput) => () =>
+    WORKFLOW_STATE_TOOLS.add_workflow_state(rawInput),
+  rename_workflow_state: async (rawInput) => () =>
+    WORKFLOW_STATE_TOOLS.rename_workflow_state(rawInput),
+  move_workflow_state: async (rawInput) => () =>
+    WORKFLOW_STATE_TOOLS.move_workflow_state(rawInput),
+  delete_workflow_state: async (rawInput) => () =>
+    WORKFLOW_STATE_TOOLS.delete_workflow_state(rawInput),
+};
+
+function isAppControlReadTool(tool: string): tool is AppControlReadToolName {
+  return Object.hasOwn(appControlReadToolInputSchemas, tool);
+}
+
+function isAppControlWriteTool(tool: string): tool is AppControlWriteToolName {
+  return Object.hasOwn(appControlWriteToolInputSchemas, tool);
+}
 
 function isEntryWriteTool(tool: string): tool is EntryWriteTool {
   return (ENTRY_WRITE_TOOLS as readonly string[]).includes(tool);
@@ -255,15 +381,24 @@ function isWithWriteTool(tool: string): tool is WithWriteTool {
   return (WITH_WRITE_TOOLS as readonly string[]).includes(tool);
 }
 
+function isCalendarWriteTool(tool: string): tool is CalendarWriteTool {
+  return (CALENDAR_WRITE_TOOLS as readonly string[]).includes(tool);
+}
+
+function isCommentWriteTool(tool: string): tool is CommentWriteTool {
+  return (COMMENT_WRITE_TOOLS as readonly string[]).includes(tool);
+}
+
 /**
  * A write a timesheet chat's turn made (the agent panel): the window tells
  * the chat itself, as one action of the turn. An entry write carries its
- * receipt, the entries it changed from `before`, and its Undo; any other
- * write is its line alone.
+ * receipt, the entries it changed from `before`, and its Undo; a write that
+ * started a chat names it, for the line's Open; any other write is its
+ * line alone.
  */
 function reportTurnWrite(
   call: BridgeToolCall,
-  outcome: Pick<AgentWriteOutcome, "action" | "undoToken">,
+  outcome: Pick<AgentWriteOutcome, "action" | "undoToken" | "chat">,
   before: LocalAppState | undefined,
 ) {
   const { turn } = call;
@@ -283,6 +418,7 @@ function reportTurnWrite(
         ? { entries: receipt.entries, entryCount: receipt.count }
         : {}),
       ...(outcome.undoToken ? { undoToken: outcome.undoToken } : {}),
+      ...(outcome.chat ? { chat: outcome.chat } : {}),
     },
   });
 }
@@ -364,7 +500,9 @@ function addDeckDraftComment(call: BridgeToolCall): BridgeToolResult {
 
 /**
  * A client's draft comment (#982), named by the client the API says made
- * the call: the user reads, edits and sends it with Finish review.
+ * the call: the user reads, edits and sends it with Finish review. A
+ * chat's comment is named by its agent alone, and shows as a line of its
+ * turn (#1172).
  */
 function addClientDraftComment(call: BridgeToolCall): BridgeToolResult {
   const input = deckClientDraftCommentCallSchema.parse(call.input);
@@ -385,17 +523,29 @@ function addClientDraftComment(call: BridgeToolCall): BridgeToolResult {
       "The user's draft review of this pull request is on another head, so Ajour added nothing. Call list_pull_requests for its current head, or tell the user to finish or discard their draft.",
     );
   }
-  const added = localStore.addClientDraftComment(ref, {
-    headSha: input.headSha,
-    anchor: input.anchor,
-    body: input.body,
-    lineText: input.lineText,
-    source: {
-      client: call.client.name,
-      ...(input.review ? { review: input.review } : {}),
-    },
-  });
+  // The comment stays in Ajour until the user sends the review, so the
+  // chat's line gets an Undo, as every write that stays in Ajour does
+  // (ADR 0042).
+  const { result: added, undoToken } = localStore.runWithUndo(() =>
+    localStore.addClientDraftComment(ref, {
+      headSha: input.headSha,
+      anchor: input.anchor,
+      body: input.body,
+      lineText: input.lineText,
+      source: {
+        client: chatAgentName(call.client),
+        ...(input.review ? { review: input.review } : {}),
+      },
+    }),
+  );
   if (!added) throw new AgentToolRefusal("The draft comment is blank.");
+  if (!added.existing) {
+    reportTurnWrite(
+      call,
+      { action: "Added a draft comment", undoToken },
+      undefined,
+    );
+  }
   return {
     requestId: call.requestId,
     ok: true,
@@ -472,6 +622,46 @@ export async function runAgentToolCall(
         ),
       );
     }
+    if (isProjectWriteTool(tool)) {
+      // Its reads come first: the write after them stays the agent's.
+      const context = await loadProjectToolContext(
+        tool,
+        call.input,
+        loadNamingPlugins,
+      );
+      // Read only for a chat's turn: archive and rounding change entries.
+      const before = call.turn ? localStore.snapshot() : undefined;
+      return asAgent(() =>
+        finishWrite(
+          call,
+          runProjectWriteTool(tool, call.input, context),
+          unit,
+          before,
+        ),
+      );
+    }
+    if (isTaskWriteTool(tool)) {
+      // edit_task reads the plugins' task fields and time sync connections
+      // first: the write itself runs in one go.
+      const context = await loadTaskToolContext(tool, call.input);
+      // Read only for a chat's turn: archive and merge change entries.
+      const before = call.turn ? localStore.snapshot() : undefined;
+      return asAgent(() =>
+        finishWrite(
+          call,
+          runTaskWriteTool(tool, call.input, context),
+          unit,
+          before,
+        ),
+      );
+    }
+    if (isCalendarWriteTool(tool)) {
+      // Reading the calendar may wait for its plugin. The write itself runs
+      // after, as the agent's, on the state as it is then.
+      const write = await prepareCalendarWrite(tool, call.input);
+      const before = call.turn ? localStore.snapshot() : undefined;
+      return asAgent(() => finishWrite(call, write(), unit, before));
+    }
     // A spec, or an item with `source`, goes to its tracker at once (#1091).
     if (
       tool === "create_spec" ||
@@ -498,6 +688,27 @@ export async function runAgentToolCall(
       );
       return asAgent(() => finishWrite(call, outcome, unit));
     }
+    if (isCommentWriteTool(tool)) {
+      // A comment edit or reaction goes to the tracker at once (ADR 0034):
+      // no Undo toast.
+      const outcome = await asAgent(() =>
+        runCommentWriteTool(tool, call.input, call.client),
+      );
+      return asAgent(() => finishWrite(call, outcome, unit));
+    }
+    if (isAppControlReadTool(tool)) {
+      return {
+        requestId: call.requestId,
+        ok: true,
+        output: await appControlReadTools[tool](call.input),
+      };
+    }
+    if (isAppControlWriteTool(tool)) {
+      const write = await asAgent(() =>
+        appControlWriteTools[tool](call.input, call.client),
+      );
+      return asAgent(() => finishWrite(call, write(), unit));
+    }
     if (tool === "refresh_work_items") {
       // It writes nothing to a tracker and has no Undo: its syncs are the
       // agent's, as a reference's refresh is.
@@ -517,6 +728,11 @@ export async function runAgentToolCall(
     }
     if (tool === DECK_DRAFT_COMMENT_TOOL) {
       return asAgent(() => addDeckDraftComment(call));
+    }
+    if (isDeckWriteTool(tool)) {
+      return asAgent(() =>
+        finishWrite(call, runDeckWriteTool(tool, call.input), unit),
+      );
     }
     if (tool === "post_work_item_comment") {
       const result = await postCommentForAgent(call, unit);

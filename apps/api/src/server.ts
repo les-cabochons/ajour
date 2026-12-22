@@ -138,6 +138,7 @@ import {
   type BacklogSyncRequest,
   type BacklogSourceItem,
   type BacklogSyncWorkItemUpdate,
+  backlogImportCommitRequestSchema,
   backlogImportCommitResponseSchema,
   backlogImportDismissRequestSchema,
   backlogImportDismissResponseSchema,
@@ -343,7 +344,12 @@ import {
   type ApiEvents,
   type ApiLaunch,
 } from "./events.ts";
-import { BridgeCallError, McpBridge } from "./mcp-bridge.ts";
+import {
+  BridgeCallError,
+  McpBridge,
+  type BridgeCallTurn,
+  type BridgeClaim,
+} from "./mcp-bridge.ts";
 import { createMcpClient } from "./mcp-clients.ts";
 import { handleMcpRequest, MAX_WAIT_FOR_ANSWER_MS } from "./mcp-server.ts";
 import type { LocalLogReader } from "./local-log-reader.ts";
@@ -2979,12 +2985,15 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
 
   /**
    * A client's draft comment (#982): checked against the diff at the head
-   * it names, then added by the window, where the draft review lives.
+   * it names, then added by the window, where the draft review lives. A
+   * timesheet chat's comment goes with its turn, and the window adds it
+   * only once its claim is granted, while the turn still runs (#1172).
    */
   const deckClientDrafts = {
     async add(
       client: AgentClientRef,
       input: DeckClientDraftCommentInput,
+      chat?: { turn: BridgeCallTurn; claim: BridgeClaim },
     ): Promise<DeckClientDraftCommentOutput> {
       const { pullRequest, head, body, ...lines } = input;
       const { review, ...anchor } = lines;
@@ -3033,6 +3042,9 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
             ...(review ? { review } : {}),
           },
           client,
+          undefined,
+          chat?.claim,
+          chat?.turn,
         );
       } catch (error) {
         if (!(error instanceof BridgeCallError)) throw error;
@@ -6276,8 +6288,13 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       // items (#1087) is a read only: it uploads no change, such as one still
       // in the user's Undo window or on its way in its own upload, and holds
       // none for review. Their answers are dropped, and the changes go with
-      // the next ordinary sync.
-      const readOnly = Boolean(payload.sourceIds);
+      // the next ordinary sync. So is an agent's sync without "Read and
+      // write" Agent access (#1171), read as stored (ADR 0004).
+      const agentMayUpload = (stored: StoredConnection) =>
+        agentAccessAllows(connectionAgentAccess(stored), "readWrite");
+      const readOnly =
+        Boolean(payload.sourceIds) ||
+        (payload.agent === true && !agentMayUpload(connection));
       const { workItems, held: maskedEstimates } = holdEstimatePushes(
         scopedWorkItems,
         !pushesEstimates || readOnly,
@@ -6296,6 +6313,13 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
           current &&
           connectionAccessRefusal(plugin, current, ESTIMATE_PUSH_OPERATION);
         if (refusal) throw refusal;
+        // So does Agent access taken back while an agent's sync waited.
+        if (payload.agent && current && !agentMayUpload(current)) {
+          throw new ConnectionAccessOff(
+            `The user hasn't allowed agents to write on the "${current.label}" connection, so Ajour synced nothing.`,
+            AGENT_ACCESS_FIELD_ID,
+          );
+        }
         return admitted;
       };
       const startedAt = Date.now();
@@ -7838,8 +7862,12 @@ export function createAppApiServer(options: AppApiServerOptions = {}) {
       );
     },
 
-    backlogImportCommit: async ({ response, unit }) => {
-      const items = await storage.commitSelectedImports();
+    backlogImportCommit: async ({ request, response, unit }) => {
+      const payload = await readRequest(
+        request,
+        backlogImportCommitRequestSchema,
+      );
+      const items = await storage.commitSelectedImports(payload.ids);
       unit.set({ backlog_import: { committed_count: items.length } });
       writeJson(
         response,

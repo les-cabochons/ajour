@@ -82,7 +82,8 @@ type AgentProjectRef = Pick<
   "projectId" | "projectName" | "projectCode" | "taskId" | "taskName"
 >;
 
-function describeProjectTask(
+/** The project and task ids, with their names when Ajour still has them. */
+export function describeProjectTask(
   state: LocalAppState,
   projectId?: string,
   taskId?: string,
@@ -337,14 +338,20 @@ function pinnedSlotNumber(task: LocalProjectTask) {
   return index >= 0 ? { pinnedSlot: index + 1 } : {};
 }
 
-export function listProjectsForAgent(
+/** What list_projects gives of a project, and the project tools return. */
+export type AgentProject = DataToolOutput<"list_projects">["projects"][number];
+
+/**
+ * A project as list_projects lists it. Its archived tasks, and the project
+ * itself when archived, are listed only with `includeArchived`, marked as
+ * archived.
+ */
+export function toAgentProject(
   state: LocalAppState,
-  /**
-   * Active plugins that add project or task properties, or `undefined` when
-   * they could not be read in time. Passed in to keep domain free of `lib/`.
-   */
+  project: LocalProject,
   propertyPlugins: PropertyPlugins | undefined,
-): DataToolOutput<"list_projects"> {
+  { includeArchived = false }: { includeArchived?: boolean } = {},
+): AgentProject {
   const namesPluginId = propertyPlugins
     ? resolveLineNameSource(
         state.userPreferences.commitLinesNameSource,
@@ -352,29 +359,58 @@ export function listProjectsForAgent(
       )
     : undefined;
   return {
-    projects: state.projects
-      .filter((project) => project.status === "active")
-      .map((project) => ({
-        projectId: project._id,
-        name: getLocalProjectDisplayName(project),
-        ...(project.code ? { code: project.code } : {}),
-        fullName: project.name,
-        displayName: getLocalProjectDisplayName(project),
-        localOnly: project.localOnly === true,
-        tasks: project.tasks
-          .filter((task) => task.status === "active")
-          .map((task) => ({
-            taskId: task._id,
-            name: task.name,
-            ...pinnedSlotNumber(task),
-            commitsAs: describeCommitsAs(
-              project,
-              task,
-              propertyPlugins,
-              namesPluginId,
-            ),
-          })),
+    projectId: project._id,
+    name: getLocalProjectDisplayName(project),
+    ...(project.code ? { code: project.code } : {}),
+    fullName: project.name,
+    displayName: getLocalProjectDisplayName(project),
+    localOnly: project.localOnly === true,
+    ...(project.favoritedAt !== undefined ? { favorite: true as const } : {}),
+    // Ajour stores only the steps and minimums the schema lists.
+    ...(project.timeRounding
+      ? {
+          rounding: {
+            mode: project.timeRounding.mode,
+            stepMinutes: project.timeRounding.stepMinutes,
+            minimumMinutes: project.timeRounding.minimumMinutes,
+          } as AgentProject["rounding"],
+        }
+      : {}),
+    ...(project.status === "archived" ? { archived: true as const } : {}),
+    tasks: project.tasks
+      .filter((task) => includeArchived || task.status === "active")
+      .map((task) => ({
+        taskId: task._id,
+        name: task.name,
+        ...pinnedSlotNumber(task),
+        commitsAs: describeCommitsAs(
+          project,
+          task,
+          propertyPlugins,
+          namesPluginId,
+        ),
+        ...(task.status === "archived" ? { archived: true as const } : {}),
       })),
+  };
+}
+
+export function listProjectsForAgent(
+  state: LocalAppState,
+  /**
+   * Active plugins that add project or task properties, or `undefined` when
+   * they could not be read in time. Passed in to keep domain free of `lib/`.
+   */
+  propertyPlugins: PropertyPlugins | undefined,
+  options: { includeArchived?: boolean } = {},
+): DataToolOutput<"list_projects"> {
+  return {
+    projects: state.projects
+      .filter(
+        (project) => options.includeArchived || project.status === "active",
+      )
+      .map((project) =>
+        toAgentProject(state, project, propertyPlugins, options),
+      ),
   };
 }
 
@@ -490,6 +526,12 @@ export function toAgentWorkItem(
     ...(item.remainingEstimateHours !== undefined
       ? { remainingEstimateHours: item.remainingEstimateHours }
       : {}),
+    ...(item.originalEstimateHours !== undefined
+      ? { originalEstimateHours: item.originalEstimateHours }
+      : {}),
+    ...(item.completedEstimateHours !== undefined
+      ? { completedEstimateHours: item.completedEstimateHours }
+      : {}),
     ...(item.parentWorkItemId
       ? { parentWorkItemId: item.parentWorkItemId }
       : {}),
@@ -501,6 +543,7 @@ export function toAgentWorkItem(
     ...(isBacklogItemSnoozed(item, now) && item.snoozedUntil !== undefined
       ? { snoozedUntil: new Date(item.snoozedUntil).toISOString() }
       : {}),
+    ...(item.pinnedAt !== undefined ? { pinned: true as const } : {}),
     ...describeProjectTask(state, item.projectId, item.taskId),
   };
 }

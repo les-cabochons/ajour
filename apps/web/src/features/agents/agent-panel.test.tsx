@@ -25,6 +25,7 @@ import { publishShownEntrySelection } from "@/lib/shown-entry-selection";
 import {
   TIMESHEET_CHATS_STORAGE_KEY,
   resetTimesheetChatsForTests,
+  startScheduledChat,
 } from "@/lib/timesheet-chats";
 import {
   installDomShims,
@@ -429,6 +430,63 @@ it("shows a scheduled task the chat added as a line whose Undo the local API ans
     ),
   );
   expect(api.undoScheduledTaskWrite).toHaveBeenLastCalledWith("token-2");
+});
+
+it("shows a run the chat started with Open, once its chat started, and Open shows that chat (#1163)", async () => {
+  const panel = await renderPanel();
+  type("Run my daily commits now");
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  await waitFor(() => expect(api.startTimesheetChat).toHaveBeenCalled());
+  send({ type: "started", ...ids });
+  send({
+    type: "action",
+    ...ids,
+    action: {
+      id: "receipt-run",
+      kind: "timesheet",
+      text: "Started Daily commits",
+      chat: "run-1",
+    },
+  });
+
+  const line = within(panel).getByText("Started Daily commits").closest("li")!;
+  // The run waits while this reply goes: its chat isn't there yet.
+  expect(within(line).queryByRole("button", { name: "Open" })).toBeNull();
+  expect(within(line).queryByRole("button", { name: "Undo" })).toBeNull();
+
+  // The reply ended and the run started its own chat.
+  send({ type: "ended", ...ids, outcome: "done" });
+  vi.mocked(api.startTimesheetChat).mockResolvedValueOnce({
+    id: "run-turn",
+    conversationId: "conv-run",
+    task: "timesheet.chat",
+    chat: "run-1",
+    state: "running",
+  });
+  await act(() =>
+    startScheduledChat({
+      chatId: "run-1",
+      title: "Daily commits · Nov 24",
+      origin: { kind: "scheduled", taskId: "daily", taskName: "Daily commits" },
+      text: "Turn today's commits into entries.",
+      context: { today: SHOWN },
+      scheduled: {
+        taskId: "daily",
+        occurrence: new Date().toISOString(),
+        kind: "now",
+      },
+    }),
+  );
+
+  fireEvent.click(within(line).getByRole("button", { name: "Open" }));
+  await waitFor(() =>
+    expect(
+      within(panel).getByText("Started by Ajour · Daily commits"),
+    ).toBeTruthy(),
+  );
+  expect(
+    within(panel).getByText("Turn today's commits into entries."),
+  ).toBeTruthy();
 });
 
 it("stops a reply, and shows the API's refusal as the reply's failure", async () => {

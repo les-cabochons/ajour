@@ -2441,12 +2441,17 @@ export class AppApiStorage {
     );
   }
 
+  /**
+   * Changes a scheduled task, as Settings' Edit and switch do. With
+   * `unchangedSince`, for a receipt's Undo, refuses a task changed since.
+   */
   async updateScheduledTask(
     id: string,
     update: ScheduledTaskChange,
+    unchangedSince?: ScheduledTask,
   ): Promise<ScheduledTask> {
     return this.changeScheduledTask((tasks) =>
-      updateScheduledTask(tasks, id, update, Date.now()),
+      updateScheduledTask(tasks, id, update, Date.now(), unchangedSince),
     );
   }
 
@@ -5296,12 +5301,16 @@ export class AppApiStorage {
 
   /**
    * Takes the selected items out of review for the web to import: only
-   * those, never their parent (ADR 0037).
+   * those, never their parent (ADR 0037). With `ids`, those items instead,
+   * selected or not, and the selection stays as it is (#1171).
    */
-  async commitSelectedImports(): Promise<BacklogImportCandidate[]> {
+  async commitSelectedImports(
+    ids?: readonly string[],
+  ): Promise<BacklogImportCandidate[]> {
+    const named = ids ? new Set(ids) : undefined;
     return this.mutate(async (state) => {
       const committedItems = state.stagedImports
-        .filter((item) => item.selected)
+        .filter((item) => (named ? named.has(item.id) : item.selected))
         .sort(compareImports);
       if (committedItems.length === 0) {
         return {

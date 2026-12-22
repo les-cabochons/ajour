@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { appControlToolInputSchemas } from "../agent-tools";
 import {
+  agentTaskMcpToolNames,
   deriveHostAddress,
   endpointPatternMatches,
   isDeniedRequestHeader,
@@ -656,6 +658,108 @@ describe("the API 4 manifest", () => {
       expect(issuesOf(manifest)).toEqual([]);
     });
 
+    it("may declare the data tools that recommit entries and reopen a week (#1162)", () => {
+      const manifest = workdayAgentManifest();
+      manifest.capabilities.agentTask.tasks[0]!.tools = [
+        "mark_entries_not_committed",
+        "reopen_week",
+      ];
+
+      expect(issuesOf(manifest)).toEqual([]);
+    });
+
+    it("may declare the calendar suggestion tools (#1167)", () => {
+      const manifest = workdayAgentManifest();
+      manifest.capabilities.agentTask.tasks[0]!.tools = [
+        "list_calendar_suggestions",
+        "accept_calendar_suggestions",
+        "dismiss_calendar_suggestions",
+        "hide_calendar_meeting",
+        "forget_calendar_meeting",
+      ];
+
+      expect(issuesOf(manifest)).toEqual([]);
+    });
+
+    it("may declare the backlog tools that delete, pin, reorder and change a source state (#1168)", () => {
+      const manifest = workdayAgentManifest();
+      manifest.capabilities.agentTask.tasks[0]!.tools = [
+        "delete_work_item",
+        "pin_work_item",
+        "unpin_work_item",
+        "reorder_work_items",
+        "set_source_state",
+      ];
+
+      expect(issuesOf(manifest)).toEqual([]);
+    });
+
+    it("may declare the data tools that edit and react to comments (#1169)", () => {
+      const manifest = workdayAgentManifest();
+      manifest.capabilities.agentTask.tasks[0]!.tools = [
+        "edit_work_item_comment",
+        "react_to_work_item_comment",
+      ];
+
+      expect(issuesOf(manifest)).toEqual([]);
+    });
+
+    it("may declare the data tools that move entries and order a day (#1166)", () => {
+      const manifest = workdayAgentManifest();
+      manifest.capabilities.agentTask.tasks[0]!.tools = [
+        "relocate_entries",
+        "reorder_entries",
+      ];
+
+      expect(issuesOf(manifest)).toEqual([]);
+    });
+
+    it("may declare the data tools that change a project's tasks (#1165)", () => {
+      const manifest = workdayAgentManifest();
+      manifest.capabilities.agentTask.tasks[0]!.tools = [
+        "create_task",
+        "edit_task",
+        "archive_tasks",
+        "restore_tasks",
+        "merge_task",
+        "reorder_tasks",
+      ];
+
+      expect(issuesOf(manifest)).toEqual([]);
+    });
+
+    it("may declare the data tools that create, edit, archive and reorder projects (#1164)", () => {
+      const manifest = workdayAgentManifest();
+      manifest.capabilities.agentTask.tasks[0]!.tools = [
+        "create_project",
+        "edit_project",
+        "archive_project",
+        "restore_project",
+        "reorder_projects",
+      ];
+
+      expect(issuesOf(manifest)).toEqual([]);
+    });
+
+    it.each([
+      "list_pull_requests",
+      "read_pull_request",
+      "add_draft_comment",
+      "edit_draft_comment",
+      "remove_draft_comment",
+      "settle_pull_request",
+      "snooze_pull_request",
+      "propose_verdict",
+    ])(
+      "refuses %s: Deck's tools stay with clients the user created and the agent panel's chat (ADR 0027, #1172)",
+      (tool) => {
+        const manifest = workdayAgentManifest();
+        manifest.capabilities.agentTask.tasks[0]!.tools = [tool];
+
+        expect(issuesOf(manifest)).not.toEqual([]);
+      },
+    );
+
     it.each(["create_scheduled_task", "delete_scheduled_task"])(
       "refuses %s: a plugin's task never plants or deletes the user's scheduled tasks",
       (tool) => {
@@ -665,6 +769,62 @@ describe("the API 4 manifest", () => {
         expect(issuesOf(manifest)).not.toEqual([]);
       },
     );
+
+    it.each(["run_scheduled_task", "edit_scheduled_task"])(
+      "refuses %s, an app control tool: a plugin's task never runs or changes the user's scheduled tasks (#1163)",
+      (tool) => {
+        const manifest = workdayAgentManifest();
+        manifest.capabilities.agentTask.tasks[0]!.tools = [tool];
+
+        expect(issuesOf(manifest)).not.toEqual([]);
+        expect(agentTaskMcpToolNames).not.toContain(tool);
+      },
+    );
+
+    it.each([
+      "sync_connection",
+      "list_held_changes",
+      "send_held_change",
+      "resolve_description_conflict",
+      "resolve_estimate_conflict",
+      "import_staged_items",
+      "dismiss_staged_items",
+    ])(
+      "refuses %s, an app control tool: a plugin's task never syncs a connection or works through Sync review (#1171)",
+      (tool) => {
+        const manifest = workdayAgentManifest();
+        manifest.capabilities.agentTask.tasks[0]!.tools = [tool];
+
+        expect(issuesOf(manifest)).not.toEqual([]);
+        expect(agentTaskMcpToolNames).not.toContain(tool);
+      },
+    );
+
+    it.each([
+      "get_preferences",
+      "update_preferences",
+      "add_workflow_state",
+      "rename_workflow_state",
+      "move_workflow_state",
+      "delete_workflow_state",
+    ])(
+      "refuses %s, an app control tool: a plugin's task never reads or changes the user's preferences or workflow (#1170)",
+      (tool) => {
+        const manifest = workdayAgentManifest();
+        manifest.capabilities.agentTask.tasks[0]!.tools = [tool];
+
+        expect(issuesOf(manifest)).not.toEqual([]);
+        expect(agentTaskMcpToolNames).not.toContain(tool);
+      },
+    );
+
+    it("leaves every app control tool out of what a task may declare (ADR 0042)", () => {
+      expect(
+        [...Object.keys(appControlToolInputSchemas)].filter((tool) =>
+          agentTaskMcpToolNames.includes(tool),
+        ),
+      ).toEqual([]);
+    });
   });
 
   describe("project data shapes", () => {

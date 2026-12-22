@@ -11,6 +11,10 @@ import {
   processStateBucketSchema,
   processWithSchema,
 } from "./process-profiles.ts";
+import {
+  WORKTREE_CLEAN_UP_DELAYS,
+  worktreeStartInSchema,
+} from "./worktrees.ts";
 
 /**
  * Contracts between the local API's MCP endpoint and the renderer that runs
@@ -51,10 +55,25 @@ export const BRIDGE_CALL_TIMEOUT_MS = 10_000;
  * The tools whose answer may take longer, by how long the API waits for it:
  * `refresh_work_items` reads up to 50 items and their spec trees from their
  * trackers, one sync per connection, after any sync of the same items that
- * runs already (#1087).
+ * runs already (#1087). `run_scheduled_task` answers once the run's chat
+ * started, after Ajour captured the desktop app's window the task reads,
+ * which can wait 20 seconds for the app to start (ADR 0031).
+ * `sync_connection` runs each sync Sync now runs on the connection, one
+ * after the other, each waiting on its plugin (#1171). `send_held_change`
+ * waits for the tracker, and an estimate's send is a sync of its item.
  */
 export const BRIDGE_CALL_TIMEOUTS_MS: Readonly<Record<string, number>> = {
   refresh_work_items: 60_000,
+  run_scheduled_task: 60_000,
+  sync_connection: 120_000,
+  send_held_change: 60_000,
+  // The calendar tools may wait for the calendar plugin to read a week,
+  // which it may take up to 30 seconds to do (#1167).
+  list_calendar_suggestions: 40_000,
+  accept_calendar_suggestions: 40_000,
+  dismiss_calendar_suggestions: 40_000,
+  hide_calendar_meeting: 40_000,
+  forget_calendar_meeting: 40_000,
 };
 
 /**
@@ -259,12 +278,40 @@ export const agentCommitsAsSchema = z.object({
 });
 export type AgentCommitsAs = z.infer<typeof agentCommitsAsSchema>;
 
+/**
+ * A task's pinned slot, as list_projects gives it: 1 to 9 is that number
+ * key, 10 is the key 0.
+ */
+const pinnedSlotNumberSchema = z.number().int().min(1).max(10);
 export const agentProjectTaskSchema = z.object({
   taskId: z.string(),
   name: z.string(),
   /** The number key 1 to 9 is that slot; 0 is slot 10. Absent when unpinned. */
-  pinnedSlot: z.number().int().min(1).max(10).optional(),
+  pinnedSlot: pinnedSlotNumberSchema.optional(),
   commitsAs: agentCommitsAsSchema.optional(),
+  /** Only with list_projects' `includeArchived`: Restore the task first. */
+  archived: z.literal(true).optional(),
+});
+
+/** How a project's entries round: the step first, then the minimum. */
+export const agentTimeRoundingSchema = z.object({
+  /** `off` keeps the exact time, to the second. */
+  mode: z.enum(["off", "nearest", "up", "down"]),
+  stepMinutes: z.union([
+    z.literal(1),
+    z.literal(5),
+    z.literal(10),
+    z.literal(15),
+  ]),
+  /** 0 is no minimum. */
+  minimumMinutes: z.union([
+    z.literal(0),
+    z.literal(5),
+    z.literal(10),
+    z.literal(15),
+    z.literal(30),
+    z.literal(60),
+  ]),
 });
 
 export const agentProjectSchema = z.object({
@@ -277,8 +324,20 @@ export const agentProjectSchema = z.object({
   displayName: z.string().optional(),
   /** Its time never goes to the external timesheet. */
   localOnly: z.boolean().optional(),
+  /** The user starred it. */
+  favorite: z.literal(true).optional(),
+  /** Its own rounding. Absent while it rounds as Settings › Time says. */
+  rounding: agentTimeRoundingSchema.optional(),
+  /** Only with list_projects' `includeArchived`: Restore the project first. */
+  archived: z.literal(true).optional(),
   tasks: z.array(agentProjectTaskSchema),
 });
+
+/** A project's name, as an agent gives it. The project form sets no limit. */
+const projectNameSchema = z.string().trim().min(1).max(500);
+
+/** The longest plugin property value, as the Properties card keeps it. */
+const PLUGIN_PROPERTY_VALUE_MAX = 240;
 
 /**
  * A backlog item as a work item tool names it: Ajour's id, or the reference
@@ -316,6 +375,8 @@ export const MAX_SPECS_PER_PAGE = 200;
 export const MAX_SPEC_ROWS_PER_PAGE = 200;
 /** The most items one refresh_work_items call names (#1087). */
 export const MAX_REFRESHED_ITEMS = 50;
+/** The most items one reorder_work_items call orders (#1168). */
+export const MAX_REORDERED_ITEMS = 200;
 /** The most blockers a read lists for one item; `blockerCount` has them all. */
 export const MAX_LISTED_BLOCKERS = 20;
 /** The most specs inside a spec's tree that get_spec names. */
@@ -325,7 +386,8 @@ export const MAX_SPECS_INSIDE = 50;
 export const readToolInputSchemas = {
   get_running_timer: z.object({}),
   list_time_entries: z.object({ from: isoDateSchema, to: isoDateSchema }),
-  list_projects: z.object({}),
+  /** `includeArchived` lists archived projects and tasks too, marked as such. */
+  list_projects: z.object({ includeArchived: z.boolean().optional() }),
   list_work_items: z.object({
     filter: z
       .enum(["sidebar", "active", "settled", "archived", "all"])
@@ -366,6 +428,16 @@ export const readToolInputSchemas = {
   }),
   get_week_status: z.object({ weekOf: isoDateSchema }),
   get_week_lines: weekLinesInputSchema,
+  /**
+   * The calendar suggestions of the Day and Week pages for a range of at
+   * most 31 days. `includeHidden` adds the ones the Settings filters hide,
+   * as Show hidden does on the Day page.
+   */
+  list_calendar_suggestions: z.object({
+    from: isoDateSchema,
+    to: isoDateSchema,
+    includeHidden: z.boolean().default(false),
+  }),
   ...terminalReadToolInputSchemas,
 } as const;
 export type ReadToolName = keyof typeof readToolInputSchemas;
@@ -387,6 +459,10 @@ const noteSchema = z.string().max(2000);
 const priorityInputSchema = z
   .union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)])
   .nullable();
+/** 1 Urgent to 4 Low, with no way to clear it. */
+const priorityLevelInputSchema = priorityInputSchema.unwrap();
+/** Hours, as the item editor takes them. Null clears the estimate. */
+const estimateInputSchema = z.number().min(0).max(1000).nullable();
 const workItemReferenceInput = z.object(workItemReferenceShape);
 /**
  * Markdown. A mention is `[@Name](mention:<id>)`, with an author id. It reaches
@@ -394,6 +470,8 @@ const workItemReferenceInput = z.object(workItemReferenceShape);
  * body with no text is refused.
  */
 const commentBodySchema = backlogCommentBodySchema;
+/** A comment's id in its source, as list_work_item_comments gives it. */
+const commentIdSchema = z.string().min(1).max(400);
 /** A state name in the item's source, such as "In QA". */
 const sourceStateInputSchema = z.string().trim().min(1).max(120);
 /** A label or tag name, as its tracker shows it. */
@@ -436,6 +514,96 @@ const blockerReferencesSchema = z
  */
 export const CREATE_WORK_ITEM_PLACEMENT_REFUSAL =
   "create_work_item doesn't take area or iteration: an item under a parent takes its parent's, and one at the top goes in the project's root. Leave out area and iteration, or give them to create_spec.";
+
+const taskNameInputSchema = z.string().trim().min(1).max(400);
+const taskIdsInputSchema = z.array(z.string().min(1)).min(1).max(200);
+/** The task editor's hour fields allow up to 100,000 hours. */
+const TASK_HOURS_LIMIT = 100_000;
+
+/**
+ * The task tools (#1165), as the Projects page's task actions. Each refuses
+ * the whole call, changing nothing, when one of its changes can't happen.
+ */
+const taskWriteToolInputSchemas = {
+  /**
+   * A task of this name in the project, as typing it in a task picker gives:
+   * the active task of that name, else an archived one restored, else a new
+   * one. Names compare without case, accents or extra spaces.
+   */
+  create_task: z.object({
+    projectId: z.string().min(1),
+    name: taskNameInputSchema,
+  }),
+  /**
+   * The task editor's fields, Assign shortcut… and the star. Only the fields
+   * given change. A slot another task holds moves to this one.
+   */
+  edit_task: z.object({
+    taskId: z.string().min(1),
+    name: taskNameInputSchema.optional(),
+    billable: z.boolean().optional(),
+    /** Null clears it. */
+    budgetHours: z.number().min(0).max(TASK_HOURS_LIMIT).nullable().optional(),
+    /** Added to the hours worked, below 0 to take some off. Null clears it. */
+    adjustmentHours: z
+      .number()
+      .min(-TASK_HOURS_LIMIT)
+      .max(TASK_HOURS_LIMIT)
+      .nullable()
+      .optional(),
+    commitsAs: z
+      .discriminatedUnion("kind", [
+        z.object({ kind: z.literal("own") }),
+        z.object({ kind: z.literal("task"), name: taskNameInputSchema }),
+        z.object({ kind: z.literal("not-known-yet") }),
+        z.object({ kind: z.literal("local-only") }),
+      ])
+      .optional(),
+    /** Plugin task fields, by their section and field label or id. */
+    properties: z
+      .array(
+        z.object({
+          section: z.string().trim().min(1).max(200),
+          field: z.string().trim().min(1).max(200),
+          /** Empty gives the field its default back. */
+          value: z.string().max(400),
+        }),
+      )
+      .min(1)
+      .max(20)
+      .optional(),
+    /** Where its time goes, per time sync connection, by its id or name. */
+    timeSync: z
+      .array(
+        z.object({
+          connection: z.string().trim().min(1).max(200),
+          sendTo: z.union([
+            z.enum(["same-as-project", "dont-send"]),
+            z.object({ taskId: z.string().min(1) }),
+          ]),
+        }),
+      )
+      .min(1)
+      .max(20)
+      .optional(),
+    favorite: z.boolean().optional(),
+    /** Null clears it. */
+    pinnedSlot: pinnedSlotNumberSchema.nullable().optional(),
+  }),
+  /** Archive stops and saves a running entry on one of them. */
+  archive_tasks: z.object({ taskIds: taskIdsInputSchema }),
+  restore_tasks: z.object({ taskIds: taskIdsInputSchema }),
+  /** Merge into…, on a managed project's tasks. */
+  merge_task: z.object({
+    taskId: z.string().min(1),
+    intoTaskId: z.string().min(1),
+  }),
+  /** Every active task of the project once, in the new order. */
+  reorder_tasks: z.object({
+    projectId: z.string().min(1),
+    taskIds: z.array(z.string().min(1)).min(1).max(500),
+  }),
+} as const;
 
 /** Input schemas of the write tools, by MCP tool name. */
 export const writeToolInputSchemas = {
@@ -493,8 +661,13 @@ export const writeToolInputSchemas = {
       .min(1)
       .max(200),
   }),
+  /**
+   * A new `date` moves the entry to that day in the same write, as the
+   * side panel saves a changed date with the other fields.
+   */
   edit_entry: z.object({
     entryId: z.string(),
+    date: isoDateSchema.optional(),
     projectId: z.string().optional(),
     taskId: z.string().optional(),
     note: noteSchema.optional(),
@@ -510,6 +683,7 @@ export const writeToolInputSchemas = {
       .array(
         z.object({
           entryId: z.string(),
+          date: isoDateSchema.optional(),
           projectId: z.string().optional(),
           taskId: z.string().optional(),
           note: noteSchema.optional(),
@@ -525,6 +699,27 @@ export const writeToolInputSchemas = {
     date: isoDateSchema.optional(),
   }),
   /**
+   * Moves or copies several saved entries to one day in one action with one
+   * Undo, as Move N entries to…, Duplicate N entries to…, cut and paste and
+   * a drag do. They land in the order of `entryIds`, at the end of the day,
+   * or in front of `beforeEntryId`, an entry already on `date`. Ajour
+   * refuses the whole call, changing nothing, when one of them can't go.
+   */
+  relocate_entries: z.object({
+    entryIds: z.array(z.string().min(1)).min(1).max(500),
+    date: isoDateSchema,
+    mode: z.enum(["move", "duplicate"]),
+    beforeEntryId: z.string().min(1).optional(),
+  }),
+  /**
+   * Sets the order of a day's saved entries, top first, as a drag or Move
+   * up and Move down does. `entryIds` lists every entry of the day once.
+   */
+  reorder_entries: z.object({
+    date: isoDateSchema,
+    entryIds: z.array(z.string().min(1)).min(1).max(500),
+  }),
+  /**
    * The changes the external timesheet saved, each with the version
    * get_week_changes gave. Ajour refuses the whole call when any of them
    * changed since.
@@ -535,8 +730,48 @@ export const writeToolInputSchemas = {
       .min(1)
       .max(500),
   }),
+  /**
+   * Committed entries the external timesheet must get again, as Mark as not
+   * committed does, such as after their project's timesheet link changed.
+   * Ajour refuses the whole call, marking nothing, when one of them isn't
+   * committed or is in a submitted week.
+   */
+  mark_entries_not_committed: z.object({
+    entryIds: z.array(z.string().min(1)).min(1).max(500),
+  }),
   /** `version` is the one get_week_status returned. A different one refuses. */
   submit_week: z.object({ weekOf: isoDateSchema, version: z.string() }),
+  /** Any date in the submitted week, as the Commit page's Reopen week. */
+  reopen_week: z.object({ weekOf: isoDateSchema }),
+  /**
+   * Adds calendar suggestions as entries in one action with one Undo, as
+   * Add, Choose project… and the Calendar panel's Add checked do. Without
+   * `projectId`, a suggestion goes on its remembered project and task.
+   * `remember` keeps the project and task for every occurrence of a
+   * recurring meeting, as Choose project… does. Ajour refuses the whole
+   * call, adding nothing, when one of them can't be added.
+   */
+  accept_calendar_suggestions: z.object({
+    suggestions: z
+      .array(
+        z.object({
+          suggestionId: z.string().min(1),
+          projectId: z.string().optional(),
+          taskId: z.string().optional(),
+          remember: z.boolean().default(false),
+        }),
+      )
+      .min(1)
+      .max(100),
+  }),
+  /** Dismisses these occurrences, as Dismiss does. Other occurrences stay. */
+  dismiss_calendar_suggestions: z.object({
+    suggestionIds: z.array(z.string().min(1)).min(1).max(100),
+  }),
+  /** Hides every occurrence of the suggestion's recurring meeting. */
+  hide_calendar_meeting: z.object({ suggestionId: z.string().min(1) }),
+  /** Forgets the project remembered for the suggestion's recurring meeting. */
+  forget_calendar_meeting: z.object({ suggestionId: z.string().min(1) }),
   /** Deletes every listed entry in one action, or none of them. */
   delete_entries: z.object({
     entryIds: z.array(z.string().min(1)).min(1).max(500),
@@ -638,7 +873,11 @@ export const writeToolInputSchemas = {
     title: z.string().trim().min(1).max(500).optional(),
     description: z.string().max(10_000).optional(),
     priority: priorityInputSchema.optional(),
-    remainingEstimateHours: z.number().min(0).max(1000).nullable().optional(),
+    remainingEstimateHours: estimateInputSchema.optional(),
+    /** The estimate before work started, as the editor's "estimated". */
+    originalEstimateHours: estimateInputSchema.optional(),
+    /** The hours already worked on it, as the editor's "completed". */
+    completedEstimateHours: estimateInputSchema.optional(),
     projectId: z.string().nullable().optional(),
     taskId: z.string().nullable().optional(),
   }),
@@ -654,6 +893,23 @@ export const writeToolInputSchemas = {
     includeSubitems: z.boolean().optional(),
     /** For a synced item: the source state it settles in. */
     sourceState: sourceStateInputSchema.optional(),
+    /**
+     * For a synced item, as the Settle dialog's Priority: 1 Urgent to 4
+     * Low, written with the settle.
+     */
+    priority: priorityLevelInputSchema.optional(),
+    /**
+     * For a synced item, as the Settle dialog's Assignee: who has it after
+     * the settle, as `assign_work_item`'s `person` names them, "me" for the
+     * user, or null for no one.
+     */
+    assigneeId: z.string().trim().min(1).max(400).nullable().optional(),
+    /**
+     * Whether the settle hands the item back to an agent when it is with the
+     * user under a process profile (#1082), as the Settle dialog's chip.
+     * On unless false.
+     */
+    handBack: z.boolean().optional(),
     /** Posted after the settle. Needs Read and write on the item's connection. */
     comment: commentBodySchema.optional(),
   }),
@@ -661,6 +917,27 @@ export const writeToolInputSchemas = {
   post_work_item_comment: z.object({
     ...workItemReferenceShape,
     body: commentBodySchema,
+  }),
+  /**
+   * Replaces the text of one of the user's own comments, as its Edit does.
+   * Needs Read and write on the item's connection.
+   */
+  edit_work_item_comment: z.object({
+    ...workItemReferenceShape,
+    /** A commentId from list_work_item_comments. */
+    commentId: commentIdSchema,
+    body: commentBodySchema,
+  }),
+  /**
+   * Adds the user's reaction to a comment, or takes it back with `on:
+   * false`. Needs Read and write on the item's connection.
+   */
+  react_to_work_item_comment: z.object({
+    ...workItemReferenceShape,
+    /** A commentId from list_work_item_comments. */
+    commentId: commentIdSchema,
+    reaction: backlogReactionSchema,
+    on: z.boolean(),
   }),
   /**
    * Puts the item with an agent, the user or nobody, by writing what its
@@ -722,15 +999,403 @@ export const writeToolInputSchemas = {
   snooze_work_item: z.object({
     ...workItemReferenceShape,
     until: z.string().datetime({ offset: true }),
+    /**
+     * Posted right after the snooze, as the comment editor's Comment and
+     * snooze does. Needs Read and write on the item's connection.
+     */
+    comment: commentBodySchema.optional(),
   }),
   unsnooze_work_item: workItemReferenceInput,
   archive_work_item: workItemReferenceInput,
   restore_work_item: workItemReferenceInput,
+  // Projects, as the Projects page and its Properties card (#1164).
+  /**
+   * `name` is the short name Ajour shows, and `fullName` the name the
+   * external timesheet knows, the same as `name` when left out. `icon` is a
+   * preset icon's name. Ajour refuses a code, color or icon the project form
+   * refuses.
+   */
+  create_project: z.object({
+    name: projectNameSchema,
+    fullName: projectNameSchema.optional(),
+    code: z.string().max(100).optional(),
+    color: z.string().max(20).optional(),
+    icon: z.string().max(40).optional(),
+    localOnly: z.boolean().optional(),
+  }),
+  /**
+   * Changes only the fields given, in one action with one Undo. On a
+   * project its source manages, the full name and code are the source's.
+   */
+  edit_project: z.object({
+    projectId: z.string().min(1),
+    name: projectNameSchema.optional(),
+    fullName: projectNameSchema.optional(),
+    /** Null or "" removes the code. */
+    code: z.string().max(100).nullable().optional(),
+    color: z.string().max(20).optional(),
+    icon: z.string().max(40).optional(),
+    localOnly: z.boolean().optional(),
+    favorite: z.boolean().optional(),
+    /** Null rounds as Settings › Time says again. */
+    rounding: agentTimeRoundingSchema.nullable().optional(),
+    /** Plugin project properties. A blank value puts the field's default back. */
+    properties: z
+      .array(
+        z.object({
+          pluginId: z.string().min(1).max(200),
+          fieldId: z.string().min(1).max(200),
+          value: z.string().max(PLUGIN_PROPERTY_VALUE_MAX),
+        }),
+      )
+      .min(1)
+      .max(20)
+      .optional(),
+    /**
+     * Where the project's time goes for the time sync connection that
+     * manages the target's project: one of its active tasks.
+     */
+    timeSyncTarget: z
+      .object({ projectId: z.string().min(1), taskId: z.string().min(1) })
+      .optional(),
+    /** A time sync connection, by its id or its name, that gets none of its time. */
+    stopTimeSyncTo: z.string().trim().min(1).max(200).optional(),
+  }),
+  /** Stops and saves a running entry on the project, as Archive does. */
+  archive_project: z.object({ projectId: z.string().min(1) }),
+  /** Refused for a project its source archived. */
+  restore_project: z.object({ projectId: z.string().min(1) }),
+  /** Every active project, once, in the order the Projects page lists them. */
+  reorder_projects: z.object({
+    projectIds: z.array(z.string().min(1)).min(1).max(500),
+  }),
+  ...taskWriteToolInputSchemas,
+  /** Deletes the item and its subitems from Ajour, with one Undo (#1168). */
+  delete_work_item: workItemReferenceInput,
+  pin_work_item: workItemReferenceInput,
+  unpin_work_item: workItemReferenceInput,
+  /**
+   * Puts the items in this order among the places they hold in the
+   * backlog, as a drag does (#1168). Items a drag couldn't order together
+   * are refused.
+   */
+  reorder_work_items: z.object({
+    items: z
+      .array(workItemReferenceShape.item)
+      .min(2)
+      .max(MAX_REORDERED_ITEMS)
+      .describe(
+        "The backlog items in their new order: Ajour's workItemIds, or their trackers' references, such as AB#4123, owner/repo#12 or a URL.",
+      ),
+    connection: workItemReferenceShape.connection,
+  }),
+  /**
+   * Changes only a synced item's state in its source, to another state its
+   * workflow state stands for, as Change source state… does (#1168).
+   */
+  set_source_state: z.object({
+    ...workItemReferenceShape,
+    sourceState: sourceStateInputSchema,
+  }),
 } as const;
 export type WriteToolName = keyof typeof writeToolInputSchemas;
 export type WriteToolInput<Name extends WriteToolName> = z.infer<
   (typeof writeToolInputSchemas)[Name]
 >;
+
+/** A staged backlog item's id from list_held_changes (#1171). */
+const stagedItemIdsSchema = z
+  .array(z.string().min(1).max(200))
+  .min(1)
+  .max(200)
+  .describe("The staged items' ids, from list_held_changes.");
+
+/**
+ * The kinds of change Sync review holds (#395): an item's settle or move,
+ * an estimate, a description, and a comment, its edit and its delete.
+ */
+const heldChangeKinds = [
+  "settle",
+  "estimate",
+  "description",
+  "comment",
+  "commentEdit",
+  "commentDelete",
+] as const;
+
+/** An estimate field, as the work item tools name it. */
+const estimateFieldSchema = z.enum([
+  "originalEstimateHours",
+  "remainingEstimateHours",
+  "completedEstimateHours",
+]);
+
+/*
+ * The preferences an agent reads and changes (#1170): what Settings changes
+ * outside the trust settings, grouped by the Settings page that shows it.
+ * This list is the whole of what update_preferences takes: every group is
+ * strict, so a trust setting or a name Ajour doesn't know is refused and
+ * the call changes nothing. A new preference stays out until it is added
+ * here, with the code its Settings control runs.
+ */
+
+/** Why update_preferences refuses a field: it isn't one of these. */
+export const NOT_AN_AGENT_PREFERENCE =
+  "update_preferences changes only the preferences get_preferences lists, so Ajour changed nothing. These stay with the user in Ajour's Settings: the trust settings (who may use the MCP server, what agents may do on a connection, plugins and their approvals, Settings › Agents, Deck's consents and clones, review bots and the review policy, the vault), the update track, Update and restart, the ajour command, the log's sensitive fields and Ask before opening description links.";
+
+/**
+ * A strict group: a field it doesn't list is refused, as a trust setting
+ * is, and the refusal names it.
+ */
+function preferenceGroup<Shape extends z.ZodRawShape>(shape: Shape) {
+  return z
+    .object(shape, {
+      errorMap: (issue, context) =>
+        issue.code === "unrecognized_keys"
+          ? {
+              message: `${issue.keys.join(", ")} ${issue.keys.length === 1 ? "isn't a preference" : "aren't preferences"} Ajour lets an agent change. ${NOT_AN_AGENT_PREFERENCE}`,
+            }
+          : { message: context.defaultError },
+    })
+    .strict();
+}
+
+const literals = <const Values extends readonly [number, ...number[]]>(
+  values: Values,
+) =>
+  z.union(
+    values.map((value) => z.literal(value)) as unknown as [
+      z.ZodLiteral<Values[number]>,
+      z.ZodLiteral<Values[number]>,
+      ...z.ZodLiteral<Values[number]>[],
+    ],
+  );
+
+export const AGENT_WEEKDAYS = [
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
+] as const;
+
+/** A weekday's target, in hours, as Settings › Time takes it: 0 to 24. */
+const weekdayHoursSchema = z.number().min(0).max(24);
+const roundingModeSchema = z.enum(["off", "nearest", "up", "down"]);
+const roundingStepSchema = literals([1, 5, 10, 15]);
+const roundingMinimumSchema = literals([0, 5, 10, 15, 30, 60]);
+/** Settings › Storage's size limits, as the page names them. */
+export const AGENT_CACHE_SIZE_LIMITS = [
+  "250 MB",
+  "500 MB",
+  "1 GB",
+  "2 GB",
+  "5 GB",
+  "10 GB",
+] as const;
+export const AGENT_REVIEW_CLONES_SIZE_LIMITS = [
+  "5 GB",
+  "10 GB",
+  "20 GB",
+  "50 GB",
+] as const;
+/** Settings › Diagnostics' Keep logs for, in days. */
+export const AGENT_LOG_RETENTION_DAYS = [1, 7, 30, 90] as const;
+const cleanUpDaysSchema = literals(WORKTREE_CLEAN_UP_DELAYS);
+
+/** One clean-up rule of Settings › Worktrees, as update_preferences takes it. */
+const cleanUpRuleUpdateSchema = preferenceGroup({
+  enabled: z.boolean().optional(),
+  days: cleanUpDaysSchema.optional(),
+});
+
+/**
+ * update_preferences' input: only the preferences to change. What it
+ * leaves out stays.
+ */
+export const updatePreferencesInputSchema = preferenceGroup({
+  time: preferenceGroup({
+    weekdayHours: preferenceGroup(
+      Object.fromEntries(
+        AGENT_WEEKDAYS.map((day) => [day, weekdayHoursSchema.optional()]),
+      ) as Record<
+        (typeof AGENT_WEEKDAYS)[number],
+        z.ZodOptional<typeof weekdayHoursSchema>
+      >,
+    ).optional(),
+    hideNonWorkingDays: z.boolean().optional(),
+    overCapacityWarning: z.boolean().optional(),
+    underTargetSubmitWarning: z.boolean().optional(),
+    paceTolerancePercent: z.number().int().min(0).max(100).optional(),
+    rounding: preferenceGroup({
+      mode: roundingModeSchema.optional(),
+      stepMinutes: roundingStepSchema.optional(),
+      minimumMinutes: roundingMinimumSchema.optional(),
+      roundTypedHours: z.boolean().optional(),
+    }).optional(),
+  }).optional(),
+  calendar: preferenceGroup({
+    hideAllDay: z.boolean().optional(),
+    hideDeclined: z.boolean().optional(),
+    hideFree: z.boolean().optional(),
+    hideUnanswered: z.boolean().optional(),
+    hideShorterThanMinutes: z.number().int().min(0).max(480).optional(),
+    refreshMinutes: z.number().int().min(1).max(1440).optional(),
+    /**
+     * Remembered meetings to remove, by their `id` from get_preferences,
+     * as Remove does: a hidden meeting shows again, and a remembered
+     * project is chosen again next time.
+     */
+    removeRememberedMeetings: z
+      .array(z.string().min(1).max(200))
+      .min(1)
+      .max(100)
+      .optional(),
+  }).optional(),
+  backlog: preferenceGroup({
+    closeParentSubitems: z.enum(["ask", "include", "leave"]).optional(),
+  }).optional(),
+  general: preferenceGroup({
+    changesEndSnoozeEarly: z.boolean().optional(),
+    keepRunning: z.boolean().optional(),
+    /** A `value` of get_preferences' `terminalApps`. */
+    terminalApp: z.string().min(1).max(200).optional(),
+  }).optional(),
+  appearance: preferenceGroup({
+    colorMode: z.enum(["system", "light", "dark"]).optional(),
+    sidebarDensity: z.enum(["comfortable", "compact"]).optional(),
+    sidebarGrouping: z.enum(["list", "project"]).optional(),
+  }).optional(),
+  storage: preferenceGroup({
+    cacheSizeLimit: z.enum(AGENT_CACHE_SIZE_LIMITS).optional(),
+    reviewClonesSizeLimit: z.enum(AGENT_REVIEW_CLONES_SIZE_LIMITS).optional(),
+  }).optional(),
+  worktrees: preferenceGroup({
+    startIn: worktreeStartInSchema.optional(),
+    removeFinished: cleanUpRuleUpdateSchema.optional(),
+    removeUnused: cleanUpRuleUpdateSchema.optional(),
+  }).optional(),
+  diagnostics: preferenceGroup({
+    writeEventsToLocalFile: z.boolean().optional(),
+    keepLogsForDays: literals(AGENT_LOG_RETENTION_DAYS).optional(),
+  }).optional(),
+});
+export type UpdatePreferencesInput = z.infer<
+  typeof updatePreferencesInputSchema
+>;
+
+/** A workflow state by its `id` from get_preferences, or by its name. */
+const workflowStateRefSchema = z.string().trim().min(1).max(200);
+/** A color as Settings › Workflow's picker saves it, such as #2563eb. */
+const workflowStateColorSchema = z
+  .string()
+  .regex(/^#[0-9a-fA-F]{6}$/, "Use a color such as #2563eb.");
+
+/*
+ * App control tools (ADR 0042): what the user does to Ajour itself rather
+ * than to their data, such as Run now on a scheduled task, Sync review
+ * (#1171), and their preferences and workflow states (#1170), and later
+ * hand-offs. A timesheet chat and an MCP client the user created list them,
+ * as they list the data tools. A plugin's agent task never does:
+ * `agentTaskMcpToolNames` leaves this group out, so its manifest can't
+ * declare one, as ADR 0030 keeps create_scheduled_task from it, since a
+ * plugin's task could otherwise run a lasting prompt or change what Ajour
+ * does for every agent. A new tool that acts on Ajour rather than on
+ * entries, weeks, projects, tasks, the backlog or comments goes here, in
+ * the read group when it only reads. The window runs these; the local API's
+ * own writes
+ * (`apiWriteToolInputSchemas`, such as edit_scheduled_task) are app control
+ * tools too, and stay out of `agentTaskMcpToolNames` the same way.
+ */
+
+/**
+ * App control tools that read: the window answers them as it answers a
+ * read tool, with no Undo.
+ */
+export const appControlReadToolInputSchemas = {
+  /** Settings' preferences outside the trust settings, and the workflow. */
+  get_preferences: z.object({}),
+  /** Sync review's held changes, conflicts and staged items (#1171). */
+  list_held_changes: z.object({}),
+} as const;
+
+/** App control tools that change Ajour: each returns an `undoToken`. */
+export const appControlWriteToolInputSchemas = {
+  /** A task's id from list_scheduled_tasks: Run now, as Settings does. */
+  run_scheduled_task: z.object({ id: z.string().min(1).max(64) }),
+  /** Sync now on a connection of Settings › Plugins (#1171). */
+  sync_connection: z.object({
+    connection: z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      .describe(
+        "The connection, by its id or its name, as Settings › Plugins lists it.",
+      ),
+  }),
+  /** Send on a held change of Sync review (#1171). */
+  send_held_change: z.object({
+    id: z
+      .string()
+      .min(1)
+      .max(300)
+      .describe("The held change's id, from list_held_changes."),
+  }),
+  /** Keep mine or Take source on a description conflict (#1171). */
+  resolve_description_conflict: z.object({
+    ...workItemReferenceShape,
+    keep: z.enum(["mine", "source"]),
+  }),
+  /** Keep local, Accept remote or Dismiss on an estimate issue (#1171). */
+  resolve_estimate_conflict: z.object({
+    ...workItemReferenceShape,
+    field: estimateFieldSchema,
+    choice: z.enum(["keepLocal", "acceptRemote", "dismiss"]),
+  }),
+  /** Sync selected to backlog, for these staged items alone (#1171). */
+  import_staged_items: z.object({ ids: stagedItemIdsSchema }),
+  /** Dismiss selected, for these staged items (#1171). */
+  dismiss_staged_items: z.object({ ids: stagedItemIdsSchema }),
+  update_preferences: updatePreferencesInputSchema,
+  /** Settings › Workflow's Add state: a new state at the end of the board. */
+  add_workflow_state: z.object({
+    name: z.string().trim().min(1).max(200),
+    color: workflowStateColorSchema.optional(),
+  }),
+  /** A row of Settings › Workflow: its name, its color and its Done switch. */
+  rename_workflow_state: z.object({
+    state: workflowStateRefSchema,
+    name: z.string().trim().min(1).max(200).optional(),
+    color: workflowStateColorSchema.optional(),
+    done: z.boolean().optional(),
+  }),
+  /** Move up and Move down, to the board position asked for, 1 first. */
+  move_workflow_state: z.object({
+    state: workflowStateRefSchema,
+    position: z.number().int().min(1).max(100),
+  }),
+  /** Remove, and where the dialog moves the state's items. */
+  delete_workflow_state: z.object({
+    state: workflowStateRefSchema,
+    moveItemsTo: workflowStateRefSchema.optional(),
+  }),
+} as const;
+
+export const appControlToolInputSchemas = {
+  ...appControlReadToolInputSchemas,
+  ...appControlWriteToolInputSchemas,
+} as const;
+export type AppControlToolName = keyof typeof appControlToolInputSchemas;
+export type AppControlReadToolName =
+  keyof typeof appControlReadToolInputSchemas;
+export type AppControlWriteToolName =
+  keyof typeof appControlWriteToolInputSchemas;
+
+/** The tools the window runs: data reads and writes, and app control. */
+export type WindowToolName = ReadToolName | WriteToolName | AppControlToolName;
 
 /** The project and task an entry or item is on, with their names. */
 const agentProjectRefShape = {
@@ -787,6 +1452,45 @@ export const agentTimeEntrySchema = z.object({
 });
 export type AgentTimeEntry = z.infer<typeof agentTimeEntrySchema>;
 
+/** Why a Settings filter hides a calendar suggestion. */
+export const calendarHiddenReasonSchema = z.enum([
+  "allDay",
+  "declined",
+  "free",
+  "unanswered",
+  "short",
+]);
+
+/**
+ * A calendar event the Day and Week pages suggest adding as an entry. The
+ * project and task are the ones Ajour remembers for its meeting, if any.
+ */
+export const agentCalendarSuggestionSchema = z.object({
+  /** Pass it to the calendar write tools. It starts with the day. */
+  suggestionId: z.string(),
+  date: z.string(),
+  /** Local start and end on the 24-hour clock, such as "09:30". Absent all day. */
+  start: z.string().optional(),
+  end: z.string().optional(),
+  /** The entry's time once added, before rounding. */
+  minutes: z.number(),
+  /** "Busy" when the calendar hides the title. The entry then gets no note. */
+  title: z.string(),
+  allDay: z.boolean(),
+  /** A recurring meeting: remember and hide_calendar_meeting cover every occurrence. */
+  recurring: z.boolean(),
+  /** Ajour remembers a project for this meeting: forget_calendar_meeting removes it. */
+  remembered: z.boolean(),
+  /** The calendar connection it comes from, such as "Work calendar". */
+  calendar: z.string(),
+  /** Set when a Settings filter hides it, only with `includeHidden`. */
+  hiddenBy: calendarHiddenReasonSchema.optional(),
+  ...agentProjectRefShape,
+});
+export type AgentCalendarSuggestion = z.infer<
+  typeof agentCalendarSuggestionSchema
+>;
+
 export const agentWorkItemSchema = z.object({
   ...agentProjectRefShape,
   workItemId: z.string(),
@@ -797,6 +1501,8 @@ export const agentWorkItemSchema = z.object({
   /** 1 Urgent to 4 Low. Null is No priority. */
   priority: z.number().nullable(),
   remainingEstimateHours: z.number().optional(),
+  originalEstimateHours: z.number().optional(),
+  completedEstimateHours: z.number().optional(),
   parentWorkItemId: z.string().optional(),
   source: z.string(),
   sourceProjectName: z.string().optional(),
@@ -809,6 +1515,8 @@ export const agentWorkItemSchema = z.object({
   /** The item's page in its tracker, when its plugin gives one. */
   sourceUrl: z.string().optional(),
   snoozedUntil: z.string().optional(),
+  /** True when the user pinned it to the top of the sidebar. */
+  pinned: z.literal(true).optional(),
 });
 export type AgentWorkItem = z.infer<typeof agentWorkItemSchema>;
 
@@ -1072,6 +1780,13 @@ const weekLinesOutputSchema = z.object({
     .nullable(),
 });
 
+/** A reaction on a comment: how many people gave it, and whether the user did. */
+const agentCommentReactionSchema = z.object({
+  reaction: backlogReactionSchema,
+  count: z.number(),
+  byUser: z.boolean(),
+});
+
 /** Output schemas of the read tools, by MCP tool name. */
 const readToolOutputSchemas = {
   get_running_timer: z.object({ running: agentRunningTimerSchema.nullable() }),
@@ -1138,15 +1853,7 @@ const readToolOutputSchemas = {
         body: z.string(),
         createdAt: z.string(),
         updatedAt: z.string().optional(),
-        reactions: z
-          .array(
-            z.object({
-              reaction: backlogReactionSchema,
-              count: z.number(),
-              byUser: z.boolean(),
-            }),
-          )
-          .optional(),
+        reactions: z.array(agentCommentReactionSchema).optional(),
       }),
     ),
     total: z.number().optional(),
@@ -1206,6 +1913,14 @@ const readToolOutputSchemas = {
   }),
   /** Null when no entry is saved, the running one aside. */
   get_last_saved_entry: z.object({ entry: agentTimeEntrySchema.nullable() }),
+  list_calendar_suggestions: z.object({
+    /** Oldest first, as the pages list them. */
+    suggestions: z.array(agentCalendarSuggestionSchema),
+    /** How many the Settings filters hide and the list leaves out. */
+    hidden: z.number(),
+    /** A calendar Ajour couldn't read, with why. Its last events still count. */
+    errors: z.array(z.object({ calendar: z.string(), message: z.string() })),
+  }),
 } as const satisfies Record<ReadToolName, z.AnyZodObject>;
 
 /** One backlog item of a tracker write, and the tracker it was for. */
@@ -1235,6 +1950,14 @@ export const trackerWriteSchema = z.object({
   notWritten: z.array(trackerWriteItemSchema).optional(),
 });
 export type TrackerWrite = z.infer<typeof trackerWriteSchema>;
+
+/** What a comment tool's write returns: the item, and where the write went. */
+const agentCommentWriteResultSchema = z.object({
+  workItemId: z.string(),
+  externalId: agentWorkItemSchema.shape.externalId,
+  sourceUrl: agentWorkItemSchema.shape.sourceUrl,
+  trackerWrite: trackerWriteSchema,
+});
 
 /**
  * What the tools that change who has an item return (#1085): the item after
@@ -1294,6 +2017,53 @@ const agentCreatedItemSchema = agentWorkItemSchema.partial().extend({
   missing: z.array(z.string()).optional(),
 });
 
+/** A task the task tools name, with its project. */
+const agentTaskRefSchema = z.object({
+  taskId: z.string(),
+  name: z.string(),
+  projectId: z.string(),
+  projectName: z.string(),
+});
+
+/** What the task tools (#1165) return, besides the Undo token. */
+const taskWriteToolResultSchemas = {
+  create_task: z.object({
+    taskId: z.string(),
+    name: z.string(),
+    projectId: z.string(),
+    /** `existing`: the project had an active task of that name. Nothing changed. */
+    outcome: z.enum(["created", "restored", "existing"]),
+  }),
+  edit_task: z.object({
+    taskId: z.string(),
+    name: z.string(),
+    projectId: z.string(),
+    favorite: z.boolean(),
+    /** 1 to 9 is that number key, 10 is the key 0. Absent when it has none. */
+    pinnedSlot: pinnedSlotNumberSchema.optional(),
+    /** The task that held the slot before, and lost it. */
+    slotTakenFrom: agentTaskRefSchema.optional(),
+  }),
+  archive_tasks: z.object({
+    archived: z.number(),
+    /** A running entry on one of them stopped and was saved. */
+    savedRunningEntry: z.boolean(),
+  }),
+  restore_tasks: z.object({ restored: z.number() }),
+  merge_task: z.object({
+    intoTaskId: z.string(),
+    movedEntries: z.number(),
+    /** Entries in submitted weeks, which stay on the merged task. */
+    keptEntries: z.number(),
+    movedRunningEntry: z.boolean(),
+  }),
+  /** The project's active tasks, in their new order. */
+  reorder_tasks: z.object({
+    projectId: z.string(),
+    taskIds: z.array(z.string()),
+  }),
+} as const;
+
 /**
  * What each write tool returns, by MCP tool name, before Ajour adds the
  * write's `undoToken`.
@@ -1319,9 +2089,40 @@ export const writeToolResultSchemas = {
   edit_entries: z.object({ entries: z.array(agentTimeEntrySchema) }),
   move_entry: agentTimeEntrySchema,
   duplicate_entry: agentTimeEntrySchema,
+  /**
+   * The entries that landed, in the order asked: the moved entries, or the
+   * new copies.
+   */
+  relocate_entries: z.object({ entries: z.array(agentTimeEntrySchema) }),
+  /** The day's entry ids in their new order, top first. */
+  reorder_entries: z.object({
+    date: z.string(),
+    entryIds: z.array(z.string()),
+  }),
   /** How many of the listed changes Ajour committed. */
   mark_entries_committed: z.object({ committed: z.number() }),
+  /** How many entries the Commit page now lists as updated. */
+  mark_entries_not_committed: z.object({ marked: z.number() }),
   submit_week: z.object({ weekOf: z.string(), locked: z.literal(true) }),
+  /** The reopened week's Monday. */
+  reopen_week: z.object({ weekOf: z.string(), locked: z.literal(false) }),
+  accept_calendar_suggestions: z.object({
+    /** The new entries, in the order asked. */
+    entries: z.array(agentTimeEntrySchema),
+    /** How many meetings now have their project remembered. A one-off event has none. */
+    remembered: z.number(),
+  }),
+  dismiss_calendar_suggestions: z.object({ dismissed: z.number() }),
+  /** The hidden meeting's title. */
+  hide_calendar_meeting: z.object({
+    meeting: z.string(),
+    hidden: z.literal(true),
+  }),
+  /** The meeting whose project Ajour no longer fills in. */
+  forget_calendar_meeting: z.object({
+    meeting: z.string(),
+    remembered: z.literal(false),
+  }),
   /** How many entries Ajour deleted. */
   delete_entries: z.object({ deleted: z.number() }),
   /** The counted minutes the discard dropped. A continued entry keeps its saved time. */
@@ -1362,13 +2163,29 @@ export const writeToolResultSchemas = {
   }),
   settle_work_item: agentWorkItemSchema.extend({
     trackerWrite: trackerWriteSchema.optional(),
+    /**
+     * Present when the item was with the user under a process profile:
+     * handed back to an agent with the settle (#1082), or refused, with the
+     * reason, while the settle stands.
+     */
+    handBack: z
+      .object({
+        outcome: z.enum(["handedBack", "refused"]),
+        reason: z.string().optional(),
+      })
+      .optional(),
   }),
   /** The comment goes to the item's tracker at once. */
-  post_work_item_comment: z.object({
-    workItemId: z.string(),
-    externalId: agentWorkItemSchema.shape.externalId,
-    sourceUrl: agentWorkItemSchema.shape.sourceUrl,
-    trackerWrite: trackerWriteSchema,
+  post_work_item_comment: agentCommentWriteResultSchema,
+  /** The edit goes to the item's tracker at once. */
+  edit_work_item_comment: agentCommentWriteResultSchema.extend({
+    commentId: z.string(),
+  }),
+  /** The reaction goes to the item's tracker at once. */
+  react_to_work_item_comment: agentCommentWriteResultSchema.extend({
+    commentId: z.string(),
+    /** The comment's reactions after the change. */
+    reactions: z.array(agentCommentReactionSchema),
   }),
   set_work_item_with: agentWithWriteResultSchema,
   assign_work_item: agentWithWriteResultSchema,
@@ -1379,10 +2196,36 @@ export const writeToolResultSchemas = {
     blockedBy: z.array(agentBlockerSchema.omit({ done: true })).optional(),
   }),
   unsettle_work_item: agentWorkItemSchema,
-  snooze_work_item: agentWorkItemSchema,
+  /** `trackerWrite` says where the comment went, when one was given. */
+  snooze_work_item: agentWorkItemSchema.extend({
+    trackerWrite: trackerWriteSchema.optional(),
+  }),
   unsnooze_work_item: agentWorkItemSchema,
   archive_work_item: agentWorkItemSchema,
   restore_work_item: agentWorkItemSchema,
+  /** The new project, as list_projects lists it. */
+  create_project: agentProjectSchema,
+  edit_project: agentProjectSchema.extend({
+    /** Entries of the weeks not submitted that a rounding change re-rounded. */
+    reroundedEntries: z.number().optional(),
+  }),
+  archive_project: agentProjectSchema.extend({
+    /** It stopped and saved the running entry on the project. */
+    savedRunningEntry: z.boolean(),
+  }),
+  restore_project: agentProjectSchema,
+  /** The active projects' ids, in their new order. */
+  reorder_projects: z.object({ projectIds: z.array(z.string()) }),
+  ...taskWriteToolResultSchemas,
+  /** How many items Ajour deleted: the item and its subitems. */
+  delete_work_item: z.object({ workItemId: z.string(), deleted: z.number() }),
+  pin_work_item: agentWorkItemSchema,
+  unpin_work_item: agentWorkItemSchema,
+  /** How many items are now in the order given. */
+  reorder_work_items: z.object({ reordered: z.number() }),
+  set_source_state: agentWorkItemSchema.extend({
+    trackerWrite: trackerWriteSchema.optional(),
+  }),
 } as const satisfies Record<WriteToolName, z.AnyZodObject>;
 export type WriteToolResult<Name extends WriteToolName> = z.infer<
   (typeof writeToolResultSchemas)[Name]
@@ -1415,15 +2258,317 @@ const writeToolOutputSchemas = Object.fromEntries(
   >;
 };
 
+/** A workflow state as Settings › Workflow shows it, at its board `position`, 1 first. */
+const agentWorkflowStateSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  color: z.string(),
+  /** Moving an item into a done state closes it. */
+  done: z.boolean(),
+  position: z.number().int(),
+  /** Backlog items in it, archived ones included. */
+  itemCount: z.number().int(),
+});
+
+const cleanUpRuleSchema = z.object({
+  enabled: z.boolean(),
+  days: z.number().int(),
+});
+
 /**
- * Output schemas of the read and write tools, by MCP tool name. The API
- * checks each renderer result against its schema before the agent sees it.
+ * The preferences as get_preferences reads them, by Settings page (#1170).
+ * A group or value kept outside the window's own state, by the desktop app
+ * or the local API, is missing when Ajour couldn't read it: `unread` says
+ * why.
+ */
+const agentPreferencesSchema = z.object({
+  time: z.object({
+    /** Each weekday's target, in hours. */
+    weekdayHours: z.object(
+      Object.fromEntries(AGENT_WEEKDAYS.map((day) => [day, z.number()])) as {
+        [Day in (typeof AGENT_WEEKDAYS)[number]]: z.ZodNumber;
+      },
+    ),
+    hideNonWorkingDays: z.boolean(),
+    overCapacityWarning: z.boolean(),
+    underTargetSubmitWarning: z.boolean(),
+    paceTolerancePercent: z.number(),
+    rounding: z.object({
+      mode: roundingModeSchema,
+      stepMinutes: z.number(),
+      minimumMinutes: z.number(),
+      roundTypedHours: z.boolean(),
+    }),
+  }),
+  calendar: z.object({
+    hideAllDay: z.boolean(),
+    hideDeclined: z.boolean(),
+    hideFree: z.boolean(),
+    hideUnanswered: z.boolean(),
+    hideShorterThanMinutes: z.number(),
+    refreshMinutes: z.number(),
+    /** Recurring meetings Ajour fills in with a project, or hides. */
+    rememberedMeetings: z.array(
+      z.object({
+        id: z.string(),
+        title: z.string(),
+        hidden: z.boolean(),
+        ...agentProjectRefShape,
+      }),
+    ),
+  }),
+  backlog: z.object({
+    closeParentSubitems: z.enum(["ask", "include", "leave"]),
+  }),
+  general: z.object({
+    changesEndSnoozeEarly: z.boolean(),
+    keepRunning: z.boolean().optional(),
+    terminalApp: z.string().nullable().optional(),
+    /** The installed terminals `terminalApp` may name. */
+    terminalApps: z
+      .array(z.object({ value: z.string(), label: z.string() }))
+      .optional(),
+  }),
+  appearance: z.object({
+    colorMode: z.enum(["system", "light", "dark"]),
+    sidebarDensity: z.enum(["comfortable", "compact"]),
+    sidebarGrouping: z.enum(["list", "project"]),
+  }),
+  storage: z
+    .object({
+      cacheSizeLimit: z.string(),
+      reviewClonesSizeLimit: z.string(),
+    })
+    .optional(),
+  worktrees: z
+    .object({
+      startIn: worktreeStartInSchema,
+      removeFinished: cleanUpRuleSchema,
+      removeUnused: cleanUpRuleSchema,
+    })
+    .optional(),
+  diagnostics: z
+    .object({
+      writeEventsToLocalFile: z.boolean(),
+      keepLogsForDays: z.number(),
+    })
+    .optional(),
+  /** Settings › Workflow: the states in board order. */
+  workflow: z.object({ states: z.array(agentWorkflowStateSchema) }),
+  /** What Ajour couldn't read, and why. */
+  unread: z.array(z.string()).optional(),
+});
+export type AgentPreferences = z.infer<typeof agentPreferencesSchema>;
+
+/**
+ * What each app control write returns, by MCP tool name, before Ajour adds
+ * its `undoToken`, as it does to a write's.
+ */
+export const appControlToolResultSchemas = {
+  /** The run Run now started: it has no Undo. */
+  run_scheduled_task: z.object({
+    id: z.string(),
+    name: z.string(),
+    /** The run's own chat in Ajour's agent panel. */
+    chatId: z.string(),
+    /**
+     * `started`: its chat runs now. `waiting`: it starts once the agent is
+     * free, such as when the chat reply that asked for it ends, and fails
+     * as busy after 30 minutes. `ended`: it ended before its chat started,
+     * such as when Ajour couldn't read its app's window, with `reason`.
+     */
+    run: z.enum(["started", "waiting", "ended"]),
+    reason: z.string().optional(),
+  }),
+  /**
+   * Each sync Sync now ran on the connection (#1171), in order: its
+   * `backlog`, its team's projects (`team`), the projects it manages
+   * (`projects`) and its pull requests (`pullRequests`). It has no Undo.
+   */
+  sync_connection: z.object({
+    connectionId: z.string(),
+    connection: z.string(),
+    syncs: z.array(
+      z.object({
+        kind: z.enum(["backlog", "team", "projects", "pullRequests"]),
+        outcome: z.enum(["synced", "failed"]),
+        /** What Settings › Plugins says after it, or why it failed. */
+        message: z.string(),
+      }),
+    ),
+  }),
+  /**
+   * What came of sending a held change (#1171), with no Undo: `sent` went
+   * to the tracker, `held` is still held with why, and `conflict` met a
+   * change in the tracker, which Sync review now lists as a conflict.
+   */
+  send_held_change: z.object({
+    id: z.string(),
+    kind: z.enum(heldChangeKinds),
+    workItemId: z.string(),
+    title: z.string().optional(),
+    outcome: z.enum(["sent", "held", "conflict", "failed"]),
+    message: z.string(),
+  }),
+  /**
+   * The item after the conflict ended (#1171). Keep mine's write went to
+   * the tracker at once, as `trackerWrite` says, with no Undo (ADR 0034);
+   * Take source stays in Ajour, with Undo.
+   */
+  resolve_description_conflict: z.object({
+    workItemId: z.string(),
+    title: z.string(),
+    /** The description in Ajour now. */
+    description: z.string(),
+    trackerWrite: trackerWriteSchema.optional(),
+  }),
+  /** The field after the issue ended (#1171), with Undo. */
+  resolve_estimate_conflict: z.object({
+    workItemId: z.string(),
+    title: z.string(),
+    field: estimateFieldSchema,
+    /** The field's value in Ajour now, in hours. Null is empty. */
+    value: z.number().nullable(),
+  }),
+  /**
+   * The backlog items the staged items became or updated (#1171). Undo
+   * takes them back out, and the next sync stages them again.
+   */
+  import_staged_items: z.object({
+    importedCount: z.number(),
+    updatedCount: z.number(),
+    workItems: z.array(
+      agentWorkItemSchema.pick({
+        workItemId: true,
+        title: true,
+        externalId: true,
+      }),
+    ),
+  }),
+  /**
+   * How many staged items left Sync review (#1171). Undo is the user's,
+   * in Ajour's toast: a sync no longer stages them.
+   */
+  dismiss_staged_items: z.object({ dismissedCount: z.number() }),
+  /** What the call changed, as it is now. A value already set is left out. */
+  update_preferences: z.object({ changed: updatePreferencesInputSchema }),
+  add_workflow_state: agentWorkflowStateSchema,
+  rename_workflow_state: agentWorkflowStateSchema,
+  move_workflow_state: agentWorkflowStateSchema,
+  delete_workflow_state: z.object({
+    id: z.string(),
+    name: z.string(),
+    /** The items that were in it. */
+    itemCount: z.number().int(),
+    /** Where they went; without it, they have no workflow state now. */
+    movedTo: z.object({ id: z.string(), name: z.string() }).optional(),
+  }),
+} as const satisfies Record<AppControlWriteToolName, z.AnyZodObject>;
+export type AppControlToolResult<Name extends AppControlWriteToolName> =
+  z.infer<(typeof appControlToolResultSchemas)[Name]>;
+
+const appControlToolOutputSchemas = Object.fromEntries(
+  Object.entries(appControlToolResultSchemas).map(([name, schema]) => [
+    name,
+    schema.extend(undoTokenShape),
+  ]),
+) as {
+  [Name in AppControlWriteToolName]: z.ZodObject<
+    ShapeOf<(typeof appControlToolResultSchemas)[Name]> & typeof undoTokenShape
+  >;
+};
+
+/** A held change of Sync review, as list_held_changes gives it (#1171). */
+const agentHeldChangeSchema = z.object({
+  /** What send_held_change takes. */
+  id: z.string(),
+  kind: z.enum(heldChangeKinds),
+  /** What the change is, as Sync review labels it, such as "Description". */
+  label: z.string(),
+  workItemId: z.string(),
+  /** Absent when the item is no longer in the backlog. */
+  title: z.string().optional(),
+  externalId: z.string().optional(),
+  connectionId: z.string(),
+  connection: z.string(),
+  /** The change as it would be sent. */
+  detail: z.string(),
+  /** Why it can't be sent now, as Sync review says. Absent when it can. */
+  blocked: z.string().optional(),
+});
+
+/** A description that changed on both sides since they last agreed. */
+const agentDescriptionConflictSchema = z.object({
+  workItemId: z.string(),
+  title: z.string(),
+  externalId: z.string().optional(),
+  /** The text in Ajour now. */
+  mine: z.string(),
+  /** The text in the item's tracker. */
+  source: z.string(),
+  /** Why keep "mine" can't write it, as Sync review then hides Keep mine. */
+  keepMineBlocked: z.string().optional(),
+});
+
+/** An estimate that conflicts with its tracker, or whose upload failed. */
+const agentEstimateIssueSchema = z.object({
+  workItemId: z.string(),
+  title: z.string(),
+  externalId: z.string().optional(),
+  field: estimateFieldSchema,
+  /** Both sides changed it since the last sync, in hours. Null is empty. */
+  conflict: z
+    .object({
+      local: z.number().nullable(),
+      remote: z.number().nullable(),
+      lastSynced: z.number().nullable(),
+    })
+    .optional(),
+  /** Why its upload failed: only `dismiss` ends such an issue. */
+  error: z.string().optional(),
+});
+
+/** A backlog item a sync staged for review, not in the backlog yet. */
+const agentStagedItemSchema = z.object({
+  /** What import_staged_items and dismiss_staged_items take. */
+  id: z.string(),
+  title: z.string(),
+  externalId: z.string(),
+  type: z.string(),
+  connectionId: z.string(),
+  connection: z.string(),
+  projectName: z.string().optional(),
+  state: z.string().optional(),
+  assignedTo: z.string().optional(),
+  /** The backlog item an import updates, when it has one. */
+  updatesWorkItemId: z.string().optional(),
+});
+
+/** What each app control read returns, by MCP tool name: no `undoToken`. */
+export const appControlReadToolOutputSchemas = {
+  get_preferences: agentPreferencesSchema,
+  list_held_changes: z.object({
+    heldChanges: z.array(agentHeldChangeSchema),
+    descriptionConflicts: z.array(agentDescriptionConflictSchema),
+    estimateIssues: z.array(agentEstimateIssueSchema),
+    stagedItems: z.array(agentStagedItemSchema),
+    /** Why staged items couldn't be read, such as with no local API. */
+    stagedItemsUnavailable: z.string().optional(),
+  }),
+} as const satisfies Record<AppControlReadToolName, z.AnyZodObject>;
+
+/**
+ * Output schemas of the tools the window runs, by MCP tool name: the read
+ * and write tools and the app control tools. The API checks each renderer
+ * result against its schema before the agent sees it.
  */
 export const dataToolOutputSchemas = {
   ...readToolOutputSchemas,
   ...writeToolOutputSchemas,
-} as const satisfies Record<ReadToolName | WriteToolName, z.AnyZodObject>;
-export type DataToolOutput<Name extends ReadToolName | WriteToolName> = z.infer<
+  ...appControlReadToolOutputSchemas,
+  ...appControlToolOutputSchemas,
+} as const satisfies Record<WindowToolName, z.AnyZodObject>;
+export type DataToolOutput<Name extends WindowToolName> = z.infer<
   (typeof dataToolOutputSchemas)[Name]
 >;
 
